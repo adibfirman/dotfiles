@@ -11,4 +11,5 @@ Each item below loads the rules for one topic.
 - **Skills and tools**: `technical`, browser automation, fff, GitHub, Context7, herdr-app `hc` → @instructions/tools.md
 - **Git**: branch, commit format, `/code-review` before commit, herdr worktrees, gh-stack → @instructions/git.md
 - **Repo context**: repo `CLAUDE.md` / `AGENTS.md` files under `--setting-sources user` → @instructions/repo-context.md
+- **Forge mode**: which of these rules are off when forge starts an agent → @instructions/forge-mode.md
 - **Work**: Cata databases, branch names, SonarQube, Confluence → @~/.claude/CLAUDE.work.md

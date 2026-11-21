@@ -102,7 +102,7 @@ Run the repo's own static checks on a pull request in default mode. Do not trust
 5. Always load and apply the relevant skills under this `code-review/` directory before writing findings. In full audit mode, that is `security-audit` only.
 6. Always call `Skill(technical)` and apply the language or framework skills it loads before writing findings.
 7. Route to every relevant specialized skill when the review spans multiple ecosystems or concerns.
-8. Ask one concise clarification question if the target or intended review focus is ambiguous.
+8. Ask one concise clarification question if the target or intended review focus is ambiguous. In forge mode (`~/.claude/instructions/forge-mode.md`), do not ask: take the most careful reading and say which one you took.
 9. After the review, mention the source skill or skills used for the review, in the terminal output only, using their skill names or paths.
 
 ## Output

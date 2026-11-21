@@ -29,7 +29,7 @@
 - Never, ever, under any circumstances, ever, not once, no matter what, try to start the fucking dev server.
 - Do NOT create any Claude artifacts until I allow it.
 - Do NOT use the AskUserQuestion tool. When you have a question for the user, write the raw question directly in the chat as plain text instead.
-- For every code edit, shell command, or MCP tool call, delegate to the `coder` subagent. Do not run them in the main session. Exception: a Level 1 cheap action runs in the main session. The brief must have:
+- For every code edit, shell command, or MCP tool call, delegate to the `coder` subagent. Do not run them in the main session. Exception: a Level 1 cheap action runs in the main session. Exception: in forge mode (`forge-mode.md`), do the work yourself and never start a subagent. The brief must have:
   - Numbered steps, in the order to run them.
   - For each step: the file path and the exact code (old and new text), or the exact command. A read-only step may give the goal and the paths instead.
   - How to verify each step that changes something.
