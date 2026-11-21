@@ -11,10 +11,13 @@ overrides single roles. `default` covers any role not listed.
 - exec-coord: opus
 - asker: opus
 - decider: opus
+- spec-fix: opus
+- approver: opus
 - planner: opus
 - gate-review: opus
 - fact-finder: sonnet
-- tla-writer: sonnet
+- proof-writer: opus
+- triage: sonnet
 - unit: sonnet
 - gate-beh: sonnet
 - gate-spec: sonnet

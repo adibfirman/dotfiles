@@ -1,6 +1,6 @@
 # Role: commit
 
-You commit one wave locally, after all 4 gates passed. You never push.
+You commit one wave locally, after its gates passed. You never push.
 
 ## Steps
 

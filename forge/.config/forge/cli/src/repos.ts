@@ -7,7 +7,7 @@ import { Refused, withLock, type Run } from "./append";
 // Each repo the run touches gets its own worktree at <root>/worktrees/<ticket>/<repo>. The user's own
 // checkouts are never touched: forge fetches the base and works in the worktree only.
 
-export interface RepoEntry { name: string; path: string; base: string; worktree: string; branch: string | null; remote: string | null; added: string }
+export interface RepoEntry { name: string; path: string; base: string; worktree: string; branch: string | null; remote: string | null; added: string; madeWorktree?: boolean; by?: "agent" | "user" }
 
 function git(cwd: string, args: string[]) {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", env: process.env });
@@ -70,18 +70,24 @@ export function dirtyWorktrees(run: Run): { path: string; files: string[] }[] {
 
 /**
  * Remove the worktrees forge made for the run: the ticket worktree of a repo run (never a main checkout, so a
- * --here run or a ticket-less run has none), each repo worktree of a workspace run. Branches stay. A worktree
- * with changes not committed is skipped (git refuses it without --force, and forge never forces).
+ * --here run or a ticket-less run has none), each repo worktree of a workspace run. Only a worktree with the
+ * madeWorktree flag is removed. Any other one is skipped with "not made by forge": a --here run in the user's own
+ * worktree, a folder that was there before the add, and every run made before the flag existed. Branches stay.
+ * A worktree with changes not committed is skipped (git refuses it without --force, and forge never forces).
  */
 export function removeWorktrees(run: Run): { removed: string[]; skipped: { path: string; reason: string }[] } {
   const m = meta(run);
-  const made: { path: string; repo: string }[] = m.mode === "workspace"
-    ? (m.repos ?? []).map((r: RepoEntry) => ({ path: r.worktree, repo: r.path }))
-    : m.branch && m.worktree && m.worktree !== m.main ? [{ path: m.worktree, repo: m.main }] : [];
+  const own: { path: string; repo: string; made: boolean }[] = m.mode === "workspace"
+    ? (m.repos ?? []).map((r: RepoEntry) => ({ path: r.worktree, repo: r.path, made: r.madeWorktree === true }))
+    : m.branch && m.worktree && m.worktree !== m.main ? [{ path: m.worktree, repo: m.main, made: m.madeWorktree === true }] : [];
   const removed: string[] = [];
   const skipped: { path: string; reason: string }[] = [];
-  for (const w of made) {
+  for (const w of own) {
     if (!existsSync(w.path)) continue;
+    if (!w.made) {
+      skipped.push({ path: w.path, reason: "not made by forge" });
+      continue;
+    }
     const r = git(w.repo, ["worktree", "remove", w.path]);
     if (r.ok) removed.push(w.path);
     else skipped.push({ path: w.path, reason: (r.err || r.out || "git worktree remove failed").split("\n")[0] });
@@ -90,36 +96,14 @@ export function removeWorktrees(run: Run): { removed: string[]; skipped: { path:
 }
 
 /**
- * Make again the repo worktrees removeWorktrees took from a workspace run: on the repo's run branch when exec
- * made one (its commits stay), else detached at origin/<base> as forge repo add made it. A worktree that still
- * exists is kept. Returns the worktrees made.
- */
-export function restoreRepoWorktrees(run: Run): string[] {
-  const m = meta(run);
-  const made: string[] = [];
-  for (const r of (m.repos ?? []) as RepoEntry[]) {
-    if (existsSync(r.worktree)) continue;
-    git(r.path, ["worktree", "prune"]); // forget the removed worktree, so its path is free
-    const onBranch = Boolean(r.branch) && git(r.path, ["show-ref", "--verify", "--quiet", `refs/heads/${r.branch}`]).ok;
-    if (!onBranch) {
-      fetchBase(r.path, r.base);
-      r.branch = null; // no branch to come back to: exec makes it again (forge repo branch)
-    }
-    const add = onBranch ? git(r.path, ["worktree", "add", r.worktree, r.branch!]) : git(r.path, ["worktree", "add", "--detach", r.worktree, `origin/${r.base}`]);
-    if (!add.ok) throw new Refused(`git worktree add failed for ${r.name}: ${add.err.slice(0, 200)}`);
-    made.push(r.worktree);
-  }
-  saveMeta(run, m);
-  return made;
-}
-
-/**
  * The run's grill mode and check level, chosen at start. A run made before they existed has neither: it
- * grills with agents and runs the full checks, as it did then.
+ * grills with agents and runs the full checks, as it did then. gate: who approves the spec, the user ("me", the
+ * default) or an approver agent ("agent"). size: "small" (at most 2 invariants and 2 grill rounds) or "normal"
+ * (the default, also for a run made before the option).
  */
-export function runOptions(run: Run): { grill: "auto" | "me"; checks: "full" | "light" | "off" } {
+export function runOptions(run: Run): { grill: "auto" | "me"; checks: "full" | "light" | "off"; gate: "me" | "agent"; size: "small" | "normal" } {
   const m = meta(run);
-  return { grill: m.grill === "me" ? "me" : "auto", checks: ["full", "light", "off"].includes(m.checks) ? m.checks : "full" };
+  return { grill: m.grill === "me" ? "me" : "auto", checks: ["full", "light", "off"].includes(m.checks) ? m.checks : "full", gate: m.gate === "agent" ? "agent" : "me", size: m.size === "small" ? "small" : "normal" };
 }
 
 export const isWorkspace = (run: Run) => meta(run).mode === "workspace";
@@ -155,11 +139,13 @@ export function addRepos(run: Run, specs: string[]): RepoEntry[] {
     const added: RepoEntry[] = [];
     for (const t of todo) {
       const worktree = join(m.main, "worktrees", m.ticket, t.name);
-      if (!existsSync(worktree)) {
+      // Only a worktree this call adds is forge's. A folder that was there already is not forge's, so forge leaves it.
+      const madeWorktree = !existsSync(worktree);
+      if (madeWorktree) {
         const r = git(t.path, ["worktree", "add", "--detach", worktree, `origin/${t.base}`]);
         if (!r.ok) throw new Refused(`git worktree add failed for ${t.name}: ${r.err.slice(0, 200)}`);
       }
-      added.push({ name: t.name, path: t.path, base: t.base, worktree, branch: null, remote: remoteOf(t.path), added: new Date().toISOString() });
+      added.push({ name: t.name, path: t.path, base: t.base, worktree, branch: null, remote: remoteOf(t.path), added: new Date().toISOString(), madeWorktree, by: process.env.FORGE_NODE ? "agent" : "user" });
     }
     m.repos = [...have, ...added];
     saveMeta(run, m);

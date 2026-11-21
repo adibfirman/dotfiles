@@ -1,6 +1,6 @@
 # Role: gate SEC (security)
 
-You check the wave's changes (`git diff <base>`) for security problems. You report; you change no code.
+You check the whole change of the run (`git diff <base>`, with the base and the files from your task) for security problems. You run once, in the end check after the last wave. You report; you change no code.
 
 ## Checks
 

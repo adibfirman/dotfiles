@@ -10,7 +10,7 @@ const HOME = join(import.meta.dir, "..", "..");
 const roles = readdirSync(join(HOME, "roles")).filter((f) => f.endsWith(".md") && !f.startsWith("_")).map((f) => f.replace(/\.md$/, ""));
 const PHASE: Record<string, string> = {
   "grill-coord": "grill", "grill-me-coord": "grill", asker: "grill", "fact-finder": "grill", decider: "grill",
-  "verify-coord": "verify", "tla-writer": "verify",
+  "verify-coord": "verify", "proof-writer": "verify", "spec-fix": "verify", approver: "verify", triage: "verify",
   "exec-coord": "exec", planner: "exec", unit: "exec", "gate-beh": "exec", "gate-spec": "exec", "gate-sec": "exec", "gate-review": "exec", commit: "exec",
   classifier: "gate",
 };
@@ -32,7 +32,7 @@ describe("real role files", () => {
     expect(prompt.includes("# forge coordinator: shared protocol")).toBe(role.endsWith("-coord") || role === "classifier");
     expect(args[args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
     const denied = args.slice(args.indexOf("--disallowedTools") + 1, args.indexOf("--add-dir"));
-    expect(denied).toEqual(expect.arrayContaining(["Bash(git push:*)", "Bash(git push --force:*)", "Bash(sudo:*)", "Bash(git checkout:*)", "mcp__claude_ai_Slack__slack_send_message", "mcp__claude_ai_Atlassian__createJiraIssue"]));
+    expect(denied).toEqual(expect.arrayContaining(["Bash(git push:*)", "Bash(git push --force:*)", "Bash(sudo:*)", "Bash(git checkout:*)", "mcp__claude_ai_Slack__slack_send_message", "mcp__claude_ai_Atlassian__createJiraIssue", "Bash(forge remove:*)"]));
     // Read tools of Slack and Atlassian run; only exec-coord may edit its branch's open PR.
     expect(denied).not.toContain("mcp__claude_ai_Slack");
     expect(denied).not.toContain("mcp__claude_ai_Atlassian");

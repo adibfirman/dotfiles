@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { entries, registerExisting, runs, titleOf } from "../src/registry";
 import { init } from "../src/init";
-import { removeRun, restoreRun, startCoordinator } from "../src/agents";
+import { removeRun, startCoordinator } from "../src/agents";
 import { loadState } from "../src/append";
 import { main } from "../src/main";
 import { hcCalls, setup } from "./helpers";
+import { updateMeta } from "../src/repos";
 
 test("init registers the run with its title and current branch", () => {
   const env = setup();
@@ -64,30 +65,17 @@ test("titleOf skips front matter and heading marks", () => {
   expect(titleOf("---\nticket: none\n---\n\n# Refunds\n\nAdd refunds.")).toBe("Refunds");
 });
 
-test("removeRun: ends live agents, takes the run off the list, keeps its forge folder; purge deletes it", () => {
+test("removeRun: ends live agents, takes the run off the list, and deletes its forge folder", () => {
   const env = setup();
   startCoordinator(env.run);
   const r = removeRun(env.run);
   expect(r.killed).toEqual(["t-f-local-task-1-grillc-g1"]);
   expect(hcCalls(env).some((c) => c[0] === "kill" && c[1] === "t-f-local-task-1-grillc-g1")).toBe(true);
   expect(entries()).toHaveLength(0);
-  expect(existsSync(env.run.dir)).toBe(true);
+  expect(existsSync(env.run.dir)).toBe(false);
   // A ticket-less run works in the main checkout: no worktree of its own to remove.
   expect(r.worktrees).toEqual({ removed: [], skipped: [] });
   expect(existsSync(env.repo)).toBe(true);
-  expect(removeRun(env.run, true).kept).toBe(false);
-  expect(existsSync(env.run.dir)).toBe(false);
-});
-
-test("runs --removed lists a removed run; restore lists it again in the given space, once", () => {
-  const env = setup();
-  removeRun(env.run);
-  expect(runs()).toEqual([]);
-  expect(runs({ removed: true })).toMatchObject([{ dir: env.run.dir, removed: true }]);
-  expect(restoreRun(env.run, "work")).toMatchObject({ restored: env.run.dir, worktrees: [], space: "work" });
-  expect(runs()).toMatchObject([{ dir: env.run.dir, space: "work" }]);
-  expect(runs({ removed: true }).some((r) => r.removed)).toBe(false);
-  expect(() => restoreRun(env.run)).toThrow("listed already");
 });
 
 test("hasSpec: false until a cycle has a grill draft", () => {
@@ -99,30 +87,24 @@ test("hasSpec: false until a cycle has a grill draft", () => {
   expect(runs()[0].hasSpec).toBe(true);
 });
 
-test("restore makes the ticket worktree again on the kept branch, without --base, so its commits stay", () => {
+test("forge remove: refused in an agent's shell; --keep-worktrees keeps the worktree and deletes the run folder", async () => {
   const env = setup();
-  const g = (...a: string[]) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: env.repo, encoding: "utf8" }).stdout.trim();
-  // A fake herdr: logs its args, then makes the worktree with git (on the branch, or a new branch from --base).
-  const herdr = join(env.root, "herdr");
-  writeFileSync(herdr, `#!/bin/sh\necho "$@" >> "${env.root}/herdr.log"\nwhile [ $# -gt 0 ]; do case "$1" in --cwd) C=$2; shift;; --branch) B=$2; shift;; --base) S=$2; shift;; esac; shift; done\nD="${env.root}/wt-$(echo "$B" | tr / -)"\ngit -C "$C" worktree add -q "$D" "$B" 2>/dev/null || git -C "$C" worktree add -q -b "$B" "$D" "$S"\n`);
-  chmodSync(herdr, 0o755);
-  process.env.FORGE_HERDR = herdr;
+  const quiet = async (argv: string[]) => {
+    const log = console.log, err = console.error;
+    console.log = console.error = () => {};
+    try { return await main(argv); } finally { console.log = log; console.error = err; }
+  };
+  process.env.FORGE_NODE = "unit-1";
   try {
-    const ctx = join(env.root, "t.md");
-    writeFileSync(ctx, "---\nticket: ABC-3\n---\n# Ticket run\n");
-    const run = init(ctx, env.repo);
-    spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "work"], { cwd: run.worktree });
-    const head = g("rev-parse", "feat/ABC-3");
-    removeRun(run);
-    expect(existsSync(run.worktree)).toBe(false);
-    const r = restoreRun(run);
-    expect(r.worktrees).toHaveLength(1);
-    expect(existsSync(r.worktrees[0])).toBe(true);
-    expect(g("rev-parse", "feat/ABC-3")).toBe(head);
-    const calls = readFileSync(join(env.root, "herdr.log"), "utf8").trim().split("\n");
-    expect(calls[0]).toContain("--base");
-    expect(calls[calls.length - 1]).not.toContain("--base");
+    expect(await quiet(["remove", "--run", env.run.dir])).toBe(1);
   } finally {
-    delete process.env.FORGE_HERDR;
+    delete process.env.FORGE_NODE;
   }
+  expect(existsSync(env.run.dir)).toBe(true);
+  const wt = join(env.root, "wt-keep");
+  spawnSync("git", ["worktree", "add", "-q", "-b", "feat/ABC-9", wt], { cwd: env.repo });
+  updateMeta(env.run, { branch: "feat/ABC-9", worktree: wt });
+  expect(await quiet(["remove", "--run", env.run.dir, "--keep-worktrees"])).toBe(0);
+  expect(existsSync(env.run.dir)).toBe(false);
+  expect(existsSync(wt)).toBe(true);
 });

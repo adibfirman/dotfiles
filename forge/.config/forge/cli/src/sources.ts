@@ -147,6 +147,25 @@ export function effectiveDeny(floor: string[], lifted: string[]): string[] {
   return [...new Set([...floor.filter((r) => !lift.has(r)), ...HARD_DENY])];
 }
 
+/** Programs on this machine that run another command. A deny rule on `X` must also stop `rtk X`. */
+const WRAPPERS = ["rtk", "rtk proxy"];
+
+/**
+ * Each rule, plus every Bash prefix rule again behind each wrapper: `Bash(git push:*)` also gives
+ * `Bash(rtk git push:*)` and `Bash(rtk proxy git push:*)`. The user's rtk hook rewrites `git push` to
+ * `rtk git push` before the rule is checked, and an agent can type the wrapper itself. Tested on a real claude:
+ * without these rules the push ran, with them it was denied.
+ */
+export function withWrappers(rules: string[]): string[] {
+  const out = new Set(rules);
+  for (const r of rules) {
+    const body = /^Bash\((.+):\*\)$/.exec(r)?.[1];
+    if (!body || WRAPPERS.some((w) => body === w || body.startsWith(w + " "))) continue;
+    for (const w of WRAPPERS) out.add(`Bash(${w} ${body}:*)`);
+  }
+  return [...out];
+}
+
 const bashBody = (rule: string) => /^Bash\((.*?)(?::\*)?\)$/.exec(rule)?.[1];
 
 /** A command or a tool name as a rule: a tool rule (`mcp__server__tool`, `WebFetch`, `Edit(path)`) as itself, else `Bash(<command>:*)`. */

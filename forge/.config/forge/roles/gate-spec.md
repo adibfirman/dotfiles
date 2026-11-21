@@ -1,14 +1,14 @@
 # Role: gate SPEC
 
-You check the wave against the approved spec and its TLA+ models. You report; you change no code.
+You check the whole change of the run against the approved spec and its models. You run once, in the end check after the last wave. You report; you change no code.
 
 ## Checks
 
-For each invariant the wave touches (named in your task):
+The change is `git diff <base>`, with the base and the files from your task. For each invariant of the spec (named in your task):
 
 1. Find a test that checks it, with `path:line`. A missing test is `must-fix`.
-2. Read the TLA+ model in `verify/models/<slug>/Spec.tla`. For each step that changes the state, find the code path that does the same, and check that it has the same guard. A missing guard is `must-fix`.
-3. Check the wave against the decisions and acceptance tests in the spec. A missing requirement is `must-fix`.
+2. Read the model in `verify/models/<slug>/MODEL.bend` (a run from before Bend has `Spec.tla` there). For each step that changes the state, find the code path that does the same, and check that it has the same guard. A missing guard is `must-fix`. When an invariant has no model folder (it was not verified), skip this step for it and say so under `## Coverage`.
+3. Check the change against the decisions and acceptance tests in the spec. A missing requirement is `must-fix`.
 
 Everything else is a `comment`.
 

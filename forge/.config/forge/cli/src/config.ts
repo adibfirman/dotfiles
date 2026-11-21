@@ -10,8 +10,13 @@ import { blockersOf, denyFloor, denyRule, denyRules, effectiveDeny, forgeHome, i
 export const MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
 export const GRILL_MODES = ["auto", "me"] as const;
 export const CHECK_LEVELS = ["full", "light", "off"] as const;
+export const GATE_MODES = ["me", "agent"] as const;
+export const SIZES = ["small", "normal"] as const;
+export const COORDS = ["agent", "program"] as const;
 export type GrillMode = (typeof GRILL_MODES)[number];
 export type CheckLevel = (typeof CHECK_LEVELS)[number];
+export type GateMode = (typeof GATE_MODES)[number];
+export type Size = (typeof SIZES)[number];
 const projectDir = (main: string) => join(main, ".forge");
 const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : "");
 
@@ -68,11 +73,41 @@ export function projectChecks(main: string): CheckLevel {
   return (CHECK_LEVELS as readonly string[]).includes(v) ? v : "light";
 }
 
-/** Keep the dialog's last pick of the grill mode or the check level for this repo. */
-export function setRunDefault(main: string, key: "grill" | "checks", value: string) {
-  const ok: readonly string[] = key === "grill" ? GRILL_MODES : CHECK_LEVELS;
+/** The repo's default gate for new runs: "me" (the user approves the spec, the default) or "agent" (an approver agent does). */
+export function projectGate(main: string): GateMode {
+  const v = readConfig(main).gate;
+  return (GATE_MODES as readonly string[]).includes(v) ? v : "me";
+}
+
+/** The repo's default task size for new runs: "normal" (the default) or "small" (at most 2 invariants and 2 grill rounds). */
+export function projectSize(main: string): Size {
+  const v = readConfig(main).size;
+  return (SIZES as readonly string[]).includes(v) ? v : "normal";
+}
+
+/** Who runs the verify phase in this repo: "agent" (the verify-coord agent, the default) or "program" (forge drive, with the Bend core). */
+export function projectCoord(main: string): (typeof COORDS)[number] {
+  const v = readConfig(main).coord;
+  return (COORDS as readonly string[]).includes(v) ? v : "agent";
+}
+
+/** Set who runs the verify phase in this repo. */
+export function setCoord(main: string, value: string) {
+  if (!(COORDS as readonly string[]).includes(value)) throw new Refused(`coord must be ${COORDS.join(", ")}, not "${value}"`);
+  writeConfig(main, { ...readConfig(main), coord: value });
+}
+
+/** Keep the dialog's last pick of the grill mode, the check level, the gate, or the task size for this repo. */
+export function setRunDefault(main: string, key: "grill" | "checks" | "gate" | "size", value: string) {
+  const ok: readonly string[] = key === "grill" ? GRILL_MODES : key === "checks" ? CHECK_LEVELS : key === "gate" ? GATE_MODES : SIZES;
   if (!ok.includes(value)) throw new Refused(`${key} must be ${ok.join(", ")}, not "${value}"`);
   writeConfig(main, { ...readConfig(main), [key]: value });
+}
+
+/** The FORGE_CAP environment value when it is a whole number from 1 to 8; any other value is ignored (null). */
+export function envCap(): number | null {
+  const n = Number(process.env.FORGE_CAP);
+  return Number.isInteger(n) && n >= 1 && n <= 8 ? n : null;
 }
 
 export function projectCap(main: string): number | null {
@@ -111,9 +146,12 @@ export function settings(main: string, worktree = main) {
     main,
     project: added,
     models,
-    cap: { value: cap ?? Number(process.env.FORGE_CAP ?? 4), from: cap ? "project" : "default" },
+    cap: { value: cap ?? envCap() ?? 4, from: cap ? "project" : "default" },
     grill: { value: projectGrill(main), from: readConfig(main).grill ? "project" : "default" },
     checks: { value: projectChecks(main), from: readConfig(main).checks ? "project" : "default" },
+    gate: { value: projectGate(main), from: readConfig(main).gate ? "project" : "default" },
+    size: { value: projectSize(main), from: readConfig(main).size ? "project" : "default" },
+    coord: { value: projectCoord(main), from: readConfig(main).coord ? "project" : "default" },
     sources,
     scripts,
     deny,

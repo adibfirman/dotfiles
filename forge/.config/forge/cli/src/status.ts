@@ -3,6 +3,7 @@ import { cycleDirs, loadState, readLines, type Run } from "./append";
 import { replay, running } from "./events";
 import { queued } from "./spawn";
 import { coordinators, followups, specs } from "./agents";
+import { approvedBy, gateOwner } from "./gate";
 import { listRefs } from "./refs";
 import { isWorkspace, reposWithHead, runMeta, runOptions } from "./repos";
 import { needsOf } from "./checks";
@@ -44,6 +45,8 @@ export function status(run: Run) {
     spec: specs(run),
     mode: isWorkspace(run) ? "workspace" : "repo",
     ...runOptions(run),
+    gateOwner: gateOwner(run), // who approves now: the user, or the approver agent; why, when an agent gate came back
+    approvedBy: approvedBy(run),
     chat: runMeta(run).chat ?? null,
     main: run.main,
     needs: needsOf(run),

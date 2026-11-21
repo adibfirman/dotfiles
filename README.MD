@@ -92,8 +92,7 @@ This repository contains system configurations managed with [GNU Stow](https://w
 | ImageMagick | `brew install imagemagick` / `yay -S imagemagick` | Image processing |
 | xclip | `sudo apt install xclip` | Clipboard support (Linux) |
 | [Bun](https://bun.sh/) | `curl -fsSL https://bun.sh/install \| bash` | Runs the forge CLI |
-| OpenJDK | `brew install openjdk@17` / `yay -S jdk17-openjdk` | Runs TLC, the TLA+ model checker, for forge |
-| TLA+ Tools | downloaded by `check-prerequisites.sh` (v1.7.4, sha256 checked) to `~/.local/share/forge/` | The TLA+ model checker forge verifies specs with |
+| [Bend](https://bend-lang.com/) | `curl -fsSL https://bend-lang.com/install.sh \| sh` | Checks the proofs of a spec's invariants for forge |
 | Forge CLI | `stow forge` | Agents grill, verify, and build a change; you approve the spec |
 
 ## Installation
@@ -220,7 +219,7 @@ The `omarchy` layout (`layouts/omarchy.json`) is the daily layout. It comes from
 
 ### Forge
 
-Forge automates a change from request to commits. Claude agents grill the request until every decision has an answer, TLA+ checks the spec's invariants, you approve the spec at one gate, and agents implement it in waves with 4 gates (tests, spec, security, review) and local commits. You push and open the PR. The spec, the TLA+ model of forge itself, and the build notes are in `forge/.config/forge/SPEC.md`.
+Forge automates a change from request to commits. Claude agents grill the request until every decision has an answer, Bend checks the spec's invariants, you approve the spec at one gate, and agents implement it in waves with 2 gates per wave (tests, review) and a spec and security check at the end, and local commits. You push and open the PR. The spec, the TLA+ model of forge itself, and the build notes are in `forge/.config/forge/SPEC.md`.
 
 ```bash
 stow forge          # ~/.local/bin/forge and ~/.config/forge

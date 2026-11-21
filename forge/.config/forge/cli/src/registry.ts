@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { cycleDirs, loadState, readLines, Refused, type Run } from "./append";
 import { needsOf } from "./checks";
+import { approvedBy, gateOwner } from "./gate";
 
 /** Every run on this machine, one JSON line each. The prs mod lists runs from here. */
 export const registryFile = () => process.env.FORGE_REGISTRY ?? join(homedir(), ".local", "state", "forge", "runs.jsonl");
@@ -61,30 +62,6 @@ export function entries(): Entry[] {
     }
   }
   return [...byDir.values()].filter((e) => existsSync(join(e.dir, "run.json"))).sort((a, b) => b.created.localeCompare(a.created));
-}
-
-/**
- * Runs taken off the list (forge remove) whose folder still exists, newest first, each with its last listed
- * entry: forge restore can bring them back.
- */
-export function removedEntries(): Entry[] {
-  const last = new Map<string, Entry>();
-  const removed = new Set<string>();
-  for (const l of readLines(registryFile())) {
-    try {
-      const e = JSON.parse(l) as Entry & { removed?: boolean };
-      if (e.removed) removed.add(e.dir);
-      else {
-        last.set(e.dir, e);
-        removed.delete(e.dir);
-      }
-    } catch {
-    }
-  }
-  return [...removed].flatMap((d) => {
-    const e = last.get(d);
-    return e && existsSync(join(e.dir, "run.json")) ? [e] : [];
-  }).sort((a, b) => b.created.localeCompare(a.created));
 }
 
 /** Show the run under another title (a new line for the same folder; the last line wins). */
@@ -150,17 +127,24 @@ function hasSpec(e: Entry): boolean {
 /**
  * The registered runs with their HEAD (cycle, phase, approved, paused), their newest coordinator, their space
  * (forge init --space), whether they have a spec (hasSpec: "New run from this" needs one), and, for workspaces,
- * their repos. removed: also the runs taken off the list whose folder still exists, marked removed: true.
+ * their repos.
  */
-export function runs(opts: { removed?: boolean } = {}) {
-  const list: (Entry & { removed?: boolean })[] = [...entries(), ...(opts.removed ? removedEntries().map((e) => ({ ...e, removed: true })) : [])];
-  return list.map((e) => {
+export function runs() {
+  return entries().map((e) => {
     const headFile = join(e.dir, "HEAD");
     const head = existsSync(headFile) ? JSON.parse(readFileSync(headFile, "utf8")) : null;
     const meta = JSON.parse(readFileSync(join(e.dir, "run.json"), "utf8"));
     const p = progressOf(e, head);
     const repos = meta.mode === "workspace" ? (meta.repos ?? []).map((r: any) => ({ name: r.name, remote: r.remote, branch: r.branch, worktree: r.worktree })) : undefined;
-    return { ...e, mode: meta.mode ?? "repo", space: meta.space ?? null, hasSpec: hasSpec(e), ...(repos ? { repos } : {}), head, coordinator: coordinatorOf(e.dir, head), chat: meta.chat ?? null, blocked: p.blocked, progress: { committed: p.committed, waves: p.waves }, needs: needsOf({ dir: e.dir, ticket: e.ticket, main: e.main, worktree: e.worktree }) };
+    const run = { dir: e.dir, ticket: e.ticket, main: e.main, worktree: e.worktree };
+    // The gate: the run's option, who holds it now and why, and who approved this cycle.
+    let gate: { mode: "me" | "agent"; owner: "me" | "agent"; why: string | null; approvedBy: "user" | "agent" | null } | null = null;
+    try {
+      gate = { mode: meta.gate === "agent" ? "agent" : "me", ...gateOwner(run), approvedBy: approvedBy(run) };
+    } catch {
+      /* a run whose log does not load: no gate info */
+    }
+    return { ...e, mode: meta.mode ?? "repo", space: meta.space ?? null, hasSpec: hasSpec(e), ...(repos ? { repos } : {}), head, coordinator: coordinatorOf(e.dir, head), chat: meta.chat ?? null, blocked: p.blocked, progress: { committed: p.committed, waves: p.waves }, needs: needsOf(run), gate };
   });
 }
 

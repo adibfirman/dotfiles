@@ -1,11 +1,12 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { appendEvent, cycleDirs, loadState, readLines, Refused, type Run } from "./append";
-import { running, type Event } from "./events";
-import { entries, registerExisting, unregister } from "./registry";
-import { dirtyWorktrees, removeWorktrees, restoreRepoWorktrees, runMeta, runOptions, updateMeta } from "./repos";
-import { closeTerminal, hc, isLive, launch, nodeSpawnId, spawnInfo, terminalName, type Launched } from "./spawn";
-import { ticketWorktree } from "./init";
+import { replay, running, type Event } from "./events";
+import { approverVerdicts, confirmRepos, gateOwner } from "./gate";
+import { unregister } from "./registry";
+import { dirtyWorktrees, removeWorktrees, runMeta, runOptions } from "./repos";
+import { projectCoord } from "./config";
+import { closeTerminal, hc, isLive, launch, launchProgram, nodeSpawnId, spawnInfo, terminalName, type Launched } from "./spawn";
 
 const PHASE_COORD: Record<string, string> = { grill: "grill-coord", verify: "verify-coord", exec: "exec-coord" };
 
@@ -71,13 +72,44 @@ export function startCoordinator(run: Run, role?: string, task = BOOT): Launched
   const id = `${r}-${n + 1}`;
   appendEvent(run, { kind: "coord_start", data: { role: r, id } });
   const name = terminalName(run.ticket, state.cycle, r.replace("-coord", "c"), n + 1);
+  // The verify phase runs as a program (forge drive) when the repo says so (forge config coord program).
+  if (r === "verify-coord" && projectCoord(run.main) === "program") {
+    const p = launchProgram(run, { role: r, id, name, cycleDir, label: `${run.ticket}/${state.cycle}/${id}`, argv: ["drive"] });
+    return { ...p, role: r, id };
+  }
   const l = launch(run, { role: r, id, name, phase: state.phase, cycle: state.cycle, cycleDir, task, label: `${run.ticket}/${state.cycle}/${id}` });
   return { ...l, role: r, id };
 }
 
-/** The human gate: approve the spec, then start the exec coordinator. */
-export function approve(run: Run) {
-  appendEvent(run, { kind: "approved" });
+/** True when a spec-fix node was added after the last node_done of the approver node: its verdict is about an older spec. */
+function specAddedAfter(cycleDir: string, approver: string): boolean {
+  const ev = readLines(join(cycleDir, "events.jsonl")).map((l) => JSON.parse(l) as Event);
+  let end = -1;
+  ev.forEach((e, i) => {
+    if (e.kind === "node_done" && e.node === approver) end = i;
+  });
+  return ev.some((e, i) => i > end && e.kind === "node_add" && e.data?.role === "spec-fix");
+}
+
+/**
+ * The gate: approve the spec, then start the exec coordinator. by "agent" (forge approve from an agent's shell)
+ * passes only when the gate is the agent's now (gateOwner) and the newest approver node of the cycle is done
+ * with VERDICT: APPROVE. The event records who approved. A user approval confirms the repos an agent added.
+ */
+export function approve(run: Run, by: "user" | "agent" = "user") {
+  if (by === "agent") {
+    const g = gateOwner(run);
+    if (g.owner !== "agent") throw new Refused(`forge approve is the user's decision here: ${g.why ?? "this run's gate option is me"}`);
+    const { state, cycleDir } = loadState(run);
+    const verdicts = approverVerdicts(cycleDir);
+    const last = verdicts[verdicts.length - 1];
+    const node = last ? state.nodes.get(last.node) : undefined;
+    if (!last || last.verdict !== "APPROVE" || node?.role !== "approver" || node.status !== "done")
+      throw new Refused("an agent approval needs a done approver node whose output starts with VERDICT: APPROVE");
+    if (specAddedAfter(cycleDir, last.node)) throw new Refused("the spec changed after the approver's verdict: run the approver again");
+  }
+  appendEvent(run, { kind: "approved", data: { by } });
+  if (by === "user") confirmRepos(run);
   return startCoordinator(run);
 }
 
@@ -117,64 +149,68 @@ export function followup(run: Run, text: string, source = "user", grill?: string
   return { id, classifier: c.id };
 }
 
+/** The terminals of the agents a cycle started, from its .spawn/<id>.json files. */
+function spawnTerminals(spawnDir: string): string[] {
+  if (!existsSync(spawnDir)) return [];
+  const out: string[] = [];
+  for (const f of readdirSync(spawnDir).filter((n) => n.endsWith(".json") && !/-(settings|mcp)\.json$/.test(n))) {
+    try {
+      const terminal = JSON.parse(readFileSync(join(spawnDir, f), "utf8")).terminal;
+      if (typeof terminal === "string") out.push(terminal);
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
 /**
- * Remove a run: end its live agents, take it off the list, and delete its forge folder (.forge/tickets/<ticket>:
- * events, specs, refs, logs). Code is never touched: a workspace run's worktrees and every branch stay.
+ * Delete the .spawn folder (prompts, settings, saved screens: debug files) of every cycle before the current one.
+ * A cycle keeps it while one of its terminals is live: the coordinator that opens the next cycle is closed only at
+ * the next coordinator's boot, so its cycle is cleaned when the cycle after that opens. A cycle with a blocked or
+ * skipped node keeps it too, so the user can still see what went wrong. Returns the cleaned cycle folders.
  */
+export function cleanSpawn(run: Run): string[] {
+  const cleaned: string[] = [];
+  for (const dir of cycleDirs(run).slice(0, -1)) {
+    const spawnDir = join(dir, ".spawn");
+    if (!existsSync(spawnDir)) continue;
+    let state: ReturnType<typeof replay>;
+    try {
+      state = replay(readLines(join(dir, "events.jsonl")));
+    } catch {
+      continue; // a cycle whose log does not replay keeps its debug files; the later cycles are still cleaned
+    }
+    if ([...state.nodes.values()].some((n) => n.blocked || n.skipped)) continue;
+    if (spawnTerminals(spawnDir).some(isLive)) continue;
+    rmSync(spawnDir, { recursive: true, force: true });
+    cleaned.push(basename(dir));
+  }
+  return cleaned;
+}
+
 /**
- * Remove a run: end its agents and its chat, and take it off the list. The .forge folder (context, specs,
- * history, PR text) stays, and `forge register --run <dir>` lists it again. The worktrees forge made are
- * removed; branches stay; a worktree with changes not committed is skipped. purge: a start that failed, so
- * the half-made folder goes too.
+ * Remove a run: end its agents and its chat, remove the worktrees forge made (branches stay; a worktree with
+ * changes not committed is skipped), take the run off the list, and delete its forge folder
+ * (.forge/tickets/<ticket>: context, specs, history, refs). A removed run cannot be brought back.
+ * keepWorktrees: a start that failed, so the worktree the start ran in stays as it is.
  */
-export function removeRun(run: Run, purge = false) {
+export function removeRun(run: Run, keepWorktrees = false) {
   const killed: string[] = [];
   const kill = (terminal: unknown) => {
     if (typeof terminal === "string" && !killed.includes(terminal) && isLive(terminal) && hc(["kill", terminal]).code === 0) killed.push(terminal);
   };
-  for (const dir of cycleDirs(run)) {
-    const spawnDir = join(dir, ".spawn");
-    if (!existsSync(spawnDir)) continue;
-    for (const f of readdirSync(spawnDir).filter((n) => n.endsWith(".json") && !/-(settings|mcp)\.json$/.test(n))) {
-      try {
-        kill(JSON.parse(readFileSync(join(spawnDir, f), "utf8")).terminal);
-      } catch {
-        continue;
-      }
-    }
-  }
+  for (const dir of cycleDirs(run)) spawnTerminals(join(dir, ".spawn")).forEach(kill);
   let worktrees: ReturnType<typeof removeWorktrees> = { removed: [], skipped: [] };
   try {
     kill(runMeta(run).chat?.terminal);
-    if (!purge) worktrees = removeWorktrees(run);
+    if (!keepWorktrees) worktrees = removeWorktrees(run);
   } catch {
     // no run.json: nothing more to end or remove
   }
+  rmSync(run.dir, { recursive: true, force: true }); // first: when the delete fails, the run stays listed
   unregister(run.dir);
-  if (purge) rmSync(run.dir, { recursive: true, force: true });
-  return { removed: run.dir, kept: !purge, killed, worktrees };
-}
-
-/**
- * Bring back a removed run: make again the worktrees remove took (the ticket worktree on its kept branch, or
- * each repo worktree of a workspace run), save the space, and list the run again. It starts no agent: the user
- * continues in the run's Chat (forge followup). A failure stops before the run is listed again.
- */
-export function restoreRun(run: Run, space?: string) {
-  if (entries().some((e) => e.dir === run.dir)) throw new Refused(`run ${run.ticket} is listed already: open it instead`);
-  const m = runMeta(run);
-  let worktrees: string[] = [];
-  let listed = run;
-  if (m.mode === "workspace") worktrees = restoreRepoWorktrees(run);
-  else if (m.branch && m.worktree && m.worktree !== m.main && !existsSync(m.worktree)) {
-    const wt = ticketWorktree(m.main, m.branch);
-    worktrees = [wt];
-    if (wt !== m.worktree) updateMeta(run, { worktree: wt });
-    listed = { ...run, worktree: wt };
-  }
-  if (space) updateMeta(run, { space });
-  registerExisting(listed);
-  return { restored: run.dir, worktrees, space: space ?? m.space ?? null };
+  return { removed: run.dir, killed, worktrees };
 }
 
 /**

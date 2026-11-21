@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assertClean, followup, followups, grillMode, phaseCoord, startCoordinator } from "../src/agents";
+import { spawnSync } from "node:child_process";
+import { assertClean, followup, followups, grillMode, phaseCoord, removeRun, startCoordinator } from "../src/agents";
 import { entries, rename, runs } from "../src/registry";
 import { CHAT_DENY, chatArgs, openChat } from "../src/chat";
-import { projectChecks, projectGrill, setModels, setRunDefault, settings } from "../src/config";
-import { setRunOptions } from "../src/init";
+import { projectChecks, projectGrill, projectSize, setModels, setRunDefault, settings } from "../src/config";
+import { init, setRunOptions } from "../src/init";
 import { main } from "../src/main";
 import { runMeta, runOptions } from "../src/repos";
 import { status } from "../src/status";
@@ -37,9 +38,9 @@ test("grill and checks: repo defaults are auto and light; the dialog's pick is k
 
 test("a run made before the options grills with agents and runs full checks; init flags set them", () => {
   const env = setup();
-  expect(runOptions(env.run)).toEqual({ grill: "auto", checks: "full" });
+  expect(runOptions(env.run)).toEqual({ grill: "auto", checks: "full", gate: "me", size: "normal" });
   setRunOptions(env.run, "me", "light");
-  expect(runOptions(env.run)).toEqual({ grill: "me", checks: "light" });
+  expect(runOptions(env.run)).toEqual({ grill: "me", checks: "light", gate: "me", size: "normal" });
   expect(status(env.run)).toMatchObject({ grill: "me", checks: "light", chat: null });
   expect(() => setRunOptions(env.run, "me", "most")).toThrow("--checks must be");
   expect(() => setRunOptions(env.run, "you", "off")).toThrow("--grill must be");
@@ -53,12 +54,36 @@ test("forge init takes --grill and --checks, else the repo's defaults", async ()
   const cwd = process.cwd();
   process.chdir(env.repo);
   try {
-    expect(await quiet(() => main(["init", ctx, "--grill", "me"]))).toBe(0);
+    expect(await quiet(() => main(["init", ctx, "--grill", "me", "--gate", "agent"]))).toBe(0);
   } finally {
     process.chdir(cwd);
   }
   const meta = JSON.parse(readFileSync(join(env.repo, ".forge", "tickets", "local-two", "run.json"), "utf8"));
-  expect([meta.grill, meta.checks]).toEqual(["me", "off"]);
+  expect([meta.grill, meta.checks, meta.gate]).toEqual(["me", "off", "agent"]);
+});
+
+test("size: the repo default is normal; the pick is kept; forge init --size wins over the repo default", async () => {
+  const env = setup();
+  expect(projectSize(env.repo)).toBe("normal");
+  expect(settings(env.repo).size).toEqual({ value: "normal", from: "default" });
+  setRunDefault(env.repo, "size", "small");
+  expect(settings(env.repo).size).toEqual({ value: "small", from: "project" });
+  expect(() => setRunDefault(env.repo, "size", "huge")).toThrow("small, normal");
+  expect(() => setRunOptions(env.run, "auto", "light", "me", "huge")).toThrow("--size must be");
+  setRunOptions(env.run, "auto", "light", "me", "small");
+  expect(runOptions(env.run).size).toBe("small");
+  expect(status(env.run)).toMatchObject({ size: "small" });
+  const ctx = join(env.root, "three.md");
+  writeFileSync(ctx, "---\nticket: none\n---\nA third thing.\n");
+  const cwd = process.cwd();
+  process.chdir(env.repo);
+  try {
+    expect(await quiet(() => main(["init", ctx, "--size", "normal"]))).toBe(0);
+  } finally {
+    process.chdir(cwd);
+  }
+  const meta = JSON.parse(readFileSync(join(env.repo, ".forge", "tickets", "local-three", "run.json"), "utf8"));
+  expect(meta.size).toBe("normal"); // the flag wins over the repo default "small"
 });
 
 test("with me: the grill coordinator is grill-me-coord; other phases keep theirs", () => {
@@ -158,21 +183,78 @@ test("rename and progress: the list shows the new title, blocked nodes, and comm
   expect(f.blocked).toEqual([]);
 });
 
-test("remove: deletes the ticket worktree forge made, keeps its branch; skips one with changes not committed", () => {
-  const env = setup();
+test("remove: deletes the run folder and the ticket worktree forge made, keeps its branch; skips a worktree with changes not committed", () => {
   const { spawnSync } = require("node:child_process");
+  const { existsSync } = require("node:fs");
   const { updateMeta } = require("../src/repos");
-  const wt = join(env.root, "wt-abc");
-  spawnSync("git", ["worktree", "add", "-q", "-b", "feat/ABC-1", wt], { cwd: env.repo });
-  updateMeta(env.run, { branch: "feat/ABC-1", worktree: wt });
-  writeFileSync(join(wt, "half.txt"), "not committed\n");
   const { removeRun } = require("../src/agents");
-  const r1 = removeRun(env.run);
+  const withWorktree = () => {
+    const env = setup();
+    const wt = join(env.root, "wt-abc");
+    spawnSync("git", ["worktree", "add", "-q", "-b", "feat/ABC-1", wt], { cwd: env.repo });
+    updateMeta(env.run, { branch: "feat/ABC-1", worktree: wt, madeWorktree: true });
+    return { env, wt };
+  };
+  const dirty = withWorktree();
+  writeFileSync(join(dirty.wt, "half.txt"), "not committed\n");
+  const r1 = removeRun(dirty.env.run);
   expect(r1.worktrees.removed).toEqual([]);
-  expect(r1.worktrees.skipped.map((s: any) => s.path)).toEqual([wt]);
-  spawnSync("git", ["clean", "-qf"], { cwd: wt });
-  const r2 = removeRun(env.run);
-  expect(r2.worktrees.removed).toEqual([wt]);
-  expect(spawnSync("git", ["branch", "--list", "feat/ABC-1"], { cwd: env.repo, encoding: "utf8" }).stdout).toContain("feat/ABC-1");
-  expect(require("node:fs").existsSync(env.run.dir)).toBe(true);
+  expect(r1.worktrees.skipped.map((s: any) => s.path)).toEqual([dirty.wt]);
+  expect(existsSync(dirty.wt)).toBe(true);
+  expect(existsSync(dirty.env.run.dir)).toBe(false);
+  const clean = withWorktree();
+  const r2 = removeRun(clean.env.run);
+  expect(r2.worktrees.removed).toEqual([clean.wt]);
+  expect(spawnSync("git", ["branch", "--list", "feat/ABC-1"], { cwd: clean.env.repo, encoding: "utf8" }).stdout).toContain("feat/ABC-1");
+  expect(existsSync(clean.env.run.dir)).toBe(false);
+});
+
+test("remove: a run started with --here in a worktree forge did not make keeps that worktree", () => {
+  const env = setup();
+  const wt = join(env.root, "user-wt");
+  spawnSync("git", ["worktree", "add", "-q", "-b", "feat/ABC-5", wt], { cwd: env.repo });
+  const ctx = join(env.root, "here.md");
+  writeFileSync(ctx, "---\nticket: ABC-5\ntype: feat\n---\nHere.\n");
+  const run = init(ctx, wt, 4, true);
+  expect(run.worktree).toBe(wt);
+  expect(runMeta(run).madeWorktree).toBe(false);
+  const r = removeRun(run);
+  expect(r.worktrees.removed).toEqual([]);
+  expect(r.worktrees.skipped).toEqual([{ path: wt, reason: "not made by forge" }]);
+  expect(existsSync(wt)).toBe(true);
+});
+
+test("remove: a ticket worktree forge made is removed", () => {
+  const env = setup();
+  const wt = join(env.root, "herdr-wt");
+  // A fake herdr: makes the worktree at FAKE_HERDR_WT, on the branch, from the base, as herdr does.
+  const fake = join(env.root, "fake-herdr");
+  writeFileSync(fake, [
+    "#!/bin/sh",
+    'cwd=""; branch=""; base=""',
+    "while [ $# -gt 0 ]; do",
+    '  case "$1" in --cwd) cwd="$2"; shift;; --branch) branch="$2"; shift;; --base) base="$2"; shift;; esac',
+    "  shift",
+    "done",
+    'exec git -C "$cwd" worktree add -q -b "$branch" "$FAKE_HERDR_WT" "$base"',
+  ].join("\n") + "\n");
+  chmodSync(fake, 0o755);
+  const before = { herdr: process.env.FORGE_HERDR, wt: process.env.FAKE_HERDR_WT };
+  process.env.FORGE_HERDR = fake;
+  process.env.FAKE_HERDR_WT = wt;
+  try {
+    const ctx = join(env.root, "made.md");
+    writeFileSync(ctx, "---\nticket: ABC-7\ntype: feat\n---\nMade.\n");
+    const run = init(ctx, env.repo, 4);
+    expect(run.worktree).toBe(wt);
+    expect(runMeta(run).madeWorktree).toBe(true);
+    const r = removeRun(run);
+    expect(r.worktrees.removed).toEqual([wt]);
+    expect(existsSync(wt)).toBe(false);
+  } finally {
+    if (before.herdr === undefined) delete process.env.FORGE_HERDR;
+    else process.env.FORGE_HERDR = before.herdr;
+    if (before.wt === undefined) delete process.env.FAKE_HERDR_WT;
+    else process.env.FAKE_HERDR_WT = before.wt;
+  }
 });

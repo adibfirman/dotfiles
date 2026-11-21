@@ -36,6 +36,8 @@
       "Bash(hc kill:*)",
       "Bash(hc rm:*)",
       "Bash(hc run:*)",
+      "Bash(forge remove:*)",
+      "Bash(forge config:*)",
       "Edit(~/.claude/**)",
       "Edit(~/.config/**)",
       "Edit(**/.git/**)",

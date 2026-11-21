@@ -6,7 +6,7 @@ forge started you because a follow-up arrived and no coordinator was running. Th
 
 1. Run `forge reconcile`, then `forge status`. Read the follow-up, the current phase, and the newest spec (`spec.gate`, `spec.approved`, or `spec.draft`).
 2. Decide the earliest phase it affects: `grill`, `verify`, or `exec`.
-   - At the gate, a comment changes the spec: use `grill`, or `verify` when it only touches an invariant or a model.
+   - At the gate: use `verify` when the comment changes only spec text, an invariant, or a model, and needs no new fact and no new decision. Use `grill` when it adds a requirement, needs a decision, or raises an open question.
    - After the run is done, a code-only bug with no spec change is `exec`.
 3. Write `classify-<id>.md` in the cycle folder now, before you act: the phase you picked and why, in at most 5 lines, ending with the `STATUS:` line. The next coordinator closes you right after `forge coord`, so a note written later is lost.
 4. Act:

@@ -1,38 +1,44 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { join as pathJoin } from "node:path";
-import { appendEvent, findRun, Refused } from "./append";
+import { appendEvent, findRun, Refused, type Run } from "./append";
 import { HUMAN_KINDS, KINDS, type Data, type Kind } from "./events";
 import { init, setRunOptions } from "./init";
 import { chatHere, openChat } from "./chat";
 import { ignoredLines } from "./sources";
 import { addLesson, doctor, folderChecks, lessons, runChecks } from "./checks";
 import { allowedFor, closeTerminal, drainQueue, nodeSpawnId, spawnNode } from "./spawn";
-import { approve, assertClean, coordinators, decide, followup, reconcile, removeRun, restoreRun, startCoordinator } from "./agents";
+import { approve, assertClean, cleanSpawn, coordinators, decide, followup, reconcile, removeRun, startCoordinator } from "./agents";
 import { registerExisting, rename, runs } from "./registry";
 import { addRefs, fetchAll, listRefs, refreshRef, storeRefs } from "./refs";
 import { knownServers } from "./mcp";
-import { deny, ensureProjectSources, force, MODELS, projectCap, projectChecks, projectGrill, setCap, setModels, setRunDefault, settings, undeny, unforce } from "./config";
+import { deny, ensureProjectSources, envCap, force, MODELS, projectCap, projectChecks, projectGate, projectGrill, projectSize, setCap, setCoord, setModels, setRunDefault, settings, undeny, unforce } from "./config";
 import { addRepos, branchRepos, reposWithHead, updateMeta } from "./repos";
 import { mainCheckout } from "./append";
 import { frontMatterList } from "./init";
 import { dirname, resolve } from "node:path";
 import { history, status } from "./status";
-import { tlc } from "./tlc";
+import { bend } from "./bend";
+import { driveLoop, driveRound, eventCount, parseRound, type RoundResult } from "./drive";
 
 const USAGE = `forge: guard and spawner for forge coordinators
 
-  forge init <context.md> [--here] [--grill auto|me] [--checks full|light|off] [--space <name>]
+  forge init <context.md> [--here] [--grill auto|me] [--checks full|light|off] [--gate me|agent] [--size small|normal] [--space <name>]
                                               start a run: ticket worktree (or this checkout with --here), cycle 001 at grill
-                                              (grill and checks default to the repo's last pick: forge config grill|checks)
+                                              (grill, checks, gate, and size default to the repo's last pick: forge config grill|checks|gate|size)
+                                              (--gate agent: an approver agent approves the spec; the gate comes back to you by rule)
+                                              (--size small: a small task; at most 2 invariants and 2 grill rounds)
                                               (--space: the herdr-app space the run belongs to, saved in run.json)
   forge append <kind> [--node <id>] [--data '<json>']
                                               add one checked event to the current cycle
   forge spawn <role> <node> <task>            start a node in an hc terminal (queues at the cap)
   forge spawn <role> <node> --task-file <f>   the same, with the task read from a file
   forge coord [--role classifier]             start the coordinator of the current phase
-  forge approve                               the gate: approve the spec and start exec
+  forge drive [--round]                       run the verify phase as a program (the Bend core decides; forge config coord program)
+                                              (each round runs in its own process; --round: one round, its last line is the RoundResult as JSON)
+  forge approve                               the gate: approve the spec and start exec (from an agent's shell: only with
+                                              --gate agent, after a done approver node wrote VERDICT: APPROVE)
   forge followup <text> [--source <s>] [--ref <url|path>]... [--grill auto|me]
                                               a QA bug, request, gate comment, or PR review, with references
   forge refs add <url|path|JIRA-KEY>...       fetch references into the run (GitHub, Confluence, Jira, https, files, images)
@@ -51,11 +57,13 @@ const USAGE = `forge: guard and spawner for forge coordinators
   forge lesson <text> [--run <dir>] | forge lessons [--main <dir>]
                                               add a line to / read <main>/.forge/lessons.md (every agent reads it first)
   forge history [--run <dir>]                 every cycle: why it opened, where it came from, its nodes' final state
-  forge remove --run <dir> [--purge]          end its agents and chat, take it off the list, remove the worktrees forge made
-                                              (branches and the .forge/tickets folder stay; --purge deletes the folder too)
+  forge remove --run <dir> [--keep-worktrees]  end its agents and chat, remove the worktrees forge made, take it off the
+                                              list, and delete its .forge/tickets folder (branches stay; it cannot be
+                                              brought back; --keep-worktrees: a failed start keeps the worktree it ran in)
   forge settings [--main <dir>]               models, cap, denied commands per phase, deny floor (default or project)
   forge config model <role>=<${MODELS.join("|")}|default>... | forge config cap <1-8> [--main <dir>]
-  forge config grill auto|me | forge config checks full|light|off [--main <dir>]   the defaults for new runs
+  forge config grill auto|me | forge config checks full|light|off | forge config gate me|agent | forge config size small|normal | forge config coord agent|program [--main <dir>]
+                                              the defaults for new runs
   forge config sources-file [--main <dir>]    the project SOURCES.md path (created when missing)
   forge config deny|undeny <phase> <command|tool> [--main <dir>]
                                               add or remove one denied command for this repo or workspace
@@ -63,12 +71,10 @@ const USAGE = `forge: guard and spawner for forge coordinators
   forge config force|unforce <phase> <tools|bash|mcp> <value> [--main <dir>]   lift a deny floor rule (this repo only)
   forge mcp list [--refresh]                  MCP servers Claude Code knows here, claude.ai connectors marked
   forge reconcile                             at coordinator boot: fail lost nodes, close old coordinators
-  forge runs [--removed]                      every registered run on this machine, as JSON (--removed: also the
-                                              removed runs whose folder stays, marked removed: true)
-  forge restore --run <dir> [--space <name>]  bring back a removed run: its worktrees on the kept branches, listed again
+  forge runs                                  every registered run on this machine, as JSON
   forge register                              add a run made before the registry existed
   forge status                                the current cycle as JSON
-  forge tlc <model dir>                       run TLC on one TLA+ model
+  forge bend <model dir>                      check one model's proofs with Bend (bend PROOF.bend --verdict)
 
   Options: --run <dir> (else $FORGE_RUN, the branch ticket, or the only run)
   Kinds:   ${KINDS.join(", ")}
@@ -76,6 +82,9 @@ const USAGE = `forge: guard and spawner for forge coordinators
 
 // Events after which a queued node may be able to start.
 const FREES_SLOT: Kind[] = ["node_done", "node_fail", "node_evolve", "phase_done", "approved", "resume", "node_retry", "node_skip"];
+
+// The forge config sub-commands that change a setting. An agent's shell may run only the reads (sources-file).
+const CONFIG_CHANGES = ["model", "cap", "grill", "checks", "gate", "size", "coord", "deny", "undeny", "force", "unforce"];
 
 function takeFlag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -92,6 +101,23 @@ function print(v: unknown) {
   console.log(JSON.stringify(v, null, 2));
 }
 
+/**
+ * One round in a new process of this CLI (the same bun and main.ts, the same environment). A fix on disk then takes
+ * effect at the next round. The round's log lines show in this terminal; its last line is the RoundResult.
+ */
+function runDriveRound(run: Run): RoundResult {
+  const res = spawnSync(process.execPath, [pathJoin(import.meta.dir, "main.ts"), "drive", "--round", "--run", run.dir], {
+    env: process.env, stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  });
+  const out = (res.stdout ?? "").trimEnd();
+  const result = parseRound(res.status, out, eventCount(run));
+  const lines = out === "" ? [] : out.split("\n");
+  // A refused round shows all its output, so the reason is seen. Otherwise the last line (the result) is not shown.
+  const shown = result.refused === null ? lines.slice(0, -1) : lines;
+  for (const l of shown) console.log(l);
+  return result;
+}
+
 export async function main(argv: string[]): Promise<number> {
   const args = [...argv];
   try {
@@ -101,10 +127,12 @@ export async function main(argv: string[]): Promise<number> {
       case "init": {
         const grillFlag = takeFlag(rest, "--grill");
         const checksFlag = takeFlag(rest, "--checks");
+        const gateFlag = takeFlag(rest, "--gate");
+        const sizeFlag = takeFlag(rest, "--size");
         const spaceFlag = takeFlag(rest, "--space");
         const here = rest.includes("--here");
         const files = rest.filter((a) => a !== "--here");
-        if (files.length !== 1) throw new UsageError("forge init <context.md> [--here] [--grill auto|me] [--checks full|light|off] [--space <name>]");
+        if (files.length !== 1) throw new UsageError("forge init <context.md> [--here] [--grill auto|me] [--checks full|light|off] [--gate me|agent] [--size small|normal] [--space <name>]");
         // refs: in the front matter are fetched first, relative to the context file. A failed ref
         // stops the start before anything is written.
         const fetched = await fetchAll(frontMatterList(readFileSync(files[0], "utf8"), "refs"), dirname(resolve(files[0])));
@@ -114,18 +142,18 @@ export async function main(argv: string[]): Promise<number> {
         } catch {
           /* a workspace root: its own .forge/ */
         }
-        const cap = Number(process.env.FORGE_CAP ?? projectCap(capRoot) ?? 4);
+        const cap = envCap() ?? projectCap(capRoot) ?? 4;
         const run = init(files[0], process.cwd(), cap, here);
         // After init the run exists: a failure from here removes it again, so no half-made run stays listed.
         try {
-          setRunOptions(run, grillFlag ?? projectGrill(capRoot), checksFlag ?? projectChecks(capRoot));
+          setRunOptions(run, grillFlag ?? projectGrill(capRoot), checksFlag ?? projectChecks(capRoot), gateFlag ?? projectGate(capRoot), sizeFlag ?? projectSize(capRoot));
           if (spaceFlag) updateMeta(run, { space: spaceFlag });
           storeRefs(run, fetched);
           // repos: in the context join a workspace run now (fetch base, worktree at origin/<base>).
           const repos = frontMatterList(readFileSync(files[0], "utf8"), "repos");
           if (repos.length) addRepos(run, repos);
         } catch (e) {
-          removeRun(run, true);
+          removeRun(run, true); // true: keep the worktree the start ran in
           throw e;
         }
         print(status(run));
@@ -149,6 +177,14 @@ export async function main(argv: string[]): Promise<number> {
         if (HUMAN_KINDS.includes(kind) && process.env.FORGE_NODE) throw new Refused(`${kind} is the user's decision; an agent cannot append it`);
         const run = findRun(runFlag);
         const { event, cycleDir, state } = appendEvent(run, { kind, node, data });
+        // A new cycle opened: the debug files (.spawn) of the cycles before it go, unless a cycle still needs them.
+        if (kind === "cycle_open") {
+          try {
+            cleanSpawn(run);
+          } catch {
+            /* best effort: the new cycle is open either way */
+          }
+        }
         // A finished agent's terminal is closed (screen saved), so idle agents do not pile up.
         if ((kind === "node_done" || kind === "node_fail") && node) closeTerminal(cycleDir, nodeSpawnId(node, state.nodes.get(node)!.gen));
         const started = FREES_SLOT.includes(kind) ? drainQueue(run) : [];
@@ -175,6 +211,21 @@ export async function main(argv: string[]): Promise<number> {
         print(r);
         return r.status === "queued" ? 3 : 0;
       }
+      case "drive": {
+        const oneRound = rest.includes("--round");
+        if (rest.some((a) => a !== "--round")) throw new UsageError("forge drive [--round]");
+        // The program that runs the verify phase in place of the verify-coord agent (forge config coord program).
+        const run = findRun(runFlag);
+        const log = (line: string) => console.log(line);
+        if (oneRound) {
+          // One round: its last line is the RoundResult as JSON, which the loop of `forge drive` reads.
+          console.log(JSON.stringify(driveRound(run, { log })));
+          return 0;
+        }
+        const r = driveLoop(run, () => runDriveRound(run), { log });
+        print(r);
+        return 0;
+      }
       case "coord": {
         const role = takeFlag(rest, "--role");
         if (rest.length) throw new UsageError("forge coord [--role classifier]");
@@ -183,8 +234,8 @@ export async function main(argv: string[]): Promise<number> {
       }
       case "approve": {
         if (rest.length) throw new UsageError("forge approve takes no arguments");
-        if (process.env.FORGE_NODE) throw new Refused("forge approve is the user's decision; an agent cannot run it");
-        print(approve(findRun(runFlag)));
+        // An agent's shell has FORGE_NODE set: its approval passes only the checks of an agent gate (see approve).
+        print(approve(findRun(runFlag), process.env.FORGE_NODE ? "agent" : "user"));
         return 0;
       }
       case "followup": {
@@ -225,9 +276,11 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       }
       case "remove": {
-        const purge = rest.includes("--purge");
-        if (rest.some((a) => a !== "--purge")) throw new UsageError("forge remove --run <dir> [--purge]");
-        print(removeRun(findRun(runFlag), purge));
+        // Remove ends terminals, removes worktrees, and deletes the run folder: the deny floor keeps all three from agents.
+        if (process.env.FORGE_NODE) throw new Refused("forge remove is the user's decision; an agent cannot run it");
+        const keepWorktrees = rest.includes("--keep-worktrees");
+        if (rest.some((a) => a !== "--keep-worktrees")) throw new UsageError("forge remove --run <dir> [--keep-worktrees]");
+        print(removeRun(findRun(runFlag), keepWorktrees));
         return 0;
       }
       case "close": {
@@ -245,15 +298,8 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       }
       case "runs": {
-        const removed = rest.includes("--removed");
-        if (rest.some((a) => a !== "--removed")) throw new UsageError("forge runs [--removed]");
-        print(runs({ removed }));
-        return 0;
-      }
-      case "restore": {
-        const space = takeFlag(rest, "--space");
-        if (rest.length || !runFlag) throw new UsageError("forge restore --run <dir> [--space <name>]");
-        print(restoreRun(findRun(runFlag), space));
+        if (rest.length) throw new UsageError("forge runs takes no arguments");
+        print(runs());
         return 0;
       }
       case "register": {
@@ -287,15 +333,18 @@ export async function main(argv: string[]): Promise<number> {
       case "config": {
         const main = takeFlag(rest, "--main") ?? mainCheckout(process.cwd());
         const [what, ...vals] = rest;
+        // A setting is the user's decision: an agent's shell (FORGE_NODE set) may read the config, not change it.
+        if (process.env.FORGE_NODE && CONFIG_CHANGES.includes(what ?? "")) throw new Refused("forge config is the user's decision; an agent cannot change a setting");
         if (what === "model" && vals.length) setModels(main, vals);
         else if (what === "cap" && vals.length === 1) setCap(main, Number(vals[0]));
-        else if ((what === "grill" || what === "checks") && vals.length === 1) setRunDefault(main, what, vals[0]);
+        else if ((what === "grill" || what === "checks" || what === "gate" || what === "size") && vals.length === 1) setRunDefault(main, what, vals[0]);
+        else if (what === "coord" && vals.length === 1) setCoord(main, vals[0]);
         else if ((what === "deny" || what === "undeny") && vals.length >= 2) (what === "deny" ? deny : undeny)(main, vals[0], vals.slice(1).join(" "));
         else if ((what === "force" || what === "unforce") && vals.length >= 3) (what === "force" ? force : unforce)(main, vals[0], vals[1], vals.slice(2).join(" "));
         else if (what === "sources-file" && !vals.length) {
           print({ file: ensureProjectSources(main) });
           return 0;
-        } else throw new UsageError("forge config model <role>=<model>... | forge config cap <n> | forge config grill auto|me | forge config checks full|light|off | forge config deny|undeny <phase> <command> | forge config force|unforce <phase> <key> <value> | forge config sources-file");
+        } else throw new UsageError("forge config model <role>=<model>... | forge config cap <n> | forge config grill auto|me | forge config checks full|light|off | forge config gate me|agent | forge config size small|normal | forge config coord agent|program | forge config deny|undeny <phase> <command> | forge config force|unforce <phase> <key> <value> | forge config sources-file");
         print(settings(main));
         return 0;
       }
@@ -373,9 +422,9 @@ export async function main(argv: string[]): Promise<number> {
         print(status(findRun(runFlag)));
         return 0;
       }
-      case "tlc": {
-        if (rest.length !== 1) throw new UsageError("forge tlc <model dir>");
-        const r = tlc(rest[0]);
+      case "bend": {
+        if (rest.length !== 1) throw new UsageError("forge bend <model dir>");
+        const r = bend(rest[0]);
         console.log(r.tail);
         console.log(`verdict: ${r.verdict}`);
         return r.verdict === "ERROR" ? 1 : 0;

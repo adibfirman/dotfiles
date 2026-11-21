@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -7,13 +7,22 @@ import { appendEvent, loadState, readLines, Refused, withLock, type Run } from "
 import { startBlock } from "./events";
 import { refsIndexPath } from "./refs";
 import { isWorkspace, repoWorktree } from "./repos";
-import { deniedBy, denyFloor, denyRules, effectiveDeny, expandPath, forgeHome, mergeSources, modelFor, ruleOf, scriptDenies } from "./sources";
+import { deniedBy, denyFloor, denyRules, effectiveDeny, expandPath, forgeHome, mergeSources, modelFor, ruleOf, scriptDenies, withWrappers } from "./sources";
 import { projectForced } from "./config";
 import { agentPath } from "./env";
 import { lessonsFile } from "./checks";
 
 const hcBin = () => process.env.FORGE_HC ?? "hc";
 export const isCoordinator = (role: string) => role.endsWith("-coord") || role === "classifier";
+
+/** The roles that load MCP servers and claude.ai connectors: they look things up. Every other agent starts with none. */
+export const MCP_ROLES: readonly string[] = ["fact-finder", "unit"];
+
+/**
+ * Tools no forge agent has. An agent starts with the user's own claude config, whose rules say to delegate to
+ * subagents and to ask the user. In a forge run nobody answers a question, and only forge starts agents.
+ */
+export const FORGE_MODE_DENY: readonly string[] = ["Agent", "Task", "AskUserQuestion"];
 
 function read(file: string): string {
   return existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -33,39 +42,6 @@ export function terminalName(ticket: string, cycle: number, id: string, gen: num
 
 const abs = (p: string) => `//${p.replace(/^\//, "")}`;
 
-/**
- * The plugin folder agents load with --plugin-dir, built at run time (no symlinks in the repo): one link
- * per skill in skills.md, pointing at ~/.claude/skills/<name> on this machine. Missing skills are skipped.
- */
-export function skillsPlugin(home = forgeHome()): string {
-  const dir = process.env.FORGE_PLUGIN_DIR ?? join(homedir(), ".local", "share", "forge", "skills-plugin");
-  mkdirSync(join(dir, ".claude-plugin"), { recursive: true });
-  mkdirSync(join(dir, "skills"), { recursive: true });
-  const manifest = join(dir, ".claude-plugin", "plugin.json");
-  const want = JSON.stringify({ name: "forge-skills", version: "0.1.0", description: "User skills that forge agents load" }, null, 2) + "\n";
-  if (!existsSync(manifest) || readFileSync(manifest, "utf8") !== want) writeFileSync(manifest, want);
-  const names = [...read(join(home, "skills.md")).matchAll(/^-\s+([A-Za-z0-9._-]+)\s*$/gm)].map((m) => m[1]);
-  const skillsRoot = process.env.FORGE_SKILLS_ROOT ?? join(homedir(), ".claude", "skills");
-  for (const name of names) {
-    const target = join(skillsRoot, name);
-    const link = join(dir, "skills", name);
-    let current: string | null = null;
-    try {
-      current = lstatSync(link).isSymbolicLink() ? readlinkSync(link) : "not a link";
-    } catch {
-      current = null;
-    }
-    if (!existsSync(join(target, "SKILL.md"))) {
-      if (current !== null) unlinkSync(link);
-      continue;
-    }
-    if (current === target) continue;
-    if (current !== null) unlinkSync(link);
-    symlinkSync(target, link);
-  }
-  return dir;
-}
-
 /** The role prompt: _common.md, then _coordinator.md for coordinators, then roles/<role>.md. */
 function promptFile(home: string, role: string, spawnDir: string, id: string): string {
   const roleFile = join(home, "roles", `${role}.md`);
@@ -82,6 +58,7 @@ export interface ClaudeCommand { args: string[]; model: string; mcpConfig: strin
  * The deny rules an agent of this role and phase gets in this folder (no files written). Agents run in bypass
  * mode: everything not denied runs. Deny = the floor minus what this repo lifted for the phase (never NEVER_LIFT),
  * plus HARD_DENY, the repo's own scripts that reach outside, and the `- deny:` entries of the SOURCES layers.
+ * Each Bash rule also covers the same command behind rtk (withWrappers).
  */
 export function toolRules(run: Run, phase: string, role: string, cwd = run.worktree) {
   const home = forgeHome();
@@ -89,7 +66,7 @@ export function toolRules(run: Run, phase: string, role: string, cwd = run.workt
   const src = mergeSources([read(join(home, "SOURCES.md")), read(join(run.main, ".forge", "SOURCES.md"))], sections);
   const forced = projectForced(run.main, phase);
   const floor = effectiveDeny(denyFloor(join(home, "deny-floor.json")), forced.flatMap((f) => f.lifts));
-  const deny = [...new Set([...floor, ...scriptDenies(cwd), ...denyRules(src)])];
+  const deny = withWrappers([...new Set([...floor, ...scriptDenies(cwd), ...denyRules(src)])]);
   return { deny, src };
 }
 
@@ -108,7 +85,7 @@ export function allowedFor(run: Run, nodeId: string, command: string) {
   return { node: nodeId, command: cmd, allowed: !denied, ...(denied ? { deniedBy: denied } : {}) };
 }
 
-/** Every MCP server in ~/.claude/mcp-servers.json: agents load all of them (and the claude.ai connectors). */
+/** Every MCP server in ~/.claude/mcp-servers.json: the MCP_ROLES agents load all of them (and the claude.ai connectors). */
 function mcpRegistry(): Record<string, unknown> {
   const file = process.env.FORGE_MCP_REGISTRY ?? join(homedir(), ".claude", "mcp-servers.json");
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).mcpServers ?? {} : {};
@@ -124,11 +101,13 @@ export function claudeArgs(run: Run, phase: string, role: string, id: string, cy
   const outDir = isCoordinator(role) ? cycleDir : join(cycleDir, phase);
   mkdirSync(outDir, { recursive: true });
   const stateDeny = ["**/events.jsonl", "**/queue.jsonl", "run.json", "HEAD"].map((f) => `Edit(${abs(join(run.dir, f))})`);
-  const deny = [...rules, ...stateDeny];
+  const deny = [...rules, ...stateDeny, ...FORGE_MODE_DENY];
 
-  // No --strict-mcp-config: the claude.ai connectors load too. The floor denies the ones that post or write.
+  // MCP_ROLES run without --strict-mcp-config, so the claude.ai connectors load too; the floor denies the ones
+  // that post or write. Every other role gets an empty config and --strict-mcp-config: no server, no connector.
+  const withMcp = MCP_ROLES.includes(role);
   const mcpConfig = join(spawnDir, `${id}-mcp.json`);
-  writeFileSync(mcpConfig, JSON.stringify({ mcpServers: mcpRegistry() }, null, 2) + "\n");
+  writeFileSync(mcpConfig, JSON.stringify({ mcpServers: withMcp ? mcpRegistry() : {} }, null, 2) + "\n");
 
   const dirs = [...new Set([run.dir, outDir, ...[...src.read, ...src.write].map((p) => expandPath(p, cwd))])].filter((d) => d !== cwd);
   const model = modelFor(role, [read(join(home, "models.md")), read(join(run.main, ".forge", "models.md"))]);
@@ -138,20 +117,20 @@ export function claudeArgs(run: Run, phase: string, role: string, id: string, cy
   writeFileSync(settings, JSON.stringify({
     permissions: { deny, defaultMode: "bypassPermissions" },
     skipDangerousModePermissionPrompt: true,
-    enableAllProjectMcpServers: true,
+    enableAllProjectMcpServers: withMcp,
     attribution: { commit: "", pr: "" }, includeCoAuthoredBy: false,
-    claudeMdExcludes: [join(homedir(), ".claude", "**"), join(homedir(), "CLAUDE.md"), join(homedir(), "CLAUDE.local.md")],
     env: { FORGE_RUN: run.dir, FORGE_NODE: id, PATH: path },
   }, null, 2) + "\n");
 
+  // --setting-sources user: the user's own settings, hooks, skills, and CLAUDE.md load, as in their normal claude.
+  // The role prompt starts with "FORGE MODE: on"; ~/.claude/instructions/forge-mode.md says which user rules are off.
   const args = [
-    "--setting-sources", "project",
-    "--mcp-config", mcpConfig,
+    "--setting-sources", "user",
+    "--mcp-config", mcpConfig, ...(withMcp ? [] : ["--strict-mcp-config"]),
     "--disallowedTools", ...deny,
     "--add-dir", ...dirs,
     "--permission-mode", "bypassPermissions",
     "--settings", settings,
-    "--plugin-dir", skillsPlugin(home),
     "--append-system-prompt-file", prompt,
     "--model", model,
   ];
@@ -260,6 +239,29 @@ export function launch(run: Run, opts: { role: string; id: string; name: string;
   }
   writeFileSync(join(opts.cycleDir, ".spawn", `${opts.id}.json`), JSON.stringify({ role: opts.role, name: opts.name, terminal, model, hc: info, trusted, stuck, recovered }, null, 2) + "\n");
   return { terminal, name: opts.name, model, trusted, stuck, recovered };
+}
+
+/** Run a forge command in a new hc terminal, as a coordinator: it outlives its parent and sends no note. Writes .spawn/<id>.json like launch. */
+export function launchProgram(run: Run, opts: { role: string; id: string; name: string; cycleDir: string; label: string; argv: string[] }): Launched {
+  // hc run has no environment option, so /usr/bin/env sets FORGE_NODE: a forge approve in the program then counts as an agent approval.
+  const program = [process.execPath, join(import.meta.dir, "main.ts"), ...opts.argv, "--run", run.dir];
+  const r = hc([
+    "run", "--bg", "--json", "--name", opts.name, "--cwd", run.worktree, "--label", `forge=${opts.label}`,
+    "--outlive-parent", "--no-notify",
+    "/usr/bin/env", `FORGE_NODE=${opts.id}`, ...program,
+  ]);
+  if (r.code !== 0) throw new Refused(`hc run failed for ${opts.id}: ${r.err || r.out}`);
+  let info: Record<string, any> = {};
+  try {
+    info = JSON.parse(r.out);
+  } catch {
+    /* hc printed text: keep the name as the address */
+  }
+  const terminal = String(info.id ?? info.terminal ?? info.address ?? opts.name);
+  const model = "program";
+  mkdirSync(join(opts.cycleDir, ".spawn"), { recursive: true });
+  writeFileSync(join(opts.cycleDir, ".spawn", `${opts.id}.json`), JSON.stringify({ role: opts.role, name: opts.name, terminal, model }, null, 2) + "\n");
+  return { terminal, name: opts.name, model, trusted: false, stuck: false, recovered: false };
 }
 
 export function spawnInfo(cycleDir: string, id: string): { terminal: string; name: string; role: string } | null {

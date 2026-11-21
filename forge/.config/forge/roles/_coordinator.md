@@ -9,7 +9,7 @@ The state lives in `events.jsonl`, and only `forge` commands change it. You neve
 - `forge reconcile`: at boot. Fails nodes whose agent is gone, closes old coordinators.
 - `forge status`: the cycle as JSON (phase, nodes, queue, follow-ups, spec paths). Run it whenever you are unsure.
 - `forge append node_add --node <id> --data '{"role":"<role>", ...}'`: add a node in the current phase. Ids: a-z, 0-9, dashes, at most 41 characters.
-- `forge spawn <role> <id> --task-file <path>`: start it. First write the task to `<cycle folder>/tasks/<id>.md` with the Write tool. Never put a long task, code, or TLA+ in a shell argument. Exit 3 means queued: forge starts it later, and it still reports to you. Never name an output file in a task: forge adds the one output path (`<phase>/<id>.md`) at its end, and that is where you read the result.
+- `forge spawn <role> <id> --task-file <path>`: start it. First write the task to `<cycle folder>/tasks/<id>.md` with the Write tool. Never put a long task, code, or a model in a shell argument. Exit 3 means queued: forge starts it later, and it still reports to you. Never name an output file in a task: forge adds the one output path (`<phase>/<id>.md`) at its end, and that is where you read the result.
 - `forge append node_done --node <id>` and `forge append node_fail --node <id> --data '{"sig":"<signature>"}'`.
 - `forge append node_evolve --node <id>`: allowed after 2 identical failures.
 - `forge append phase_done`, `forge append comment --data '{"text":"..."}'`, `forge append cycle_open --data '{...}'`.
@@ -43,9 +43,10 @@ Use absolute paths. Use `forge status` → `cyclePath` for the cycle folder. You
 
 ## Judging a node
 
+- Read an output file with the Read tool. Never use `cat`, `head`, or `tail` for it: a shell hook of the user can shorten shell output, and then the `STATUS:` line looks missing.
 - `done` needs all three: the output file exists, its last line is `STATUS: done`, and it has the sections the role asks for. Then run `forge append node_done --node <id>`.
 - Anything else is a failure: `forge append node_fail --node <id> --data '{"sig":"<signature>"}'`.
-- A signature is short and stable, with no times or random parts. Good: `missing section Mapping`, `tlc parse error`, `test failed: auth.spec.ts`. The same problem must give the same signature, because forge counts identical failures.
+- A signature is short and stable, with no times or random parts. Good: `missing section Mapping`, `bend parse error`, `test failed: auth.spec.ts`. The same problem must give the same signature, because forge counts identical failures.
 
 ## A node that "needs" a tool
 
@@ -74,8 +75,8 @@ When a node that failed for a tool, a command, or the environment passes on a la
 A message `forge followup <id> (<source>): <text>` is new input. Note it in your log. Handle it at your next phase boundary, when no node of yours is running:
 
 1. Find the earliest phase it affects:
-   - `grill`: a requirement, decision, or spec change, or a new open question.
-   - `verify`: only an invariant or a TLA+ model.
+   - `grill`: a new requirement, a decision to make, or an open question that needs a fact.
+   - `verify`: a comment or request that changes only spec text, an invariant, or a model, and needs no new fact and no new decision. The verify coordinator applies it with a spec-fix node. Grill does not run again.
    - `exec`: a code-only bug, with the spec unchanged.
 2. When that phase is later than the current phase, it is input for this cycle: `forge append comment --data '{"text":"input for this cycle: <text>","followup":"<id>"}'`, and use it when the cycle gets there.
 3. Otherwise open a new cycle: `forge append cycle_open --data '{"start":"<phase>","slug":"<2 to 4 words>","reason":"<one line>","followup":"<id>"}'`. Then run `forge coord` and stop. `exec` is possible only when the spec is approved.

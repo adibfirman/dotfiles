@@ -4,15 +4,17 @@ import { spawnSync } from "node:child_process";
 import { mainCheckout, openFirstCycle, Refused, slugify, type Run } from "./append";
 import { register } from "./registry";
 import { childRepos, updateMeta } from "./repos";
-import { CHECK_LEVELS, GRILL_MODES } from "./config";
+import { CHECK_LEVELS, envCap, GATE_MODES, GRILL_MODES, SIZES } from "./config";
 
 const herdrBin = () => process.env.FORGE_HERDR ?? "herdr";
 
-/** Record the run's grill mode ("auto" or "me") and exec check level ("full", "light", "off"). */
-export function setRunOptions(run: Run, grill: string, checks: string) {
+/** Record the run's grill mode ("auto" or "me"), exec check level ("full", "light", "off"), gate ("me" or "agent"), and task size ("small" or "normal"). */
+export function setRunOptions(run: Run, grill: string, checks: string, gate = "me", size = "normal") {
   if (!(GRILL_MODES as readonly string[]).includes(grill)) throw new Refused(`--grill must be ${GRILL_MODES.join(" or ")}, not "${grill}"`);
   if (!(CHECK_LEVELS as readonly string[]).includes(checks)) throw new Refused(`--checks must be ${CHECK_LEVELS.join(", ")}, not "${checks}"`);
-  updateMeta(run, { grill, checks });
+  if (!(GATE_MODES as readonly string[]).includes(gate)) throw new Refused(`--gate must be ${GATE_MODES.join(" or ")}, not "${gate}"`);
+  if (!(SIZES as readonly string[]).includes(size)) throw new Refused(`--size must be ${SIZES.join(" or ")}, not "${size}"`);
+  updateMeta(run, { grill, checks, gate, size });
 }
 
 /** The `- item` lines under `key:` in the front matter (refs: one URL or path per line). */
@@ -58,16 +60,17 @@ function worktreeFor(main: string, branch: string): string | null {
 /**
  * The worktree on branch: the one that exists, else a new one from herdr. base: the start point of a new branch
  * (init). Without base (restore), herdr puts the worktree on the branch as it is, so its commits stay.
+ * made is true only when this call made the worktree: a worktree that was there already is not forge's.
  */
-export function ticketWorktree(main: string, branch: string, base?: string): string {
+export function ticketWorktree(main: string, branch: string, base?: string): { path: string; made: boolean } {
   git(main, ["worktree", "prune"]); // forget worktrees whose folder is gone
   const found = worktreeFor(main, branch);
-  if (found) return found;
+  if (found) return { path: found, made: false };
   const r = spawnSync(herdrBin(), ["worktree", "create", "--cwd", main, "--branch", branch, ...(base ? ["--base", base] : []), "--no-focus", "--json"], { encoding: "utf8", env: process.env });
   if (r.status !== 0) throw new Refused(`herdr worktree create failed: ${(r.stderr || r.stdout || "").trim()}`);
-  const made = worktreeFor(main, branch);
-  if (!made) throw new Refused(`herdr made no worktree for branch ${branch}`);
-  return made;
+  const path = worktreeFor(main, branch);
+  if (!path) throw new Refused(`herdr made no worktree for branch ${branch}`);
+  return { path, made: true };
 }
 
 function hideForge(main: string) {
@@ -105,7 +108,7 @@ function initWorkspace(contextFile: string, fm: Record<string, string>, root: st
  * Start a run from context.md: worktree for the ticket, .forge/tickets/<ticket>/, cycle 001 at grill.
  * here: run in cwd's checkout as it is (no new worktree); the ticket key still names the run.
  */
-export function init(contextFile: string, cwd = process.cwd(), cap = Number(process.env.FORGE_CAP ?? 4), here = false): Run {
+export function init(contextFile: string, cwd = process.cwd(), cap = envCap() ?? 4, here = false): Run {
   if (!existsSync(contextFile)) throw new Refused(`context file not found: ${contextFile}`);
   const fm = frontMatter(readFileSync(contextFile, "utf8"));
   if (!git(cwd, ["rev-parse", "--git-dir"]).ok) return initWorkspace(contextFile, fm, cwd, cap);
@@ -114,6 +117,7 @@ export function init(contextFile: string, cwd = process.cwd(), cap = Number(proc
   let ticket: string;
   let worktree: string;
   let branch: string | null = null;
+  let madeWorktree = false; // true only for a worktree this start makes (see ticketWorktree)
 
   if (here) {
     if (ticketField !== "none" && !/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(ticketField)) throw new Refused(`ticket "${ticketField}" is not a ticket key like ABC-123`);
@@ -130,14 +134,16 @@ export function init(contextFile: string, cwd = process.cwd(), cap = Number(proc
     ticket = ticketField;
     branch = `${type}/${ticket}`;
     const base = fm.base ?? "main";
-    worktree = ticketWorktree(main, branch, base);
+    const made = ticketWorktree(main, branch, base);
+    worktree = made.path;
+    madeWorktree = made.made;
   }
 
   const dir = join(main, ".forge", "tickets", ticket);
   if (existsSync(join(dir, "run.json"))) throw new Refused(`forge run ${ticket} exists already: use forge status, or add a follow-up`);
   mkdirSync(dir, { recursive: true });
   hideForge(main);
-  writeFileSync(join(dir, "run.json"), JSON.stringify({ ticket, branch, base: fm.base ?? null, main, worktree, created: new Date().toISOString() }, null, 2) + "\n");
+  writeFileSync(join(dir, "run.json"), JSON.stringify({ ticket, branch, base: fm.base ?? null, main, worktree, madeWorktree, created: new Date().toISOString() }, null, 2) + "\n");
   const run: Run = { dir, ticket, main, worktree };
   const { cycleDir } = openFirstCycle(run, cap);
   copyFileSync(contextFile, join(cycleDir, "context.md"));

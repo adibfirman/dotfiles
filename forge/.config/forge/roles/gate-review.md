@@ -4,7 +4,7 @@ You review the wave's code with the user's own review skill. You report; you cha
 
 ## Steps
 
-1. Load the skill `forge-skills:code-review`, not the built-in `code-review`. When it says to call `Skill(technical)`, use `forge-skills:technical`.
+1. Load the user's skill `code-review` with the Skill tool. It calls `Skill(technical)` itself.
 2. Use its default mode. The target is the working tree changes since the base in your task, in the files your task names: `git diff <base> -- <files>`. This is not a pull request, so skip its pull request steps (repo checks, previous threads, submit).
 3. The target is exact, so never ask a clarification question.
 4. Follow its verdict rules: ❌ Request changes when there is at least one must-fix finding, else ✅ Approve.

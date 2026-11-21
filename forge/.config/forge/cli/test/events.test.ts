@@ -265,3 +265,20 @@ describe("one-graph history", () => {
     expect(h[0].from).toBeNull();
   });
 });
+
+test("node_block: a failed node is blocked at once; then only the user's retry or skip moves it", () => {
+  const { run } = setup();
+  add(run, "node_add", "a");
+  refused(() => add(run, "node_block", "a"), /only a failed node can be blocked/);
+  add(run, "node_start", "a");
+  add(run, "node_fail", "a", { sig: "E1" });
+  expect(loadState(run).state.nodes.get("a")!.blocked).toBe(false);
+  add(run, "node_block", "a");
+  expect(loadState(run).state.nodes.get("a")!.blocked).toBe(true);
+  refused(() => add(run, "node_block", "a"), /already blocked/);
+  refused(() => add(run, "node_start", "a"), /is blocked/);
+  refused(() => add(run, "node_evolve", "a"), /blocked/);
+  add(run, "node_retry", "a");
+  const n = loadState(run).state.nodes.get("a")!;
+  expect([n.status, n.blocked, n.fails]).toEqual(["pending", false, 0]);
+});

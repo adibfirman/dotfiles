@@ -6,7 +6,7 @@ export const WORK: readonly Phase[] = ["grill", "verify", "exec"];
 
 export const KINDS = [
   "cycle_open", "node_add", "node_start", "node_done", "node_fail", "node_evolve",
-  "phase_done", "approved", "comment", "followup", "pause", "resume", "coord_start", "node_retry", "node_skip",
+  "phase_done", "approved", "comment", "followup", "pause", "resume", "coord_start", "node_retry", "node_skip", "node_block",
 ] as const;
 
 /** Kinds only the user sends (the gate and the retry-cap decisions). An agent (FORGE_NODE set) is refused. */
@@ -181,6 +181,15 @@ export function apply(s: State, e: Event): string | null {
       if (node!.blocked) return `node ${node!.id} is blocked: the user retries or skips it`;
       if (node!.status !== "failed" || node!.sameErr < 2) return `node ${node!.id} can evolve only after 2 identical failures`;
       Object.assign(node!, { gen: node!.gen + 1, status: "pending", sameErr: 0, lastSig: undefined, terminal: undefined });
+      break;
+    }
+    case "node_block": {
+      // A coordinator: stop a failed node before the retry cap. From here only the user moves it (retry or skip).
+      const err = needNode();
+      if (err) return err;
+      if (node!.status !== "failed") return `node ${node!.id} is ${node!.status}: only a failed node can be blocked`;
+      if (node!.blocked) return `node ${node!.id} is already blocked`;
+      node!.blocked = true;
       break;
     }
     case "node_retry": {

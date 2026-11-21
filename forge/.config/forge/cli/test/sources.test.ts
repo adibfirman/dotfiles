@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentCycleDir } from "../src/append";
-import { deniedBy, denyRule, denyRules, ignoredLines, mergeSources, modelFor, parseSources, safeScript, scriptDenies } from "../src/sources";
+import { deniedBy, denyRule, denyRules, ignoredLines, mergeSources, modelFor, parseSources, safeScript, scriptDenies, withWrappers } from "../src/sources";
 import { claudeArgs } from "../src/spawn";
 import { setup } from "./helpers";
 
@@ -64,6 +64,20 @@ describe("deny floor", () => {
     const denied = args.slice(args.indexOf("--disallowedTools") + 1, args.indexOf("--add-dir"));
     expect(denied).toEqual(expect.arrayContaining(["Bash(git push:*)", "Bash(git push --force:*)", "Bash(kubectl delete:*)"]));
   });
+
+  test("only fact-finder and unit load MCP servers; every other role starts with none", () => {
+    const { run } = setup({ registry: { context7: { command: "c7" }, fff: { command: "fff" } } });
+    const dir = currentCycleDir(run);
+    const settings = (c: { args: string[] }) => JSON.parse(readFileSync(c.args[c.args.indexOf("--settings") + 1], "utf8"));
+    const unit = claudeArgs(run, "exec", "unit", "u1", dir);
+    expect(unit.args).not.toContain("--strict-mcp-config");
+    expect(Object.keys(JSON.parse(readFileSync(unit.mcpConfig, "utf8")).mcpServers)).toEqual(["context7", "fff"]);
+    expect(settings(unit).enableAllProjectMcpServers).toBe(true);
+    const gate = claudeArgs(run, "exec", "gate-beh", "g1", dir);
+    expect(gate.args).toContain("--strict-mcp-config");
+    expect(JSON.parse(readFileSync(gate.mcpConfig, "utf8"))).toEqual({ mcpServers: {} });
+    expect(settings(gate).enableAllProjectMcpServers).toBe(false);
+  });
 });
 
 describe("repo scripts that reach outside", () => {
@@ -101,34 +115,40 @@ describe("models", () => {
 });
 
 describe("claude argv", () => {
-  test("bypass mode, every registry MCP server, state protection, and the order before the task", () => {
-    const { run } = setup({ sources: "## grill\n- read: ~/.claude/plans\n", registry: { context7: { command: "c7" }, fff: { command: "fff" } } });
+  test("bypass mode, no MCP server for a coordinator, state protection, and the order before the task", () => {
+    const { run } = setup({ sources: "## grill\n- read: ~/.claude/plans\n" });
     const cycleDir = currentCycleDir(run);
     const { args, model } = claudeArgs(run, "grill", "grill-coord", "coord", cycleDir);
     expect(model).toBe("opus");
-    expect(args.slice(0, 2)).toEqual(["--setting-sources", "project"]);
-    expect(args).not.toContain("--strict-mcp-config");
+    expect(args.slice(0, 2)).toEqual(["--setting-sources", "user"]);
+    expect(args).toContain("--strict-mcp-config"); // a coordinator reads files only: no MCP server, no connector
     expect(args[args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
     expect(args.slice(-2)).toEqual(["--model", "opus"]);
     expect(args).toContain(cycleDir); // a coordinator writes the whole cycle folder
     expect(args).toContain(run.dir);
     expect(args).toContain(`Edit(/${join(run.dir, "**/events.jsonl")})`);
     const cfg = JSON.parse(readFileSync(args[args.indexOf("--mcp-config") + 1], "utf8"));
-    expect(Object.keys(cfg.mcpServers)).toEqual(["context7", "fff"]);
+    expect(cfg).toEqual({ mcpServers: {} });
     const settings = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
-    expect(settings).toMatchObject({ skipDangerousModePermissionPrompt: true, enableAllProjectMcpServers: true, permissions: { defaultMode: "bypassPermissions" } });
+    expect(settings).toMatchObject({ skipDangerousModePermissionPrompt: true, enableAllProjectMcpServers: false, permissions: { defaultMode: "bypassPermissions" } });
     expect(settings.permissions.deny).toContain("Bash(git push:*)");
   });
 
-  test("the skills plugin is built at run time: installed skills linked, missing ones skipped", () => {
-    const { run, root } = setup();
+  test("agents start with the user's config: no plugin folder, no CLAUDE.md excludes, no subagents, no questions", () => {
+    const { run } = setup();
     const { args } = claudeArgs(run, "exec", "unit", "u1", currentCycleDir(run));
-    const dir = args[args.indexOf("--plugin-dir") + 1];
-    expect(dir).toBe(join(root, "plugin"));
-    const fs = require("node:fs");
-    expect(fs.readlinkSync(join(dir, "skills", "code-review"))).toBe(join(root, "skills", "code-review"));
-    expect(fs.existsSync(join(dir, "skills", "not-installed"))).toBe(false);
-    expect(JSON.parse(fs.readFileSync(join(dir, ".claude-plugin", "plugin.json"), "utf8")).name).toBe("forge-skills");
+    expect(args).not.toContain("--plugin-dir");
+    const settings = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
+    expect(settings.claudeMdExcludes).toBeUndefined();
+    expect(settings.permissions.deny).toEqual(expect.arrayContaining(["Agent", "Task", "AskUserQuestion"]));
+  });
+
+  test("a Bash deny rule also covers the command behind rtk", () => {
+    expect(withWrappers(["Bash(git push:*)", "Edit(~/.claude/**)", "Bash(rtk gain:*)"])).toEqual(["Bash(git push:*)", "Edit(~/.claude/**)", "Bash(rtk gain:*)", "Bash(rtk git push:*)", "Bash(rtk proxy git push:*)"]);
+    const { run } = setup();
+    const { args } = claudeArgs(run, "exec", "unit", "u1", currentCycleDir(run));
+    const denied = args.slice(args.indexOf("--disallowedTools") + 1, args.indexOf("--add-dir"));
+    expect(denied).toEqual(expect.arrayContaining(["Bash(git push:*)", "Bash(rtk git push:*)", "Bash(rtk proxy git push:*)", "Bash(rtk git push --force:*)"]));
   });
 
   test("a role without a prompt file is refused", () => {

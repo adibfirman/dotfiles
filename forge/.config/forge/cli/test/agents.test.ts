@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { currentCycleDir, loadState } from "../src/append";
-import { approve, decide, followup, followups, reconcile, specs, startCoordinator } from "../src/agents";
+import { approve, cleanSpawn, decide, followup, followups, reconcile, specs, startCoordinator } from "../src/agents";
 import { main } from "../src/main";
+import { setCoord } from "../src/config";
 import { spawnNode } from "../src/spawn";
 import { status } from "../src/status";
 import { add, hcCalls, setup } from "./helpers";
@@ -194,4 +195,74 @@ test("a coordinator outlives its starter and types no note into it; a node stays
   spawnNode(env.run, "fact-finder", "a", "find it");
   const nodeRun = hcCalls(env).filter((c) => c[0] === "run").pop()!;
   expect(nodeRun.slice(0, nodeRun.indexOf("claude"))).not.toContain("--no-notify");
+});
+
+describe("debug files of old cycles", () => {
+  test("cleanSpawn deletes .spawn of an older cycle once its terminals are gone", () => {
+    const env = setup();
+    const first = currentCycleDir(env.run);
+    add(env.run, "node_add", "a", { role: "fact-finder" });
+    spawnNode(env.run, "fact-finder", "a", "x");
+    const terminal = JSON.parse(readFileSync(join(first, ".spawn", "a-g0.json"), "utf8")).terminal;
+    add(env.run, "node_done", "a");
+    add(env.run, "cycle_open", undefined, { start: "grill", slug: "next", reason: "r" });
+    expect(cleanSpawn(env.run)).toEqual([]); // the terminal of node a is still live
+    expect(existsSync(join(first, ".spawn"))).toBe(true);
+    appendFileSync(env.log + ".dead", terminal + "\n");
+    expect(cleanSpawn(env.run)).toEqual([basename(first)]);
+    expect(existsSync(join(first, ".spawn"))).toBe(false);
+    expect(existsSync(join(first, "events.jsonl"))).toBe(true);
+  });
+
+  test("cleanSpawn keeps .spawn of a cycle with a blocked node", () => {
+    const env = setup();
+    const first = currentCycleDir(env.run);
+    add(env.run, "node_add", "b", { role: "fact-finder" });
+    for (const sig of ["e1", "e2", "e3", "e4"]) {
+      add(env.run, "node_start", "b");
+      add(env.run, "node_fail", "b", { sig });
+    }
+    expect(loadState(env.run).state.nodes.get("b")!.blocked).toBe(true);
+    mkdirSync(join(first, ".spawn"), { recursive: true });
+    writeFileSync(join(first, ".spawn", "b-g0-prompt.md"), "x");
+    add(env.run, "cycle_open", undefined, { start: "grill", slug: "next", reason: "r" });
+    expect(cleanSpawn(env.run)).toEqual([]);
+    expect(existsSync(join(first, ".spawn"))).toBe(true);
+  });
+
+  test("forge append cycle_open deletes .spawn of the older cycles", async () => {
+    const env = setup();
+    const first = currentCycleDir(env.run);
+    mkdirSync(join(first, ".spawn"), { recursive: true });
+    writeFileSync(join(first, ".spawn", "a-g0-prompt.md"), "x");
+    const code = await quiet(() => main(["append", "cycle_open", "--data", JSON.stringify({ start: "grill", slug: "next", reason: "r" }), "--run", env.run.dir]));
+    expect(code).toBe(0);
+    expect(currentCycleDir(env.run)).not.toBe(first);
+    expect(existsSync(join(first, ".spawn"))).toBe(false);
+  });
+});
+
+describe("coord setting", () => {
+  test("coord program: the verify phase starts forge drive in a terminal, not claude", () => {
+    const env = setup();
+    setCoord(env.repo, "program");
+    add(env.run, "phase_done"); // grill → verify
+    const c = startCoordinator(env.run);
+    expect(c.role).toBe("verify-coord");
+    const run = hcCalls(env).filter((x) => x[0] === "run").pop()!;
+    expect(run).toContain("drive");
+    expect(run).not.toContain("claude");
+    expect(JSON.parse(readFileSync(join(currentCycleDir(env.run), ".spawn", "verify-coord-1.json"), "utf8")).model).toBe("program");
+    const starts = readFileSync(join(currentCycleDir(env.run), "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.kind === "coord_start");
+    expect(starts[0].data).toMatchObject({ role: "verify-coord" });
+  });
+
+  test("coord agent (the default): the verify phase starts the verify-coord agent", () => {
+    const env = setup();
+    add(env.run, "phase_done"); // grill → verify
+    startCoordinator(env.run);
+    const run = hcCalls(env).filter((x) => x[0] === "run").pop()!;
+    expect(run).toContain("claude");
+    expect(run).not.toContain("drive");
+  });
 });

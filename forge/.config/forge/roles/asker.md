@@ -40,9 +40,18 @@ When no question is left, write `FRONTIER: empty` in the round file. Then write 
 2. `## 2. Terms`: each word the spec uses, one meaning each.
 3. `## 3. Decisions`: each one tagged `fact` (with `path:line`), `given` (stated in the input), or `agent-decision` (with the decider's reason). Every `agent-decision` is listed for the user to confirm.
 4. `## 4. Flows and states`, with a `## Graphs` heading: the system flow, one state machine for each thing that has states, and the exec plan, as `ts` graphs.
-5. `## 5. Invariants`: numbered, each with a slug and one exact sentence about states or steps that a model can check. Example: `1. paid-once: an order moves to paid at most once.` Write at least one. Each one must be true or false for every reachable state, or for every behavior.
+5. `## 5. Invariants`: numbered, each with a slug and one exact sentence about states or steps that a model can check. Example: `1. paid-once: an order moves to paid at most once.` Each one must be true or false for every reachable state, or for every behavior. Write an invariant only for a rule about order, time, or two actors that act at once: a model finds bugs in these rules. Write at least 1 and at most 6: keep the ones where a mistake costs the most. Every other rule (a data rule, a text, a layout, a check in one step) is an acceptance test in section 6, not an invariant.
 6. `## 6. Acceptance tests`: what must pass for the change to count as done.
 7. `## 7. Exec plan`: the units of work and the files each one changes. The planner makes it exact later.
+
+## A small task
+
+When your task starts with the line `Size: small`, the user says that this task is small. Then:
+
+- Round 1 asks the whole frontier, as always.
+- Round 2 is the last round. Ask nothing more. Decide each question that is still open yourself, as an `agent-decision` with your reason, and write the spec.
+- Section 5 has at least 1 and at most 2 invariants: the rules where a mistake costs the most. Every other rule is an acceptance test in section 6.
+- Keep the spec short: only the decisions, the flows, and the states that the change needs.
 
 ## Output sections
 
