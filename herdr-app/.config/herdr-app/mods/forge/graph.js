@@ -274,7 +274,7 @@ function stageSub(s, verdict, waiting) {
     return [rounds ? count(rounds, "round") : "", s.nodes.length ? count(s.nodes.length, "agent") : ""].filter(Boolean).join(", ");
   }
   if (s.phase === "verify") {
-    const models = verdict?.models ?? s.nodes.filter((x) => x.role === "tla-writer").length;
+    const models = verdict?.models ?? s.nodes.filter((x) => x.role === "proof-writer" || x.role === "tla-writer").length;
     return models ? `${count(models, "model")}${verdict ? `, ${verdict.failed} failed` : ""}` : "";
   }
   if (s.phase === "gate") return waiting ? "waiting for you" : "";
@@ -379,11 +379,13 @@ export function stageDetail(st, hist, stageId, verdicts = {}) {
     nodes.set(id, { id, label: waveName(w, K), sub: "", status: groupStatus(s.nodes.filter((n) => n.wave === w)), details: [], path: null, kind: "wave" });
     edges.push({ from: i ? `wave:${steps[i - 1]}` : root, to: id, arrow: true });
   });
-  // A TLA+ model's box shows its verdict from verify/summary.md: its agent is done either way.
+  // A model's box shows its verdict from verify/summary.md: its agent is done either way. A model node is
+  // prove-<slug> (Bend), or tla-<slug> in a run from before Bend.
   const bySlug = verdicts[cycle]?.bySlug ?? {};
   for (const n of s.nodes) {
     const id = `node:${n.id}`;
-    const verdict = n.phase === "verify" && n.id.startsWith("tla-") ? bySlug[n.id.slice(4)] : undefined;
+    const slug = /^(?:prove|tla)-(.+?)(?:-c\d+)?$/.exec(n.id)?.[1];
+    const verdict = n.phase === "verify" && slug ? bySlug[slug] : undefined;
     nodes.set(id, {
       id, label: n.gen > 0 ? `${n.id} · g${n.gen}` : n.id,
       sub: n.blocked ? `blocked after ${n.fails} failures` : n.skipped ? `${n.role ?? ""} · skipped`

@@ -306,7 +306,7 @@ export default class ForgeRuns extends View {
 
   // Compare this poll with the last one. Never on the first poll, and never for a run seen for the first time.
   announce(next) {
-    const snap = (f) => ({ phase: f.head?.phase ?? null, cycle: f.head?.cycle ?? null, dir: f.head?.dir ?? "", blocked: blockedOf(f), committed: f.progress?.committed ?? [], needs: needsOf(f)?.at ?? null });
+    const snap = (f) => ({ phase: f.head?.phase ?? null, cycle: f.head?.cycle ?? null, dir: f.head?.dir ?? "", blocked: blockedOf(f), committed: f.progress?.committed ?? [], needs: needsOf(f)?.at ?? null, gateWhy: f.gate?.why ?? null, approvedBy: f.gate?.approvedBy ?? null });
     // After a reload this.prev is empty: compare with the poll saved in shared state, so no event is lost.
     const saved = shared("forge.lastPoll");
     const prev = this.prev ?? (saved && typeof saved === "object" ? new Map(Object.entries(saved)) : null);
@@ -320,7 +320,9 @@ export default class ForgeRuns extends View {
     for (const f of next) {
       const was = prev.get(f.dir), now = this.prev.get(f.dir);
       if (!was) continue;
-      if (now.phase === "gate" && was.phase !== "gate") this.tell(f, "spec ready, approve or comment", "warning");
+      // An agent gate that came back says why; a gate the user picked says the usual line.
+      if (now.phase === "gate" && was.phase !== "gate") this.tell(f, now.gateWhy ? `the gate is yours: ${now.gateWhy}` : "spec ready, approve or comment", "warning");
+      if (now.approvedBy === "agent" && (was.approvedBy ?? null) !== "agent") this.tell(f, "the agent approved the spec, exec started", "info");
       for (const n of now.blocked) if (!was.blocked.includes(n)) this.tell(f, `${n} blocked, retry or skip`, "error");
       if (now.needs && now.needs !== (was.needs ?? null)) {
         const nd = needsOf(f);
@@ -329,7 +331,7 @@ export default class ForgeRuns extends View {
       if (now.phase === "done" && was.phase !== "done") this.tell(f, "done, push and create the PR", "success");
       const waves = f.progress?.waves;
       for (const k of now.committed) if (!was.committed.includes(k)) this.tell(f, `wave ${k} committed${waves ? ` of ${waves}` : ""}`, "success");
-      if (now.cycle !== was.cycle && /^\d+-cex/.test(now.dir)) this.tell(f, "TLA+ found a problem, back to grill", "warning");
+      if (now.cycle !== was.cycle && /^\d+-cex/.test(now.dir)) this.tell(f, "the check found a problem, back to grill", "warning");
     }
   }
 
@@ -374,7 +376,7 @@ export default class ForgeRuns extends View {
   }
 
   // Remove a run: `forge remove` ends its agents and chat, takes it off the list, and removes the worktrees forge
-  // made. The .forge folder (context, spec, history) and the branches stay.
+  // made, and deletes the .forge folder (context, spec, history). The branches stay. It cannot be brought back.
   removeRun(f, cx) {
     this.confirm = null;
     this.menuFor = null;
@@ -402,7 +404,7 @@ export default class ForgeRuns extends View {
       const removed = out.worktrees?.removed ?? [];
       const skipped = out.worktrees?.skipped ?? [];
       const body = [
-        `${f.ticket}: the .forge folder and the branches stay.`,
+        `${f.ticket}: its .forge folder is deleted. The branches stay.`,
         removed.length ? `Worktrees removed: ${removed.length}.` : "",
         ...skipped.map((x) => `Kept ${x.path}: ${x.reason}`),
       ].filter(Boolean).join("\n");
@@ -428,7 +430,7 @@ export default class ForgeRuns extends View {
     const { mark, color, note } = runState(f, t);
     const open = shared("forge.window")?.run === f.dir;
     const owner = sp.find((s) => s.id === owners.get(f.dir));
-    const tip = `${f.ticket} · ${owner ? `space ${owner.name}` : "no space"} · cycle ${h.cycle ?? "?"} · ${h.phase ?? "?"}${h.paused ? " · paused" : ""}${blockedOf(f).length ? ` · ${blockedOf(f).length} blocked: Retry or Skip in the run window` : ""}${nd ? ` · blocked: ${nd.role ?? "an agent"} needs ${nd.tool ?? nd.command}: Lift or Restart in the run window` : ""}${note ? ` · ${note}` : ""}`;
+    const tip = `${f.ticket} · ${owner ? `space ${owner.name}` : "no space"} · cycle ${h.cycle ?? "?"} · ${h.phase ?? "?"}${h.paused ? " · paused" : ""}${blockedOf(f).length ? ` · ${blockedOf(f).length} blocked: Retry or Skip in the run window` : ""}${nd ? ` · blocked: ${nd.role ?? "an agent"} needs ${nd.tool ?? nd.command}: Lift or Restart in the run window` : ""}${note ? ` · ${note}` : ""}${h.phase === "gate" && f.gate?.why ? ` · the gate is yours: ${f.gate.why}` : ""}`;
     if (collapsed) {
       return div().id(`run-${f.dir}`).size(30).flex_none().flex().items_center().justify_center().border(1)
         .border_color(open ? t.accent : t.border).text_color(color).tooltip(`${f.title || f.ticket} · ${tip}`)
@@ -462,7 +464,7 @@ export default class ForgeRuns extends View {
       .hover((s) => s.bg(t.foreground + "14").text_color(t.foreground)).tooltip(tip)
       .on_click((_e, cx) => { cx.stop_propagation(); act(cx); }).child(text);
     if (this.confirm === f.dir) return [
-      link(`run-rm-yes-${f.dir}`, "remove", t.blocked, "Ends its agents and chat, and removes the worktrees forge made. The .forge folder (context, spec, history) and the branches stay. A worktree with uncommitted changes is kept.", (cx) => this.removeRun(f, cx)),
+      link(`run-rm-yes-${f.dir}`, "remove", t.blocked, "Ends its agents and chat, removes the worktrees forge made, and deletes the .forge folder (context, spec, history). This cannot be undone. The branches stay. A worktree with uncommitted changes is kept.", (cx) => this.removeRun(f, cx)),
       link(`run-rm-no-${f.dir}`, "keep", t.dim, "Keep this run", (cx) => { this.confirm = null; this.menuFor = null; cx.notify(); }),
     ];
     if (this.menuFor === f.dir) return [

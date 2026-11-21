@@ -243,11 +243,12 @@ export default class Forge extends View {
           return;
         }
       }
-      // A TLA+ model's own result (verdict, trace, use case) comes first: the agent's output file can hold only its status.
+      // A model's own result (verdict, counterexample, use case) comes first: the agent's output file can hold only its status.
       let model = null;
-      if (phase === "verify" && id.startsWith("tla-")) {
+      const slug = /^(?:prove|tla)-(.+?)(?:-c\d+)?$/.exec(id)?.[1];
+      if (phase === "verify" && slug) {
         try {
-          model = await readTextFile(`${cyclePath}/verify/models/${id.slice(4)}/result.md`);
+          model = await readTextFile(`${cyclePath}/verify/models/${slug}/result.md`);
         } catch {
           model = null;
         }
@@ -417,7 +418,7 @@ export default class Forge extends View {
       .child(div().h(30).px(8).flex().items_center().rounded(6).border_1().border_color(t.input).child(Input.new(this.ticketIn).h_full().text_size(12)))
       .child(div().rounded(6).border_1().border_color(t.input).child(Textarea.new(this.goalIn).text_size(12)))
       .child(h_flex().justify_between().items_center()
-        .child(div().text_size(11).text_color(t.dim).child("Agents grill it, TLA+ checks it, then you approve."))
+        .child(div().text_size(11).text_color(t.dim).child("Agents grill it, Bend checks it, then the spec is approved: by you, or by an agent when the gate is Agent."))
         .child(this.button(t, "f-start", "Start", (cx) => this.start(cx), { primary: true }))));
   }
 
@@ -426,6 +427,9 @@ export default class Forge extends View {
     return h_flex().size_full().min_h(0)
       .child(div().id("f-gate-spec").flex_1().h_full().min_w(0).overflow_y_scrollbar().p(14).pt(50).border_r(1).border_color(t.border).child(TextView.markdown("f-gate-md", this.specText)))
       .child(v_flex().id("f-gate-side").w(320).flex_none().h_full().overflow_y_scrollbar().p(12).pt(50).gap(10)
+        // An agent gate that came back: say why first, so the user knows what to look at.
+        .when(Boolean(this.st?.gateOwner?.why), (e) => e.child(div().p(8).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12)
+          .child(`The agent gate came back to you: ${this.st.gateOwner.why}.`)))
         .child(div().font_semibold().child("Decisions the agents made for you"))
         .children(decisions.length ? decisions.map((d, i) => v_flex().id(`f-dec-${i}`).gap(4).p(8).rounded(8).bg(t.surface).border_1().border_color(t.border)
           .child(div().text_size(12).child(d.text)))

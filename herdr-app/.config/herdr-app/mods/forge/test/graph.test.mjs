@@ -184,3 +184,37 @@ test("stageDetail shows each model's verdict, and the stage box matches the summ
   // Without verdicts, the agents keep their own status.
   assert.equal(stageDetail(st, hist, "c1:verify").nodes.get("node:tla-a").status, "done");
 });
+
+test("stageDetail reads the verdict of a prove- node (Bend) the same way", () => {
+  const st = { cycle: 2, phase: "grill", nodes: [] };
+  const hist = [
+    { cycle: 1, dir: "001-initial", start: "grill", slug: "initial", reason: null, from: null, phase: "verify",
+      nodes: [
+        { id: "prove-a", phase: "verify", gen: 0, status: "done", role: "proof-writer" },
+        { id: "prove-b", phase: "verify", gen: 0, status: "done", role: "proof-writer" },
+      ] },
+    { cycle: 2, dir: "002-cex-a", start: "grill", slug: "cex-a", reason: "a fails", from: null, phase: "grill", nodes: [] },
+  ];
+  const verdicts = { 1: { models: 2, failed: 1, bySlug: { a: "COUNTEREXAMPLE", b: "PASS" } } };
+  const d = stageDetail(st, hist, "c1:verify", verdicts);
+  assert.deepEqual([d.nodes.get("node:prove-a").status, d.nodes.get("node:prove-a").sub], ["failed", "counterexample"]);
+  assert.deepEqual([d.nodes.get("node:prove-b").status, d.nodes.get("node:prove-b").sub], ["done", "pass"]);
+  assert.equal(d.nodes.get("stage:c1:verify").status, "failed");
+  assert.equal(d.nodes.get("node:prove-a").node.cycleDir, "001-initial");
+  // Without verdicts, the agents keep their own status.
+  assert.equal(stageDetail(st, hist, "c1:verify").nodes.get("node:prove-a").status, "done");
+});
+
+test("stageDetail reads the verdict of a re-check prove- node (prove-<slug>-c<n>) under the same slug", () => {
+  const st = { cycle: 2, phase: "grill", nodes: [] };
+  const hist = [
+    { cycle: 1, dir: "001-initial", start: "grill", slug: "initial", reason: null, from: null, phase: "verify",
+      nodes: [
+        { id: "prove-a-c2", phase: "verify", gen: 0, status: "done", role: "proof-writer" },
+      ] },
+    { cycle: 2, dir: "002-cex-a", start: "grill", slug: "cex-a", reason: "a fails", from: null, phase: "grill", nodes: [] },
+  ];
+  const verdicts = { 1: { models: 1, failed: 1, bySlug: { a: "COUNTEREXAMPLE" } } };
+  const d = stageDetail(st, hist, "c1:verify", verdicts);
+  assert.deepEqual([d.nodes.get("node:prove-a-c2").status, d.nodes.get("node:prove-a-c2").sub], ["failed", "counterexample"]);
+});

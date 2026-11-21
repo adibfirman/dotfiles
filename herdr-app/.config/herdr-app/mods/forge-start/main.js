@@ -89,8 +89,7 @@ export default class ForgeStart extends View {
           if (stale()) return;
           this.repo = { main: common.stdout.trim().replace(/\/\.git\/?$/, ""), top: top.stdout.trim() };
         }
-        // --removed: also the runs taken off the list whose folder stayed (Restore brings them back).
-        const r = await forge(["runs", "--removed"], this.repo.main);
+        const r = await forge(["runs"], this.repo.main);
         if (stale()) return;
         if (!r.ok) throw new Error(r.err);
         this.runs = JSON.parse(r.out).filter((x) => x.main === this.repo.main);
@@ -103,7 +102,7 @@ export default class ForgeStart extends View {
         if (ls.ok) this.lessons = jsonOf(ls);
         cx.notify();
         // A run whose PR is merged continues in a new run (Q44), not as a follow-up on a merged branch.
-        for (const x of this.runs.filter((y) => y.repo && y.branch && !y.removed)) {
+        for (const x of this.runs.filter((y) => y.repo && y.branch)) {
           const pr = await exec("gh", ["pr", "list", "--repo", x.repo, "--head", x.branch, "--state", "merged", "--json", "number", "--limit", "1"], { timeout: 30_000 }).catch(() => null);
           if (stale()) return;
           if (pr?.code === 0 && JSON.parse(pr.stdout || "[]").length) this.merged.add(x.dir);
@@ -186,7 +185,7 @@ export default class ForgeStart extends View {
     });
   }
 
-  // A new run that starts from an earlier run (live or removed): its best spec and its newest plan become refs.
+  // A new run that starts from an earlier run: its best spec and its newest plan become refs.
   continueFrom(cx, r) {
     cx.spawn(async (cx) => {
       const st = await forge(["status", "--run", r.dir], r.main);
@@ -198,24 +197,7 @@ export default class ForgeStart extends View {
     });
   }
 
-  // A removed run comes back: listed again, its worktrees made again on the kept branches, in the picked space.
-  // It starts no agent: open it, then continue in its Chat.
-  restore(cx, r) {
-    if (this.busy || !this.space || !this.repo) return;
-    this.busy = `restoring ${r.ticket}`;
-    this.error = null;
-    cx.notify();
-    cx.spawn(async (cx) => {
-      const res = await forge(["restore", "--run", r.dir, "--space", this.space], this.repo.main);
-      this.busy = null;
-      if (res.ok) notify({ title: `Forge: ${r.ticket} restored`, body: "Open it, then continue in its Chat.", level: "success" });
-      else this.error = res.err;
-      cx.notify();
-      if (res.ok) this.load(cx);
-    });
-  }
-
-  // Grill: Auto | With me, and Checks: Full | Light | Off. A pick is saved as this repo's default (forge config),
+  // Grill: Auto | With me, Checks: Full | Light | Off, Gate: You | Agent, Size: Small | Normal, and Verify: Agent | Program. A pick is saved as this repo's default (forge config),
   // and Start passes it to forge init.
   runOptions(t) {
     const s = this.settings;
@@ -227,6 +209,9 @@ export default class ForgeStart extends View {
       .children(items);
     const grill = s?.grill?.value ?? "auto";
     const checks = s?.checks?.value ?? "light";
+    const gate = s?.gate?.value ?? "me";
+    const size = s?.size?.value ?? "normal";
+    const coord = s?.coord?.value ?? "agent";
     return v_flex().gap(6).pt(2)
       .child(row("Grill", [
         chip("fs-grill-auto", "Auto", grill === "auto", "Agents ask and decide; you review the decisions at the gate.", (cx) => this.config(cx, ["grill", "auto"])),
@@ -236,6 +221,18 @@ export default class ForgeStart extends View {
         chip("fs-checks-full", "Full", checks === "full", "Tests, typecheck, and lint in every unit and every wave.", (cx) => this.config(cx, ["checks", "full"])),
         chip("fs-checks-light", "Light", checks === "light", "Only the changed files' tests and typecheck per wave; the full suite and build once at the end.", (cx) => this.config(cx, ["checks", "light"])),
         chip("fs-checks-off", "Off", checks === "off", "No tests or builds. The PR says checks were not run.", (cx) => this.config(cx, ["checks", "off"])),
+      ]))
+      .child(row("Gate", [
+        chip("fs-gate-me", "You", gate === "me", "You read the spec and approve it or comment.", (cx) => this.config(cx, ["gate", "me"])),
+        chip("fs-gate-agent", "Agent", gate === "agent", "An approver agent approves the spec or sends it back. The gate comes back to you after 2 send-backs, for a weakening that the approver did not accept, for a skipped invariant, or for a repo an agent added.", (cx) => this.config(cx, ["gate", "agent"])),
+      ]))
+      .child(row("Size", [
+        chip("fs-size-small", "Small", size === "small", "A small task: at most 2 invariants and 2 grill rounds, so verify stays short.", (cx) => this.config(cx, ["size", "small"])),
+        chip("fs-size-normal", "Normal", size === "normal", "Up to 6 invariants, and as many grill rounds as the task needs.", (cx) => this.config(cx, ["size", "normal"])),
+      ]))
+      .child(row("Verify", [
+        chip("fs-coord-agent", "Agent", coord === "agent", "A coordinator agent runs the verify phase, as before.", (cx) => this.config(cx, ["coord", "agent"])),
+        chip("fs-coord-program", "Program", coord === "program", "A program runs the verify phase: its decisions are Bend code with proven laws. No coordinator agent, so it costs less. New: use Agent if a run stalls in verify.", (cx) => this.config(cx, ["coord", "program"])),
       ]));
   }
 
@@ -411,16 +408,17 @@ export default class ForgeStart extends View {
       const repoLines = repos.length ? `repos:\n${repos.map((x) => `  - ${x}`).join("\n")}\n` : "";
       await writeTextFile(file, `---\nticket: ${ticket || "none"}\n${repoLines}${refLines}---\n${goal}\n`, null);
       // A workspace root has no git: forge init sees that and starts a workspace run. A repo runs --here.
-      // --grill and --checks: the switches above the Start button (also kept as this repo's defaults).
+      // --grill, --checks, --gate, and --size: the switches above the Start button (also kept as this repo's defaults).
       // --space: the space picked at the top (saved in run.json; the sidebar colors the run with it).
-      const opts = ["--grill", this.settings?.grill?.value ?? "auto", "--checks", this.settings?.checks?.value ?? "light", "--space", this.space];
+      const opts = ["--grill", this.settings?.grill?.value ?? "auto", "--checks", this.settings?.checks?.value ?? "light", "--gate", this.settings?.gate?.value ?? "me", "--size", this.settings?.size?.value ?? "normal", "--space", this.space];
       const init = await forge([...(this.workspace ? ["init", file] : ["init", file, "--here"]), ...opts], this.repo.top);
       if (!init.ok) throw new Error(init.err);
       const st = JSON.parse(init.out);
       const coord = await forge(["coord", "--run", st.run], this.repo.main);
       if (!coord.ok) {
-        // The run exists but nothing runs it: delete it whole (--purge), so no dead row or half-made folder stays.
-        await forge(["remove", "--purge", "--run", st.run], this.repo.main);
+        // The run exists but nothing runs it: remove it, so no dead row or half-made folder stays. The worktree
+        // the start ran in stays (--keep-worktrees).
+        await forge(["remove", "--keep-worktrees", "--run", st.run], this.repo.main);
         throw new Error(coord.err);
       }
       // "With me": the run window opens now, so round 1 shows up in front of you. An Auto run opens only when you
@@ -448,7 +446,6 @@ export default class ForgeStart extends View {
       .when(!this.busy, (e) => e.on_click((_e, cx) => f(cx))).child(text);
     const phase = (r) => {
       const h = r.head ?? {};
-      if (r.removed) return [null, "removed", t.dim];
       return h.phase === "gate" ? ["circle-alert", "waiting for you", t.accent] : h.phase === "done" ? ["check", "done", t.done] : ["circle-dot", h.phase ?? "?", t.working];
     };
     const where = this.workspace ? "workspace" : "repo";
@@ -487,9 +484,7 @@ export default class ForgeStart extends View {
                   .child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(color).when(Boolean(mark), (x) => x.child(ico(mark, 12))).child(state)))
                 .child(h_flex().gap(8).justify_end().items_center()
                   .when(this.merged.has(r.dir), (x) => x.child(div().flex_1().text_size(11.5).text_color(t.done).child("PR merged")))
-                  .when(!r.removed, (x) => x.child(button(`fs-open-${i}`, "Open", () => { this.openPanel(r); this.close(); })))
-                  // A removed run (its folder stayed): Restore lists it again, its worktrees made again, in the picked space.
-                  .when(Boolean(r.removed), (x) => x.child(button(`fs-restore-${i}`, "Restore", (cx) => this.restore(cx, r))))
+                  .child(button(`fs-open-${i}`, "Open", () => { this.openPanel(r); this.close(); }))
                   // Follow-ups go through the run chat (Chat in the run window), the one place for them.
                   .when(Boolean(r.hasSpec), (x) => x.child(button(`fs-cont-${i}`, "New run from this", (cx) => this.continueFrom(cx, r)))));
             }))
@@ -508,7 +503,7 @@ export default class ForgeStart extends View {
             .when(Boolean(this.doc && !this.doc.ok), (y) => y.child(this.doctorView(t)))
             .child(this.runOptions(t))
             .child(h_flex().justify_between().items_center().pt(2)
-              .child(div().text_size(11).text_color(t.dim).child(this.settings?.grill?.value === "me" ? "You answer the grill, TLA+ checks it, then you approve." : "Agents grill it, TLA+ checks it, then you approve."))
+              .child(div().text_size(11).text_color(t.dim).child(`${this.settings?.grill?.value === "me" ? "You answer the grill" : "Agents grill it"}, Bend checks it, then ${this.settings?.gate?.value === "agent" ? "an agent approves" : "you approve"}.`))
               .child(button("fs-start", "Start", (cx) => this.start(cx), true)))))
         .child(h_flex().id("fs-settings-toggle").gap(4).items_center().text_size(12).font_semibold().text_color(t.muted).cursor_pointer().hover((x) => x.text_color(t.foreground))
           .on_click((_e, cx) => { this.settingsOpen = !this.settingsOpen; cx.notify(); })
