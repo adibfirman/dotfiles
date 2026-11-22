@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { addLesson, allowPrefix, checkCommands, doctor, lessons, needsOf } from "../src/checks";
+import { addLesson, allowPrefix, checkCommands, doctor, folderChecks, lessons, needsOf, runChecks } from "../src/checks";
 import { agentPath } from "../src/env";
 import { spawnNode } from "../src/spawn";
 import { status } from "../src/status";
 import { add, hcCalls, setup, toExec } from "./helpers";
-import { commandLike, deny, force } from "../src/config";
+import { commandLike, deny, force, setCheck } from "../src/config";
 
 test("checks: a pnpm repo gets the pnpm forms; a Go repo the go forms", () => {
   const env = setup();
@@ -21,9 +21,20 @@ test("checks: a pnpm repo gets the pnpm forms; a Go repo the go forms", () => {
   expect(checkCommands(go)).toMatchObject({ test: "go test ./...", typecheck: "go vet ./...", lint: "gofmt -l .", programs: ["go", "gofmt"] });
 });
 
+test("checks: a project test command replaces the one the files give, with its folder, in a run and before a run", () => {
+  const env = setup();
+  writeFileSync(join(env.repo, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+  writeFileSync(join(env.repo, "pnpm-lock.yaml"), "");
+  expect(checkCommands(env.repo).test).toBe("pnpm test");
+  mkdirSync(join(env.repo, "app"), { recursive: true });
+  setCheck(env.repo, "test", "./run-tests.sh", "app");
+  expect(runChecks(env.run)[0]).toMatchObject({ test: "./run-tests.sh", testDir: "app", typecheckDir: "." });
+  expect(folderChecks(env.repo)[0]).toMatchObject({ test: "./run-tests.sh", testDir: "app" });
+});
+
 test("doctor: a program missing from the agents' PATH fails, with that PATH in the report", () => {
   const env = setup(); // a repo with no GitHub remote: no gh login check over the network
-  const r = doctor([{ repo: "x", worktree: env.repo, test: null, typecheck: null, lint: null, build: null, other: [], programs: ["git", "no-such-tool-xyz"] }]);
+  const r = doctor([{ repo: "x", worktree: env.repo, test: null, typecheck: null, testDir: ".", typecheckDir: ".", lint: null, build: null, other: [], programs: ["git", "no-such-tool-xyz"] }]);
   expect(r.ok).toBe(false);
   expect(r.items.find((i) => i.name === "no-such-tool-xyz")).toEqual({ name: "no-such-tool-xyz", ok: false, detail: "not found on the agents' PATH" });
   expect(r.items.find((i) => i.name === "git")!.ok).toBe(true);

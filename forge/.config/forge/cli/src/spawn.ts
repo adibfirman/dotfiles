@@ -103,6 +103,7 @@ export function claudeArgs(run: Run, phase: string, role: string, id: string, cy
   const outDir = isCoordinator(role) ? cycleDir : join(cycleDir, phase);
   mkdirSync(outDir, { recursive: true });
   const stateDeny = ["**/events.jsonl", "**/queue.jsonl", "run.json", "HEAD"].map((f) => `Edit(${abs(join(run.dir, f))})`);
+  stateDeny.push(`Edit(${abs(join(run.dir, "setup.json"))})`, `Edit(${abs(join(run.main, ".forge", "config.json"))})`);
   const modeDeny = role === "brief" ? FORGE_MODE_DENY.filter((t) => t !== "Agent" && t !== "Task") : FORGE_MODE_DENY;
   const deny = [...rules, ...stateDeny, ...modeDeny];
 
@@ -281,6 +282,52 @@ export function isLive(terminal: string): boolean {
     return d.state === "live" && (d.exit_code === null || d.exit_code === undefined);
   } catch {
     return false;
+  }
+}
+
+/**
+ * What an agent's terminal does now. `working`: the agent runs. `idle`: the agent ended its turn and waits at its
+ * prompt. `gone`: the terminal is closed, or it exited. A live terminal whose turn is 0 is still starting, so it is
+ * working. A live terminal with a turn of 1 or more is idle when its status is done, idle, blocked, or error.
+ */
+export type AgentState = "working" | "idle" | "gone";
+
+const IDLE_STATUSES: readonly unknown[] = ["done", "idle", "blocked", "error"];
+const HC_GET_TRIES = 3;
+const HC_GET_PAUSE_MS = 200;
+
+function pause(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** One `hc get` read. The shape is null when the call failed or its output is not a JSON object. */
+function readTerminal(terminal: string): { state?: unknown; exit_code?: unknown; turn?: unknown; status?: { state?: unknown } } | null {
+  const r = hc(["get", terminal, "--json"]);
+  if (r.code !== 0) return null;
+  try {
+    const d: unknown = JSON.parse(r.out);
+    return d !== null && typeof d === "object" ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The turn count of a terminal now. 0 when hc cannot read it or the terminal has no turn yet. */
+export function terminalTurn(terminal: string): number {
+  const t = Number(readTerminal(terminal)?.turn);
+  return Number.isFinite(t) ? t : 0;
+}
+
+export function agentState(terminal: string): AgentState {
+  for (let attempt = 1; ; attempt++) {
+    const d = readTerminal(terminal);
+    if (d) {
+      if (d.state !== "live" || (d.exit_code !== null && d.exit_code !== undefined)) return "gone";
+      if (!(Number(d.turn) >= 1)) return "working";
+      return IDLE_STATUSES.includes(d.status?.state) ? "idle" : "working";
+    }
+    if (attempt >= HC_GET_TRIES) return "gone";
+    pause(HC_GET_PAUSE_MS);
   }
 }
 

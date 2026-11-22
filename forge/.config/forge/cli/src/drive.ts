@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { appendEvent, currentCycleDir, loadState, readLines, Refused, type Run } from "./append";
 import { bend } from "./bend";
 import { execNext, grillNext, verifyNext, type Act } from "./core";
-import { ctxOf, noteIn, runAct, setupStep, setupWaiting, stopCause, stopRun, writeReportFile, type ActDeps, type Ctx, type Phase, type PhaseView } from "./acts";
-import { execView, grillView, verifyView } from "./snapshot";
+import { ctxOf, noteIn, nudgeNode, runAct, setupStep, setupWaiting, stopCause, stopRun, writeReportFile, type ActDeps, type Ctx, type Phase, type PhaseView } from "./acts";
+import { agentCheckOf, execView, grillView, verifyView } from "./snapshot";
 import { isLive } from "./spawn";
 
 // `forge drive`: the program that runs the flow. Each round it runs the setup step, takes the snapshot of the phase
@@ -23,6 +23,7 @@ function withDefaults(deps?: Partial<DriveDeps>): DriveDeps {
   return {
     ...deps,
     live: deps?.live ?? isLive,
+    agent: agentCheckOf(deps ?? {}),
     check: deps?.check ?? ((dir: string) => bend(dir).verdict),
     sleep: deps?.sleep ?? ((ms: number) => Bun.sleepSync(ms)),
     log: deps?.log ?? ((line: string) => console.log(line)),
@@ -121,6 +122,8 @@ function runRound(run: Run, d: DriveDeps, waitMs: number): Round {
     return { acts: [{ kind: "Wait" }], why: "continue", refused: 0 };
   }
   const { view, acts } = decide(run, d, phase);
+  // An idle agent with no answer gets its one message in this try (snapshot.ts nudgesOf).
+  for (const n of view.nudges ?? []) nudgeNode(run, d.log, cycleDir, n.id, n.gen, n.path);
   const c: Ctx = ctxOf(run, d, phase, view);
   let refused = 0;
   let lastRefusal: string | undefined;

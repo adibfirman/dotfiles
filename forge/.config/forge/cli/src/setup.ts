@@ -23,9 +23,14 @@ export interface TestResult { repo: string; kind: "test" | "typecheck"; command:
 const INSTALL_LIMIT_MS = 15 * 60 * 1000;
 const TAIL_LINES = 20;
 
-/** The default exec: `sh -c` with a 15 minute limit. A run over the limit counts as a failure. */
+/** The environment of a command that the program runs itself: a copy of the program's own environment, agent variables included. */
+export function programEnv(): NodeJS.ProcessEnv {
+  return { ...process.env };
+}
+
+/** The default exec: `sh -c` with a 15 minute limit, in programEnv. A run over the limit counts as a failure. */
 export function defaultExec(command: string, cwd: string): ExecResult {
-  const r = spawnSync("sh", ["-c", command], { cwd, encoding: "utf8", timeout: INSTALL_LIMIT_MS, maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync("sh", ["-c", command], { cwd, encoding: "utf8", env: programEnv(), timeout: INSTALL_LIMIT_MS, maxBuffer: 64 * 1024 * 1024 });
   return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
 }
 
@@ -75,9 +80,9 @@ export function runInstall(run: Run, deps: SetupDeps, command?: string): Install
 }
 
 /**
- * Runs the test and typecheck commands of each check repo of the run. Saves each output in outDir as
- * `<repo>-<kind>.txt`, and writes outFile: a JSON list of { repo, kind, command, code, out }. A missing command
- * gives no entry.
+ * Runs the test and typecheck commands of each check repo of the run, each in its folder (`testDir`, `typecheckDir`,
+ * under the worktree). Saves each output in outDir as `<repo>-<kind>.txt`, and writes outFile: a JSON list of
+ * { repo, kind, command, code, out }. A missing command gives no entry.
  */
 export function runTests(run: Run, deps: SetupDeps, outFile: string, outDir: string): TestResult[] {
   mkdirSync(outDir, { recursive: true });
@@ -86,7 +91,10 @@ export function runTests(run: Run, deps: SetupDeps, outFile: string, outDir: str
     for (const kind of ["test", "typecheck"] as const) {
       const command = check[kind];
       if (!command) continue;
-      const r = deps.exec(command, check.worktree);
+      const dir = kind === "test" ? check.testDir : check.typecheckDir;
+      const folder = join(check.worktree, dir);
+      // A folder that is missing in the worktree fails the check with code 1; the command does not run.
+      const r: ExecResult = existsSync(folder) ? deps.exec(command, folder) : { code: 1, out: `forge: the folder ${dir} does not exist in ${check.worktree}` };
       const out = join(outDir, `${check.repo}-${kind}.txt`);
       writeFileSync(out, r.out);
       list.push({ repo: check.repo, kind, command, code: r.code, out });

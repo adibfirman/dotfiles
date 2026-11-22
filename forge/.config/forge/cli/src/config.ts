@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { Refused } from "./append";
 import { DEFAULT_RETRY_CAP } from "./events";
 import { toolPrefix } from "./mcp";
@@ -127,6 +127,44 @@ export function setSetup(main: string, command: string) {
   writeConfig(main, { ...readConfig(main), setup: v });
 }
 
+export const CHECK_KINDS = ["test", "typecheck"] as const;
+export type CheckKind = (typeof CHECK_KINDS)[number];
+/** A project check command, and the folder it runs in, relative to the worktree root ("." is the root). */
+export interface CheckSetting { command: string; dir: string }
+export type CheckSettings = Partial<Record<CheckKind, CheckSetting | null>>;
+
+/** A check folder is inside the worktree: not absolute, and no `..` part. */
+export const checkDirOk = (dir: string) => dir !== "" && !isAbsolute(dir) && !dir.split(/[\\/]/).includes("..");
+
+/** The project check command of one kind, or null when none is set or the saved value is not valid. */
+export function checkSetting(main: string, kind: CheckKind): CheckSetting | null {
+  const v = readConfig(main)[kind];
+  if (v === null || typeof v !== "object") return null;
+  const { command, dir } = v as Record<string, unknown>;
+  if (typeof command !== "string" || !commandLike(command.trim())) return null;
+  const folder = typeof dir === "string" ? dir : ".";
+  return checkDirOk(folder) ? { command: command.trim(), dir: folder } : null;
+}
+
+/** The project check commands of one repo, for the checks of a run. */
+export const checkSettingsOf = (main: string): CheckSettings => ({ test: checkSetting(main, "test"), typecheck: checkSetting(main, "typecheck") });
+
+/** Set one project check command with its folder (default the root), or clear it when `command` is null. */
+export function setCheck(main: string, kind: CheckKind, command: string | null, dir?: string) {
+  const cur = readConfig(main);
+  if (command === null) {
+    delete cur[kind];
+    writeConfig(main, cur);
+    return;
+  }
+  const v = command.trim();
+  if (!commandLike(v)) throw new Refused(`"${v}" is not a command: give a program and its words`);
+  const folder = dir ?? ".";
+  if (!checkDirOk(folder)) throw new Refused(`--dir must be a folder inside the worktree, not "${folder}"`);
+  if (!existsSync(join(main, folder))) throw new Refused(`the folder ${folder} does not exist`);
+  writeConfig(main, { ...cur, [kind]: { command: v, dir: folder } });
+}
+
 /** Keep the dialog's last pick of the grill mode for this repo. */
 export function setRunDefault(main: string, key: "grill", value: string) {
   if (!(GRILL_MODES as readonly string[]).includes(value)) throw new Refused(`${key} must be ${GRILL_MODES.join(", ")}, not "${value}"`);
@@ -189,6 +227,8 @@ export function settings(main: string, worktree = main) {
     grill: { value: projectGrill(main), from: readConfig(main).grill ? "project" : "default" },
     "grill-rounds": { value: projectGrillRounds(main), from: readConfig(main)["grill-rounds"] ? "project" : "default" },
     setup: { value: projectSetup(main), from: projectSetup(main) ? "project" : "default" },
+    test: { value: checkSetting(main, "test"), from: readConfig(main).test ? "project" : "default" },
+    typecheck: { value: checkSetting(main, "typecheck"), from: readConfig(main).typecheck ? "project" : "default" },
     // The limits in force for this repo: each is the project value, or its default when not set.
     // The environment value wins when it is valid (the value a new cycle takes), else the repo's setting.
     limits: {

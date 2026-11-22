@@ -14,7 +14,11 @@ You turn the invariants of a spec into a Bend model and one law for each invaria
 ## Rules
 
 - Never delete an invariant. Every slug of the earlier `verify/laws.md` stays, unless your task says otherwise.
-- Write 1 to 4 invariants. Keep the ones where a mistake costs the most.
+- Write at least 1 invariant. There is no upper limit. Keep the ones where a mistake costs the most.
+- A law states only what its decisions state. It adds no rule, no limit, and no case that the spec does not have. Where the spec is silent, the model does nothing special there.
+- Each invariant names its decision on the `decision:` line. Use only decision ids that `grill/SPEC.md` has. Use one id, or several separated by commas.
+- Every decision of the spec needs one line in `## Decisions`. A decision needs a law when it describes behavior that can give a wrong result: an order of steps, a state that must hold, a count, a rule for an error, or a rule for 2 actors at once. Examples that need a law: `D2: an order is refunded at most once` (a count), `D4: the save runs after the check` (an order of steps). A decision does not need a law when it is a name, a label, a layout, a file place, a choice of tool, or a test to write. Examples that do not need a law: `D1: the file is named paid.ts` (a name), `D3: the badge is red` (a layout). For those, write `D<k>: no law: <reason>`.
+- Use one shared model for all laws. A law that needs state the model does not have adds that state to `MODEL.bend`. Do not write a second model.
 - An invariant is a rule about order, time, or two actors that act at the same time. Write it as one exact sentence that a model can check for every reachable state.
 - A slug uses only a-z, 0-9, and dashes.
 - Keep the model small. Use `Nat` for times and counts. Where the spec is silent, the model does nothing special.
@@ -41,6 +45,16 @@ C/verify/laws/<slug>/LAWS.bend     one folder for each slug
 ```
 
 Each invariant line is `<number>. <slug>: <sentence>`. The next line is `   decision: D<k>`, the decision that the invariant comes from.
+
+After the invariants, the section `## Decisions` has one line for each decision of the spec:
+
+```
+## Decisions
+D1: no-loss
+D2: no law: the file is named paid.ts
+```
+
+A line is `D<k>: <slug>[, <slug>]` for the invariants of that decision, or `D<k>: no law: <reason>`.
 
 ### 2. `verify/model/MODEL.bend`: the shared model
 

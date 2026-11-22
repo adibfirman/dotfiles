@@ -195,16 +195,18 @@ describe("reportMd", () => {
       { id: "D2", text: "The bar reads the core list.", reference: "`mods/bar.js:9`", agent: false },
     ],
     laws: [{ slug: "one-btop", sentence: "at most one btop", verdict: "PASS", mutation: "caught", codeLine: "/w/main.js:4" }],
+    noLaw: [{ id: "D3", reason: "the badge is red" }],
     review: "### Must fix\n- none",
     tests: "0 new failures",
     fixRounds: 1,
+    steps: ["link the mod into ~/.config/herdr-app/mods/", "log in to the cloud console"],
     commit: "abc1234",
     stopReason: null,
   };
 
   test("prints the sections in order", () => {
     const out = reportMd(data);
-    const order = ["## Changed laws", "## Decisions", "## Laws", "## Review and tests", "## Result"].map((h) => out.indexOf(h));
+    const order = ["## Changed laws", "## Decisions", "## Laws", "## Review and tests", "## Steps for you", "## Result"].map((h) => out.indexOf(h));
     for (const i of order) expect(i).toBeGreaterThan(-1);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
   });
@@ -229,6 +231,21 @@ describe("reportMd", () => {
   test("prints the stop reason when there is no commit", () => {
     const out = reportMd({ ...data, commit: null, stopReason: "setup failed: bun install" });
     expect(out).toContain("Stopped: setup failed: bun install");
+  });
+
+  test("lists the decisions without a law below the laws table", () => {
+    const out = reportMd(data);
+    const block = out.split("## Laws")[1].split("## Review and tests")[0];
+    expect(block).toContain("Decisions without a law\n\n- D3: the badge is red\n");
+    expect(block.indexOf("| Slug |")).toBeLessThan(block.indexOf("Decisions without a law"));
+    expect(reportMd({ ...data, noLaw: [] })).toContain("Decisions without a law\n\nNone\n");
+  });
+
+  test("lists each step, and prints None when there are none", () => {
+    const out = reportMd(data);
+    expect(out).toContain("## Steps for you\n\n- link the mod into ~/.config/herdr-app/mods/\n- log in to the cloud console\n\n## Result");
+    expect(reportMd({ ...data, steps: [] })).toContain("## Steps for you\n\nNone\n\n## Result");
+    expect(reportMd({ ...data, steps: [], stepsText: "**run the tool**\n-" })).toContain("## Steps for you\n\n**run the tool**\n-\n\n## Result");
   });
 });
 

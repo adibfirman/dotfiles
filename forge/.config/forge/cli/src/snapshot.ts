@@ -9,7 +9,7 @@ import { Refused, type Event, type NodeState } from "./events";
 import { lawMarks, outcomeOf, planLines, recapProblem, roundQuestions, specInvariants, type Checks, type NodeInput, type Outcome, type PlanLine } from "./facts";
 import { projectFixRounds } from "./config";
 import { codeWorktrees, runOptions } from "./repos";
-import { isLive, nodeSpawnId, spawnInfo } from "./spawn";
+import { agentState, isLive, nodeSpawnId, spawnInfo, terminalTurn, type AgentState } from "./spawn";
 import { grillMode } from "./agents";
 
 // The state of one phase as one value (design section 5 and 6). The core decides from these values. Nothing here
@@ -18,13 +18,22 @@ import { grillMode } from "./agents";
 /** A node of the view, with the core id `n` (from 1). */
 export interface ViewNode { id: string; n: number; role: string; slug?: string; target?: string; gen: number; wave?: number }
 
-/** The checks that the views need. `live` tells whether a terminal still runs. The others are the checks of `Checks`. */
+/**
+ * The checks that the views need. `live` tells whether a terminal still runs. `agent` tells whether it works, is idle
+ * (its turn ended, it waits at the prompt), or is gone. The others are the checks of `Checks`.
+ */
 export interface Deps extends Checks {
   live: (terminal: string) => boolean;
+  agent: (terminal: string) => AgentState;
+  /** The turn count of a terminal now. The real check reads it through hc when this is not given. */
+  turn?: (terminal: string) => number;
 }
 
-export interface GrillView { snap: GrillSnap; nodes: ViewNode[]; cycleDir: string; specPath: string; rounds: number[] }
-export interface VerifyView { snap: VerifySnap; nodes: ViewNode[]; cycleDir: string; laws: { slug: string; sentence: string }[]; lawsPath: string; specPath: string }
+/** A running node whose agent is idle and has no answer yet: the driver sends it one message. */
+export interface Nudge { id: string; gen: number; terminal: string; path: string }
+
+export interface GrillView { snap: GrillSnap; nodes: ViewNode[]; cycleDir: string; specPath: string; rounds: number[]; nudges: Nudge[] }
+export interface VerifyView { snap: VerifySnap; nodes: ViewNode[]; cycleDir: string; laws: { slug: string; sentence: string }[]; lawsPath: string; specPath: string; nudges: Nudge[] }
 export interface ExecView {
   snap: ExecSnap;
   nodes: ViewNode[];
@@ -34,6 +43,50 @@ export interface ExecView {
   laws: { slug: string; sentence: string }[];
   lawsPath: string;
   specPath: string;
+  nudges: Nudge[];
+}
+
+/** The agent check of the deps: the given `agent`; else, with a given `live`, working or gone from it; else the real check. */
+export function agentCheckOf(given: { live?: (terminal: string) => boolean; agent?: (terminal: string) => AgentState }): (terminal: string) => AgentState {
+  if (given.agent !== undefined) return given.agent;
+  if (given.live !== undefined) {
+    const live = given.live;
+    return (terminal: string) => (live(terminal) ? "working" : "gone");
+  }
+  return agentState;
+}
+
+/** The text of the message that the driver sends to an idle agent with no answer. */
+export const nudgeText = (path: string) =>
+  `forge: your output file ${path} is missing or has no STATUS: line. Write it now, with your result, a SUMMARY: line, and STATUS: done or STATUS: failed: <reason> as the last line.`;
+
+/** The detail of the failure of an idle agent that got its message and still has no answer. */
+export const IDLE_DETAIL = "the agent ended its turn with no output file";
+
+/** A nudged idle agent that has not answered within this time fails. */
+export const NUDGE_LIMIT_MS = 120_000;
+
+/** The nudge of the node's current try: a comment with data.nudged = id after the node's last start, or null. */
+export function nudgeOfTry(events: Event[], id: string): { turn: number; at: number } | null {
+  let start = -1;
+  let nudge = -1;
+  events.forEach((e, i) => {
+    if (e.kind === "node_start" && e.node === id) start = i;
+    if (e.kind === "comment" && e.data?.nudged === id) nudge = i;
+  });
+  if (nudge <= start) return null;
+  const d = events[nudge].data ?? {};
+  return { turn: Number(d.turn) || 0, at: Number(d.at) || 0 };
+}
+
+/** True when the node got its nudge in its current try. */
+export function nudgedThisTry(events: Event[], id: string): boolean {
+  return nudgeOfTry(events, id) !== null;
+}
+
+/** A nudged idle agent has had its chance when its turn rose after the nudge, or the nudge is 2 minutes old. */
+export function nudgeLapsed(nudge: { turn: number; at: number }, turnNow: number, now: number): boolean {
+  return turnNow > nudge.turn || now - nudge.at >= NUDGE_LIMIT_MS;
 }
 
 type Phase = "grill" | "verify" | "exec";
@@ -94,6 +147,7 @@ function lawCheckOf(dir: string): { ok: boolean; out: string } {
 function depsOf(run: Run, given?: Partial<Deps>): Deps {
   const defaults: Deps = {
     live: isLive,
+    agent: agentCheckOf(given ?? {}),
     check: (dir: string) => bend(dir).verdict,
     lawCheck: lawCheckOf,
     fileLines: (path: string) => fileLinesIn(run, path),
@@ -177,11 +231,17 @@ function readFresh(c: Ctx, file: string, id: string): string | null {
   return readFileSync(file, "utf8");
 }
 
-/** A running node counts as live when its terminal still runs. */
-function isLiveNode(c: Ctx, e: Entry): boolean {
-  if (e.node.status !== "running") return false;
+/** The state of the agent of a running node, or null when the node is not running or has no spawn record. */
+function agentOfNode(c: Ctx, e: Entry): AgentState | null {
+  if (e.node.status !== "running") return null;
   const info = spawnInfo(c.cycleDir, nodeSpawnId(e.id, e.node.gen));
-  return info !== null && c.deps.live(info.terminal);
+  return info === null ? null : c.deps.agent(info.terminal);
+}
+
+/** The turn count of the terminal of a running node: 0 when it has no spawn record. */
+function turnOfNode(c: Ctx, e: Entry): number {
+  const info = spawnInfo(c.cycleDir, nodeSpawnId(e.id, e.node.gen));
+  return info === null ? 0 : (c.deps.turn ?? terminalTurn)(info.terminal);
 }
 
 /** The outcome that the program stored when it judged a done node, or null. */
@@ -218,9 +278,28 @@ function outcomeFor(c: Ctx, e: Entry): Outcome {
     const judged = judgedOf(c, e.id);
     if (judged !== null) return judged;
   }
-  const input = nodeInput(c, e);
+  const agent = agentOfNode(c, e);
+  const input = nodeInput(c, e, agent);
   const base = outcomeOf(input, c.deps);
+  // An idle agent with no answer: Waiting until the driver's message was sent this try and the nudge has lapsed,
+  // then a failure. The grill-me agent waits for the user, so it is never failed for being idle.
+  if (base.kind === "Waiting" && agent === "idle" && e.id !== "grill-me") {
+    const nudge = nudgeOfTry(c.events, e.id);
+    if (nudge !== null && nudgeLapsed(nudge, turnOfNode(c, e), Date.now())) return { kind: "Broken", sig: 6, detail: IDLE_DETAIL };
+  }
   return base.kind === "Pass" && unchangedCounterexample(c, e, input.output) ? { kind: "Broken", sig: 3 } : base;
+}
+
+/** The running nodes whose agent is idle, has no answer, and got no message yet in this try: the driver nudges them. */
+function nudgesOf(c: Ctx): Nudge[] {
+  const out: Nudge[] = [];
+  for (const e of c.entries) {
+    if (e.id === "grill-me" || nudgedThisTry(c.events, e.id) || agentOfNode(c, e) !== "idle") continue;
+    if (outcomeOf(nodeInput(c, e, "idle"), c.deps).kind !== "Waiting") continue;
+    const info = spawnInfo(c.cycleDir, nodeSpawnId(e.id, e.node.gen));
+    if (info !== null) out.push({ id: e.id, gen: e.node.gen, terminal: info.terminal, path: join(c.phaseDir, `${e.id}.md`) });
+  }
+  return out;
 }
 
 /**
@@ -241,9 +320,9 @@ function unchangedCounterexample(c: Ctx, e: Entry, output: string | null): boole
   });
 }
 
-/** The input of the judge for one node: its files, read by the rules of the role. */
-function nodeInput(c: Ctx, e: Entry): NodeInput {
-  const base = { output: readFresh(c, join(c.phaseDir, `${e.id}.md`), e.id), live: isLiveNode(c, e) };
+/** The input of the judge for one node: its files, read by the rules of the role. `agent` is the state of its agent, or null. */
+function nodeInput(c: Ctx, e: Entry, agent: AgentState | null): NodeInput {
+  const base = { output: readFresh(c, join(c.phaseDir, `${e.id}.md`), e.id), live: agent !== null && agent !== "gone" };
   switch (e.role) {
     case "grill": {
       const round = /^grill-r(\d+)$/.exec(e.id);
@@ -262,6 +341,7 @@ function nodeInput(c: Ctx, e: Entry): NodeInput {
         ...base,
         role: "law-generate",
         lawsMd: readOpt(join(c.cycleDir, "verify", "laws.md")),
+        specText: readOpt(join(c.cycleDir, "grill", "SPEC.md")),
         modelExists: existsSync(join(c.cycleDir, "verify", "model", "MODEL.bend")),
         lawsRoot,
         lawFiles: dirsIn(lawsRoot).filter((s) => existsSync(join(lawsRoot, s, "LAWS.bend"))),
@@ -448,7 +528,7 @@ export function grillView(run: Run, deps?: Partial<Deps>): GrillView {
     maxRounds: opts.grillRounds,
     spec: specOk(readOpt(join(c.phaseDir, "SPEC.md"))),
   };
-  return { snap, nodes: viewNodes(c), cycleDir: c.cycleDir, specPath: join(c.phaseDir, "SPEC.md"), rounds };
+  return { snap, nodes: viewNodes(c), cycleDir: c.cycleDir, specPath: join(c.phaseDir, "SPEC.md"), rounds, nudges: nudgesOf(c) };
 }
 
 /** The snapshot of the verify phase (design section 5). */
@@ -467,7 +547,7 @@ export function verifyView(run: Run, deps?: Partial<Deps>): VerifyView {
     paused: c.paused,
     genRounds: gens.filter((e) => /^laws-r[1-9]\d*$/.test(e.id)).length,
   };
-  return { snap, nodes: viewNodes(c), cycleDir: c.cycleDir, laws: c.laws, lawsPath: join(c.phaseDir, "laws.md"), specPath: join(c.cycleDir, "grill", "SPEC.md") };
+  return { snap, nodes: viewNodes(c), cycleDir: c.cycleDir, laws: c.laws, lawsPath: join(c.phaseDir, "laws.md"), specPath: join(c.cycleDir, "grill", "SPEC.md"), nudges: nudgesOf(c) };
 }
 
 /** The snapshot of the exec phase (design section 5). */
@@ -511,5 +591,6 @@ export function execView(run: Run, deps?: Partial<Deps>): ExecView {
     laws: c.laws,
     lawsPath: join(c.cycleDir, "verify", "laws.md"),
     specPath: join(c.cycleDir, "grill", "SPEC.md"),
+    nudges: nudgesOf(c),
   };
 }

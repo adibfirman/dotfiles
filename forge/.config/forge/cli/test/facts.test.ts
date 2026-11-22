@@ -2,18 +2,23 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   checkLaws,
+  collectSteps,
+  decisionLines,
   findAnswers,
   invariantSlugs,
   lawMarks,
   outcomeOf,
   planLines,
+  recapProblem,
   refKind,
   roundQuestions,
   sigText,
   specDecisions,
   specInvariants,
   statusOf,
+  stepsOf,
   summaryOf,
+  unreadableStepsOf,
   type Checks,
   type NodeInput,
 } from "../src/facts";
@@ -43,7 +48,7 @@ function fakeChecks(over: Partial<Checks> = {}) {
 const done = (body: string): string => `${body}\nSTATUS: done\n`;
 
 const LAWS_MD = (slugs: string[]): string =>
-  ["# Laws", "## Invariants", ...slugs.map((s, i) => `${i + 1}. ${s}: a sentence\n   decision: D${i + 1}`), "## Decisions", "- none"].join("\n");
+  ["# Laws", "## Invariants", ...slugs.map((s, i) => `${i + 1}. ${s}: a sentence\n   decision: D1`), "## Decisions", `D1: ${slugs.join(", ")}`].join("\n");
 
 const SPEC_OK = [
   "## 1. Goal",
@@ -77,6 +82,7 @@ const lawGen = (over: Partial<Extract<NodeInput, { role: "law-generate" }>> = {}
   output: done("## Invariants\n- no-loss: new: first time\n## Fixes\n- none"),
   live: false,
   lawsMd: LAWS_MD(["no-loss"]),
+  specText: SPEC_OK,
   modelExists: true,
   lawsRoot: "/cycle/verify/laws",
   lawFiles: ["no-loss"],
@@ -220,11 +226,87 @@ test("law-generate: a complete output gives Pass", () => {
   expect(outcomeOf(lawGen(), checks)).toEqual({ kind: "Pass" });
 });
 
-test("law-generate: 0 or 5 invariants gives Broken 14", () => {
+test("law-generate: 0 invariants gives Broken 14, and any number from 1 gives no upper limit", () => {
   const { checks } = fakeChecks();
   expect(outcomeOf(lawGen({ lawsMd: "## Invariants\n" }), checks)).toMatchObject({ kind: "Broken", sig: 14 });
-  const five = LAWS_MD(["a", "b", "c", "d", "e"]);
-  expect(outcomeOf(lawGen({ lawsMd: five, lawFiles: ["a", "b", "c", "d", "e"] }), checks)).toMatchObject({ kind: "Broken", sig: 14 });
+  const slugs = ["a", "b", "c", "d", "e", "f"];
+  const out = done(["## Invariants", ...slugs.map((s) => `- ${s}: new: x`), "## Fixes", "- none"].join("\n"));
+  expect(outcomeOf(lawGen({ output: out, lawsMd: LAWS_MD(slugs), lawFiles: slugs }), checks)).toEqual({ kind: "Pass" });
+});
+
+test("law-generate: an invariant with no decision gives Broken 3 and names the slug", () => {
+  const { checks } = fakeChecks();
+  const laws = LAWS_MD(["no-loss"]).replace("   decision: D1", "");
+  expect(outcomeOf(lawGen({ lawsMd: laws }), checks)).toEqual({ kind: "Broken", sig: 3, detail: "invariant no-loss names no decision" });
+});
+
+test("law-generate: an invariant that names a decision the spec does not have gives Broken 3 with the id", () => {
+  const { checks } = fakeChecks();
+  const laws = LAWS_MD(["no-loss"]).replace("   decision: D1", "   decision: D9");
+  expect(outcomeOf(lawGen({ lawsMd: laws }), checks)).toEqual({ kind: "Broken", sig: 3, detail: "invariant no-loss names D9, which the spec does not have" });
+});
+
+test("law-generate: a decision of the spec with no line in ## Decisions gives Broken 6 with its id", () => {
+  const { checks } = fakeChecks();
+  const spec = SPEC_OK.replace("D1: use the file", "D1: use the file\nD2: keep the total");
+  const laws = LAWS_MD(["no-loss"]);
+  expect(outcomeOf(lawGen({ lawsMd: laws, specText: spec }), checks)).toEqual({ kind: "Broken", sig: 6, detail: "decision D2 has no line in ## Decisions" });
+});
+
+test("law-generate: a no law line with no reason gives Broken 6 with its id", () => {
+  const { checks } = fakeChecks();
+  const laws = LAWS_MD(["no-loss"]).replace("D1: no-loss", "D1: no law:");
+  expect(outcomeOf(lawGen({ lawsMd: laws }), checks)).toEqual({ kind: "Broken", sig: 6, detail: "decision D1: the no law line has no reason" });
+});
+
+test("law-generate: a no law line with a reason, beside a law line, gives Pass", () => {
+  const { checks } = fakeChecks();
+  const spec = SPEC_OK.replace("D1: use the file", "D1: use the file\nD2: the file is named paid.ts");
+  const laws = LAWS_MD(["no-loss"]) + "\nD2: no law: a file name";
+  expect(outcomeOf(lawGen({ lawsMd: laws, specText: spec }), checks)).toEqual({ kind: "Pass" });
+});
+
+test("law-generate: a decision line that names a slug that is no invariant gives Broken 6 with the slug", () => {
+  const { checks } = fakeChecks();
+  const laws = LAWS_MD(["no-loss"]).replace("D1: no-loss", "D1: no-loss, ghost");
+  expect(outcomeOf(lawGen({ lawsMd: laws }), checks)).toEqual({ kind: "Broken", sig: 6, detail: "## Decisions: D1 names ghost, which is no invariant" });
+});
+
+test("decisionLines reads each D line: its slugs, or its no law reason", () => {
+  const text = "## Decisions\nD1: a, b\nD2: no law: a label\n- **D3**: no law\n## Fixes\nD9: x\n";
+  expect(decisionLines(text)).toEqual([
+    { id: "D1", slugs: ["a", "b"], noLaw: null },
+    { id: "D2", slugs: [], noLaw: "a label" },
+    { id: "D3", slugs: [], noLaw: "" },
+  ]);
+});
+
+test("decisionLines accepts no law in any case, as no-law, and with bold or code marks", () => {
+  const text = "## Decisions\nD4: No law: r4\nD5: no-law: r5\nD6: **no law**: r6\nD7: `no law`: r7\nD8: no lawyer\n";
+  expect(decisionLines(text)).toEqual([
+    { id: "D4", slugs: [], noLaw: "r4" },
+    { id: "D5", slugs: [], noLaw: "r5" },
+    { id: "D6", slugs: [], noLaw: "r6" },
+    { id: "D7", slugs: [], noLaw: "r7" },
+    { id: "D8", slugs: ["no lawyer"], noLaw: null },
+  ]);
+});
+
+test("law-generate: a decision line that names a slug must match the decision: line of that invariant, both ways", () => {
+  const { checks } = fakeChecks();
+  const spec = SPEC_OK.replace("D1: use the file", "D1: use the file\nD2: keep the total");
+  const names = LAWS_MD(["no-loss"]).replace("   decision: D1", "   decision: D2");
+  expect(outcomeOf(lawGen({ lawsMd: names, specText: spec }), checks)).toEqual({
+    kind: "Broken",
+    sig: 6,
+    detail: "## Decisions: D1 names no-loss, but the decision: line of no-loss does not name D1",
+  });
+  const noLaw = LAWS_MD(["no-loss"]).replace("D1: no-loss", "D1: No law: a reason");
+  expect(outcomeOf(lawGen({ lawsMd: noLaw }), checks)).toEqual({
+    kind: "Broken",
+    sig: 6,
+    detail: "## Decisions: D1 does not name no-loss, but the decision: line of no-loss names D1",
+  });
 });
 
 test("law-generate: a slug of the laws before this node that is missing gives Broken 10", () => {
@@ -419,7 +501,7 @@ test("sigText gives the signature text of each code", () => {
   expect(sigText(11)).toBe("law changed");
   expect(sigText(12)).toBe("missing reference");
   expect(sigText(13)).toBe("bend rejects laws");
-  expect(sigText(14)).toBe("wrong number of laws");
+  expect(sigText(14)).toBe("no law");
   expect(sigText(15)).toBe("bad plan");
   expect(sigText(16)).toBe("commit not found");
 });
@@ -497,6 +579,34 @@ test("specDecisions reads D lines under ## 2. with REF or AGENT-DECISION, bold i
   ]);
 });
 
+test("specDecisions accepts D<n> with a colon, bold or code marks, a list dash, a dash, or a period", () => {
+  const text = [
+    "## 2. Decisions",
+    "D1: colon form",
+    "**D2**: bold form",
+    "- D3: list form",
+    "D4 - dash form",
+    "D5 — em dash form",
+    "D6. period form",
+    "## 3. Out of scope",
+    "",
+  ].join("\n");
+  expect(specDecisions(text).map((d) => [d.id, d.sentence])).toEqual([
+    ["D1", "colon form"],
+    ["D2", "bold form"],
+    ["D3", "list form"],
+    ["D4", "dash form"],
+    ["D5", "em dash form"],
+    ["D6", "period form"],
+  ]);
+});
+
+test("recapProblem: a spec with no decision line of the form D<n>: <sentence> is a problem", () => {
+  const spec = "## 1. Goal\nBuild it.\n## 2. Decisions\nNothing is decided yet.\n## 3. Out of scope\nNone\n";
+  expect(recapProblem(spec)).toBe("the spec has no decision line of the form D<n>: <sentence>");
+  expect(recapProblem("## 1. Goal\nBuild it.\n## 2. Decisions\nD1: use the file\nREF: src/a.ts:1\n## 3. Out of scope\nNone\n")).toBeNull();
+});
+
 test("lawMarks reads new, same, changed and weakened, with bold slugs and an optional reason", () => {
   const text = "## Invariants\n- **a**: new: first time\n- b: changed: D3 changed\n- c: same\n";
   expect(lawMarks(text)).toEqual(
@@ -537,6 +647,54 @@ test("refKind gives the form of each reference", () => {
   expect(refKind("none: grep")).toEqual({ kind: "none" });
   expect(refKind("refs/notes.md")).toEqual({ kind: "refs" });
   expect(refKind("plain words")).toEqual({ kind: "other" });
+});
+
+// ---- the steps for the user ----
+
+test("the judge accepts an output with and without a Steps for you section", () => {
+  const { checks } = fakeChecks();
+  const steps = "\n## Steps for you\n- run `herdr worktree create` for the mod\n";
+  expect(outcomeOf(check(CHECK_OK + steps), checks)).toEqual({ kind: "Pass" });
+  expect(outcomeOf(check(CHECK_OK), checks)).toEqual({ kind: "Pass" });
+  const plan = "- 01-a | wave 1 | files: x.ts | laws: \n";
+  expect(outcomeOf(brief(plan), checks)).toEqual({ kind: "Pass" });
+  expect(outcomeOf({ ...brief(plan), output: done("planned\n## Steps for you\n- link the mod\n") }, checks)).toEqual({ kind: "Pass" });
+  expect(outcomeOf({ role: "implement", output: done("## Steps for you\nnone\n"), live: false }, checks)).toEqual({ kind: "Pass" });
+  expect(outcomeOf({ role: "implement", output: done("wrote it"), live: false }, checks)).toEqual({ kind: "Pass" });
+});
+
+test("stepsOf reads the lines under Steps for you, without list dashes, and skips none", () => {
+  expect(stepsOf("## Changes\nx\n## Steps for you\n- step one\n- `cmd two`\n\n## Result\nno\n")).toEqual(["step one", "`cmd two`"]);
+  expect(stepsOf("## Steps for you\nnone\n")).toEqual([]);
+  expect(stepsOf("## Changes\nx\n")).toEqual([]);
+});
+
+test("stepsOf matches the heading by its words, with a trailing colon or a bracket note", () => {
+  expect(stepsOf("## Steps for you:\n- a\n")).toEqual(["a"]);
+  expect(stepsOf("## Steps for you [after the run]\n- b\n")).toEqual(["b"]);
+});
+
+test("stepsOf: None., n/a, and none followed by a note are no step", () => {
+  expect(stepsOf("## Steps for you\nNone.\n")).toEqual([]);
+  expect(stepsOf("## Steps for you\nn/a\n")).toEqual([]);
+  expect(stepsOf("## Steps for you\nnone - nothing to run\n")).toEqual([]);
+  expect(stepsOf("## Steps for you\nnonetheless run the migration\n")).toEqual(["nonetheless run the migration"]);
+});
+
+test("stepsOf: steps that differ only in case, spacing, a trailing period, or marks are one step", () => {
+  expect(stepsOf("## Steps for you\n- Log in.\n- **log in**\n- `Log  in`\n- deploy\n")).toEqual(["Log in.", "deploy"]);
+});
+
+test("unreadableStepsOf: a section with text that no step can be read from is shown as it is", () => {
+  expect(unreadableStepsOf("## Steps for you\n-\n")).toBe("-");
+  expect(unreadableStepsOf("## Steps for you\nnone\n")).toBeNull();
+  expect(unreadableStepsOf("## Steps for you\n- run it\n-\n")).toBeNull();
+});
+
+test("collectSteps joins the steps of several outputs in order and keeps each line once", () => {
+  const a = "## Steps for you\n- link the mod\n- log in\n";
+  const b = "## Steps for you\n- log in\n- deploy\n";
+  expect(collectSteps([a, "", b, "## Steps for you\nnone\n"])).toEqual(["link the mod", "log in", "deploy"]);
 });
 
 // ---- the last grill round, the details, tolerant reading, and the no-law check ----

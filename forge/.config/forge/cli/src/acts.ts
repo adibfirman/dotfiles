@@ -1,18 +1,18 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { appendEvent, cycleDirs, cycleEvents, isLegacyDir, loadState, readLines, Refused, type Run } from "./append";
 import { oldInputs } from "./agents";
 import { commandLike, projectSetup, projectSetupTries, rawSetup, setSetup } from "./config";
 import type { Act, FixKind, SnapNode } from "./core";
 import type { Data, Event } from "./events";
-import { checkLaws, invariantSlugs, labelled, lawMarks, outcomeOf, roundQuestions, sigText, specDecisions, specInvariants, summaryOf, type Checks, type PlanLine } from "./facts";
+import { checkLaws, collectSteps, decisionLines, invariantSlugs, labelled, lawMarks, outcomeOf, roundQuestions, sigText, specDecisions, specInvariants, summaryOf, type Checks, type PlanLine, unreadableStepsOf } from "./facts";
 import { codeWorktrees, runMeta, runOptions, updateMeta } from "./repos";
 import { refsIndexPath } from "./refs";
 import { defaultExec, readSetup, runInstall, runTests, writeSetup, type SetupState } from "./setup";
-import { closeTerminal, drainQueue, hc, isLive, nodeSpawnId, spawnInfo, spawnNode } from "./spawn";
-import type { Deps, ViewNode } from "./snapshot";
+import { closeTerminal, drainQueue, hc, isLive, nodeSpawnId, spawnInfo, spawnNode, terminalTurn } from "./spawn";
+import { agentCheckOf, IDLE_DETAIL, nudgeLapsed, nudgeOfTry, nudgeText, type Deps, type Nudge, type ViewNode } from "./snapshot";
 import { briefTask, checkTask, commitTask, findTask, fixTask, grillTask, implTask, lawGenTask, proofTask, reportMd, setupTriageTask, triageTask, type ReportData } from "./write";
 
 // The actions of the driver (design section 6). The driver (drive.ts) reads the snapshot and asks the core; this
@@ -43,6 +43,7 @@ export interface PhaseView {
   plan?: PlanLine[] | null;
   planPath?: string;
   rounds?: number[];
+  nudges?: Nudge[];
 }
 
 /** The context of one round of one phase. */
@@ -649,13 +650,27 @@ export function writeReportFile(cycleDir: string, stopReason: string | null): vo
   const hash = /\b([0-9a-f]{7,40})\b/.exec(sectionText(commitText, "## Commit") ?? "")?.[1];
   const commit = hash ?? (commitText.includes("nothing to commit") ? "nothing to commit" : null);
 
+  const lawLines = decisionLines(readOpt(join(cycleDir, "verify", "laws.md")) ?? "");
+  const noLaw: ReportData["noLaw"] = specDecisions(readOpt(join(cycleDir, "grill", "SPEC.md")) ?? "").flatMap((d) => {
+    const line = lawLines.find((l) => l.id === d.id);
+    if (line !== undefined && line.noLaw === null) return [];
+    return [{ id: d.id, reason: line?.noLaw ?? "no line in ## Decisions" }];
+  });
+
+  const stepTexts = [...idsOf("brief"), ...idsOf("implement"), ...(checkId === undefined ? [] : [checkId])].map((id) => readOpt(outputOf(id)) ?? "");
+  const steps = collectSteps(stepTexts);
+  const stepsText = steps.length > 0 ? null : stepTexts.map((t) => unreadableStepsOf(t)).filter((t): t is string => t !== null).join("\n") || null;
+
   const data: ReportData = {
     changedLaws,
     decisions,
     laws,
+    noLaw,
     review: sectionText(checkText, "## Review") ?? "",
     tests: sectionText(checkText, "## Tests") ?? "",
     fixRounds: idsOf("implement").filter((id) => /^fix-r\d+$/.test(id)).length,
+    steps,
+    stepsText,
     commit,
     stopReason,
   };
@@ -793,13 +808,38 @@ function installAttempt(run: Run, d: ActDeps, cycleDir: string, phase: Phase, co
   return { status: "wait" };
 }
 
+/**
+ * Sends the nudge to a running node whose agent is idle and has no answer. The nudge is recorded first, as a comment
+ * with data.nudged = the node id, the terminal's turn, and the time. A send that fails still counts as sent: the
+ * node then fails once the nudge lapses (snapshot.ts nudgeLapsed).
+ */
+export function nudgeNode(run: Run, log: (line: string) => void, cycleDir: string, id: string, gen: number, path: string): void {
+  const info = spawnInfo(cycleDir, nodeSpawnId(id, gen));
+  if (info === null) return;
+  const starts = eventsOf(cycleDir).filter((e) => e.kind === "node_start" && e.node === id).length;
+  appendEvent(run, { kind: "comment", data: { text: `nudged ${id}`, nudged: id, gen, starts, turn: terminalTurn(info.terminal), at: Date.now() } });
+  const sent = hc(["send", info.terminal, nudgeText(path)]).code === 0;
+  noteIn(dirname(path), log, "nudge", id, sent ? "" : "the send failed");
+}
+
 /** Judges the running setup triage. A RETRY runs its command as the install; a GiveUp or a fault stops the run. */
 function judgeSetupTriage(run: Run, d: ActDeps, cycleDir: string, phase: Phase, id: string, st: SetupState | null): SetupStep {
   const node = loadState(run).state.nodes.get(id);
   const info = spawnInfo(cycleDir, nodeSpawnId(id, node?.gen ?? 0));
-  const live = info !== null && (d.live ?? isLive)(info.terminal);
+  const agent = info === null ? "gone" : agentCheckOf(d)(info.terminal);
+  const live = agent !== "gone";
   const out = readOpt(join(cycleDir, phase, `${id}.md`));
-  const outcome = outcomeOf({ role: "triage", setup: true, output: out, live }, NO_CHECKS);
+  let outcome = outcomeOf({ role: "triage", setup: true, output: out, live }, NO_CHECKS);
+  // An idle triage with no answer gets one message per try, then fails with IDLE_DETAIL once the nudge lapses (the same rule as the core nodes).
+  if (outcome.kind === "Waiting" && agent === "idle") {
+    const nudge = nudgeOfTry(eventsOf(cycleDir), id);
+    if (nudge === null) {
+      nudgeNode(run, d.log, cycleDir, id, node?.gen ?? 0, join(cycleDir, phase, `${id}.md`));
+      return { status: "wait" };
+    }
+    const turnNow = info === null ? 0 : (d.turn ?? terminalTurn)(info.terminal);
+    if (nudgeLapsed(nudge, turnNow, Date.now())) outcome = { kind: "Broken", sig: 6, detail: IDLE_DETAIL };
+  }
   if (outcome.kind === "Waiting") return { status: "wait" };
   if (outcome.kind === "Retry" || outcome.kind === "GiveUp") {
     appendEvent(run, { kind: "node_done", node: id, data: { outcome, summary: summaryOf(out ?? "") } });
@@ -812,7 +852,8 @@ function judgeSetupTriage(run: Run, d: ActDeps, cycleDir: string, phase: Phase, 
     return installAttempt(run, d, cycleDir, phase, commandOf(out ?? ""), st?.tries ?? 0);
   }
   const code = outcome.kind === "Broken" ? outcome.sig : 3;
-  appendEvent(run, { kind: "node_fail", node: id, data: { sig: sigText(code), code } });
+  const detail = outcome.kind === "Broken" ? outcome.detail : undefined;
+  appendEvent(run, { kind: "node_fail", node: id, data: { sig: sigText(code), code, ...(detail !== undefined ? { detail } : {}) } });
   closeTerminal(cycleDir, nodeSpawnId(id, node?.gen ?? 0));
   return { status: "stopped", reason: `setup failed: the setup triage ${id} did not answer` };
 }

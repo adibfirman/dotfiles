@@ -1,8 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { cycleEvents, loadState, type Run } from "./append";
-import { commandLike, projectForced } from "./config";
+import { cycleEvents, loadState, mainCheckout, type Run } from "./append";
+import { checkSettingsOf, commandLike, projectForced, type CheckSettings } from "./config";
 import { agentPath, onAgentPath } from "./env";
 import { childRepos, isRepo, listRepos } from "./repos";
 import { blockersOf, deniedBy, denyFloor, denyRules, effectiveDeny, forgeHome, mergeSources, NEVER_LIFT, ruleOf, safeScript } from "./sources";
@@ -12,11 +12,15 @@ import { blockersOf, deniedBy, denyFloor, denyRules, effectiveDeny, forgeHome, m
 // (`forge doctor`), surface a "needs" block, and keep one line per lesson so a repo's next run does not hit the same
 // block.
 
-export interface Checks { repo: string; worktree: string; test: string | null; typecheck: string | null; lint: string | null; build: string | null; other: string[]; programs: string[] }
+/** `testDir` and `typecheckDir`: the folder each command runs in, relative to the worktree root. */
+export interface Checks { repo: string; worktree: string; test: string | null; typecheck: string | null; testDir: string; typecheckDir: string; lint: string | null; build: string | null; other: string[]; programs: string[] }
 
-/** The repo's own check commands (test, typecheck, lint, build), so every agent runs the same ones. */
-export function checkCommands(worktree: string): Checks {
-  const c: Checks = { repo: basename(worktree), worktree, test: null, typecheck: null, lint: null, build: null, other: [], programs: [] };
+/**
+ * The repo's own check commands (test, typecheck, lint, build), so every agent runs the same ones. A project setting
+ * for test or typecheck (config.json) replaces what the files say, with its folder.
+ */
+export function checkCommands(worktree: string, settings: CheckSettings = {}): Checks {
+  const c: Checks = { repo: basename(worktree), worktree, test: null, typecheck: null, testDir: ".", typecheckDir: ".", lint: null, build: null, other: [], programs: [] };
   const pkg = join(worktree, "package.json");
   if (existsSync(pkg)) {
     const pm = existsSync(join(worktree, "bun.lock")) || existsSync(join(worktree, "bun.lockb")) ? "bun"
@@ -47,22 +51,41 @@ export function checkCommands(worktree: string): Checks {
   }
   if (["", "script", "scripts"].some((d) => existsSync(join(worktree, d)) && readdirSync(join(worktree, d)).some((f) => /^Dockerfile(\..+)?$/.test(f)))) c.programs.push("docker");
   c.programs = [...new Set(c.programs)];
+  if (settings.test) {
+    c.test = settings.test.command;
+    c.testDir = settings.test.dir;
+  }
+  if (settings.typecheck) {
+    c.typecheck = settings.typecheck.command;
+    c.typecheckDir = settings.typecheck.dir;
+  }
   return c;
 }
 
-/** The repos a run's checks are for: each repo worktree of a workspace run, else the run's worktree. */
+/** The repos a run's checks are for: each repo worktree of a workspace run, else the run's worktree. Settings come from the run's repo. */
 export function runChecks(run: Run, repo?: string): Checks[] {
   const repos = listRepos(run);
-  if (repos.length) return repos.filter((r) => !repo || r.name === repo).map((r) => ({ ...checkCommands(r.worktree), repo: r.name }));
-  return [checkCommands(run.worktree)];
+  const settings = checkSettingsOf(run.main);
+  if (repos.length) return repos.filter((r) => !repo || r.name === repo).map((r) => ({ ...checkCommands(r.worktree, settings), repo: r.name }));
+  return [checkCommands(run.worktree, settings)];
+}
+
+/** The main checkout of a folder, or the folder itself when it is not a git checkout. */
+function mainOrSelf(folder: string): string {
+  try {
+    return mainCheckout(folder);
+  } catch {
+    return folder;
+  }
 }
 
 /** The repos to check before a run exists: the folder itself, or the named child repos of a workspace root. */
 export function folderChecks(folder: string, repos: string[] = []): Checks[] {
-  if (isRepo(folder)) return [checkCommands(folder)];
+  const settings = checkSettingsOf(mainOrSelf(folder));
+  if (isRepo(folder)) return [checkCommands(folder, settings)];
   // A workspace root: only the repos named for the run (none named: only claude, hc, and git are checked).
   const kids = childRepos(folder).filter((p) => repos.includes(basename(p)));
-  return kids.map(checkCommands);
+  return kids.map((k) => checkCommands(k, settings));
 }
 
 export interface DoctorItem { name: string; ok: boolean; detail: string }

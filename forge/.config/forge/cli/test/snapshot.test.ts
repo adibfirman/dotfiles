@@ -7,7 +7,7 @@ import { nodeSpawnId } from "../src/spawn";
 import { execView, grillView, verifyView, type Deps } from "../src/snapshot";
 import { add, setup, toExec } from "./helpers";
 
-const LAWS = "# Laws\n\n## Invariants\n1. paid-once: an order is paid once\n   decision: D1\n2. refund-once: a refund is given once\n   decision: D2\n";
+const LAWS = "# Laws\n\n## Invariants\n1. paid-once: an order is paid once\n   decision: D1\n2. refund-once: a refund is given once\n   decision: D2\n## Decisions\nD1: paid-once\nD2: refund-once\n";
 const PASS_RESULT = "VERDICT: PASS\nMUTATION: caught\n";
 const COUNTER = "VERDICT: COUNTEREXAMPLE\nMUTATION: caught\n\n## Use case\nA sends the order twice.\n";
 const SPEC = "# Spec\n\n## 1. Goal\nBuild it.\n\n## 2. Decisions\nD1: Orders are paid once.\nREF: src/pay.ts:10\nD2: Refunds are capped.\nAGENT-DECISION: the request is silent\n\n## 3. Out of scope\nnone\n";
@@ -203,6 +203,8 @@ test("verify: a fix round that marks a law with a counterexample same or new is 
   start(run, "laws-r1");
   write(join(verify, "model", "MODEL.bend"), "model\n");
   for (const s of ["paid-once", "refund-once"]) write(join(verify, "laws", s, "LAWS.bend"), "laws\n");
+  write(join(currentCycleDir(run), "grill", "SPEC.md"), SPEC);
+  write(join(verify, "laws.md"), LAWS + "## Decisions\nD1: paid-once\nD2: refund-once\n");
 
   write(join(verify, "laws.r1.md"), LAWS);
   write(join(verify, "laws-r1.md"), "## Invariants\n- paid-once: same: kept\n- refund-once: changed: now capped\n## Fixes\nnone\nSTATUS: done\n");

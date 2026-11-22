@@ -11,9 +11,13 @@ export interface ReportData {
   changedLaws: { slug: string; mark: "changed" | "weakened"; reason: string; storyFirstLine: string }[];
   decisions: { id: string; text: string; reference: string; agent: boolean }[];
   laws: { slug: string; sentence: string; verdict: string; mutation: string; codeLine: string }[];
+  noLaw: { id: string; reason: string }[];
   review: string;
   tests: string;
   fixRounds: number;
+  steps: string[];
+  /** The text of the Steps for you sections when no step could be read from it, shown as it is. Null otherwise. */
+  stepsText?: string | null;
   commit: string | null;
   stopReason: string | null;
 }
@@ -79,7 +83,7 @@ export function lawGenTask(a: { specPath: string; round: number; fixKind: FixKin
     `# Task: write the invariants and the laws, round ${a.round}`,
     "",
     `Spec: ${a.specPath}`,
-    `Write laws.md at: ${a.lawsPath}, with the section ## Invariants: 1 to 4 lines \`<number>. <slug>: <sentence>\`, each followed by \`   decision: D<k>\`.`,
+    `Write laws.md at: ${a.lawsPath}, with the section ## Invariants (one line for each invariant: \`<number>. <slug>: <sentence>\`, each followed by \`   decision: D<k>\`) and the section ## Decisions (one line for each decision of the spec).`,
     `Write the shared model MODEL.bend at: ${a.modelPath}`,
     `Write one LAWS.bend for each invariant at: ${a.lawsRoot}/<slug>/LAWS.bend`,
     "Your output has the section ## Invariants with one line per slug `- <slug>: <mark>: <reason>`, where mark is new, same, changed, or weakened. Then the section ## Fixes, then a SUMMARY line and a STATUS line.",
@@ -268,9 +272,17 @@ export function reportMd(d: ReportData): string {
     out.push("| Slug | Sentence | Verdict | Mutation | Code line |", "|---|---|---|---|---|");
     for (const l of d.laws) out.push(`| ${cell(l.slug)} | ${cell(l.sentence)} | ${cell(l.verdict)} | ${cell(l.mutation)} | ${cell(l.codeLine)} |`);
   }
+  out.push("", "Decisions without a law", "");
+  if (!d.noLaw.length) out.push("None");
+  for (const x of d.noLaw) out.push(`- ${x.id}: ${x.reason}`);
   out.push("");
 
   out.push("## Review and tests", "", `Fix rounds used: ${d.fixRounds}`, "", "### Review", "", d.review.trim() || "None", "", "### Tests", "", d.tests.trim() || "None", "");
+
+  out.push("## Steps for you", "");
+  if (!d.steps.length) out.push(d.stepsText ?? "None");
+  for (const s of d.steps) out.push(`- ${s}`);
+  out.push("");
 
   out.push("## Result", "");
   out.push(d.commit !== null ? `Commit: ${d.commit}` : `Stopped: ${d.stopReason ?? "no reason given"}`);

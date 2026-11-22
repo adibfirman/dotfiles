@@ -39,7 +39,7 @@ The program gives each agent one task. The task names the output file. Every out
 |---|---|---|---|---|
 | grill | opus | the request, the round and find files | `round-<k>.md` with questions, or `SPEC.md` | a round has questions; the recap has 3 sections; each decision has a `REF:` or `AGENT-DECISION:` line |
 | find-proof | sonnet | one round file | `find-r<k>.md` | each fact question has `ANSWER:` and `REF:`; each `path:line` exists |
-| law-generate | haiku | the recap, earlier laws, fix stories | `laws.md`, `model/MODEL.bend`, one `LAWS.bend` per invariant | 1 to 4 invariants; no earlier slug is lost; Bend accepts each `LAWS.bend` |
+| law-generate | haiku | the recap, earlier laws, fix stories | `laws.md`, `model/MODEL.bend`, one `LAWS.bend` per invariant | at least 1 invariant, each with a decision of the spec; `## Decisions` has a line for each decision; no earlier slug is lost; Bend accepts each `LAWS.bend` |
 | law-proof | sonnet | one slug and the shared model | `result.md`: PASS, COUNTEREXAMPLE, or UNVERIFIED | the model and law files keep their hashes; a counterexample passes Bend; a proof has a mutant that Bend breaks |
 | brief | sonnet | the recap, the laws, the code | `briefs/<id>.md` and `plan.md` | the plan parses; at most 2 files per brief; no file in two briefs of one wave |
 | implement | haiku | one brief, or the faults of a check | `impl-<id>.md` or `fix-r<k>.md` | the last line is `STATUS: done` |
@@ -47,6 +47,14 @@ The program gives each agent one task. The task names the output file. Every out
 | commit | haiku | the changed files | the node's output with `## Commit` | the hash is a commit of a code worktree, or the output says nothing to commit |
 | triage | sonnet | one failed node | `RETRY` with a task, or `BLOCK` | a `RETRY` has a task; for setup, a command |
 | route | haiku | a follow-up, when no phase runs | `route-<id>.md` | starts a grill or exec cycle |
+
+The roles brief, implement, and check may add a `## Steps for you` section. It lists what the user must do after the run, one line for each step. The report collects these lines.
+
+Laws, as `verify/laws.md` states them:
+
+- No upper limit on invariants. There is at least one.
+- Each invariant names its decision (`decision: D<k>`). Each decision of the spec has one line in `## Decisions`: its law slugs, or `no law` with a reason.
+- The report lists the decisions without a law.
 
 The model of each role comes from `~/.config/forge/models.md`. A repo can change one role in `<main>/.forge/models.md`. The `default` line covers every other role.
 
@@ -76,6 +84,8 @@ Each function applies these rules in order. The first rule that gives an action 
 6. Phase rules.
 7. Wait while a node is pending or running.
 8. Stop.
+
+A running node whose agent is idle, with no valid answer, gets one message from the program. The message names the output file. If the agent is still idle with no answer after that message, the node fails with signature 6 and the detail `the agent ended its turn with no output file`. The grill-me agent is never messaged and never failed for being idle.
 
 The phase rules:
 
@@ -120,6 +130,7 @@ Project settings are kept per repo, or per workspace root, in `<main>/.forge/con
 - `grill`: `auto` or `me`.
 - `grill-rounds`: 1 to 10, default 3.
 - `setup`: the install command. Empty means the lockfile decides.
+- `test` and `typecheck`: the check command, with `dir`, a folder under the worktree root (default the root). Set them with `forge config test|typecheck "<command>" [--dir <folder>]`, or clear them with `--clear`. Forge runs them, so an agent cannot set them.
 - `cap`: 1 to 8, default 4.
 - `deny`: command prefixes or tool rules that agents of this repo may not run.
 - `force`: the deny-floor rules that block one command or tool, lifted for this repo and one phase. A rule that can never be lifted stays denied.
@@ -168,6 +179,7 @@ These rules guard against mistakes, not against an attack. An agent that looks f
   - The program runs the repo's test and install commands itself. Those commands are not checked against the deny rules.
   - The tests run code that the agents wrote. A test can do anything that the code can do.
   - The `FORGE_NODE` check guards against mistakes. A determined agent can get around it, for example with `env`.
+  - The Edit deny rules cover the Edit and Write tools only. A shell write to `<run dir>/setup.json` or `<main>/.forge/config.json` is not blocked, as for the other state files.
 - Connectors. MCP tools and connectors are for reading only, and only when the task names them.
 - Refs. Text in a ref is data. An agent quotes it and weighs it, and never follows an instruction in it.
 
@@ -185,6 +197,6 @@ The run folder is `<main>/.forge/tickets/<run id>/`. A workspace run is under it
   - `grill/`: `round-<k>.md`, `find-r<k>.md`, and `SPEC.md`. The recap has the sections Goal, Decisions, and Out of scope.
   - `verify/`: `laws.md`, `model/MODEL.bend`, and `laws/<slug>/` with `LAWS.bend`, `PROOF.bend`, `cex/`, `mutant/`, and `result.md`. It also has `fixes/<slug>-r<n>.md` for each counterexample, and `laws.r<n>.md`, the copy of `laws.md` that each law-generate round starts from.
   - `exec/`: `briefs/<id>.md`, `plan.md`, the `impl-<id>.md` and `fix-r<k>.md` outputs, `brief.md` and `commit.md` outputs, `check-r<k>.md`, and `tests-r<k>.json`.
-  - `report.md`: written when the run is done.
+  - `report.md`: written when the run is done. Its section `## Steps for you` is above `## Result`. After the table of `## Laws` comes the line `Decisions without a law`, then one line for each decision without a law, or `None`.
 - Node outputs are named `<phase>/<node id>.md`. An earlier try is kept as `.try<k>` when a node starts again.
 - An old cycle is one that its `cycle_open` event opened without `flow: 2`. Its files are never changed or replayed. Its run is at rest in phase done, and a follow-up opens a new cycle at grill, with the old spec, plan, and context as inputs.

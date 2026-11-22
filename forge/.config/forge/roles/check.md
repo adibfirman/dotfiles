@@ -34,6 +34,10 @@ Every other finding is a comment. Put it under `Comments`.
 
 Compare `exec/tests-r<k>.json` with `baseline.json`. A test that fails now and passed in the baseline is a new failure. A typecheck that fails now and passed in the baseline is a new failure. List each new failure.
 
+## Job 4: the steps for the user
+
+For each new file or folder of the change, ask how it gets installed, loaded, or registered where it runs. For example, a new herdr-app mod needs a link in `~/.config/herdr-app/mods/`. When the run cannot do that step itself, put the step, with its exact command or place, under `## Steps for you`. Never try such a step yourself. Write `none`, or leave the section out, when no step is missing.
+
 ## Output
 
 The first line of your output file is exactly `VERDICT: PASS` or `VERDICT: FAULT`, with nothing before it.
@@ -68,5 +72,6 @@ Then these sections:
 - Every slug in `verify/laws.md` has one line in `## Laws`.
 - Each line in `## Laws` has a `path:line` that exists in its file.
 - Write `## Faults` only for `VERDICT: FAULT`. Each fault names the file to change, and the law or finding it fixes.
+- Write `## Steps for you` only when Job 4 finds a step. A step does not change the verdict.
 
 Then `SUMMARY: <one sentence, at most 200 characters, on your result>` directly above the last line. The last line is `STATUS: done`, or `STATUS: failed: <short reason>`.

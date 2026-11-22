@@ -143,6 +143,14 @@ describe("claude argv", () => {
     expect(settings.permissions.deny).toEqual(expect.arrayContaining(["Agent", "Task", "AskUserQuestion"]));
   });
 
+  test("an agent's Edit and Write tools cannot change the run's setup.json or the project's config.json", () => {
+    const { run } = setup();
+    const { args } = claudeArgs(run, "exec", "implement", "u1", currentCycleDir(run));
+    const settings = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
+    const abs = (p: string) => `//${p.replace(/^\//, "")}`;
+    expect(settings.permissions.deny).toEqual(expect.arrayContaining([`Edit(${abs(join(run.dir, "setup.json"))})`, `Edit(${abs(join(run.main, ".forge", "config.json"))})`]));
+  });
+
   test("a Bash deny rule also covers the command behind rtk", () => {
     expect(withWrappers(["Bash(git push:*)", "Edit(~/.claude/**)", "Bash(rtk gain:*)"])).toEqual(["Bash(git push:*)", "Edit(~/.claude/**)", "Bash(rtk gain:*)", "Bash(rtk git push:*)", "Bash(rtk proxy git push:*)"]);
     const { run } = setup();

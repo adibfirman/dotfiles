@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { loadState } from "../src/append";
 import { main } from "../src/main";
-import { allowedFor, drainQueue, spawnNode, terminalName } from "../src/spawn";
+import { agentState, allowedFor, drainQueue, spawnNode, terminalName } from "../src/spawn";
 import { status } from "../src/status";
-import { add, hcCalls, setup, toExec } from "./helpers";
+import { add, hcCalls, setAgent, setup, toExec } from "./helpers";
 
 describe("spawn", () => {
   test("starts the node in hc and records node_start", async () => {
@@ -30,6 +32,56 @@ describe("spawn", () => {
     expect(task.startsWith("Find where tokens are refreshed.")).toBe(true);
     expect(task).toContain("hc send t1");
     expect(loadState(env.run).state.nodes.get("facts-auth")!.status).toBe("running");
+  });
+
+  test("agentState: a live terminal with turn 0 is working, whatever its status", () => {
+    const env = setup();
+    setAgent(env, "t-turn0", "done", 0);
+    expect(agentState("t-turn0")).toBe("working");
+  });
+
+  test("agentState: a live terminal with turn 1 or more is idle when its status is done, idle, blocked, or error", () => {
+    const env = setup();
+    setAgent(env, "t-done", "done", 1);
+    expect(agentState("t-done")).toBe("idle");
+    writeFileSync(`${env.log}.status`, JSON.stringify({ "t-idle": { status: "idle", turn: 2 }, "t-blocked": { status: "blocked", turn: 1 }, "t-error": { status: "error", turn: 1 }, "t-busy": { status: "working", turn: 1 } }));
+    expect(agentState("t-idle")).toBe("idle");
+    expect(agentState("t-blocked")).toBe("idle");
+    expect(agentState("t-error")).toBe("idle");
+    expect(agentState("t-busy")).toBe("working");
+  });
+
+  test("agentState: one failed hc get is not gone; the read is tried again", () => {
+    const env = setup();
+    setAgent(env, "t-flaky", "done", 1);
+    const count = join(env.root, "flaky.count");
+    const flaky = join(env.root, "flaky-hc");
+    writeFileSync(flaky, `#!/bin/sh\nn=$(cat "${count}" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${count}"\nif [ $n -le 1 ]; then exit 1; fi\nexec "${join(env.root, "hc")}" "$@"\n`);
+    chmodSync(flaky, 0o755);
+    const saved = process.env.FORGE_HC;
+    process.env.FORGE_HC = flaky;
+    try {
+      expect(agentState("t-flaky")).toBe("idle");
+      expect(readFileSync(count, "utf8").trim()).toBe("2");
+    } finally {
+      process.env.FORGE_HC = saved;
+    }
+  });
+
+  test("agentState: three failed hc gets in a row give gone", () => {
+    const env = setup();
+    const count = join(env.root, "down.count");
+    const down = join(env.root, "down-hc");
+    writeFileSync(down, `#!/bin/sh\nn=$(cat "${count}" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${count}"\nexit 1\n`);
+    chmodSync(down, 0o755);
+    const saved = process.env.FORGE_HC;
+    process.env.FORGE_HC = down;
+    try {
+      expect(agentState("t-down")).toBe("gone");
+      expect(readFileSync(count, "utf8").trim()).toBe("3");
+    } finally {
+      process.env.FORGE_HC = saved;
+    }
   });
 
   test("a coordinator role cannot be spawned as a node", async () => {

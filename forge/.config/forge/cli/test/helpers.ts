@@ -18,7 +18,12 @@ if (args[0] === "run") {
 } else if (args[0] === "get") {
   const fs = require("node:fs");
   const dead = fs.existsSync(process.env.FAKE_HC_LOG + ".dead") ? fs.readFileSync(process.env.FAKE_HC_LOG + ".dead", "utf8").split("\\n") : [];
-  console.log(JSON.stringify(dead.includes(args[1]) ? { state: "exited", exit_code: 0 } : { state: "live", exit_code: null }));
+  // FAKE_HC_LOG.status: a JSON map of terminal to { status, turn }, set by setAgent. A live terminal with no entry has no status.
+  const map = fs.existsSync(process.env.FAKE_HC_LOG + ".status") ? JSON.parse(fs.readFileSync(process.env.FAKE_HC_LOG + ".status", "utf8") || "{}") : {};
+  const s = map[args[1]];
+  if (dead.includes(args[1])) console.log(JSON.stringify({ state: "exited", exit_code: 0 }));
+  else if (s) console.log(JSON.stringify({ state: "live", exit_code: null, status: { state: s.status }, turn: s.turn }));
+  else console.log(JSON.stringify({ state: "live", exit_code: null }));
 } else if (args[0] === "kill") {
   appendFileSync(process.env.FAKE_HC_LOG + ".dead", args[1] + "\\n");
 } else if (args[0] === "keys") {
@@ -66,6 +71,7 @@ export function setup(opts: { cap?: number; sources?: string; registry?: Record<
   writeFileSync(join(home, "skills.md"), "- code-review\n- not-installed\n");
   Object.assign(process.env, { FORGE_PLUGIN_DIR: join(root, "plugin"), FORGE_SKILLS_ROOT: join(root, "skills"), FORGE_REF_RETRY_MS: "0,0", FORGE_REGISTRY: join(root, "runs.jsonl"), FORGE_TRUST_WAIT_MS: "300", FORGE_HOME: home, FORGE_HC: hc, FAKE_HC_LOG: log, FAKE_HC_MODE: "ok", FORGE_MCP_REGISTRY: registry, FORGE_NO_SHELL_ENV: "1" });
   delete process.env.FORGE_RUN;
+  delete process.env.FORGE_NODE; // a test that acts as an agent sets it again on purpose
   delete process.env.HC_TERMINAL_ID;
   delete process.env.FAKE_HC_SCREENS;
 
@@ -76,6 +82,14 @@ export function setup(opts: { cap?: number; sources?: string; registry?: Record<
 }
 
 export const add = (run: Run, kind: Kind, node?: string, data?: Data) => appendEvent(run, { kind, node, data });
+
+/** Sets what the fake hc reports for a terminal: `done` with turn 1 or more is an idle agent, `working` a busy one. */
+export function setAgent(env: Env, terminal: string, status: "working" | "done", turn = 1): void {
+  const file = `${env.log}.status`;
+  const map = existsSync(file) ? JSON.parse(readFileSync(file, "utf8") || "{}") : {};
+  map[terminal] = { status, turn };
+  writeFileSync(file, JSON.stringify(map));
+}
 
 export function hcCalls(env: Env): string[][] {
   return existsSync(env.log) ? readFileSync(env.log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];

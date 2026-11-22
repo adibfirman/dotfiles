@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installCommand, readSetup, runInstall, runTests, writeSetup, type ExecResult } from "../src/setup";
+import { setCheck } from "../src/config";
+import { defaultExec, installCommand, readSetup, runInstall, runTests, writeSetup, type ExecResult } from "../src/setup";
 import { setup } from "./helpers";
 
 const dirWith = (...files: string[]) => {
@@ -89,6 +90,45 @@ test("baseline: each test and typecheck run gives a list entry, with its output 
   ]);
   expect(JSON.parse(readFileSync(outFile, "utf8"))).toEqual(list);
   expect(readFileSync(list[0].out, "utf8")).toBe("all good");
+});
+
+test("baseline: the project test command runs in its folder under the worktree", () => {
+  const env = setup();
+  mkdirSync(join(env.repo, "app"), { recursive: true });
+  setCheck(env.repo, "test", "./check.sh", "app");
+  const d = fake();
+  const list = runTests(env.run, { exec: d.exec }, join(env.root, "baseline-app.json"), join(env.root, "baseline-app"));
+  expect(d.calls).toEqual([["./check.sh", join(env.run.worktree, "app")]]);
+  expect(list).toHaveLength(1);
+  expect(list[0]).toMatchObject({ kind: "test", command: "./check.sh" });
+});
+
+test("a check folder that is missing in the worktree gives code 1 with the folder message, and the command does not run", () => {
+  const env = setup();
+  mkdirSync(join(env.repo, "app"), { recursive: true });
+  setCheck(env.repo, "test", "./check.sh", "app");
+  rmSync(join(env.repo, "app"), { recursive: true, force: true });
+  const d = fake();
+  const list = runTests(env.run, { exec: d.exec }, join(env.root, "missing-app.json"), join(env.root, "missing-app"));
+  expect(d.calls).toEqual([]);
+  expect(list).toHaveLength(1);
+  expect(list[0]).toMatchObject({ kind: "test", code: 1 });
+  expect(readFileSync(list[0].out, "utf8")).toBe(`forge: the folder app does not exist in ${env.run.worktree}`);
+});
+
+test("a command the program runs keeps the agent variables: FORGE_NODE and FORGE_RUN are in its environment", () => {
+  const saved = { node: process.env.FORGE_NODE, run: process.env.FORGE_RUN };
+  process.env.FORGE_NODE = "impl-01-a";
+  process.env.FORGE_RUN = join(tmpdir(), "some-run");
+  try {
+    const r = defaultExec('echo "node=${FORGE_NODE:-unset} run=${FORGE_RUN:-unset}"', tmpdir());
+    expect(r.out.trim()).toBe(`node=impl-01-a run=${process.env.FORGE_RUN}`);
+  } finally {
+    if (saved.node === undefined) delete process.env.FORGE_NODE;
+    else process.env.FORGE_NODE = saved.node;
+    if (saved.run === undefined) delete process.env.FORGE_RUN;
+    else process.env.FORGE_RUN = saved.run;
+  }
 });
 
 test("baseline: a repo with no test command gives an empty list", () => {

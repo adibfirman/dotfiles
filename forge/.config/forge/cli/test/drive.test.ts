@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentCycleDir, loadState, readLines, type Run } from "../src/append";
 import { setFixRounds, setSetup } from "../src/config";
@@ -9,13 +9,14 @@ import { setRunOptions } from "../src/init";
 import { addRef } from "../src/refs";
 import { readSetup } from "../src/setup";
 import { verifyView } from "../src/snapshot";
-import { add, hcCalls, setup, type Env } from "./helpers";
+import { nodeSpawnId, spawnInfo } from "../src/spawn";
+import { add, hcCalls, setAgent, setup, type Env } from "./helpers";
 
 // The fake agent answers every running node with the output a good agent would write. A test changes one answer
 // with the `over` map (node id to the whole output text) or with the options below.
 
 const OK = "STATUS: done\n";
-const LAWS_FOR = (slugs: string[]) => `## Invariants\n${slugs.map((s, i) => `${i + 1}. ${s}: the ${s} rule holds\n   decision: D1`).join("\n")}\n`;
+const LAWS_FOR = (slugs: string[]) => `## Invariants\n${slugs.map((s, i) => `${i + 1}. ${s}: the ${s} rule holds\n   decision: D1`).join("\n")}\n## Decisions\nD1: ${slugs.join(", ")}\n`;
 const PASS = "VERDICT: PASS\nMUTATION: caught\n";
 const COUNTER = "VERDICT: COUNTEREXAMPLE\nMUTATION: caught\n\n## Use case\nA sends the order twice.\n";
 const SPEC = "# Spec\n\n## 1. Goal\nSell tea.\n\n## 2. Decisions\nD1: Sell tea.\nREF: none: the request\n\n## 3. Out of scope\nNone\n";
@@ -143,6 +144,7 @@ test("a full run in auto mode: grill, verify and exec reach the end, and the rep
 test("a counterexample in verify: its story is kept, and laws-r1 starts from a copy of the laws", () => {
   const env = setup();
   add(env.run, "phase_done"); // grill to verify
+  write(join(currentCycleDir(env.run), "grill", "SPEC.md"), SPEC); // law-generate reads the recap of the grill phase
   const opts: Opts = { laws: ["a", "b"], cex: ["b"] };
   for (let i = 0; i < 40 && !nodeOf(env.run, "laws-r1"); i++) step(env, opts);
   const cycle = currentCycleDir(env.run);
@@ -372,3 +374,143 @@ test("a project setting that is not a plain command is never run: the run stops 
   expect(cycleEvents(env.run).some((e) => e.kind === "comment" && e.data?.text === "blocked: setup failed: the command is not allowed: echo $(whoami)")).toBe(true);
   expect(existsSync(join(env.repo, ".forge", "setup-ran"))).toBe(false);
 }, 120000);
+
+// ---- an idle agent: its turn ended and it has no output file ----
+
+/** Deps without a live check: the agents are read through the fake hc, so a test sets their state with setAgent. */
+const hcAgents = (): Partial<DriveDeps> => ({
+  check: () => "PASS",
+  lawCheck: () => ({ ok: true, out: "" }),
+  fileLines: () => 10,
+  isCommit: () => true,
+  sleep: () => {},
+  log: () => {},
+});
+
+/** The terminal of a running node, from its spawn record. */
+function terminalOf(env: Env, id: string): string {
+  const info = spawnInfo(currentCycleDir(env.run), nodeSpawnId(id, nodeOf(env.run, id)?.gen ?? 0));
+  if (info === null) throw new Error(`no spawn record for ${id}`);
+  return info.terminal;
+}
+
+/** The messages that the driver sent to one terminal. */
+const sendsTo = (env: Env, terminal: string) => hcCalls(env).filter((c) => c[0] === "send" && c[1] === terminal);
+
+/** Two rounds: the first grill node (or grill-me) is added, then it starts. The agent makes no output. */
+function startFirstGrill(env: Env, deps: Partial<DriveDeps>, id = "grill-r1") {
+  driveRound(env.run, deps);
+  driveRound(env.run, deps);
+  expect(nodeOf(env.run, id)?.status).toBe("running");
+  return terminalOf(env, id);
+}
+
+test("an idle agent with no output gets one message; it fails once its turn rises after the nudge", () => {
+  const env = setup();
+  const deps = hcAgents();
+  const t = startFirstGrill(env, deps);
+  setAgent(env, t, "done");
+  driveRound(env.run, deps); // the message goes out, and the outcome stays Waiting
+  expect(sendsTo(env, t)).toHaveLength(1);
+  expect(sendsTo(env, t)[0][2]).toContain(`forge: your output file ${join(currentCycleDir(env.run), "grill", "grill-r1.md")} is missing or has no STATUS: line.`);
+  expect(cycleEvents(env.run).some((e) => e.kind === "comment" && e.data?.nudged === "grill-r1")).toBe(true);
+  expect(nodeOf(env.run, "grill-r1")?.status).toBe("running");
+  driveRound(env.run, deps); // still idle, same turn, under 2 minutes: no second message, still Waiting
+  expect(sendsTo(env, t)).toHaveLength(1);
+  expect(nodeOf(env.run, "grill-r1")?.status).toBe("running");
+  setAgent(env, t, "done", 2); // the agent ends a second turn
+  driveRound(env.run, deps);
+  expect(cycleEvents(env.run).find((e) => e.kind === "node_fail" && e.node === "grill-r1")?.data)
+    .toMatchObject({ code: 6, detail: "the agent ended its turn with no output file" });
+});
+
+test("an idle agent that ignores its nudge fails after 2 minutes", () => {
+  const env = setup();
+  const deps = hcAgents();
+  const t = startFirstGrill(env, deps);
+  setAgent(env, t, "done");
+  driveRound(env.run, deps); // the nudge is recorded and sent
+  expect(nodeOf(env.run, "grill-r1")?.status).toBe("running");
+  const real = Date.now;
+  Date.now = () => real() + 121_000;
+  try {
+    driveRound(env.run, deps);
+  } finally {
+    Date.now = real;
+  }
+  expect(cycleEvents(env.run).find((e) => e.kind === "node_fail" && e.node === "grill-r1")?.data)
+    .toMatchObject({ code: 6, detail: "the agent ended its turn with no output file" });
+});
+
+test("a nudge whose send fails still counts as sent: the node waits until the nudge lapses", () => {
+  const env = setup();
+  const deps = hcAgents();
+  const t = startFirstGrill(env, deps);
+  setAgent(env, t, "done");
+  const real = join(env.root, "hc");
+  const failing = join(env.root, "send-fails-hc");
+  writeFileSync(failing, `#!/bin/sh\nif [ "$1" = "send" ]; then exit 1; fi\nexec "${real}" "$@"\n`);
+  chmodSync(failing, 0o755);
+  const saved = process.env.FORGE_HC;
+  process.env.FORGE_HC = failing;
+  try {
+    driveRound(env.run, deps); // the nudge is recorded, the send fails
+    expect(cycleEvents(env.run).some((e) => e.kind === "comment" && e.data?.nudged === "grill-r1")).toBe(true);
+    expect(nodeOf(env.run, "grill-r1")?.status).toBe("running");
+    driveRound(env.run, deps); // no second nudge, and no failure yet
+    expect(nodeOf(env.run, "grill-r1")?.status).toBe("running");
+    expect(cycleEvents(env.run).some((e) => e.kind === "node_fail" && e.node === "grill-r1")).toBe(false);
+    const later = Date.now;
+    Date.now = () => later() + 121_000;
+    try {
+      driveRound(env.run, deps);
+    } finally {
+      Date.now = later;
+    }
+  } finally {
+    process.env.FORGE_HC = saved;
+  }
+  expect(cycleEvents(env.run).find((e) => e.kind === "node_fail" && e.node === "grill-r1")?.data)
+    .toMatchObject({ code: 6, detail: "the agent ended its turn with no output file" });
+});
+
+test("a working agent gets no message", () => {
+  const env = setup();
+  const deps = hcAgents();
+  const t = startFirstGrill(env, deps);
+  setAgent(env, t, "working", 0);
+  driveRound(env.run, deps);
+  driveRound(env.run, deps);
+  expect(sendsTo(env, t)).toHaveLength(0);
+  expect(nodeOf(env.run, "grill-r1")?.status).toBe("running");
+});
+
+test("mode me: the grill-me agent gets no message and is never failed for being idle", () => {
+  const env = setup();
+  setRunOptions(env.run, "me");
+  const deps = hcAgents();
+  const t = startFirstGrill(env, deps, "grill-me");
+  setAgent(env, t, "done");
+  for (let i = 0; i < 3; i++) driveRound(env.run, deps);
+  expect(sendsTo(env, t)).toHaveLength(0);
+  expect(nodeOf(env.run, "grill-me")?.status).toBe("running");
+  expect(cycleEvents(env.run).some((e) => e.kind === "node_fail")).toBe(false);
+});
+
+test("a node that starts again after its idle failure can get one more message", () => {
+  const env = setup();
+  const deps = hcAgents();
+  const t = startFirstGrill(env, deps);
+  setAgent(env, t, "done");
+  driveRound(env.run, deps); // message 1
+  setAgent(env, t, "done", 2); // the agent ends a second turn, after the nudge
+  driveRound(env.run, deps); // failure
+  expect(nodeOf(env.run, "grill-r1")?.status).toBe("failed");
+  driveRound(env.run, deps); // the failed node starts again: its start ends the old terminal, which the fake hc keeps dead
+  expect(nodeOf(env.run, "grill-r1")?.status).toBe("running");
+  // The new terminal has the same name in the fake hc, so it is live again: clear the dead list.
+  writeFileSync(`${env.log}.dead`, "");
+  setAgent(env, t, "done");
+  driveRound(env.run, deps); // message 2, in the new try
+  expect(sendsTo(env, t)).toHaveLength(2);
+});

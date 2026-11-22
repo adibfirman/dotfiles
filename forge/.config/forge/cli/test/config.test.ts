@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadState } from "../src/append";
-import { deny, force, settings, setCap, setFixRounds, setModels, setRetryCap, setSetupTries, undeny, unforce } from "../src/config";
+import { deny, force, settings, setCap, setCheck, setFixRounds, setModels, setRetryCap, setSetupTries, undeny, unforce } from "../src/config";
 import { main } from "../src/main";
 import { claudeArgs } from "../src/spawn";
 import { currentCycleDir } from "../src/append";
@@ -259,4 +259,34 @@ test("forge config: a value must be a plain decimal integer; 0x3, 2.5, 1e1, and 
   expect(settings(env.repo).limits).toEqual(before);
   expect(await quietMain(["config", "grill-rounds", "7", "--main", env.repo])).toBe(0);
   expect(settings(env.repo).limits.grillRounds).toBe(7);
+});
+
+test("check commands: a test command with its folder, a typecheck command at the root; --dir with .. is refused; --clear removes", async () => {
+  const env = setup();
+  mkdirSync(join(env.repo, "app"));
+  expect(await quietMain(["config", "test", "pnpm test", "--dir", "app", "--main", env.repo])).toBe(0);
+  expect(() => setCheck(env.repo, "test", "pnpm test", "nope")).toThrow("the folder nope does not exist");
+  expect(settings(env.repo).test).toEqual({ value: { command: "pnpm test", dir: "app" }, from: "project" });
+  expect(await quietMain(["config", "typecheck", "tsc --noEmit", "--main", env.repo])).toBe(0);
+  expect(settings(env.repo).typecheck).toEqual({ value: { command: "tsc --noEmit", dir: "." }, from: "project" });
+  expect(await quietMain(["config", "test", "pnpm test", "--dir", "../other", "--main", env.repo])).toBe(1);
+  expect(await quietMain(["config", "test", "pnpm test", "--dir", "/abs", "--main", env.repo])).toBe(1);
+  expect(await quietMain(["config", "test", "echo $(whoami)", "--main", env.repo])).toBe(1);
+  expect(settings(env.repo).test.value).toEqual({ command: "pnpm test", dir: "app" });
+  expect(await quietMain(["config", "test", "--clear", "--main", env.repo])).toBe(0);
+  expect(settings(env.repo).test).toEqual({ value: null, from: "default" });
+  // The API refuses the same folders, with the reason.
+  expect(() => setCheck(env.repo, "test", "pnpm test", "a/../../b")).toThrow("--dir must be a folder inside the worktree");
+});
+
+test("check commands: an agent's shell cannot set them", async () => {
+  const env = setup();
+  process.env.FORGE_NODE = "impl-01-a";
+  try {
+    expect(await quietMain(["config", "test", "pnpm test", "--main", env.repo])).toBe(1);
+    expect(await quietMain(["config", "typecheck", "--clear", "--main", env.repo])).toBe(1);
+  } finally {
+    delete process.env.FORGE_NODE;
+  }
+  expect(settings(env.repo).test.value).toBeNull();
 });

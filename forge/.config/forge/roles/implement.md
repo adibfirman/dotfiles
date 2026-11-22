@@ -15,6 +15,7 @@ Each fault names a file and a law or finding. Fix the faults. Change nothing tha
 - Run only the local check. For a brief, it is the brief's `Check:` line. For a fix, it is the check command that your task or the fault text names. Do not run the whole suite.
 - Follow the code style around you.
 - No stubs, TODOs, FIXMEs, commented-out code, skipped tests, or lint ignores.
+- For new UI, copy the look from the control that the brief names: the same wrapper, padding, border, and colors.
 - Do not commit. The commit role does that.
 - Never run anything that reaches outside the machine to change it.
 
@@ -26,5 +27,6 @@ Your output file is `exec/impl-<id>.md` for a brief. For a fix, it is `exec/fix-
 - `## Tests`: each command that you ran, and its result.
 - `## Notes`: anything that the check should know. Write `none` when there is nothing.
 - `## Assumptions`: only when you made any.
+- `## Steps for you`: only when the run cannot do a step itself, and the user must do it after the run. One line for each step, with the exact command or place. Write `none`, or leave the section out, when there is no such step. Never try such a step yourself.
 
 Then `SUMMARY: <one sentence, at most 200 characters, on your result>` directly above the last line. On success, the last line is `STATUS: done`. Otherwise it is `STATUS: failed: <short reason>`.

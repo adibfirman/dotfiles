@@ -13,7 +13,7 @@ import { assertClean, cleanSpawn, coordinators, decide, followup, followups, rec
 import { registerExisting, rename, runs } from "./registry";
 import { addRefs, fetchAll, listRefs, refreshRef, storeRefs } from "./refs";
 import { knownServers } from "./mcp";
-import { deny, ensureProjectSources, envCap, force, MODELS, projectCap, projectGrill, setCap, setFixRounds, setGrillRounds, setModels, setRetryCap, setRunDefault, setSetup, setSetupTries, settings, undeny, unforce } from "./config";
+import { deny, ensureProjectSources, envCap, force, MODELS, projectCap, projectGrill, setCap, setCheck, setFixRounds, setGrillRounds, setModels, setRetryCap, setRunDefault, setSetup, setSetupTries, settings, undeny, unforce } from "./config";
 import { addRepos, branchRepos, reposWithHead, updateMeta } from "./repos";
 import { mainCheckout } from "./append";
 import { frontMatterList } from "./init";
@@ -61,6 +61,9 @@ const USAGE = `forge: guard and spawner for forge coordinators
   forge config grill auto|me | forge config grill-rounds <1-10> | forge config setup "<install command>" [--main <dir>]
                                               grill: the default for new runs; grill-rounds: the most rounds in auto mode;
                                               setup: the command that installs each worktree's packages
+  forge config test|typecheck "<command>" [--dir <folder>] [--main <dir>] | forge config test|typecheck --clear [--main <dir>]
+                                              test, typecheck: the check command of each worktree; --dir: its folder under
+                                              the worktree root (default the root). Forge runs it, not the agent.
   forge config fix-rounds <0-5> | forge config retry-cap <1-8> | forge config setup-tries <0-5> [--main <dir>]
                                               fix-rounds: fix rounds after a failed check; retry-cap: failures of one agent
                                               before it is blocked (new cycles only); setup-tries: triage tries after a failed install
@@ -85,7 +88,7 @@ const USAGE = `forge: guard and spawner for forge coordinators
 const FREES_SLOT: Kind[] = ["node_done", "node_fail", "node_evolve", "phase_done", "resume", "node_retry", "node_skip"];
 
 // The forge config sub-commands that change a setting. An agent's shell may run only the reads (sources-file).
-const CONFIG_CHANGES = ["model", "cap", "grill", "grill-rounds", "fix-rounds", "retry-cap", "setup-tries", "setup", "deny", "undeny", "force", "unforce", "sources-file"];
+const CONFIG_CHANGES = ["model", "cap", "grill", "grill-rounds", "fix-rounds", "retry-cap", "setup-tries", "setup", "test", "typecheck", "deny", "undeny", "force", "unforce", "sources-file"];
 
 /** A config value as typed: only plain decimal digits count. Anything else (empty, 0x3, 2.5, 1e1) is NaN, so the setter refuses it. */
 const plainInt = (v: string) => (/^\d+$/.test(v) ? Number(v) : NaN);
@@ -335,10 +338,14 @@ export async function main(argv: string[]): Promise<number> {
       }
       case "config": {
         const main = takeFlag(rest, "--main") ?? mainCheckout(process.cwd());
+        const dir = takeFlag(rest, "--dir");
         const [what, ...vals] = rest;
         // A setting is the user's decision: an agent's shell (FORGE_NODE set) may read the config, not change it.
         if (process.env.FORGE_NODE && CONFIG_CHANGES.includes(what ?? "")) throw new Refused("forge config is the user's decision; an agent cannot change a setting");
-        if (what === "model" && vals.length) setModels(main, vals);
+        const checkKind = what === "test" || what === "typecheck" ? what : null;
+        if (checkKind !== null && vals.length === 1 && vals[0] === "--clear" && dir === undefined) setCheck(main, checkKind, null);
+        else if (checkKind !== null && vals.length >= 1) setCheck(main, checkKind, vals.join(" "), dir);
+        else if (what === "model" && vals.length) setModels(main, vals);
         else if (what === "cap" && vals.length === 1) setCap(main, plainInt(vals[0]));
         else if (what === "grill" && vals.length === 1) setRunDefault(main, "grill", vals[0]);
         else if (what === "grill-rounds" && vals.length === 1) setGrillRounds(main, plainInt(vals[0]));
@@ -351,7 +358,7 @@ export async function main(argv: string[]): Promise<number> {
         else if (what === "sources-file" && !vals.length) {
           print({ file: ensureProjectSources(main) });
           return 0;
-        } else throw new UsageError("forge config model <role>=<model>... | forge config cap <n> | forge config grill auto|me | forge config grill-rounds <1-10> | forge config fix-rounds <0-5> | forge config retry-cap <1-8> | forge config setup-tries <0-5> | forge config setup <command> | forge config deny|undeny <phase> <command> | forge config force|unforce <phase> <key> <value> | forge config sources-file");
+        } else throw new UsageError("forge config model <role>=<model>... | forge config cap <n> | forge config grill auto|me | forge config grill-rounds <1-10> | forge config fix-rounds <0-5> | forge config retry-cap <1-8> | forge config setup-tries <0-5> | forge config setup <command> | forge config test|typecheck <command> [--dir <folder>] | forge config test|typecheck --clear | forge config deny|undeny <phase> <command> | forge config force|unforce <phase> <key> <value> | forge config sources-file");
         print(settings(main));
         return 0;
       }

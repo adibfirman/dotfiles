@@ -30,7 +30,7 @@ interface Base {
 export type NodeInput =
   | (Base & { role: "grill"; roundText: string | null; specText: string | null; last: boolean })
   | (Base & { role: "find-proof"; roundText: string | null })
-  | (Base & { role: "law-generate"; lawsMd: string | null; modelExists: boolean; lawsRoot: string; lawFiles: string[]; slugsBefore: string[] })
+  | (Base & { role: "law-generate"; lawsMd: string | null; specText: string | null; modelExists: boolean; lawsRoot: string; lawFiles: string[]; slugsBefore: string[] })
   | (Base & { role: "law-proof"; dir: string; modelPath: string; lawsPath: string; stored: { model: string; laws: string }; result: string | null })
   | (Base & { role: "brief"; planText: string | null; briefIds: string[] })
   | (Base & { role: "implement" })
@@ -58,7 +58,7 @@ export function sigText(code: number, slug?: string): string {
     case 11: return "law changed";
     case 12: return "missing reference";
     case 13: return "bend rejects laws";
-    case 14: return "wrong number of laws";
+    case 14: return "no law";
     case 15: return "bad plan";
     case 16: return "commit not found";
     default: throw new Error(`unknown signature code ${code}`);
@@ -229,11 +229,15 @@ export interface SpecDecision {
   agentReason: string | null; // from an `AGENT-DECISION:` line under the decision
 }
 
-/** The decisions of a spec: the `D<n>: <sentence>` lines under `## 2.`, with their REF or AGENT-DECISION lines. */
+/**
+ * The decisions of a spec: the `D<n>: <sentence>` lines under `## 2.`, with their REF or AGENT-DECISION lines.
+ * The id may be bold or code-marked, the line may start with a list dash, and the id may be followed by a colon,
+ * a dash (`-`, `–`, or `—`), or a period.
+ */
 export function specDecisions(text: string): SpecDecision[] {
   const out: SpecDecision[] = [];
   for (const raw of section(text, /^2\./) ?? []) {
-    const d = /^(?:[-*+]\s+)?[*_`]*(D\d+)[*_`]*:[*_`]*\s*(.*?)[*_`\s]*$/.exec(raw.trim());
+    const d = /^(?:[-*+]\s+)?[*_`]*(D\d+)[*_`]*(?::|\s+[-–—]|\.)[*_`]*\s*(.*?)[*_`\s]*$/.exec(raw.trim());
     if (d && d[2] !== "") {
       out.push({ id: d[1], sentence: d[2], ref: null, agentReason: null });
       continue;
@@ -266,6 +270,75 @@ export function lawMarks(text: string): Map<string, LawMark> {
 /** The slugs of laws.md, in order (see `specInvariants`). */
 export function invariantSlugs(lawsMd: string): string[] {
   return specInvariants(lawsMd).map((i) => i.slug);
+}
+
+export interface DecisionLine {
+  id: string;
+  slugs: string[];      // the laws of the decision, from `D<k>: <slug>[, <slug>]`
+  noLaw: string | null; // the reason, from `D<k>: no law: <reason>`; null when the line names laws
+}
+
+/**
+ * The lines under `## Decisions` of laws.md: `D<k>: <slug>[, <slug>]` or `D<k>: no law: <reason>`. The words `no law`
+ * may be written `no-law`, in any case, and with bold or code marks around them.
+ */
+export function decisionLines(laws: string): DecisionLine[] {
+  const out: DecisionLine[] = [];
+  for (const raw of section(laws, /^Decisions$/i) ?? []) {
+    const m = /^(?:[-*+]\s+)?[*_`]*(D\d+)[*_`]*:[*_`]*\s*(.*?)[*_`\s]*$/.exec(raw.trim());
+    if (!m) continue;
+    const nl = /^[*_`]*no[ -]law(?![a-z])[*_`]*:?[*_`]*\s*(.*)$/i.exec(m[2]);
+    if (nl) out.push({ id: m[1], slugs: [], noLaw: nl[1].trim() });
+    else out.push({ id: m[1], slugs: list(m[2]), noLaw: null });
+  }
+  return out;
+}
+
+/** The lines under the heading `Steps for you`. A trailing colon or a note in brackets on the heading is ignored. */
+function stepSection(text: string): string[] | null {
+  return section(text, /^Steps for you\s*(?:\[[^\]]*\])?\s*:?$/i);
+}
+
+/** The key of a step: no list dash, no bold, italic or code marks, one space between words, no trailing period, lower case. */
+const stepKey = (s: string): string =>
+  s.replace(/^[-*+]\s+/, "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim().replace(/\.+$/, "").trim().replace(/^[-*+–—]+$/, "").toLowerCase();
+
+/** A line that says there is no step: `none`, `n/a`, or either one followed by a note. Takes a step key. */
+const NO_STEP = /^(?:none|n\/a)(?![a-z])/;
+
+/**
+ * The lines under `## Steps for you` of an output: each step without its list dash. A no-step line is skipped. Two
+ * steps with the same key (stepKey) are one step, and the first one stays.
+ */
+export function stepsOf(text: string): string[] {
+  const seen = new Map<string, string>();
+  for (const raw of stepSection(text) ?? []) {
+    const s = raw.trim().replace(/^[-*+]\s+/, "").trim();
+    const key = stepKey(s);
+    if (key === "" || NO_STEP.test(key)) continue;
+    if (!seen.has(key)) seen.set(key, s);
+  }
+  return [...seen.values()];
+}
+
+/**
+ * The text under `## Steps for you` when no step could be read from it: its lines that are neither a step nor a
+ * no-step line, shown as they are. Null when a step was read, or when the section has no such line.
+ */
+export function unreadableStepsOf(text: string): string | null {
+  if (stepsOf(text).length > 0) return null;
+  const lines = (stepSection(text) ?? []).map((l) => l.trim()).filter((l) => l !== "" && !NO_STEP.test(stepKey(l)));
+  return lines.length > 0 ? lines.join("\n") : null;
+}
+
+/** The steps of several outputs, in order, with each repeated step kept once (stepKey). */
+export function collectSteps(texts: string[]): string[] {
+  const seen = new Map<string, string>();
+  for (const s of texts.flatMap((t) => stepsOf(t))) {
+    const key = stepKey(s);
+    if (!seen.has(key)) seen.set(key, s);
+  }
+  return [...seen.values()];
 }
 
 export interface PlanLine {
@@ -368,13 +441,18 @@ function doneOutcome(input: NodeInput, text: string, checks: Checks): Outcome {
   }
 }
 
-/** The first missing section of the recap, or null when it has the 3 sections and every decision has a REF or an AGENT-DECISION line. */
+/**
+ * The first problem of the recap, or null. A problem is a missing section, no decision line, or a decision with
+ * neither a REF nor an AGENT-DECISION line.
+ */
 export function recapProblem(spec: string): string | null {
   const names: [RegExp, string][] = [[/^1\./, "1. Goal"], [/^2\./, "2. Decisions"], [/^3\./, "3. Out of scope"]];
   for (const [re, name] of names) {
     if (section(spec, re) === null) return `SPEC.md has no section "${name}"`;
   }
-  for (const d of specDecisions(spec)) {
+  const decisions = specDecisions(spec);
+  if (decisions.length === 0) return "the spec has no decision line of the form D<n>: <sentence>";
+  for (const d of decisions) {
     if (d.ref === null && d.agentReason === null) return `decision ${d.id} has no REF or AGENT-DECISION line`;
   }
   return null;
@@ -422,10 +500,51 @@ function findOutcome(input: Extract<NodeInput, { role: "find-proof" }>, text: st
 }
 
 function lawGenOutcome(input: Extract<NodeInput, { role: "law-generate" }>, text: string, checks: Checks): Outcome {
-  const slugs = input.lawsMd === null ? [] : invariantSlugs(input.lawsMd);
-  if (slugs.length < 1 || slugs.length > 4) return broken(14, `laws.md has ${slugs.length} invariants, it needs 1 to 4`);
+  const lawsMd = input.lawsMd ?? "";
+  const slugs = invariantSlugs(lawsMd);
+  if (slugs.length < 1) return broken(14, "laws.md has no invariant, it needs at least 1");
   for (const slug of input.slugsBefore) {
     if (!slugs.includes(slug)) return broken(10, `the law ${slug} from before this round is missing from laws.md`);
+  }
+  if (input.specText === null) return broken(6, "grill/SPEC.md is missing");
+  const decisionIds = specDecisions(input.specText).map((d) => d.id);
+  for (const inv of specInvariants(lawsMd)) {
+    const ids = list(inv.decision ?? "");
+    if (ids.length === 0) return broken(3, `invariant ${inv.slug} names no decision`);
+    for (const id of ids) {
+      if (!decisionIds.includes(id)) return broken(3, `invariant ${inv.slug} names ${id}, which the spec does not have`);
+    }
+  }
+  const lines = decisionLines(lawsMd);
+  const invariants = specInvariants(lawsMd);
+  for (const line of lines) {
+    if (line.noLaw === "") return broken(6, `decision ${line.id}: the no law line has no reason`);
+  }
+  for (const line of lines) {
+    for (const slug of line.slugs) {
+      if (!slugs.includes(slug)) return broken(6, `## Decisions: ${line.id} names ${slug}, which is no invariant`);
+      const inv = invariants.find((i) => i.slug === slug);
+      if (inv !== undefined && !list(inv.decision ?? "").includes(line.id)) {
+        return broken(6, `## Decisions: ${line.id} names ${slug}, but the decision: line of ${slug} does not name ${line.id}`);
+      }
+    }
+  }
+  for (const inv of invariants) {
+    for (const id of list(inv.decision ?? "")) {
+      const line = lines.find((l) => l.id === id);
+      if (line !== undefined && !line.slugs.includes(inv.slug)) {
+        return broken(6, `## Decisions: ${id} does not name ${inv.slug}, but the decision: line of ${inv.slug} names ${id}`);
+      }
+    }
+  }
+  for (const id of decisionIds) {
+    const line = lines.find((l) => l.id === id);
+    if (line === undefined) return broken(6, `decision ${id} has no line in ## Decisions`);
+    if (line.noLaw !== null) {
+      if (line.noLaw === "") return broken(6, `decision ${id}: the no law line has no reason`);
+    } else if (line.slugs.length === 0) {
+      return broken(6, `decision ${id} names no law and has no no law reason`);
+    }
   }
   const marks = lawMarks(text);
   if (!input.modelExists) return broken(6, "verify/model/MODEL.bend is missing");
