@@ -4,20 +4,37 @@
 // Confluence page, JIRA-123, or a file or image path, one per line, then Add. A failed add keeps the typed text.
 // The list, the selected row, and the run are kept in shared "refs.cache" for this run: a reopened panel draws them
 // at once. The pure rules (parsing, splitting, labels) live in ./model.js.
-import { View, div } from "gpui-kit";
+import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
-import { theme, exec, readTextFile, home, shared, setShared, props as given } from "herdr";
-import { addLines, cutNote, firstNew, parseRefs, refPath, sizeLabel, splitLines } from "./model.js";
+import { theme, exec, readTextFile, home, shared, setShared, window, props as given } from "herdr";
+import * as fs from "fs/promises";
+import { addLines, cutNote, firstNew, fitSize, imageSize, parseRefs, pasteLine, pasteName, refAction, refPath, sizeLabel, splitLines, viewPath, viewTracker } from "./model.js";
 
 const LIST_MS = 8000;
 const forgeBin = () => `${home()}/.local/bin/forge`;
+// Writes the clipboard PNG to the file path in argv. The file is closed and removed again when the write fails.
+const PASTE_SCRIPT = `on run argv
+set f to open for access (POSIX file (item 1 of argv)) with write permission
+try
+set eof f to 0
+write (the clipboard as «class PNGf») to f
+close access f
+on error errMsg number errNum
+try
+close access f
+end try
+error errMsg number errNum
+end try
+end run`;
 
 export default class Refs extends View {
   init(_props, cx) {
     this.run = given()?.run ?? null;
     this.worktree = given()?.worktree ?? null;
     this.form = TextareaState.new({ placeholder: "A URL, a Confluence page, JIRA-123, or a file or image path (one per line)", rows: 4 });
-    Object.assign(this, { items: [], sel: null, text: null, detailError: null, error: null, adding: false, cacheKey: null });
+    this.form.on("paste_other", (_e, cx) => this.pasteImage(cx));
+    Object.assign(this, { items: [], sel: null, text: null, img: null, room: 0, detailError: null, error: null, adding: false, cacheKey: null });
+    this.views = viewTracker();
     const c = shared("refs.cache");
     if (this.run && c?.run === this.run) {
       this.items = c.items ?? [];
@@ -72,12 +89,18 @@ export default class Refs extends View {
   async select(n, cx) {
     this.sel = n;
     this.text = null;
+    this.img = null;
     this.detailError = null;
     const ref = this.items.find((r) => r.n === n);
     if (!ref) this.sel = null;
     this.saveCache();
     cx.notify();
-    if (!ref || ref.binary) return;
+    if (!ref) return;
+    if (refAction(ref) === "image") {
+      await this.loadImage(ref, n, cx);
+      return;
+    }
+    if (ref.binary) return;
     const path = refPath(this.run, ref);
     let text = null;
     try {
@@ -90,6 +113,33 @@ export default class Refs extends View {
     if (text == null && !this.detailError) this.detailError = `Could not read ${path}`;
     this.text = text;
     cx.notify();
+  }
+
+  // image() reads only inside ~/.config/herdr-app, so the image is copied there first.
+  // The copy is written once per path, and the image is drawn only after the copy exists.
+  async loadImage(ref, n, cx) {
+    const src = refPath(this.run, ref);
+    const rel = viewPath(this.run, ref);
+    const abs = `${home()}/.config/herdr-app/${rel}`;
+    try {
+      const bytes = await fs.readFile(src);
+      const size = imageSize(bytes);
+      if (!size) {
+        if (this.sel === n) this.detailError = `Could not read the size of ${ref.file}`;
+        return;
+      }
+      const exists = await fs.exists(abs);
+      if (this.views.needsCopy(rel, exists)) {
+        await fs.mkdir(abs.slice(0, abs.lastIndexOf("/")), { recursive: true });
+        await fs.writeFile(abs, bytes);
+        this.views.markCopied(rel);
+      }
+      if (this.sel === n) this.img = { rel, w: size.w, h: size.h };
+    } catch (e) {
+      if (this.sel === n) this.detailError = `Could not show ${src}: ${String(e?.message ?? e)}`;
+    } finally {
+      cx.notify();
+    }
   }
 
   // Send the typed lines to `forge refs add`. On success the form clears and the new row opens. On failure the
@@ -137,11 +187,51 @@ export default class Refs extends View {
     cx.notify();
   }
 
+  // A paste with no text (a screenshot, say). Only macOS: osascript writes the clipboard PNG to a new file, and the
+  // file's path goes into the form like a dropped file. The path is added only when osascript exits 0.
+  pasteImage(cx) {
+    if (window()?.platform !== "macos") {
+      this.pasteFailed(cx);
+      return;
+    }
+    cx.spawn(async (cx) => {
+      const dir = `${home()}/.config/herdr-app/data/forge-refs/paste`;
+      const file = `${dir}/${pasteName(new Date())}`;
+      let r;
+      try {
+        await fs.mkdir(dir, { recursive: true });
+        r = await exec("osascript", ["-e", PASTE_SCRIPT, file], { timeout: 30_000 });
+      } catch {
+        r = { code: 1 };
+      }
+      const line = pasteLine(r.code, file);
+      if (line) {
+        this.error = null;
+        this.dropped([line], cx);
+      } else {
+        await fs.unlink(file).catch(() => {});
+        this.pasteFailed(cx);
+      }
+    });
+  }
+
+  // The typed lines stay in the form. Only the error text changes.
+  pasteFailed(cx) {
+    this.error = "Could not read an image from the clipboard. Save it as a file and drop it here.";
+    cx.notify();
+  }
+
   // ---------------------------------------------------------------- render
 
   render(cx) {
     const t = theme();
     return v_flex().id("forge-refs").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).overflow_hidden()
+      .on_size_change((size, cx) => {
+        if (Math.round(size.width) !== this.room) {
+          this.room = Math.round(size.width);
+          cx.notify();
+        }
+      })
       // In a run window, a press that reaches the window drags it: stop presses here, so the window stays where it is.
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_drop((e, cx) => this.dropped(e.paths ?? [], cx))
@@ -184,6 +274,10 @@ export default class Refs extends View {
     body.child(div().font_semibold().child(ref.title));
     const cut = cutNote(ref);
     if (cut) body.child(div().pt(2).text_size(11).text_color(t.dim).child(cut));
+    if (refAction(ref) === "image" && this.img && this.views.ready(this.img.rel)) {
+      const f = fitSize(this.img.w, this.img.h, Math.max(80, this.room - 28));
+      body.child(div().pt(10).child(image(this.img.rel).flex_none().w(f.w).h(f.h).rounded(4)));
+    }
     if (ref.binary) {
       body.child(div().pt(10).child(this.button(t, "refs-open", "Open", () => exec("open", [refPath(this.run, ref)]).catch(() => {}))));
     } else if (this.text != null) {

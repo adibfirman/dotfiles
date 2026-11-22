@@ -107,6 +107,32 @@ describe("addRef", () => {
     expect(index).toContain("b.md");
   });
 
+  test("two image adds at the same time are both stored", async () => {
+    const env = setup();
+    writeFileSync(join(env.root, "pasted-1.png"), PNG);
+    writeFileSync(join(env.root, "pasted-2.png"), PNG);
+    const procs = ["pasted-1.png", "pasted-2.png"].map((f) =>
+      Bun.spawn([process.execPath, join(import.meta.dir, "../src/main.ts"), "refs", "add", join(env.root, f), "--run", env.run.dir], { cwd: env.root, stdout: "ignore", stderr: "pipe" }),
+    );
+    expect(await Promise.all(procs.map((p) => p.exited))).toEqual([0, 0]);
+    const refs = listRefs(env.run);
+    expect(refs.map((e) => e.n)).toEqual([1, 2]);
+    expect(refs.map((e) => e.binary)).toEqual([true, true]);
+    for (const e of refs) expect(existsSync(join(env.run.dir, "refs", e.file))).toBe(true);
+  });
+
+  test("the lock is free after concurrent image adds and no number is written twice", async () => {
+    const env = setup();
+    const names = ["pasted-1.png", "pasted-2.png", "pasted-3.png"];
+    for (const f of names) writeFileSync(join(env.root, f), PNG);
+    const procs = names.map((f) =>
+      Bun.spawn([process.execPath, join(import.meta.dir, "../src/main.ts"), "refs", "add", join(env.root, f), "--run", env.run.dir], { cwd: env.root, stdout: "ignore", stderr: "pipe" }),
+    );
+    expect(await Promise.all(procs.map((p) => p.exited))).toEqual([0, 0, 0]);
+    expect(listRefs(env.run).map((e) => e.n)).toEqual([1, 2, 3]);
+    expect(existsSync(join(env.run.dir, ".lock"))).toBe(false);
+  });
+
   test("the lock is free after an add, and after a failed add", async () => {
     const env = setup();
     writeFileSync(join(env.root, "ok.md"), "fine");
