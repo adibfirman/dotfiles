@@ -196,7 +196,7 @@ export default class Refs extends View {
   // The add form: the text box, the Add button, and the error under it.
   addForm(t) {
     return v_flex().id("refs-form").flex_none().gap(8).p(12).border_t(1).border_color(t.border)
-      .child(div().rounded(6).border_1().border_color(t.input).child(Textarea.new(this.form).text_size(12)))
+      .child(div().px(10).py(8).rounded(6).border_1().border_color(t.input).bg(t.background).child(Textarea.new(this.form).text_size(12)))
       .child(h_flex().gap(8).items_center()
         .child(this.button(t, "refs-add", this.adding ? "Adding…" : "Add", (cx) => this.add(cx), true).disabled(this.adding)))
       .when(Boolean(this.error), (e) => e.child(div().text_size(11).text_color(t.blocked).child(this.error)));
