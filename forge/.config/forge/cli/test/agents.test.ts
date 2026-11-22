@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { currentCycleDir, loadState } from "../src/append";
+import { currentCycleDir, loadState, readLines } from "../src/append";
 import { cleanSpawn, decide, followup, followups, liveDriver, reconcile, specs, startCoordinator, startRoute } from "../src/agents";
+import { driveRound } from "../src/drive";
 import { main } from "../src/main";
-import { closeTerminal, spawnNode } from "../src/spawn";
+import { closeTerminal, isLive, nodeSpawnId, spawnInfo, spawnNode } from "../src/spawn";
 import { status } from "../src/status";
 import { writeSetup } from "../src/setup";
 import { add, hcCalls, setup } from "./helpers";
@@ -155,6 +156,61 @@ describe("reconcile", () => {
     const r = reconcile(env.run, "drive-2");
     expect(r.closed).toEqual(["001-initial/drive-1"]);
     expect(reconcile(env.run, "drive-1").closed).toEqual([]);
+  });
+});
+
+describe("closeEarlierCoordinators", () => {
+  test("the first round of a driver closes a route whose follow-up is handled and an earlier driver, not a node; the second round adds no comment", () => {
+    const env = setup();
+    followup(env.run, "the price list is wrong");
+    const routeCycle = currentCycleDir(env.run);
+    const routeTerminal = spawnInfo(routeCycle, "route-1")!.terminal;
+    add(env.run, "cycle_open", undefined, { start: "grill", slug: "price list", reason: "the price list", followup: "1-1" });
+    const cycle = currentCycleDir(env.run);
+    startCoordinator(env.run);
+    const driveTerminal = spawnInfo(cycle, "drive-1")!.terminal;
+    add(env.run, "node_add", "a");
+    spawnNode(env.run, "find-proof", "a", "x");
+    const nodeTerminal = spawnInfo(cycle, nodeSpawnId("a", 0))!.terminal;
+    const deps = { check: () => "PASS" as const, lawCheck: () => ({ ok: true, out: "" }), fileLines: () => 10, isCommit: () => true, sleep: () => {}, log: () => {} };
+    const drivers = () => readLines(join(cycle, "events.jsonl")).map((l) => JSON.parse(l) as { kind: string; data?: Record<string, unknown> })
+      .filter((e) => e.kind === "comment" && e.data?.driver === "drive-2");
+
+    process.env.FORGE_NODE = "drive-2";
+    try {
+      driveRound(env.run, deps);
+      expect(drivers()).toHaveLength(1);
+      expect(drivers()[0].data?.closed).toEqual([`${basename(routeCycle)}/route-1`, `${basename(cycle)}/drive-1`]);
+      driveRound(env.run, deps);
+    } finally {
+      delete process.env.FORGE_NODE;
+    }
+    expect(drivers()).toHaveLength(1);
+    expect(isLive(routeTerminal)).toBe(false);
+    expect(isLive(driveTerminal)).toBe(false);
+    expect(isLive(nodeTerminal)).toBe(true);
+  });
+
+  test("a route whose follow-up is not handled yet stays open; the earlier driver is still closed", () => {
+    const env = setup();
+    followup(env.run, "the price list is wrong");
+    const cycle = currentCycleDir(env.run);
+    const routeTerminal = spawnInfo(cycle, "route-1")!.terminal;
+    startCoordinator(env.run);
+    const driveTerminal = spawnInfo(cycle, "drive-1")!.terminal;
+    const deps = { check: () => "PASS" as const, lawCheck: () => ({ ok: true, out: "" }), fileLines: () => 10, isCommit: () => true, sleep: () => {}, log: () => {} };
+    const drivers = () => readLines(join(cycle, "events.jsonl")).map((l) => JSON.parse(l) as { kind: string; data?: Record<string, unknown> })
+      .filter((e) => e.kind === "comment" && e.data?.driver === "drive-2");
+
+    process.env.FORGE_NODE = "drive-2";
+    try {
+      driveRound(env.run, deps);
+    } finally {
+      delete process.env.FORGE_NODE;
+    }
+    expect(drivers()[0].data?.closed).toEqual(["001-initial/drive-1"]);
+    expect(isLive(routeTerminal)).toBe(true);
+    expect(isLive(driveTerminal)).toBe(false);
   });
 });
 

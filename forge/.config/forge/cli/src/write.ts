@@ -112,7 +112,7 @@ export function proofTask(a: { slug: string; lawFolder: string; modelPath: strin
     `Model: ${a.modelPath}`,
     `Spec: ${a.specPath}`,
     "Do not change the model or the law file.",
-    "Write PROOF.bend, cex/, mutant/, and result.md in the law folder, and copy result.md to your output file.",
+    "Write PROOF.bend, cex/, mutant/, and result.md in the law folder. result.md is your answer: write that one file, with no copy.",
   ];
   if (a.note) lines.push("", `Note: ${a.note}`);
   return lines.join("\n") + "\n";

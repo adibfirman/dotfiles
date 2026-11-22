@@ -29,8 +29,8 @@ export interface Deps extends Checks {
   turn?: (terminal: string) => number;
 }
 
-/** A running node whose agent is idle and has no answer yet: the driver sends it one message. */
-export interface Nudge { id: string; gen: number; terminal: string; path: string }
+/** A running node whose agent is idle and has no answer yet: the driver sends it one message, which is `text`. */
+export interface Nudge { id: string; gen: number; terminal: string; path: string; text: string }
 
 export interface GrillView { snap: GrillSnap; nodes: ViewNode[]; cycleDir: string; specPath: string; rounds: number[]; nudges: Nudge[] }
 export interface VerifyView { snap: VerifySnap; nodes: ViewNode[]; cycleDir: string; laws: { slug: string; sentence: string }[]; lawsPath: string; specPath: string; nudges: Nudge[] }
@@ -59,6 +59,10 @@ export function agentCheckOf(given: { live?: (terminal: string) => boolean; agen
 /** The text of the message that the driver sends to an idle agent with no answer. */
 export const nudgeText = (path: string) =>
   `forge: your output file ${path} is missing or has no STATUS: line. Write it now, with your result, a SUMMARY: line, and STATUS: done or STATUS: failed: <reason> as the last line.`;
+
+/** The text of the message that the driver sends to an idle law-proof agent with no answer: its result file, path. */
+export const proofNudgeText = (path: string) =>
+  `forge: your result file ${path} is missing or has no VERDICT: line. Write it now, with VERDICT:, MUTATION:, the sections, a SUMMARY: line, and STATUS: done as the last line.`;
 
 /** The detail of the failure of an idle agent that got its message and still has no answer. */
 export const IDLE_DETAIL = "the agent ended its turn with no output file";
@@ -280,7 +284,7 @@ function outcomeFor(c: Ctx, e: Entry): Outcome {
   }
   const agent = agentOfNode(c, e);
   const input = nodeInput(c, e, agent);
-  const base = outcomeOf(input, c.deps);
+  const base = judgeNode(input, c.deps);
   // An idle agent with no answer: Waiting until the driver's message was sent this try and the nudge has lapsed,
   // then a failure. The grill-me agent waits for the user, so it is never failed for being idle.
   if (base.kind === "Waiting" && agent === "idle" && e.id !== "grill-me") {
@@ -290,14 +294,34 @@ function outcomeFor(c: Ctx, e: Entry): Outcome {
   return base.kind === "Pass" && unchangedCounterexample(c, e, input.output) ? { kind: "Broken", sig: 3 } : base;
 }
 
+/**
+ * The outcome of one node's judge. A Refused thrown by a machine check is the outcome of that node alone: Broken 8
+ * with the message as the detail. Other errors are not caught.
+ */
+function judgeNode(input: NodeInput, checks: Checks): Outcome {
+  try {
+    return outcomeOf(input, checks);
+  } catch (err) {
+    if (err instanceof Refused) return { kind: "Broken", sig: 8, detail: err.message };
+    throw err;
+  }
+}
+
 /** The running nodes whose agent is idle, has no answer, and got no message yet in this try: the driver nudges them. */
 function nudgesOf(c: Ctx): Nudge[] {
   const out: Nudge[] = [];
   for (const e of c.entries) {
     if (e.id === "grill-me" || nudgedThisTry(c.events, e.id) || agentOfNode(c, e) !== "idle") continue;
-    if (outcomeOf(nodeInput(c, e, "idle"), c.deps).kind !== "Waiting") continue;
+    if (judgeNode(nodeInput(c, e, "idle"), c.deps).kind !== "Waiting") continue;
     const info = spawnInfo(c.cycleDir, nodeSpawnId(e.id, e.node.gen));
-    if (info !== null) out.push({ id: e.id, gen: e.node.gen, terminal: info.terminal, path: join(c.phaseDir, `${e.id}.md`) });
+    if (info === null) continue;
+    if (e.role === "law-proof" && e.slug !== undefined) {
+      const path = join(c.phaseDir, "laws", e.slug, "result.md");
+      out.push({ id: e.id, gen: e.node.gen, terminal: info.terminal, path, text: proofNudgeText(path) });
+    } else {
+      const path = join(c.phaseDir, `${e.id}.md`);
+      out.push({ id: e.id, gen: e.node.gen, terminal: info.terminal, path, text: nudgeText(path) });
+    }
   }
   return out;
 }
@@ -322,7 +346,7 @@ function unchangedCounterexample(c: Ctx, e: Entry, output: string | null): boole
 
 /** The input of the judge for one node: its files, read by the rules of the role. `agent` is the state of its agent, or null. */
 function nodeInput(c: Ctx, e: Entry, agent: AgentState | null): NodeInput {
-  const base = { output: readFresh(c, join(c.phaseDir, `${e.id}.md`), e.id), live: agent !== null && agent !== "gone" };
+  const base = { output: readFresh(c, join(c.phaseDir, `${e.id}.md`), e.id), live: agent !== null && agent !== "gone", idle: agent === "idle" };
   switch (e.role) {
     case "grill": {
       const round = /^grill-r(\d+)$/.exec(e.id);

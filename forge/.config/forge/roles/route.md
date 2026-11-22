@@ -15,7 +15,7 @@ Your task names the follow-up text, its id, and the newest spec of the run.
    - Use `exec` only when an earlier cycle has `verify/laws.md` and its `phase` in `forge history` is `exec` or `done`. Otherwise use `grill`.
 3. Write your route file, the path that your task names (`route-<followup id>.md`), before you act. Give the phase and the reason, in at most 5 lines.
 4. Run `forge append cycle_open --data '{"start":"<grill|exec>","slug":"<2 to 4 words>","reason":"<one line>","followup":"<id>"}'`.
-5. Run `forge coord`. Run nothing after it. Then stop.
+5. Run `forge coord`. This is your last command. Run nothing after it, not even a check. The driver closes your terminal a moment later. Then stop.
 
 ## Output
 

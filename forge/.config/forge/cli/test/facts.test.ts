@@ -9,6 +9,7 @@ import {
   lawMarks,
   outcomeOf,
   planLines,
+  proofSummary,
   recapProblem,
   refKind,
   roundQuestions,
@@ -27,6 +28,9 @@ const LAW_DIR = "/cycle/verify/laws/no-loss";
 const MODEL = "/cycle/verify/model/MODEL.bend";
 const LAWS = "/cycle/verify/laws/no-loss/LAWS.bend";
 
+/** The hash of each file by default: the model, the mutant model (another file), and every other file. */
+const shaOf = (p: string): string => (p.endsWith(join("mutant", "MODEL.bend")) ? "h3" : p.endsWith("MODEL.bend") ? "h1" : "h2");
+
 /** Checks that pass by default. `calls` records each folder given to `check`. */
 function fakeChecks(over: Partial<Checks> = {}) {
   const calls: string[] = [];
@@ -38,7 +42,7 @@ function fakeChecks(over: Partial<Checks> = {}) {
     lawCheck: () => ({ ok: true, out: "" }),
     fileLines: () => 10,
     isCommit: () => true,
-    sha: (p) => (p.endsWith("MODEL.bend") ? "h1" : "h2"),
+    sha: shaOf,
     ...over,
   };
   return { checks, calls };
@@ -350,6 +354,37 @@ test("law-proof: PASS with MUTATION: not caught gives Broken 9, and no check run
   expect(calls).toEqual([]);
 });
 
+test("law-proof: PASS with MUTATION: n/a gives Broken 9, and no check runs", () => {
+  const { checks, calls } = fakeChecks();
+  expect(outcomeOf(lawProof(proofResult("PASS", "n/a")), checks)).toMatchObject({ kind: "Broken", sig: 9 });
+  expect(calls).toEqual([]);
+});
+
+test("law-proof: a mutant model equal to the model gives Broken 9, and no check runs", () => {
+  const { checks, calls } = fakeChecks({ sha: (p) => (p.endsWith("MODEL.bend") ? "h1" : "h2") });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), checks)).toEqual({ kind: "Broken", sig: 9, detail: "the mutant model equals the model" });
+  expect(calls).toEqual([]);
+});
+
+test("law-proof: a PASS with no PROOF.bend in the law folder gives Broken 8 and never throws", () => {
+  const { checks, calls } = fakeChecks({ sha: (p) => (p === join(LAW_DIR, "PROOF.bend") ? null : shaOf(p)) });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), checks)).toEqual({ kind: "Broken", sig: 8, detail: "PROOF.bend is missing" });
+  expect(calls).toEqual([]);
+});
+
+test("law-proof: a PASS with no mutant/PROOF.bend gives Broken 9 and never throws", () => {
+  const { checks, calls } = fakeChecks({ sha: (p) => (p === join(LAW_DIR, "mutant", "PROOF.bend") ? null : p.endsWith(join("mutant", "MODEL.bend")) ? "h3" : p.endsWith("MODEL.bend") ? "h1" : "h2") });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), checks)).toEqual({ kind: "Broken", sig: 9, detail: "mutant/ has no PROOF.bend" });
+  expect(calls).toEqual([]);
+});
+
+test("law-proof: a COUNTEREXAMPLE with no cex/PROOF.bend gives Broken 8 and never throws", () => {
+  const { checks, calls } = fakeChecks({ sha: (p) => (p === join(LAW_DIR, "cex", "PROOF.bend") ? null : p.endsWith("MODEL.bend") ? "h1" : "h2") });
+  const result = proofResult("COUNTEREXAMPLE", "n/a", "## Use case\nA user loses an order.\n");
+  expect(outcomeOf(lawProof(result), checks)).toEqual({ kind: "Broken", sig: 8, detail: "cex/ has no PROOF.bend" });
+  expect(calls).toEqual([]);
+});
+
 test("law-proof: a failing folder check or mutant check gives Broken 8", () => {
   expect(outcomeOf(lawProof(proofResult("PASS", "caught")), fakeChecks({ check: () => "ERROR" }).checks)).toMatchObject({ kind: "Broken", sig: 8 });
   const mutantFail = fakeChecks({ check: (d) => (d.endsWith("mutant") ? "FAIL" : "PASS") });
@@ -375,6 +410,40 @@ test("law-proof: UNVERIFIED gives Broken 7, no result file gives Broken 6", () =
   const { checks } = fakeChecks();
   expect(outcomeOf(lawProof(proofResult("UNVERIFIED", "n/a")), checks)).toMatchObject({ kind: "Broken", sig: 7 });
   expect(outcomeOf(lawProof(null), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+});
+
+test("law-proof: a fresh result with a VERDICT, and an idle or gone agent, is judged with no output file", () => {
+  const { checks, calls } = fakeChecks();
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { output: null, live: true, idle: true }), checks)).toEqual({ kind: "Pass" });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { output: null, live: false }), checks)).toEqual({ kind: "Pass" });
+  expect(calls).toEqual([LAW_DIR, join(LAW_DIR, "mutant"), LAW_DIR, join(LAW_DIR, "mutant")]);
+});
+
+test("law-proof: a working agent with a fresh result is Waiting, and a result with no VERDICT is no answer", () => {
+  const { checks, calls } = fakeChecks();
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { output: null, live: true, idle: false }), checks)).toEqual({ kind: "Waiting" });
+  expect(outcomeOf(lawProof("MUTATION: caught\n", { output: null, live: true, idle: true }), checks)).toEqual({ kind: "Waiting" });
+  expect(outcomeOf(lawProof("MUTATION: caught\n", { output: null, live: false }), checks)).toMatchObject({ kind: "Broken", sig: 5 });
+  expect(calls).toEqual([]);
+});
+
+test("law-proof: a failed STATUS in the output file still fails the node, with a fresh PASS result", () => {
+  const { checks } = fakeChecks();
+  const input = lawProof(proofResult("PASS", "caught"), { output: "STATUS: failed: the tool broke\n", live: false, idle: true });
+  expect(outcomeOf(input, checks)).toMatchObject({ kind: "Broken", sig: 4 });
+});
+
+test("law-proof: the summary is the SUMMARY line of the result, else one built from the slug, the verdict, and the mutant", () => {
+  expect(proofSummary(proofResult("PASS", "caught", "SUMMARY: all good\n"), "no-loss")).toBe("all good");
+  expect(proofSummary(proofResult("PASS", "caught"), "no-lost-ref")).toBe("no-lost-ref: PASS, mutant caught");
+  expect(proofSummary(proofResult("COUNTEREXAMPLE", "n/a"), "no-loss")).toBe("no-loss: COUNTEREXAMPLE");
+});
+
+test("stepsOf: a SUMMARY or STATUS line is dropped, and the step lines around it are kept up to the next heading", () => {
+  expect(stepsOf("## Steps for you\n- Run the app and check: a `data/` image draws.\n\nSUMMARY: Laws hold.\nSTATUS: done\n"))
+    .toEqual(["Run the app and check: a `data/` image draws."]);
+  expect(stepsOf("## Steps for you\n- one\n- **STATUS:** done\n- two\n")).toEqual(["one", "two"]);
+  expect(stepsOf("## Steps for you\n- one\nSUMMARY: x\n- two\n## Next\n- three\n")).toEqual(["one", "two"]);
 });
 
 // brief

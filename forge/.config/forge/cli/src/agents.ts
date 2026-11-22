@@ -71,7 +71,7 @@ export function startRoute(run: Run, followupId: string): Launched & { role: str
   if (state.paused) throw new Refused("the run is paused");
   const n = coordinators(run).filter((c) => c.role === "route").length;
   const id = `route-${n + 1}`;
-  appendEvent(run, { kind: "coord_start", data: { role: "route", id } });
+  appendEvent(run, { kind: "coord_start", data: { role: "route", id, followupId } });
   const name = terminalName(run.ticket, state.cycle, "route", n + 1);
   const l = launch(run, {
     role: "route", id, name, phase: state.phase, cycle: state.cycle, cycleDir,
@@ -201,6 +201,29 @@ export function reconcile(run: Run, self = process.env.FORGE_NODE) {
     lost.push(n.id);
   }
   return { lost, closed };
+}
+
+/**
+ * At the first round of a driver in a cycle: the earlier drivers of the run and the route agents whose follow-up is
+ * handled (a cycle_open names it) are closed, in every cycle, except the caller. A coordinator started before the caller
+ * is earlier; when the caller is not in the log, every other one is a candidate. A route whose follow-up is not handled
+ * yet stays open. Each screen is saved first (closeTerminal). Returns the closed `<cycle>/<id>`.
+ */
+export function closeEarlierCoordinators(run: Run, self: string): string[] {
+  const { cycleDir: current } = loadState(run);
+  const events = cycleDirs(run).flatMap((dir) => cycleEvents(dir).map((x) => ({ dir, ...x })));
+  const handled = new Set(events.filter((x) => x.kind === "cycle_open" && x.data?.followup !== undefined).map((x) => String(x.data!.followup)));
+  const all = events.filter((x) => x.kind === "coord_start")
+    .map((x) => ({ dir: x.dir, id: String(x.data!.id), role: String(x.data!.role), followupId: String(x.data?.followupId ?? "") }));
+  const own = all.findIndex((c) => c.dir === current && c.id === self);
+  const earlier = own < 0 ? all : all.slice(0, own);
+  const closed: string[] = [];
+  for (const c of earlier) {
+    if (c.role === "route" && !handled.has(c.followupId)) continue;
+    if (c.role !== "route" && c.role !== "drive") continue;
+    if (closeTerminal(c.dir, c.id)) closed.push(`${basename(c.dir)}/${c.id}`);
+  }
+  return closed;
 }
 
 /** Follow-ups of all cycles, each marked handled when a later event points at it with data.followup. */

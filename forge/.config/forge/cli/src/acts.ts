@@ -7,7 +7,7 @@ import { oldInputs } from "./agents";
 import { commandLike, projectSetup, projectSetupTries, rawSetup, setSetup } from "./config";
 import type { Act, FixKind, SnapNode } from "./core";
 import type { Data, Event } from "./events";
-import { checkLaws, collectSteps, decisionLines, invariantSlugs, labelled, lawMarks, outcomeOf, roundQuestions, sigText, specDecisions, specInvariants, summaryOf, type Checks, type PlanLine, unreadableStepsOf } from "./facts";
+import { checkLaws, collectSteps, decisionLines, invariantSlugs, labelled, lawMarks, outcomeOf, proofSummary, roundQuestions, sigText, specDecisions, specInvariants, statusOf, summaryOf, type Checks, type PlanLine, unreadableStepsOf } from "./facts";
 import { codeWorktrees, runMeta, runOptions, updateMeta } from "./repos";
 import { refsIndexPath } from "./refs";
 import { defaultExec, readSetup, runInstall, runTests, writeSetup, type SetupState } from "./setup";
@@ -445,11 +445,14 @@ function addCommit(c: Ctx): void {
 
 function judgeDone(c: Ctx, n: number): void {
   const v = viewNode(c, n);
-  const text = readOpt(join(c.phaseDir, `${v.id}.md`)) ?? "";
-  const data: Data = { outcome: snapNodeOf(c, n).outcome, summary: summaryOf(text) };
+  const output = readOpt(join(c.phaseDir, `${v.id}.md`)) ?? "";
+  // A law-proof node judged from its result.md (no STATUS line in its output): the result is its answer.
+  const resultPath = v.role === "law-proof" && v.slug !== undefined && statusOf(output) === null ? join(c.phaseDir, "laws", v.slug, "result.md") : null;
+  const summary = resultPath !== null ? proofSummary(readOpt(resultPath) ?? "", v.slug ?? "") : summaryOf(output);
+  const data: Data = { outcome: snapNodeOf(c, n).outcome, summary };
   if (v.role === "law-generate") {
     const sha = c.deps.sha ?? sha256;
-    data.marks = Object.fromEntries([...lawMarks(text)].map(([slug, m]) => [slug, m.mark]));
+    data.marks = Object.fromEntries([...lawMarks(output)].map(([slug, m]) => [slug, m.mark]));
     data.hashes = {
       model: sha(join(c.phaseDir, "model", "MODEL.bend")) ?? "",
       laws: Object.fromEntries(invariantSlugs(readOpt(join(c.phaseDir, "laws.md")) ?? "").map((slug) => [slug, sha(join(c.phaseDir, "laws", slug, "LAWS.bend")) ?? ""])),
@@ -458,7 +461,7 @@ function judgeDone(c: Ctx, n: number): void {
   appendEvent(c.run, { kind: "node_done", node: v.id, data });
   closeTerminal(c.cycleDir, nodeSpawnId(v.id, v.gen));
   drainQueue(c.run);
-  note(c, "done", v.id, summaryOf(text));
+  note(c, "done", v.id, summary);
   if (c.phase === "grill" && c.mode === "me" && /^find-r\d+$/.test(v.id)) sendAnswers(c, v.id);
 }
 
@@ -552,14 +555,20 @@ function triageRetryTask(c: Ctx, id: string, ev: Event[], lastStart: number): st
   return null;
 }
 
-/** Keep the output of an earlier try as <id>.try<k>.md, and a proof result as result.try<k>.md. k is the number of earlier starts. */
+/**
+ * Keep the output of an earlier try as <id>.try<k>.md. A law-proof node also keeps its result as result.try<k>.md, and
+ * its proof files PROOF.bend, cex/, and mutant/ as PROOF.try<k>.bend, cex.try<k>, and mutant.try<k>, so a new try
+ * rests on no file of an earlier one. k is the number of earlier starts.
+ */
 function keepOldTry(c: Ctx, v: ViewNode, starts: number): void {
   if (starts === 0) return;
   const out = join(c.phaseDir, `${v.id}.md`);
   if (existsSync(out)) renameSync(out, join(c.phaseDir, `${v.id}.try${starts}.md`));
   if (v.role === "law-proof" && v.slug !== undefined) {
-    const result = join(c.phaseDir, "laws", v.slug, "result.md");
-    if (existsSync(result)) renameSync(result, join(c.phaseDir, "laws", v.slug, `result.try${starts}.md`));
+    const folder = join(c.phaseDir, "laws", v.slug);
+    for (const [from, to] of [["result.md", `result.try${starts}.md`], ["PROOF.bend", `PROOF.try${starts}.bend`], ["cex", `cex.try${starts}`], ["mutant", `mutant.try${starts}`]]) {
+      if (existsSync(join(folder, from))) renameSync(join(folder, from), join(folder, to));
+    }
   }
 }
 
@@ -813,12 +822,12 @@ function installAttempt(run: Run, d: ActDeps, cycleDir: string, phase: Phase, co
  * with data.nudged = the node id, the terminal's turn, and the time. A send that fails still counts as sent: the
  * node then fails once the nudge lapses (snapshot.ts nudgeLapsed).
  */
-export function nudgeNode(run: Run, log: (line: string) => void, cycleDir: string, id: string, gen: number, path: string): void {
+export function nudgeNode(run: Run, log: (line: string) => void, cycleDir: string, id: string, gen: number, path: string, text: string = nudgeText(path)): void {
   const info = spawnInfo(cycleDir, nodeSpawnId(id, gen));
   if (info === null) return;
   const starts = eventsOf(cycleDir).filter((e) => e.kind === "node_start" && e.node === id).length;
   appendEvent(run, { kind: "comment", data: { text: `nudged ${id}`, nudged: id, gen, starts, turn: terminalTurn(info.terminal), at: Date.now() } });
-  const sent = hc(["send", info.terminal, nudgeText(path)]).code === 0;
+  const sent = hc(["send", info.terminal, text]).code === 0;
   noteIn(dirname(path), log, "nudge", id, sent ? "" : "the send failed");
 }
 

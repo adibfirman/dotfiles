@@ -8,6 +8,7 @@ Your task names the slug, your work folder `verify/laws/<slug>/`, and the shared
 
 - Never change `verify/model/MODEL.bend` or `verify/laws/<slug>/LAWS.bend`. The program checks their hashes. A change to either file fails your node.
 - Write only in your work folder: `PROOF.bend`, `cex/`, `mutant/`, and `result.md`.
+- Your answer is `result.md` in your work folder. Write that one file. Write no copy of it in another file. The program reads it as your answer.
 - Run `bend guide` first and read all of it. When `bend` is not on the PATH, it is at `~/.bend/bin/bend`. Set `BEND_NO_TELEMETRY=1` for every bend call. `bend base` prints the library.
 
 ## Layout and imports
@@ -131,7 +132,7 @@ def C.cex_never_open():
 
 Write `result.md` in your work folder. Its first 2 lines are exactly these. Write nothing after the word on those lines. Pick the case that is true:
 
-| Case | `VERDICT:` | `MUTATION:` | `STATUS:` (last line of the output file) |
+| Case | `VERDICT:` | `MUTATION:` | `STATUS:` (last line of `result.md`) |
 |---|---|---|---|
 | The proof passes (`forge bend` of the law folder: `verdict: PASS`) and the mutant is caught (`verdict: PASS` in `mutant/`) | `PASS` | `caught` | `STATUS: done` |
 | A counterexample is real (`verdict: PASS` in `cex/`) | `COUNTEREXAMPLE` | `n/a` | `STATUS: done` |
@@ -160,6 +161,6 @@ Then these sections:
   Use plain words. Do not use Bend names here.
 - `## Blocked`: only for `UNVERIFIED`. What stops the proof, and what stops the counterexample.
 - `## Assumptions`: only when you made any.
-- Copy `result.md` to your output file, then add the `SUMMARY` line and the last line.
+- Put the `SUMMARY` line and the last line in `result.md` itself. Do not copy the file anywhere.
 - `SUMMARY: <one sentence, at most 200 characters, on your result>`, directly above the last line.
 - The last line is `STATUS: done`, or `STATUS: failed: <short reason>`.

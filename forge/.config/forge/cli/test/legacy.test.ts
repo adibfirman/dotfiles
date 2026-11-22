@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { appendEvent, currentCycleDir, cycleDirs, loadState, Refused } from "../src/append";
 import { followup, grillMode, oldInputs, reconcile, specs } from "../src/agents";
 import { eventsOf, ctxOf, runAct } from "../src/acts";
+import { driveRound } from "../src/drive";
 import { needsOf } from "../src/checks";
 import { hashLine } from "../src/events";
 import { history, status } from "../src/status";
@@ -98,6 +99,20 @@ describe("old flow runs", () => {
     });
     expect(h[1].phase).toBe("grill");
     expect(h[1].nodes).toEqual([{ id: "grill-r1", status: "running", role: "grill", wave: null }]);
+  });
+
+  test("the first round of a driver in an old-flow cycle closes nothing and writes no comment", () => {
+    const { env, c2 } = oldRun();
+    const deps = { check: () => "PASS" as const, lawCheck: () => ({ ok: true, out: "" }), fileLines: () => 10, isCommit: () => true, sleep: () => {}, log: () => {} };
+    process.env.FORGE_NODE = "drive-9";
+    let refused: string | null | undefined;
+    try {
+      refused = driveRound(env.run, deps).refused;
+    } finally {
+      delete process.env.FORGE_NODE;
+    }
+    expect(refused).toBeNull();
+    expect(read(join(c2, "events.jsonl")).includes('"driver":"drive-9"')).toBe(false);
   });
 
   test("a follow-up opens a flow 2 cycle at grill and starts the driver, with no route agent", () => {

@@ -1,9 +1,10 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent, currentCycleDir, loadState, readLines, Refused, type Run } from "./append";
+import { appendEvent, currentCycleDir, cycleEvents, loadState, readLines, Refused, type Run } from "./append";
 import { bend } from "./bend";
 import { execNext, grillNext, verifyNext, type Act } from "./core";
 import { ctxOf, noteIn, nudgeNode, runAct, setupStep, setupWaiting, stopCause, stopRun, writeReportFile, type ActDeps, type Ctx, type Phase, type PhaseView } from "./acts";
+import { closeEarlierCoordinators } from "./agents";
 import { agentCheckOf, execView, grillView, verifyView } from "./snapshot";
 import { isLive } from "./spawn";
 
@@ -104,14 +105,29 @@ function followUp(run: Run, d: DriveDeps): void {
 interface Round { acts: Act[]; why: RoundWhy; refused: number; lastRefusal?: string }
 type RoundWhy = "continue" | "stop" | "run ended";
 
+/**
+ * The first round of this driver in a cycle: the route agents and the earlier drivers of the run are closed. The comment
+ * with data.closed records it, so a later round of the same driver does nothing here. Only a driver process (FORGE_NODE)
+ * does it, and never in an old-flow cycle.
+ */
+function closeOnceInCycle(run: Run, cycleDir: string, legacy: boolean): void {
+  const self = process.env.FORGE_NODE;
+  if (self === undefined || legacy) return;
+  const again = cycleEvents(cycleDir).some((e) => e.kind === "comment" && e.data?.driver === self && Array.isArray(e.data?.closed));
+  if (again) return;
+  const closed = closeEarlierCoordinators(run, self);
+  appendEvent(run, { kind: "comment", data: { text: `driver ${self} closed: ${closed.join(", ") || "none"}`, driver: self, closed } });
+}
+
 /** One round: the setup step, the snapshot, the core, then each action. A Refused action is logged and counted, not thrown. */
 function runRound(run: Run, d: DriveDeps, waitMs: number): Round {
-  const { state, cycleDir } = loadState(run);
+  const { state, cycleDir, legacy } = loadState(run);
   if (state.phase === "done") {
     followUp(run, d);
     return { acts: [], why: "run ended", refused: 0 };
   }
   const phase = state.phase as Phase;
+  closeOnceInCycle(run, cycleDir, legacy);
   const setup = setupStep(run, d, cycleDir);
   if (setup.status === "stopped") {
     stopRun(run, cycleDir, setup.reason);
@@ -123,7 +139,7 @@ function runRound(run: Run, d: DriveDeps, waitMs: number): Round {
   }
   const { view, acts } = decide(run, d, phase);
   // An idle agent with no answer gets its one message in this try (snapshot.ts nudgesOf).
-  for (const n of view.nudges ?? []) nudgeNode(run, d.log, cycleDir, n.id, n.gen, n.path);
+  for (const n of view.nudges ?? []) nudgeNode(run, d.log, cycleDir, n.id, n.gen, n.path, n.text);
   const c: Ctx = ctxOf(run, d, phase, view);
   let refused = 0;
   let lastRefusal: string | undefined;

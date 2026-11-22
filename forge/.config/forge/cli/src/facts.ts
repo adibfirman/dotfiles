@@ -24,6 +24,7 @@ export interface Checks {
 interface Base {
   output: string | null; // the text of the node's output file; null when it is missing or older than the last start
   live: boolean;         // the node's terminal still runs
+  idle?: boolean;        // the node's agent is idle: its turn ended and it waits at the prompt
 }
 
 /** One input type per role, with the texts and paths that role's judge rules need. */
@@ -294,9 +295,14 @@ export function decisionLines(laws: string): DecisionLine[] {
   return out;
 }
 
-/** The lines under the heading `Steps for you`. A trailing colon or a note in brackets on the heading is ignored. */
+/**
+ * The lines under the heading `Steps for you`. A trailing colon or a note in brackets on the heading is ignored.
+ * A `SUMMARY:` or `STATUS:` line, in any form `labelled` reads, is dropped; the step lines around it are kept.
+ */
 function stepSection(text: string): string[] | null {
-  return section(text, /^Steps for you\s*(?:\[[^\]]*\])?\s*:?$/i);
+  const lines = section(text, /^Steps for you\s*(?:\[[^\]]*\])?\s*:?$/i);
+  if (lines === null) return null;
+  return lines.filter((l) => labelled(l, "SUMMARY") === null && labelled(l, "STATUS") === null);
 }
 
 /** The key of a step: no list dash, no bold, italic or code marks, one space between words, no trailing period, lower case. */
@@ -413,12 +419,34 @@ const broken = (sig: number, detail: string): Outcome => ({ kind: "Broken", sig,
 /** The outcome of one node, by design section 6. Every Broken outcome carries a detail. */
 export function outcomeOf(input: NodeInput, checks: Checks): Outcome {
   const { output } = input;
+  const status = output === null ? null : statusOf(output);
+  if (output !== null && status !== null) {
+    if (status.startsWith("failed:")) return failedOutcome(status.slice("failed:".length).trim());
+    if (status !== "done") return broken(6, `STATUS must be done or failed: <reason>, got: ${status}`);
+    return doneOutcome(input, output, checks);
+  }
+  // A law-proof agent answers in result.md. Once its verdict is there and it is idle or gone, the node is judged.
+  if (input.role === "law-proof" && proofAnswered(input)) return lawProofOutcome(input, checks);
   if (output === null) return input.live ? { kind: "Waiting" } : broken(5, "the output file is missing and the terminal is gone");
-  const status = statusOf(output);
-  if (status === null) return input.live ? { kind: "Waiting" } : broken(6, "there is no STATUS line and the terminal is gone");
-  if (status.startsWith("failed:")) return failedOutcome(status.slice("failed:".length).trim());
-  if (status !== "done") return broken(6, `STATUS must be done or failed: <reason>, got: ${status}`);
-  return doneOutcome(input, output, checks);
+  return input.live ? { kind: "Waiting" } : broken(6, "there is no STATUS line and the terminal is gone");
+}
+
+/** True when a law-proof node has a fresh result with a VERDICT line, and its agent is idle or gone. */
+function proofAnswered(input: Extract<NodeInput, { role: "law-proof" }>): boolean {
+  if (input.result === null || verdictOf(input.result, "VERDICT", PROOF_VERDICTS) === null) return false;
+  return !input.live || input.idle === true;
+}
+
+const PROOF_VERDICTS = ["PASS", "COUNTEREXAMPLE", "UNVERIFIED"];
+
+/** The summary of a law-proof answer: its SUMMARY line, else one built from the slug, the verdict, and the mutant. */
+export function proofSummary(result: string, slug: string): string {
+  const s = summaryOf(result);
+  if (s !== "(no summary)") return s;
+  const verdict = verdictOf(result, "VERDICT", PROOF_VERDICTS) ?? "no verdict";
+  const mutation = verdictOf(result, "MUTATION", ["caught", "not caught", "n/a"]);
+  if (mutation === null || mutation === "n/a") return `${slug}: ${verdict}`;
+  return `${slug}: ${verdict}, mutant ${mutation}`;
 }
 
 function failedOutcome(reason: string): Outcome {
@@ -568,7 +596,7 @@ function tail(out: string): string {
 function lawProofOutcome(input: Extract<NodeInput, { role: "law-proof" }>, checks: Checks): Outcome {
   if (checks.sha(input.modelPath) !== input.stored.model) return broken(11, "MODEL.bend changed after the law-generate round");
   if (checks.sha(input.lawsPath) !== input.stored.laws) return broken(11, "LAWS.bend changed after the law-generate round");
-  return proofOutcome(input.result, input.dir, checks);
+  return proofOutcome(input.result, input.dir, input.modelPath, checks);
 }
 
 /** The first line with the label and one of the values, or null. */
@@ -580,8 +608,11 @@ function verdictOf(text: string, label: string, values: string[]): string | null
   return null;
 }
 
-/** The proof rules of the law-proof node (signature codes 6, 7, 8, 9, and the Cex and Pass outcomes). */
-function proofOutcome(result: string | null, dir: string, checks: Checks): Outcome {
+/**
+ * The proof rules of the law-proof node (signature codes 6, 7, 8, 9, and the Cex and Pass outcomes). A file that is
+ * missing is a Broken outcome, never an error: each existence check uses the sha, which is null for a missing file.
+ */
+function proofOutcome(result: string | null, dir: string, modelPath: string, checks: Checks): Outcome {
   if (result === null) return broken(6, "result.md is missing");
   const verdict = verdictOf(result, "VERDICT", ["PASS", "COUNTEREXAMPLE", "UNVERIFIED"]);
   const mutation = verdictOf(result, "MUTATION", ["caught", "not caught", "n/a"]);
@@ -589,12 +620,18 @@ function proofOutcome(result: string | null, dir: string, checks: Checks): Outco
   if (verdict === "UNVERIFIED") return broken(7, "Bend could not verify the law");
   if (verdict === "PASS") {
     if (mutation === "not caught") return broken(9, "the mutant was not caught, so the model is vacuous");
+    if (mutation !== "caught") return broken(9, "a PASS needs MUTATION: caught");
+    const mutantModel = checks.sha(join(dir, "mutant", "MODEL.bend"));
+    if (mutantModel !== null && mutantModel === checks.sha(modelPath)) return broken(9, "the mutant model equals the model");
+    if (checks.sha(join(dir, "PROOF.bend")) === null) return broken(8, "PROOF.bend is missing");
+    if (checks.sha(join(dir, "mutant", "PROOF.bend")) === null) return broken(9, "mutant/ has no PROOF.bend");
     if (checks.check(dir) !== "PASS") return broken(8, "Bend does not confirm the PASS verdict for PROOF.bend");
     if (checks.check(join(dir, "mutant")) !== "PASS") return broken(8, "Bend does not confirm the PASS verdict for mutant/");
     return { kind: "Pass" };
   }
   // COUNTEREXAMPLE
   if (section(result, /^Use case$/i) === null) return broken(6, "result.md has no ## Use case section");
+  if (checks.sha(join(dir, "cex", "PROOF.bend")) === null) return broken(8, "cex/ has no PROOF.bend");
   if (checks.check(join(dir, "cex")) !== "PASS") return broken(8, "Bend does not confirm the counterexample in cex/");
   return { kind: "Cex" };
 }

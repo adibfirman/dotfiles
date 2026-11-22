@@ -79,7 +79,17 @@ function answer(env: Env, opts: Opts, id: string, slug: string | undefined): str
     return `## Invariants\n${slugs.map((s) => `- ${s}: ${mark(s)}`).join("\n")}\n## Fixes\nnone\nSUMMARY: ${slugs.length} laws\n${OK}`;
   }
   if (/^prove-/.test(id) && slug !== undefined) {
-    write(join(verify, "laws", slug, "result.md"), opts.cex?.includes(slug) ? COUNTER : PASS);
+    // The proof files that the judge reads: a PASS needs PROOF.bend and a mutant, a counterexample needs cex/PROOF.bend.
+    const folder = join(verify, "laws", slug);
+    if (opts.cex?.includes(slug)) {
+      write(join(folder, "cex", "PROOF.bend"), "def C.x(): {==}\n");
+      write(join(folder, "result.md"), COUNTER);
+    } else {
+      write(join(folder, "PROOF.bend"), "def L.x(): {==}\n");
+      write(join(folder, "mutant", "MODEL.bend"), "mutant model\n");
+      write(join(folder, "mutant", "PROOF.bend"), "def X.x(): {==}\n");
+      write(join(folder, "result.md"), PASS);
+    }
     return `SUMMARY: rule ${slug} checked\n${OK}`;
   }
   if (id === "brief") {
@@ -167,6 +177,26 @@ test("a counterexample in verify: its story is kept, and laws-r1 starts from a c
   };
   for (let i = 0; i < 60 && !restartedAfterFix(); i++) step(env, opts);
   expect(restartedAfterFix()).toBe(true);
+}, 120000);
+
+test("a proof that starts again keeps its old PROOF.bend, cex/, and mutant/ as .try1 files", () => {
+  const env = setup();
+  add(env.run, "phase_done"); // grill to verify
+  write(join(currentCycleDir(env.run), "grill", "SPEC.md"), SPEC); // law-generate reads the recap of the grill phase
+  const opts: Opts = { laws: ["a", "b"], cex: ["b"] };
+  for (let i = 0; i < 40 && !nodeOf(env.run, "laws-r1"); i++) step(env, opts);
+  // The proof of b has failed with a counterexample; its files are written before it starts again.
+  const laws = join(currentCycleDir(env.run), "verify", "laws", "b");
+  write(join(laws, "PROOF.bend"), "def L.b(): {==}\n");
+  write(join(laws, "cex", "PROOF.bend"), "def C.x(): {==}\n");
+  write(join(laws, "mutant", "PROOF.bend"), "def X.x(): {==}\n");
+  const started = (): number => cycleEvents(env.run).filter((e) => e.kind === "node_start" && e.node === "prove-b").length;
+  for (let i = 0; i < 60 && started() < 2; i++) step(env, opts);
+  expect(started()).toBe(2);
+  expect(existsSync(join(laws, "PROOF.try1.bend"))).toBe(true);
+  expect(existsSync(join(laws, "cex.try1"))).toBe(true);
+  expect(existsSync(join(laws, "mutant.try1"))).toBe(true);
+  expect(existsSync(join(laws, "PROOF.bend"))).toBe(false);
 }, 120000);
 
 test("a check fault: one fix round, the check passes again, and the run ends", () => {

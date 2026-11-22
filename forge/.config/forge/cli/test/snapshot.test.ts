@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentCycleDir, readLines, type Run } from "../src/append";
+import { Refused } from "../src/events";
 import { setRunOptions } from "../src/init";
 import { nodeSpawnId } from "../src/spawn";
 import { execView, grillView, verifyView, type Deps } from "../src/snapshot";
@@ -14,7 +15,7 @@ const SPEC = "# Spec\n\n## 1. Goal\nBuild it.\n\n## 2. Decisions\nD1: Orders are
 
 /** The checks of a test. Every check passes, and every hash matches the one that laws-r0 stores. */
 function fakeDeps(over: Partial<Deps> = {}): Partial<Deps> {
-  return { live: () => false, check: () => "PASS", lawCheck: () => ({ ok: true, out: "" }), fileLines: () => 100, isCommit: () => true, sha: () => "h", ...over };
+  return { live: () => false, check: () => "PASS", lawCheck: () => ({ ok: true, out: "" }), fileLines: () => 100, isCommit: () => true, sha: (p: string) => (p.endsWith(join("mutant", "MODEL.bend")) ? "m" : "h"), ...over };
 }
 
 /** A run in grill with the grill folder made. */
@@ -212,6 +213,99 @@ test("verify: a fix round that marks a law with a counterexample same or new is 
 
   write(join(verify, "laws-r1.md"), "## Invariants\n- paid-once: changed: no second refund\n- refund-once: changed: now capped\n## Fixes\nnone\nSTATUS: done\n");
   expect(verifyView(run, fakeDeps()).snap.nodes[2]).toMatchObject({ role: "LawGen", outcome: { kind: "Pass" } });
+});
+
+/** A law-proof node started, with its law folder. Returns the folder. */
+function startedProof(run: Run, verify: string): string {
+  lawGen(run, "laws-r0", { "paid-once": "new", "refund-once": "new" });
+  addNode(run, "prove-paid-once", "law-proof", { slug: "paid-once" });
+  start(run, "prove-paid-once");
+  const dir = join(verify, "laws", "paid-once");
+  write(join(dir, "result.md"), PASS_RESULT);
+  return dir;
+}
+
+test("verify: an idle law-proof agent with a fresh PASS result and no output file is judged Pass, and gets no message", () => {
+  const { run, verify } = inVerify();
+  startedProof(run, verify);
+  liveSpawn(run, "prove-paid-once");
+  const v = verifyView(run, fakeDeps({ agent: () => "idle" }));
+  expect(v.snap.nodes[1]).toMatchObject({ role: "Proof", status: "Running", outcome: { kind: "Pass" } });
+  expect(v.nudges).toEqual([]);
+});
+
+test("verify: a law-proof with a fresh PASS result and a gone agent is judged Pass", () => {
+  const { run, verify } = inVerify();
+  startedProof(run, verify);
+  expect(verifyView(run, fakeDeps()).snap.nodes[1]).toMatchObject({ outcome: { kind: "Pass" } });
+});
+
+test("verify: a working law-proof agent with a fresh PASS result is Waiting, and gets no message", () => {
+  const { run, verify } = inVerify();
+  startedProof(run, verify);
+  liveSpawn(run, "prove-paid-once");
+  const v = verifyView(run, fakeDeps({ agent: () => "working" }));
+  expect(v.snap.nodes[1]).toMatchObject({ status: "Running", outcome: { kind: "Waiting" } });
+  expect(v.nudges).toEqual([]);
+});
+
+test("verify: a result.md from an earlier try does not count: an idle agent is Waiting and gets its message", () => {
+  const { run, verify } = inVerify();
+  lawGen(run, "laws-r0", { "paid-once": "new", "refund-once": "new" });
+  addNode(run, "prove-paid-once", "law-proof", { slug: "paid-once" });
+  const dir = join(verify, "laws", "paid-once");
+  write(join(dir, "result.md"), PASS_RESULT);
+  const past = Date.now() / 1000 - 3600;
+  utimesSync(join(dir, "result.md"), past, past);
+  start(run, "prove-paid-once");
+  liveSpawn(run, "prove-paid-once");
+  const v = verifyView(run, fakeDeps({ agent: () => "idle" }));
+  expect(v.snap.nodes[1]).toMatchObject({ status: "Running", outcome: { kind: "Waiting" } });
+  expect(v.nudges.map((n) => n.id)).toEqual(["prove-paid-once"]);
+});
+
+test("verify: a failed STATUS in the law-proof output file still fails the node, with a fresh PASS result", () => {
+  const { run, verify } = inVerify();
+  startedProof(run, verify);
+  write(join(verify, "prove-paid-once.md"), "STATUS: failed: the tool broke\n");
+  liveSpawn(run, "prove-paid-once");
+  const v = verifyView(run, fakeDeps({ agent: () => "idle" }));
+  expect(v.snap.nodes[1]).toMatchObject({ outcome: { kind: "Broken", sig: 4 } });
+});
+
+test("verify: an idle law-proof agent with no result gets the message that names its result.md", () => {
+  const { run, verify } = inVerify();
+  lawGen(run, "laws-r0", { "paid-once": "new", "refund-once": "new" });
+  addNode(run, "prove-paid-once", "law-proof", { slug: "paid-once" });
+  start(run, "prove-paid-once");
+  liveSpawn(run, "prove-paid-once");
+  const v = verifyView(run, fakeDeps({ agent: () => "idle" }));
+  const path = join(verify, "laws", "paid-once", "result.md");
+  expect(v.nudges).toHaveLength(1);
+  expect(v.nudges[0].path).toBe(path);
+  expect(v.nudges[0].text).toBe(`forge: your result file ${path} is missing or has no VERDICT: line. Write it now, with VERDICT:, MUTATION:, the sections, a SUMMARY: line, and STATUS: done as the last line.`);
+});
+
+test("verify: a Refused thrown by a check is that node's Broken 8 with the message, and the other proofs still show", () => {
+  const { run, verify } = inVerify();
+  lawGen(run, "laws-r0", { "paid-once": "new", "refund-once": "new" });
+  addNode(run, "prove-paid-once", "law-proof", { slug: "paid-once" });
+  addNode(run, "prove-refund-once", "law-proof", { slug: "refund-once" });
+  start(run, "prove-paid-once");
+  start(run, "prove-refund-once");
+  for (const slug of ["paid-once", "refund-once"]) {
+    const dir = join(verify, "laws", slug);
+    write(join(dir, "result.md"), PASS_RESULT);
+    write(join(dir, "PROOF.bend"), "def L.x(): {==}\n");
+    write(join(dir, "mutant", "PROOF.bend"), "def L.x(): {==}\n");
+  }
+  const check = (dir: string) => {
+    if (dir.includes("paid-once")) throw new Refused("bend: boom");
+    return "PASS" as const;
+  };
+  const v = verifyView(run, fakeDeps({ check }));
+  expect(v.snap.nodes[1]).toMatchObject({ outcome: { kind: "Broken", sig: 8, detail: "bend: boom" } });
+  expect(v.snap.nodes[2]).toMatchObject({ outcome: { kind: "Pass" } });
 });
 
 /** Writes a file, and its folder when it is missing. */

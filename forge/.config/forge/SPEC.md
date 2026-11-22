@@ -48,7 +48,9 @@ The program gives each agent one task. The task names the output file. Every out
 | triage | sonnet | one failed node | `RETRY` with a task, or `BLOCK` | a `RETRY` has a task; for setup, a command |
 | route | haiku | a follow-up, when no phase runs | `route-<id>.md` | starts a grill or exec cycle |
 
-The roles brief, implement, and check may add a `## Steps for you` section. It lists what the user must do after the run, one line for each step. The report collects these lines.
+The roles brief, implement, and check may add a `## Steps for you` section. It lists what the user must do after the run, one line for each step. The report collects these lines. The section ends at the first `SUMMARY:` or `STATUS:` line, which is never a step.
+
+A law-proof agent writes one file, `result.md`, in its law folder. The program reads its verdict as the answer once the agent is idle or gone. No message goes to a law-proof agent whose `result.md` is fresh and has a `VERDICT:` line. One without it gets the message that names `result.md`. A failed `STATUS:` line in the output file still fails the node.
 
 Laws, as `verify/laws.md` states them:
 
@@ -69,6 +71,8 @@ The driver starts one process for each round. A round does these steps:
 3. Build the view of the phase from the events and the files.
 4. Run the core function of the phase. It returns actions.
 5. Do the actions: start nodes, judge finished nodes, write tasks, run tests, write the report.
+
+At the first round of a driver in a cycle, the driver closes the route agents and the earlier drivers of the run, in every cycle. It saves each screen first, and records the closed ids in a comment. The route agent runs nothing after `forge coord`, because the driver closes its terminal.
 
 ### The core
 
