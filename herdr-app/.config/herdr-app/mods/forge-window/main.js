@@ -1,5 +1,5 @@
 // forge-window: the parts of a forge run window.
-//   part "bar":   the title bar: run title, the cycle (and why a later cycle exists), the Coordinator | Chat switch
+//   part "bar":   the title bar: run title, the cycle (and why a later cycle exists) and its step, the Coordinator | Chat switch
 //                 (only while a coordinator runs), close.
 //   part "tabs":  the Graph | Pull request tabs above the right side. A click writes shared "forge.window".tab;
 //                 the sidebar (forge-runs) then reopens the window with that tab's mod on the right.
@@ -15,7 +15,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, theme, closeOverlay, exec, home, shared, setShared, notify, terminals } from "herdr";
-import { cycleNote } from "./cycle.js";
+import { cycleNote, cycleStep } from "./cycle.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -62,7 +62,7 @@ export default class ForgeWindow extends View {
         const nd = st.needs ?? null;
         const coord = st.coordinator?.terminal ?? null;
         const note = cycleNote(st);
-        const cycle = st.cycle ? { n: st.cycle, source: note?.source ?? null, text: note?.text ?? "" } : null;
+        const cycle = st.cycle ? { n: st.cycle, source: note?.source ?? null, text: note?.text ?? "", step: cycleStep(st) } : null;
         if (JSON.stringify(nd) !== JSON.stringify(this.needs) || coord !== this.coordTerm || JSON.stringify(cycle) !== JSON.stringify(this.cycle)) {
           this.needs = nd;
           this.coordTerm = coord;
@@ -206,7 +206,9 @@ export default class ForgeWindow extends View {
       .when(Boolean(this.cycle), (e) => e.child(h_flex().id("fw-cycle").flex_none().gap(6).items_center().text_size(11.5)
         .when(Boolean(this.cycle.text), (x) => x.tooltip(this.cycle.text.slice(0, 2000)))
         .child(div().font_semibold().text_color(t.accent).child(`Cycle ${this.cycle.n}`))
-        .when(Boolean(this.cycle.source), (x) => x.child(div().px(7).py(1).rounded(10).text_size(11).bg(alpha(t.accent, 0.16)).text_color(t.accent).child(this.cycle.source)))))
+        .when(Boolean(this.cycle.source), (x) => x.child(div().px(7).py(1).rounded(10).text_size(11).bg(alpha(t.accent, 0.16)).text_color(t.accent).child(this.cycle.source)))
+        // The step the run is on, in words (forge status → step).
+        .when(Boolean(this.cycle.step), (x) => x.child(div().id("fw-step").text_color(t.muted).child(this.cycle.step)))))
       // Only while a coordinator runs: without one, the Coordinator side shows the chat anyway, so both would match.
       .when(Boolean(p.run) && terminals().some((x) => x.address === this.coordTerm && x.state === "live"), (e) => e.child(h_flex().flex_none().rounded(6).overflow_hidden().border_1().border_color(t.border)
         .child(seg("fw-view-coord", "Coordinator", view === "coord", "Left side: the coordinator while one runs", "coord"))

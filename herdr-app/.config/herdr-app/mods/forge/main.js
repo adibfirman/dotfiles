@@ -1,11 +1,11 @@
-// forge: the run graph, the spec graphs, the gate, and the buttons for a forge run.
+// forge: the run graph, the spec graphs, the report, and the buttons for a forge run.
 // The forge CLI owns the state; this mod reads `forge status` and calls forge commands.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popover, v_resizable, resizable_panel } from "gpui-base";
 import { theme, settings, focused, exec, readTextFile, writeTextFile, watchFolder, notify, run, hc, appHome, shared, setShared, closeOverlay, props as given } from "herdr";
 import * as fs from "fs/promises";
 import { layout } from "./layout.js";
-import { agentDecisions, boxSize, parseTsGraph, stageDetail, stageGraph, tsBlocks, verdictCounts } from "./graph.js";
+import { boxSize, oldFlowLine, parseTsGraph, stageDetail, stageGraph, stepName, tsBlocks } from "./graph.js";
 import { forge, listRuns, readJson, repoOf } from "./data.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -25,10 +25,10 @@ export default class Forge extends View {
   init(props, cx) {
     Object.assign(this, {
       cwd: null, repo: null, runs: [], dir: null, pinned: null, st: null, error: null,
-      specText: "", tab: "run", lastPhase: null, selected: null, detail: null,
-      size: { width: 640, height: 420 }, zoom: 1, busy: null, loading: false, gen: 0, layouts: new Map(), views: {}, drag: null, dragged: false, stage: null, verdicts: {},
+      specText: "", reportText: "", tab: "run", lastPhase: null, selected: null, detail: null,
+      size: { width: 640, height: 420 }, zoom: 1, busy: null, loading: false, gen: 0, layouts: new Map(), views: {}, drag: null, dragged: false, stage: null,
     });
-    this.ticketIn = InputState.new({ placeholder: "Ticket, like ABC-123 (empty: no ticket, run here)" });
+    this.branchIn = InputState.new({ placeholder: "Branch name, like feat/ABC-123 (empty: this branch)" });
     this.goalIn = TextareaState.new({ placeholder: "What to build: the goal, the rules, the files", rows: 6 });
     // props.run pins one run folder: `herdr-app do pane.split --direction right --mod forge --props '{"run":"<dir>"}'`.
     // Pane props come from props() (the init argument does not carry them).
@@ -40,7 +40,7 @@ export default class Forge extends View {
     const c = shared("forge.cache");
     if (this.propsRun && c?.run === this.propsRun) {
       Object.assign(this, { cwd: c.cwd ?? null, repo: c.repo ?? null, runs: c.runs ?? [], dir: c.dir ?? null, st: c.st ?? null, hist: c.hist ?? null,
-        verdicts: c.verdicts ?? {}, specText: c.specText ?? "", lastPhase: c.lastPhase ?? null, tab: c.tab ?? "run", stage: c.stage ?? null });
+        specText: c.specText ?? "", reportText: c.reportText ?? "", lastPhase: c.lastPhase ?? null, tab: c.tab ?? "run", stage: c.stage ?? null });
       if (this.dir) this.watch(cx);
     }
     cx.timer.every(8000, (cx) => this.refresh(cx));
@@ -105,7 +105,7 @@ export default class Forge extends View {
   saveCache() {
     if (!this.propsRun || !this.dir) return;
     const c = { run: this.propsRun, cwd: this.cwd, repo: this.repo, runs: this.runs, dir: this.dir, st: this.st, hist: this.hist ?? null,
-      verdicts: this.verdicts, specText: this.specText, lastPhase: this.lastPhase, tab: this.tab, stage: this.stage };
+      specText: this.specText, reportText: this.reportText, lastPhase: this.lastPhase, tab: this.tab, stage: this.stage };
     const key = JSON.stringify(c);
     if (key === this.cacheKey) return;
     this.cacheKey = key;
@@ -121,26 +121,15 @@ export default class Forge extends View {
     this.st = r.ok ? JSON.parse(r.out) : null;
     this.error = r.ok ? null : r.err;
     // Every cycle, for the one-graph Run view (a later cycle adds to the graph and loops back to its cause).
-    if (this.st?.cycle > 1) {
+    if (this.st?.cycle > 1 || this.st?.oldFlow === true) {
       const h = await forge(["history"], { run: this.dir, cwd: this.repo.main });
       this.hist = h.ok ? JSON.parse(h.out) : null;
     } else this.hist = null;
-    // Verify verdicts per cycle, from each cycle's verify/summary.md: `forge history` does not carry them.
-    const dirs = this.hist?.length ? this.hist.map((c) => [c.cycle, `${this.dir}/cycles/${c.dir}`]) : this.st ? [[this.st.cycle, this.st.cyclePath]] : [];
-    const verdicts = {};
-    for (const [cycle, path] of dirs) {
-      let text = null;
-      try {
-        text = path ? await readTextFile(`${path}/verify/summary.md`) : null;
-      } catch {
-        text = null;
-      }
-      if (text) verdicts[cycle] = verdictCounts(text);
-    }
-    this.verdicts = verdicts;
-    const spec = this.st && (this.st.phase === "gate" ? this.st.spec.gate : this.st.spec.approved ?? this.st.spec.gate ?? this.st.spec.draft);
+    // The spec of the run, and the report once the run is done or stopped (forge status gives both paths).
+    const spec = this.st?.spec?.spec ?? null;
     this.specText = spec ? (await readTextFile(spec)) ?? "" : "";
-    if (this.st?.phase === "gate" && this.lastPhase !== "gate") this.tab = "gate";
+    const report = this.st && (this.st.step === "DONE" || this.st.step === "STOPPED") ? this.st.spec?.report : null;
+    this.reportText = report ? (await readTextFile(report)) ?? "" : "";
     this.lastPhase = this.st?.phase ?? null;
   }
 
@@ -178,13 +167,13 @@ export default class Forge extends View {
   start(cx) {
     const goal = this.goalIn.value().trim();
     if (!goal || !this.repo || this.busy) return;
-    const ticket = this.ticketIn.value().trim();
+    const branch = this.branchIn.value().trim();
     this.busy = "starting";
     cx.notify();
     cx.spawn(async (cx) => {
       const inbox = `${this.repo.main}/.forge/inbox`;
       const file = `${inbox}/${Date.now()}.md`;
-      const front = ticket ? `ticket: ${ticket}\ntype: feat\nbase: main` : "ticket: none";
+      const front = branch ? `branch: ${branch}\ntype: feat\nbase: main` : "branch: none";
       let msg = null;
       try {
         await exec("mkdir", ["-p", inbox]);
@@ -196,12 +185,12 @@ export default class Forge extends View {
         if (!coord.ok) throw new Error(coord.err);
         this.pinned = dir;
         this.goalIn.set_value("");
-        this.ticketIn.set_value("");
+        this.branchIn.set_value("");
       } catch (e) {
         msg = String(e?.message ?? e);
       }
       this.busy = null;
-      notify({ title: "Forge: start", body: msg ? msg.slice(0, 400) : "The grill coordinator is running.", level: msg ? "error" : "success" });
+      notify({ title: "Forge: start", body: msg ? msg.slice(0, 400) : "The driver is running.", level: msg ? "error" : "success" });
       this.refresh(cx);
       cx.notify();
     });
@@ -245,16 +234,17 @@ export default class Forge extends View {
       }
       // A model's own result (verdict, counterexample, use case) comes first: the agent's output file can hold only its status.
       let model = null;
-      const slug = /^(?:prove|tla)-(.+?)(?:-c\d+)?$/.exec(id)?.[1];
+      const slug = /^prove-(.+?)(?:-c\d+)?$/.exec(id)?.[1];
       if (phase === "verify" && slug) {
         try {
-          model = await readTextFile(`${cyclePath}/verify/models/${slug}/result.md`);
+          model = await readTextFile(`${cyclePath}/verify/laws/${slug}/result.md`);
         } catch {
           model = null;
         }
       }
       const text = model ?? (await readTextFile(`${cyclePath}/${phase}/${id}.md`));
-      const blocked = Boolean(n.node.blocked);
+      // An old-flow run has no retry: its blocked nodes get no Retry or Skip.
+      const blocked = Boolean(n.node.blocked) && this.st?.oldFlow !== true;
       this.detail = {
         title: blocked ? `${id} · blocked after ${n.node.fails} failures` : `${n.label} · ${n.status}${n.node.skipped ? " (skipped)" : ""}`,
         text: text ?? "No output file yet.", node: id, blocked: blocked && !n.node.cycleDir,
@@ -332,15 +322,14 @@ export default class Forge extends View {
 
   // The panel's controls, floating at the top right of the body (the zoom control has the bottom right): what
   // waits for you (paused, blocked), the way back from a stage, the cycle switch, the view dropdown (the run graph,
-  // the gate, each spec graph, the spec), and Pause. The cycle itself is in the run window's bar (forge-window).
+  // each spec graph, the spec, the report), and Pause. The cycle and its step are in the run window's bar (forge-window).
   controls(t) {
     const st = this.st;
+    const oldFlow = st.oldFlow === true;
     const items = this.viewItems();
     const cur = items.find(([k]) => k === this.tab) ?? items[0];
-    const gateWaiting = this.st.phase === "gate" && this.tab !== "gate";
     const trigger = h_flex().id("f-view-btn").h(24).max_w(300).px(9).gap(6).items_center().rounded(6).border_1().border_color(t.input).bg(t.raised)
       .cursor_pointer().hover((x) => x.bg(t.hover)).tooltip(cur[2] ?? cur[1])
-      .when(gateWaiting, (e) => e.child(div().w(7).h(7).flex_none().rounded_full().bg(t.blocked)))
       .child(div().min_w(0).truncate().text_color(t.foreground).child(cur[1]))
       .child(div().flex_none().flex().items_center().text_color(t.dim).child(ico("chevron-down", 12)));
     const menu = v_flex().id("f-view-menu").w(340).max_h(360).overflow_y_scrollbar().p(4).gap(2).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_md()
@@ -348,7 +337,7 @@ export default class Forge extends View {
         .bg(this.tab === k ? t.selected : t.popover).text_color(this.tab === k ? t.foreground : t.muted).hover((x) => x.bg(t.hover).text_color(t.foreground))
         .tooltip(full ?? label)
         .on_click((_e, cx) => { this.tab = k; this.selected = null; this.stage = null; this.viewOpen = false; cx.notify(); })
-        .when(k === "gate", (x) => x.gap(6).child(ico("circle-dot", 11))).child(label)));
+        .child(label)));
     // With more than one cycle, the stage summary shows them all; this switch shows the current one only.
     const many = this.tab === "run" && !this.stage && (this.hist?.length ?? 0) > 1;
     const scope = div().id("f-scope").h(24).flex_none().px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
@@ -362,6 +351,7 @@ export default class Forge extends View {
       .on_click((_e, cx) => { this.stage = null; this.selected = null; this.detail = null; cx.notify(); })
       .gap(4).child(ico("arrow-left", 12)).child("All stages");
     return h_flex().id("f-controls").absolute().right(10).top(10).gap(8).p(4).items_center().rounded(7).bg(t.popover).border_1().border_color(t.border).text_size(11.5)
+      .when(oldFlow || Boolean(stepName(st.step)), (e) => e.child(div().id("f-step").flex_none().text_color(t.muted).child(oldFlow ? oldFlowLine(st) : stepName(st.step))))
       .when(Boolean(st.paused), (e) => e.child(div().flex_none().child(this.pill(t, "paused", t.blocked))))
       .when(Boolean(st.blocked?.length), (e) => e.child(h_flex().flex_none().gap(4).items_center().text_color(t.blocked).tooltip("Stopped after too many failures: click the node, then Retry or Skip")
         .child(ico("circle-alert", 12)).child(`${st.blocked.length} blocked: needs you`)))
@@ -371,7 +361,7 @@ export default class Forge extends View {
       .child(Popover.new("f-view").anchor("top_right").open(Boolean(this.viewOpen))
         .on_open_change((o, cx) => { this.viewOpen = o; cx.notify(); })
         .trigger(trigger).content(menu))
-      .child(this.button(t, "f-pause", st.paused ? "Resume" : "Pause", (cx) => this.act(cx, st.paused ? "resumed" : "paused", ["append", st.paused ? "resume" : "pause"]), { enabled: st.phase !== "done" }));
+      .when(!oldFlow, (e) => e.child(this.button(t, "f-pause", st.paused ? "Resume" : "Pause", (cx) => this.act(cx, st.paused ? "resumed" : "paused", ["append", st.paused ? "resume" : "pause"]), { enabled: st.phase !== "done" })));
   }
 
   graphs() {
@@ -379,7 +369,7 @@ export default class Forge extends View {
   }
 
   viewItems() {
-    const items = [["run", "Run"], ...(this.st.phase === "gate" ? [["gate", "Gate"]] : []), ...this.graphs().map((b, i) => [`g${i}`, b.title, b.full]), ...(this.specText ? [["spec", "Spec"]] : [])];
+    const items = [["run", "Run"], ...this.graphs().map((b, i) => [`g${i}`, b.title, b.full]), ...(this.specText ? [["spec", "Spec"]] : []), ...(this.reportText ? [["report", "Report"]] : [])];
     if (!items.some(([k]) => k === this.tab)) this.tab = "run";
     return items;
   }
@@ -395,16 +385,16 @@ export default class Forge extends View {
     if (!this.repo && this.loading && !this.repoError && !this.error) return this.skeleton(t);
     if (!this.repo) return this.note(t, this.repoError ? `Not a git repo: ${this.repoError}` : this.error ? `Error: ${this.error}` : this.loading ? "Loading…" : this.runJsonState === "unreadable" ? `Cannot read ${this.pinned}/run.json` : "Focus a terminal in a git repo.");
     if (!this.st) return this.error ? this.note(t, this.error) : this.startForm(t);
-    if (this.tab === "gate") return this.gateView(t);
     // The text views leave room at the top for the floating controls.
     if (this.tab === "spec") return div().id("f-spec").size_full().overflow_y_scrollbar().p(14).pt(50).child(TextView.markdown("f-spec-md", this.specText));
+    if (this.tab === "report") return div().id("f-report").size_full().overflow_y_scrollbar().p(14).pt(50).child(TextView.markdown("f-report-md", this.reportText));
     if (this.tab.startsWith("g")) {
       const b = this.graphs()[Number(this.tab.slice(1))];
       return b ? this.canvas(t, parseTsGraph(b.code), `spec:${this.tab}:${b.code.length}`) : this.note(t, "No graph.");
     }
     // The Run view: the stage summary, top to bottom; a click on a stage shows its agents, left to right.
-    if (this.stage) return this.canvas(t, stageDetail(this.st, this.hist, this.stage, this.verdicts), `stage:${this.stage}`, "LR");
-    return this.canvas(t, stageGraph(this.st, this.hist, { onlyCurrent: this.onlyCurrent, verdicts: this.verdicts }), "run", "TB");
+    if (this.stage) return this.canvas(t, stageDetail(this.st, this.hist, this.stage), `stage:${this.stage}`, "LR");
+    return this.canvas(t, stageGraph(this.st, this.hist, { onlyCurrent: this.onlyCurrent }), "run", "TB");
   }
 
   note(t, text) {
@@ -415,29 +405,11 @@ export default class Forge extends View {
     return v_flex().size_full().items_center().justify_center().p(20).child(v_flex().w(480).gap(10).p(16).rounded(10).bg(t.surface).border_1().border_color(t.border)
       .child(div().font_semibold().child("Start a forge run"))
       .child(div().text_size(12).text_color(t.muted).child(`Repo: ${this.repo.top}`))
-      .child(div().h(30).px(8).flex().items_center().rounded(6).border_1().border_color(t.input).child(Input.new(this.ticketIn).h_full().text_size(12)))
+      .child(div().h(30).px(8).flex().items_center().rounded(6).border_1().border_color(t.input).child(Input.new(this.branchIn).h_full().text_size(12)))
       .child(div().rounded(6).border_1().border_color(t.input).child(Textarea.new(this.goalIn).text_size(12)))
       .child(h_flex().justify_between().items_center()
-        .child(div().text_size(11).text_color(t.dim).child("Agents grill it, Bend checks it, then the spec is approved: by you, or by an agent when the gate is Agent."))
+        .child(div().text_size(11).text_color(t.dim).child("Agents grill it, prove the laws in Bend, then write the code and a report."))
         .child(this.button(t, "f-start", "Start", (cx) => this.start(cx), { primary: true }))));
-  }
-
-  gateView(t) {
-    const decisions = agentDecisions(this.specText);
-    return h_flex().size_full().min_h(0)
-      .child(div().id("f-gate-spec").flex_1().h_full().min_w(0).overflow_y_scrollbar().p(14).pt(50).border_r(1).border_color(t.border).child(TextView.markdown("f-gate-md", this.specText)))
-      .child(v_flex().id("f-gate-side").w(320).flex_none().h_full().overflow_y_scrollbar().p(12).pt(50).gap(10)
-        // An agent gate that came back: say why first, so the user knows what to look at.
-        .when(Boolean(this.st?.gateOwner?.why), (e) => e.child(div().p(8).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12)
-          .child(`The agent gate came back to you: ${this.st.gateOwner.why}.`)))
-        .child(div().font_semibold().child("Decisions the agents made for you"))
-        .children(decisions.length ? decisions.map((d, i) => v_flex().id(`f-dec-${i}`).gap(4).p(8).rounded(8).bg(t.surface).border_1().border_color(t.border)
-          .child(div().text_size(12).child(d.text)))
-          : [div().text_size(12).text_color(t.dim).child("None listed.")])
-        // Comments and overrides go through the run chat (forge followup --source gate), the one place for follow-ups.
-        .child(div().text_size(11.5).text_color(t.dim).child("To comment or override a decision, tell the run chat (Chat in the run window)."))
-        .child(h_flex().gap(8).justify_end()
-          .child(this.button(t, "f-approve", "Approve", (cx) => this.act(cx, "approved, exec started", ["approve"]), { primary: true }))));
   }
 
   detailView(t) {
@@ -519,7 +491,7 @@ export default class Forge extends View {
     }
     const layer = (path, color) => div().absolute().left(0).top(0).w(W).h(H).child(window.paint_path(path.build(), color));
     const els = [layer(lines, alpha(t.muted, 0.75)), layer(arrows, alpha(t.muted, 0.9))];
-    const arcColor = (k) => (k === "cex" ? t.blocked : k === "gate" ? t.accent : k === "followup" ? t.working : t.muted);
+    const arcColor = (k) => (k === "cex" ? t.blocked : k === "followup" ? t.working : t.muted);
     for (const [k, a] of arcs) els.push(layer(a.lines, alpha(arcColor(k), 0.85)), layer(a.arrows, arcColor(k)));
 
     for (const item of L.nodes) {
@@ -569,7 +541,7 @@ export default class Forge extends View {
     if (key === "run") {
       const chip = (label, bg, border, width = 1) => div().px(7).py(2).rounded(5).bg(bg).border(width).border_color(border).text_color(t.foreground).child(label);
       els.push(h_flex().id("f-legend").absolute().left(10).top(10).gap(6).p(6).rounded(7).bg(t.popover).border_1().border_color(t.border).text_size(11)
-        .children([["done", "Done"], ["running", "Running"], ["waiting", "Waiting for you"], ["failed", "Failed"], ["pending", "Pending"]]
+        .children([["done", "Done"], ["running", "Running"], ["failed", "Failed"], ["pending", "Pending"]]
           .map(([s, label]) => chip(label, this.statusFill(t, s), alpha(this.statusColor(t, s), 0.6))))
         .child(chip("Path so far", t.popover, pathColor(t), 2)));
     }

@@ -35,7 +35,7 @@ export default class ForgeStart extends View {
     const p = props() ?? {};
     // Nothing is picked at the start: the run goes to the space you pick, never to the active one on its own.
     Object.assign(this, { spaces: p.spaces ?? [], space: null, folder: null, overlay: p.overlay, repo: null, runs: [], error: null, busy: null, settings: null, settingsOpen: false, merged: new Set() });
-    this.ticket = InputState.new({ placeholder: "Ticket, like ABC-123 (empty: none)" });
+    this.branchIn = InputState.new({ placeholder: "Branch name, like feat/ABC-123 (empty: this branch)" });
     this.goal = TextareaState.new({ placeholder: "The goal, the rules, and the files it should touch", rows: 5 });
     // References: one per line (a doc URL, a Confluence page, a Jira key, a GitHub link, a file or image path).
     // Files dropped on the dialog are added here.
@@ -190,15 +190,14 @@ export default class ForgeStart extends View {
     cx.spawn(async (cx) => {
       const st = await forge(["status", "--run", r.dir], r.main);
       const spec = st.ok ? JSON.parse(st.out).spec : {};
-      const paths = [spec.approved ?? spec.gate ?? spec.draft, spec.plan].filter(Boolean);
+      const paths = [spec.spec, spec.plan].filter(Boolean);
       if (paths.length) this.refs.set_value([...this.refList().filter((x) => !paths.includes(x)), ...paths].join("\n"));
       this.goal.set_value(`Continue from ${r.ticket} (${r.title}): `);
       cx.notify();
     });
   }
 
-  // Grill: Auto | With me, Checks: Full | Light | Off, Gate: You | Agent, Size: Small | Normal, and Verify: Agent | Program. A pick is saved as this repo's default (forge config),
-  // and Start passes it to forge init.
+  // Grill: Auto | With me. A pick is saved as this repo's default (forge config), and Start passes it to forge init.
   runOptions(t) {
     const s = this.settings;
     const chip = (id, label, on, tip, f) => div().id(id).h(22).px(8).flex().items_center().rounded(5).text_size(11.5)
@@ -208,31 +207,10 @@ export default class ForgeStart extends View {
       .child(div().w(52).text_size(11.5).font_semibold().text_color(t.muted).child(label))
       .children(items);
     const grill = s?.grill?.value ?? "auto";
-    const checks = s?.checks?.value ?? "light";
-    const gate = s?.gate?.value ?? "me";
-    const size = s?.size?.value ?? "normal";
-    const coord = s?.coord?.value ?? "agent";
     return v_flex().gap(6).pt(2)
       .child(row("Grill", [
-        chip("fs-grill-auto", "Auto", grill === "auto", "Agents ask and decide; you review the decisions at the gate.", (cx) => this.config(cx, ["grill", "auto"])),
+        chip("fs-grill-auto", "Auto", grill === "auto", "Agents ask and decide. The recap lists every decision they made.", (cx) => this.config(cx, ["grill", "auto"])),
         chip("fs-grill-me", "With me", grill === "me", "You answer each question round in the run window, with your brainstorming rules.", (cx) => this.config(cx, ["grill", "me"])),
-      ]))
-      .child(row("Checks", [
-        chip("fs-checks-full", "Full", checks === "full", "Tests, typecheck, and lint in every unit and every wave.", (cx) => this.config(cx, ["checks", "full"])),
-        chip("fs-checks-light", "Light", checks === "light", "Only the changed files' tests and typecheck per wave; the full suite and build once at the end.", (cx) => this.config(cx, ["checks", "light"])),
-        chip("fs-checks-off", "Off", checks === "off", "No tests or builds. The PR says checks were not run.", (cx) => this.config(cx, ["checks", "off"])),
-      ]))
-      .child(row("Gate", [
-        chip("fs-gate-me", "You", gate === "me", "You read the spec and approve it or comment.", (cx) => this.config(cx, ["gate", "me"])),
-        chip("fs-gate-agent", "Agent", gate === "agent", "An approver agent approves the spec or sends it back. The gate comes back to you after 2 send-backs, for a weakening that the approver did not accept, for a skipped invariant, or for a repo an agent added.", (cx) => this.config(cx, ["gate", "agent"])),
-      ]))
-      .child(row("Size", [
-        chip("fs-size-small", "Small", size === "small", "A small task: at most 2 invariants and 2 grill rounds, so verify stays short.", (cx) => this.config(cx, ["size", "small"])),
-        chip("fs-size-normal", "Normal", size === "normal", "Up to 6 invariants, and as many grill rounds as the task needs.", (cx) => this.config(cx, ["size", "normal"])),
-      ]))
-      .child(row("Verify", [
-        chip("fs-coord-agent", "Agent", coord === "agent", "A coordinator agent runs the verify phase, as before.", (cx) => this.config(cx, ["coord", "agent"])),
-        chip("fs-coord-program", "Program", coord === "program", "A program runs the verify phase: its decisions are Bend code with proven laws. No coordinator agent, so it costs less. New: use Agent if a run stalls in verify.", (cx) => this.config(cx, ["coord", "program"])),
       ]));
   }
 
@@ -251,8 +229,7 @@ export default class ForgeStart extends View {
       .when(Boolean(d.path), (e) => e.child(div().id("fs-doc-path").text_size(10.5).text_color(t.dim).truncate().tooltip(String(d.path)).child(`Agent PATH: ${d.path}`)));
   }
 
-  // .forge/lessons.md, shown in Settings: one line per block an earlier run got past (the planner, units, and
-  // gates read it first).
+  // .forge/lessons.md, shown in Settings: one line per block an earlier run got past (the agents read it first).
   lessonsView(t, heading) {
     const l = this.lessons;
     const mono = appSettings()?.font_family ?? "JetBrains Mono";
@@ -268,13 +245,45 @@ export default class ForgeStart extends View {
         : div().text_size(11.5).text_color(t.dim).child(l ? "None yet. A coordinator adds one when it gets past a blocked tool." : "Not loaded."));
   }
 
+  // Settings → Limits: one row per limit (forge settings key `limits`). A change runs forge config, then the settings
+  // are read again. A refused change shows its message in the error box.
+  limitsView(t, heading, editable) {
+    const lim = this.settings?.limits ?? {};
+    // A value is a number, or an object with a `value` field (the shape the cap has in forge settings).
+    const num = (x) => (typeof x === "object" && x !== null ? x.value : x);
+    const rows = [
+      ["Agents at once", "How many agents run in parallel. Applies from the next cycle.", "cap", "cap", 1, 8],
+      ["Grill rounds", "Question rounds before the agents must write the recap.", "grillRounds", "grill-rounds", 1, 10],
+      ["Fix rounds", "Tries to fix the code after a failed check.", "fixRounds", "fix-rounds", 0, 5],
+      ["Tries per agent", "Failures before an agent is blocked. Also the counterexample rounds of one law. Applies from the next cycle.", "retryCap", "retry-cap", 1, 8],
+      ["Setup tries", "Tries to repair a failed install.", "setupTries", "setup-tries", 0, 5],
+    ];
+    const stepper = (id, v, min, max, set) => {
+      const down = editable && !this.busy && v !== undefined && v > min;
+      const up = editable && !this.busy && v !== undefined && v < max;
+      const btn = (bid, icon, on, f) => div().id(bid).h(22).w(24).flex().items_center().justify_center().flex_none().rounded(5)
+        .bg(t.raised).text_color(on ? t.foreground : t.dim)
+        .when(on, (e) => e.cursor_pointer().hover((x) => x.bg(t.hover)).on_click((_e, cx) => f(cx))).child(icon);
+      return h_flex().gap(6).items_center().flex_none()
+        .child(btn(`${id}-dn`, ico("minus", 12), down, (cx) => set(cx, v - 1)))
+        .child(div().w(20).flex().justify_center().text_size(12).child(v === undefined ? "-" : String(v)))
+        .child(btn(`${id}-up`, ico("plus", 12), up, (cx) => set(cx, v + 1)));
+    };
+    return v_flex().gap(6)
+      .child(heading("Limits"))
+      .children(rows.map(([label, hint, key, cmd, min, max]) => {
+        const v = num(lim[key]);
+        return h_flex().id(`fs-limit-${cmd}`).gap(8).items_center()
+          .child(div().w(112).flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(label))
+          .child(stepper(`fs-limit-${cmd}`, v, min, max, (cx, n) => this.config(cx, [cmd, String(n)])))
+          .child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child(hint));
+      }));
+  }
+
   settingsView(t, button) {
     const s = this.settings;
     if (!s) return div().text_size(11.5).text_color(this.settingsError ? t.blocked : t.dim).child(this.settingsError ? `Settings: ${this.settingsError}` : this.space ? "Loading settings…" : "Pick a space to see its settings.");
     const editable = Boolean(this.repo); // project settings live in this repo's or workspace's .forge/
-    const chip = (id, label, on, f) => div().id(id).h(22).px(8).flex().items_center().rounded(5).text_size(11.5)
-      .bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted)
-      .when(editable && !this.busy, (e) => e.cursor_pointer().hover((x) => x.bg(t.hover)).on_click((_e, cx) => f(cx))).child(label);
     const heading = (text) => div().pt(6).text_size(11.5).font_semibold().text_color(t.muted).child(text);
     // Agents run in bypass mode: everything runs except these. Per phase: the default denies (dotfiles SOURCES.md),
     // this repo's own (accent, × removes), and the floor rules this repo lifted (red ⚠, × puts them back).
@@ -317,12 +326,7 @@ export default class ForgeStart extends View {
       .child(div().text_size(11.5).text_color(t.dim).child(editable
         ? `Saved in ${this.workspace ? "this workspace's" : "this repo's"} .forge/, kept for every later run here. Denies apply from the next agent, the cap from the next cycle. Models are the same for every repo: ~/.config/forge/models.md.`
         : "The defaults. They can be changed per repo or workspace."))
-      .child(heading("Agents at once"))
-      .child(h_flex().gap(6).items_center()
-        .child(chip("fs-cap-dn", ico("minus", 12), false, (cx) => this.config(cx, ["cap", String(Math.max(1, s.cap.value - 1))])))
-        .child(div().w(20).flex().justify_center().text_size(12).child(String(s.cap.value)))
-        .child(chip("fs-cap-up", ico("plus", 12), false, (cx) => this.config(cx, ["cap", String(Math.min(8, s.cap.value + 1))])))
-        .child(div().text_size(11).text_color(s.cap.from === "project" ? t.accent : t.dim).child(s.cap.from)))
+      .child(this.limitsView(t, heading, editable))
       .when(editable, (e) => e.child(this.lessonsView(t, heading)))
       .child(heading("Denied commands"))
       .child(div().text_size(11.5).text_color(t.dim).child("Agents run in bypass mode: every command, tool, and MCP server runs except what is denied here. Deny adds a command for this repo; Lift lets one deny floor rule run in that phase."))
@@ -392,13 +396,13 @@ export default class ForgeStart extends View {
   start(cx) {
     const goal = this.goal.value().trim();
     if (!goal || !this.repo || !this.space) return;
-    const ticket = this.ticket.value().trim();
+    const branch = this.branchIn.value().trim();
     this.task(cx, "new run", async () => {
-      // A missing tool found now costs seconds; found in exec it costs an hour of grill, TLA+, and the gate.
+      // A missing tool found now costs seconds; found in exec it costs an hour of grill and laws.
       const doc = await this.doctor();
       if (doc && !doc.ok) throw new Error(`Not started: ${doc.items.filter((x) => !x.ok).length} missing for the agents (see the list above Start).`);
       const inbox = `${this.repo.main}/.forge/inbox`;
-      // A run without a ticket is named after the file: use the goal's first words, plus a short suffix.
+      // The run's inbox file is named after the goal's first words, plus a short suffix.
       const slug = goal.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").split("-").slice(0, 4).join("-") || "run";
       const file = `${inbox}/${slug}-${Date.now().toString(36).slice(-4)}.md`;
       await exec("mkdir", ["-p", inbox]);
@@ -406,11 +410,11 @@ export default class ForgeStart extends View {
       const refLines = refs.length ? `refs:\n${refs.map((x) => `  - ${x}`).join("\n")}\n` : "";
       const repos = this.workspace ? this.repoIn.value().split(/[\s,]+/).map((x) => x.trim()).filter(Boolean) : [];
       const repoLines = repos.length ? `repos:\n${repos.map((x) => `  - ${x}`).join("\n")}\n` : "";
-      await writeTextFile(file, `---\nticket: ${ticket || "none"}\n${repoLines}${refLines}---\n${goal}\n`, null);
+      await writeTextFile(file, `---\nbranch: ${branch || "none"}\n${repoLines}${refLines}---\n${goal}\n`, null);
       // A workspace root has no git: forge init sees that and starts a workspace run. A repo runs --here.
-      // --grill, --checks, --gate, and --size: the switches above the Start button (also kept as this repo's defaults).
+      // --grill: the switch above the Start button (also kept as this repo's default).
       // --space: the space picked at the top (saved in run.json; the sidebar colors the run with it).
-      const opts = ["--grill", this.settings?.grill?.value ?? "auto", "--checks", this.settings?.checks?.value ?? "light", "--gate", this.settings?.gate?.value ?? "me", "--size", this.settings?.size?.value ?? "normal", "--space", this.space];
+      const opts = ["--grill", this.settings?.grill?.value ?? "auto", "--space", this.space];
       const init = await forge([...(this.workspace ? ["init", file] : ["init", file, "--here"]), ...opts], this.repo.top);
       if (!init.ok) throw new Error(init.err);
       const st = JSON.parse(init.out);
@@ -441,12 +445,12 @@ export default class ForgeStart extends View {
     const label = (text, hint) => h_flex().justify_between().items_end().text_size(11.5)
       .child(div().font_semibold().text_color(t.muted).child(text))
       .when(Boolean(hint), (e) => e.child(div().text_color(t.dim).child(hint)));
-    const button = (id, text, f, primary = false) => div().id(id).h(28).px(12).flex().items_center().rounded(6).text_size(12).cursor_pointer()
+    const button = (id, text, f, primary = false) => div().id(id).h(28).px(12).flex().flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
       .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground).hover((x) => x.bg(primary ? t.solid : t.hover))
       .when(!this.busy, (e) => e.on_click((_e, cx) => f(cx))).child(text);
     const phase = (r) => {
       const h = r.head ?? {};
-      return h.phase === "gate" ? ["circle-alert", "waiting for you", t.accent] : h.phase === "done" ? ["check", "done", t.done] : ["circle-dot", h.phase ?? "?", t.working];
+      return h.phase === "done" ? ["check", "done", t.done] : ["circle-dot", h.phase ?? "?", t.working];
     };
     const where = this.workspace ? "workspace" : "repo";
     return v_flex().id("forge-start").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
@@ -493,8 +497,8 @@ export default class ForgeStart extends View {
             .child(h_flex().justify_between().items_center()
               .child(div().text_size(12).font_semibold().child("New run"))
               .child(div().text_size(11).text_color(t.dim).truncate().child(this.repo?.top ?? this.folder ?? "")))
-            .child(label("Ticket", "optional"))
-            .child(inputField(this.ticket))
+            .child(label("Branch name", "optional"))
+            .child(inputField(this.branchIn))
             .when(Boolean(this.workspace), (y) => y.child(label("Repos", "comma separated · grill can add more")).child(inputField(this.repoIn)))
             .child(label("What to build"))
             .child(areaField(this.goal))
@@ -502,8 +506,8 @@ export default class ForgeStart extends View {
             .child(areaField(this.refs))
             .when(Boolean(this.doc && !this.doc.ok), (y) => y.child(this.doctorView(t)))
             .child(this.runOptions(t))
-            .child(h_flex().justify_between().items_center().pt(2)
-              .child(div().text_size(11).text_color(t.dim).child(`${this.settings?.grill?.value === "me" ? "You answer the grill" : "Agents grill it"}, Bend checks it, then ${this.settings?.gate?.value === "agent" ? "an agent approves" : "you approve"}.`))
+            .child(h_flex().gap(12).items_center().pt(2)
+              .child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child(`${this.settings?.grill?.value === "me" ? "You answer the grill" : "Agents grill it"}, then they prove the laws, write the code, and write a report.`))
               .child(button("fs-start", "Start", (cx) => this.start(cx), true)))))
         .child(h_flex().id("fs-settings-toggle").gap(4).items_center().text_size(12).font_semibold().text_color(t.muted).cursor_pointer().hover((x) => x.text_color(t.foreground))
           .on_click((_e, cx) => { this.settingsOpen = !this.settingsOpen; cx.notify(); })

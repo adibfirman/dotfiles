@@ -3,8 +3,8 @@
 // offers Rename and Remove; the "+" in the header opens the Start dialog, where you pick the space.
 // The run window follows its run: when the terminal it should show changes, the window is reopened in place.
 // Its right side has Graph | Pull request tabs; a tab click (shared "forge.window".tab) reopens it with the other mod.
-// It also posts a notification when a run needs you or moves on (gate, blocked node, a coordinator blocked on a
-// tool, your turn in a "With me" grill, done, a wave committed, a TLA+ counterexample), and publishes the run
+// It also posts a notification when a run needs you or moves on (blocked node, a coordinator blocked on a
+// tool, your turn in a "With me" grill, done, a wave done), and publishes the run
 // list in shared "forge.runs".
 
 import { View, div, svg } from "gpui-kit";
@@ -29,8 +29,16 @@ function find(node, id) {
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
 const live = (a) => (a && terminals().some((t) => t.address === a && t.state === "live") ? a : null);
-// The run's live coordinator terminal, or null (at the gate, or when the run is done).
+// The run's live coordinator terminal, or null (when the run is done, or none runs).
 const liveCoord = (f) => live(f.coordinator?.terminal);
+// A coordinator's terminal label ends in its id: <ticket>/<cycle>/drive-<n> or route-<n>. The "With me" grill is a
+// node, <ticket>/<cycle>/grill-me, not a coordinator.
+const COORD_ID = /^(drive|route)-\d+$/;
+const GRILL_ME_ID = "grill-me";
+const idOfLabel = (label) => String(label ?? "").split("/").pop();
+// The live terminal of a "With me" grill of this run, or null.
+const grillMeOf = (f) => terminals().find((t) => t.state === "live" && typeof t.labels?.forge === "string"
+  && t.labels.forge.startsWith(`${f.ticket}/`) && idOfLabel(t.labels.forge) === GRILL_ME_ID)?.address ?? null;
 // The run's chat (forge chat), when it runs and no coordinator does.
 const liveChat = (f) => live(f.chat?.terminal);
 // What the left side of the run window shows. View "coord": the coordinator, else the chat, else a panel.
@@ -52,7 +60,7 @@ const statusOf = (a) => {
 // The run's live coordinator terminal for its row: the one `forge runs` names, else any live coordinator labeled
 // for this ticket (`forge runs` is polled every 8 s, so at a handoff the new one shows here first).
 const rowCoord = (f) => liveCoord(f) ?? terminals().find((t) => t.state === "live" && typeof t.labels?.forge === "string"
-  && t.labels.forge.startsWith(`${f.ticket}/`) && /-coord-\d+$/.test(t.labels.forge))?.address ?? null;
+  && t.labels.forge.startsWith(`${f.ticket}/`) && COORD_ID.test(idOfLabel(t.labels.forge)))?.address ?? null;
 
 // What a run's row shows: the phase and blocks first, then the coordinator's live status. you: the run waits for
 // you; note: a line for the tooltip; mark: the name of its icon in omarchy-chrome/.
@@ -61,16 +69,16 @@ function runState(f, t) {
   const blocked = blockedOf(f).length + (needsOf(f) ? 1 : 0);
   const show = (mark, color, you, note = "") => ({ mark, color, you, blocked, note });
   if (blocked) return show("circle-alert", t.blocked, true);
-  if (h.phase === "gate") return show("circle-alert", t.accent, true);
   if (h.phase === "done") return show("check", t.done, false);
+  // An old-flow run has no coordinator to restart: its not-done mark says what to do instead.
+  if (f.oldFlow === true) return show("circle", t.dim, false, "old flow: send a follow-up to continue");
+  if (grillMeOf(f)) return show("circle-alert", t.accent, true, "your turn in the grill");
   const coord = rowCoord(f);
   if (!coord) return show("circle", t.dim, false, h.paused ? "" : "stopped: Restart in the run window");
   const st = statusOf(coord);
   // No status yet: the agent is starting.
   if (st === "working" || st == null) return show("circle-dot", t.working, false);
   if (st === "blocked") return show("circle-alert", t.blocked, true, "the coordinator waits for an answer in its terminal");
-  const label = terminals().find((x) => x.address === coord)?.labels?.forge ?? "";
-  if (/grill-me-coord-\d+$/.test(label)) return show("circle-alert", t.accent, true, "your turn in the grill");
   return show("circle", t.dim, false, "coordinator idle: open the run window");
 }
 
@@ -202,8 +210,8 @@ export default class ForgeRuns extends View {
     });
   }
 
-  // The open run window follows its run: when the terminal it should show changes (a phase handoff, the gate, the
-  // end, a chat opened or ended), reopen it (centered). Herdr closes a window whose terminal ends, so this also
+  // The open run window follows its run: when the terminal it should show changes (a phase handoff, the end, a
+  // chat opened or ended), reopen it (centered). Herdr closes a window whose terminal ends, so this also
   // brings it back after a handoff. Only the window's × (it clears forge.window) stops this.
   followWindow(cx) {
     this.openRequested(cx);
@@ -306,7 +314,7 @@ export default class ForgeRuns extends View {
 
   // Compare this poll with the last one. Never on the first poll, and never for a run seen for the first time.
   announce(next) {
-    const snap = (f) => ({ phase: f.head?.phase ?? null, cycle: f.head?.cycle ?? null, dir: f.head?.dir ?? "", blocked: blockedOf(f), committed: f.progress?.committed ?? [], needs: needsOf(f)?.at ?? null, gateWhy: f.gate?.why ?? null, approvedBy: f.gate?.approvedBy ?? null });
+    const snap = (f) => ({ phase: f.head?.phase ?? null, cycle: f.head?.cycle ?? null, dir: f.head?.dir ?? "", blocked: blockedOf(f), committed: f.progress?.committed ?? [], needs: needsOf(f)?.at ?? null });
     // After a reload this.prev is empty: compare with the poll saved in shared state, so no event is lost.
     const saved = shared("forge.lastPoll");
     const prev = this.prev ?? (saved && typeof saved === "object" ? new Map(Object.entries(saved)) : null);
@@ -320,9 +328,6 @@ export default class ForgeRuns extends View {
     for (const f of next) {
       const was = prev.get(f.dir), now = this.prev.get(f.dir);
       if (!was) continue;
-      // An agent gate that came back says why; a gate the user picked says the usual line.
-      if (now.phase === "gate" && was.phase !== "gate") this.tell(f, now.gateWhy ? `the gate is yours: ${now.gateWhy}` : "spec ready, approve or comment", "warning");
-      if (now.approvedBy === "agent" && (was.approvedBy ?? null) !== "agent") this.tell(f, "the agent approved the spec, exec started", "info");
       for (const n of now.blocked) if (!was.blocked.includes(n)) this.tell(f, `${n} blocked, retry or skip`, "error");
       if (now.needs && now.needs !== (was.needs ?? null)) {
         const nd = needsOf(f);
@@ -330,14 +335,13 @@ export default class ForgeRuns extends View {
       }
       if (now.phase === "done" && was.phase !== "done") this.tell(f, "done, push and create the PR", "success");
       const waves = f.progress?.waves;
-      for (const k of now.committed) if (!was.committed.includes(k)) this.tell(f, `wave ${k} committed${waves ? ` of ${waves}` : ""}`, "success");
-      if (now.cycle !== was.cycle && /^\d+-cex/.test(now.dir)) this.tell(f, "the check found a problem, back to grill", "warning");
+      for (const k of now.committed) if (!was.committed.includes(k)) this.tell(f, `wave ${k} done${waves ? ` of ${waves}` : ""}`, "success");
     }
   }
 
   // A forge chat or coordinator finished its turn (working → idle or done): Herdr alerts only for agents in panes,
-  // and these run in the background. Not while that terminal is on screen in the run window. Nodes and classifiers
-  // report to their coordinator, so they are left out. A "With me" grill coordinator that stops waits for the user.
+  // and these run in the background. Not while that terminal is on screen in the run window. Nodes report to their
+  // coordinator, so they are left out, except the "With me" grill, which waits for the user.
   finished() {
     const shown = shared("forge.window")?.terminal ?? null;
     const seen = new Set();
@@ -346,7 +350,8 @@ export default class ForgeRuns extends View {
       if (typeof label !== "string" || t.state !== "live") continue;
       const id = label.split("/").pop();
       const chat = label.endsWith("/chat");
-      if (!chat && !/-coord-\d+$/.test(id)) continue;
+      const grill = id === GRILL_ME_ID;
+      if (!chat && !COORD_ID.test(id) && !grill) continue;
       seen.add(t.address);
       const st = statusOf(t.address);
       const was = this.turn.get(t.address);
@@ -354,8 +359,8 @@ export default class ForgeRuns extends View {
       if (was !== "working" || !(st === "idle" || st === "done" || st === "blocked") || t.address === shown) continue;
       const f = this.forge.find((x) => x.ticket === label.split("/")[0]);
       if (!f) continue;
-      const text = id.startsWith("grill-me-coord") ? "your turn in the grill" : chat ? "chat finished" : `${id.replace(/-\d+$/, "")} finished`;
-      this.tell(f, text, id.startsWith("grill-me-coord") ? "warning" : "info", { name: "terminal.peek", args: { terminal: t.address } });
+      const text = grill ? "your turn in the grill" : chat ? "chat finished" : `${id.replace(/-\d+$/, "")} finished`;
+      this.tell(f, text, grill ? "warning" : "info", { name: "terminal.peek", args: { terminal: t.address } });
     }
     for (const a of [...this.turn.keys()]) if (!seen.has(a)) this.turn.delete(a);
   }
@@ -424,13 +429,13 @@ export default class ForgeRuns extends View {
 
   row(f, t, owners, sp, collapsed) {
     const h = f.head ?? {};
-    // Waiting for you: the gate, a node blocked by the retry cap (Retry or Skip in the run window), a coordinator
+    // Waiting for you: a node blocked by the retry cap (Retry or Skip in the run window), a coordinator
     // blocked on a tool (Lift or Restart in the run window), or your turn in a "With me" grill.
     const nd = needsOf(f);
     const { mark, color, note } = runState(f, t);
     const open = shared("forge.window")?.run === f.dir;
     const owner = sp.find((s) => s.id === owners.get(f.dir));
-    const tip = `${f.ticket} · ${owner ? `space ${owner.name}` : "no space"} · cycle ${h.cycle ?? "?"} · ${h.phase ?? "?"}${h.paused ? " · paused" : ""}${blockedOf(f).length ? ` · ${blockedOf(f).length} blocked: Retry or Skip in the run window` : ""}${nd ? ` · blocked: ${nd.role ?? "an agent"} needs ${nd.tool ?? nd.command}: Lift or Restart in the run window` : ""}${note ? ` · ${note}` : ""}${h.phase === "gate" && f.gate?.why ? ` · the gate is yours: ${f.gate.why}` : ""}`;
+    const tip = `${f.ticket} · ${owner ? `space ${owner.name}` : "no space"} · cycle ${h.cycle ?? "?"} · ${f.oldFlow === true ? "old flow" : h.phase ?? "?"}${h.paused ? " · paused" : ""}${blockedOf(f).length ? ` · ${blockedOf(f).length} blocked: Retry or Skip in the run window` : ""}${nd ? ` · blocked: ${nd.role ?? "an agent"} needs ${nd.tool ?? nd.command}: Lift or Restart in the run window` : ""}${note ? ` · ${note}` : ""}`;
     if (collapsed) {
       return div().id(`run-${f.dir}`).size(30).flex_none().flex().items_center().justify_center().border(1)
         .border_color(open ? t.accent : t.border).text_color(color).tooltip(`${f.title || f.ticket} · ${tip}`)
