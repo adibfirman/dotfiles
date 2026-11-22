@@ -6,6 +6,7 @@ import { setFixRounds, setSetup } from "../src/config";
 import { driveLoop, driveRound, parseRound, type DriveDeps, type RoundResult } from "../src/drive";
 import type { Event } from "../src/events";
 import { setRunOptions } from "../src/init";
+import { addRef } from "../src/refs";
 import { readSetup } from "../src/setup";
 import { verifyView } from "../src/snapshot";
 import { add, hcCalls, setup, type Env } from "./helpers";
@@ -235,6 +236,24 @@ test("mode me: the answers of a find node go to the terminal of grill-me", () =>
   expect(nodeOf(env.run, "find-r1")?.status).toBe("done");
   const sent = hcCalls(env).filter((c) => c[0] === "send");
   expect(sent.some((c) => c[2].startsWith("forge: the answers for round 1 are in ") && c[2].endsWith("find-r1.md"))).toBe(true);
+}, 120000);
+
+test("mode me: the answer line names the refs index when the run has refs", async () => {
+  const env = setup();
+  setRunOptions(env.run, "me");
+  const note = join(env.root, "price-list.md");
+  write(note, "# Price list\n\nThe price list is in the shop.\n");
+  await addRef(env.run, note, env.root);
+  const opts: Opts = {};
+  step(env, opts); // grill-me is added
+  step(env, opts); // grill-me starts
+  write(join(currentCycleDir(env.run), "grill", "round-1.md"), "Q1 [fact]: where is the price list?\n");
+  for (let i = 0; i < 12 && nodeOf(env.run, "find-r1")?.status !== "done"; i++) step(env, opts);
+  expect(nodeOf(env.run, "find-r1")?.status).toBe("done");
+  const sent = hcCalls(env).filter((c) => c[0] === "send").map((c) => c[2]);
+  const line = sent.find((text) => text.startsWith("forge: the answers for round 1 are in "));
+  expect(line).toBeDefined();
+  expect(line).toContain(`References: ${join(env.run.dir, "refs", "INDEX.md")} (read it again`);
 }, 120000);
 
 test("laws: while laws-r0 runs in the first cycle, the view has no laws, even when a half-written laws.md is on disk", () => {

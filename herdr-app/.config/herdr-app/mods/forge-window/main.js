@@ -154,10 +154,11 @@ export default class ForgeWindow extends View {
     const p = props() ?? {};
     if (p.part === "tabs") {
       const win = shared("forge.window");
-      const tab = win?.run === p.run && win?.tab === "pr" ? "pr" : "graph";
-      // A Push or Create PR runs in the Pull request tab (shared "prs.busy"): a switch would close it mid-way.
-      const busy = shared("prs.busy");
-      const locked = busy?.run === p.run ? busy.label : null;
+      const tab = win?.run === p.run && (win?.tab === "pr" || win?.tab === "refs") ? win.tab : "graph";
+      // A Push or Create PR (shared "prs.busy") or an Add reference (shared "refs.busy") locks the switch: a switch
+      // would close it mid-way. Only a busy job of this run counts.
+      const busy = [shared("prs.busy"), shared("refs.busy")].find((x) => x?.run === p.run);
+      const locked = busy ? busy.label : null;
       const item = (id, label, v) => {
         const on = tab === v;
         const open = !on && !locked;
@@ -171,7 +172,8 @@ export default class ForgeWindow extends View {
       return h_flex().id("fw-tabs").size_full().px(2).gap(2).items_center().bg(t.chrome)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(item("fw-tab-graph", "Graph", "graph"))
-        .child(item("fw-tab-pr", "Pull request", "pr"));
+        .child(item("fw-tab-pr", "Pull request", "pr"))
+        .child(item("fw-tab-refs", "References", "refs"));
     }
     if (p.part === "agent") {
       const opening = this.chat === "opening";

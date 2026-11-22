@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { readLines, Refused, slugify, type Run } from "./append";
+import { readLines, Refused, slugify, withLock, type Run } from "./append";
 
 // References: docs, tickets, pages, files, and images that a run reads. Each one is fetched once,
 // with the user's own credentials, into <run>/refs/, so every agent reads the same copy and no agent
@@ -275,7 +275,9 @@ export function listRefs(run: Run): RefEntry[] {
 
 /** Fetch references into <run>/refs/, all or nothing, and rewrite INDEX.md. */
 export async function addRefs(run: Run, sources: string[], cwd = process.cwd()): Promise<RefEntry[]> {
-  return storeRefs(run, await fetchAll(sources, cwd));
+  // Fetch outside the lock: a slow or failed fetch then holds no lock and changes nothing.
+  const fetched = await fetchAll(sources, cwd);
+  return withLock(run, () => storeRefs(run, fetched));
 }
 
 export async function addRef(run: Run, source: string, cwd = process.cwd()): Promise<RefEntry[]> {

@@ -9,6 +9,7 @@ import type { Act, FixKind, SnapNode } from "./core";
 import type { Data, Event } from "./events";
 import { checkLaws, invariantSlugs, labelled, lawMarks, outcomeOf, roundQuestions, sigText, specDecisions, specInvariants, summaryOf, type Checks, type PlanLine } from "./facts";
 import { codeWorktrees, runMeta, runOptions, updateMeta } from "./repos";
+import { refsIndexPath } from "./refs";
 import { defaultExec, readSetup, runInstall, runTests, writeSetup, type SetupState } from "./setup";
 import { closeTerminal, drainQueue, hc, isLive, nodeSpawnId, spawnInfo, spawnNode } from "./spawn";
 import type { Deps, ViewNode } from "./snapshot";
@@ -254,7 +255,10 @@ function sendAnswers(c: Ctx, id: string): void {
   const me = c.nodes.find((v) => v.id === "grill-me");
   const info = me === undefined ? null : spawnInfo(c.cycleDir, nodeSpawnId("grill-me", me.gen));
   if (info === null) return;
-  hc(["send", info.terminal, `forge: the answers for round ${id.slice("find-r".length)} are in ${join(c.phaseDir, `${id}.md`)}`]);
+  let line = `forge: the answers for round ${id.slice("find-r".length)} are in ${join(c.phaseDir, `${id}.md`)}`;
+  const idx = refsIndexPath(c.run);
+  if (idx !== null) line += ` References: ${idx} (read it again: it can have new refs)`;
+  hc(["send", info.terminal, line]);
 }
 
 // ---- verify ----

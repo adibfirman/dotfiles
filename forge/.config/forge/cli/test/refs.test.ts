@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addRef, adfToText, classify, credEnv, htmlToText, listRefs, resetShellEnv, TEXT_LIMIT } from "../src/refs";
 import { frontMatterList } from "../src/init";
@@ -91,6 +91,29 @@ describe("addRef", () => {
     const [e] = await addRef(env.run, join(env.root, "big.txt"));
     expect(e.cut).toBe(true);
     await expect(addRef(env.run, join(env.root, "nope.md"))).rejects.toThrow(/not a file/);
+  });
+
+  test("two adds at the same time give different numbers", async () => {
+    const env = setup();
+    writeFileSync(join(env.root, "a.md"), "alpha");
+    writeFileSync(join(env.root, "b.md"), "beta");
+    const procs = ["a.md", "b.md"].map((f) =>
+      Bun.spawn([process.execPath, join(import.meta.dir, "../src/main.ts"), "refs", "add", join(env.root, f), "--run", env.run.dir], { cwd: env.root, stdout: "ignore", stderr: "pipe" }),
+    );
+    expect(await Promise.all(procs.map((p) => p.exited))).toEqual([0, 0]);
+    expect(listRefs(env.run).map((e) => e.n)).toEqual([1, 2]);
+    const index = readFileSync(join(env.run.dir, "refs", "INDEX.md"), "utf8");
+    expect(index).toContain("a.md");
+    expect(index).toContain("b.md");
+  });
+
+  test("the lock is free after an add, and after a failed add", async () => {
+    const env = setup();
+    writeFileSync(join(env.root, "ok.md"), "fine");
+    await addRef(env.run, join(env.root, "ok.md"));
+    expect(existsSync(join(env.run.dir, ".lock"))).toBe(false);
+    await expect(addRef(env.run, join(env.root, "missing.md"))).rejects.toThrow(/not a file/);
+    expect(existsSync(join(env.run.dir, ".lock"))).toBe(false);
   });
 });
 

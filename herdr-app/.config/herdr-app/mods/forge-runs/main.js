@@ -45,8 +45,8 @@ const liveChat = (f) => live(f.chat?.terminal);
 // View "chat": the chat, else a panel (with "Start a chat").
 const leftTerminal = (f, view) => (view === "chat" ? liveChat(f) : liveCoord(f) ?? liveChat(f));
 const viewOf = (v) => (v === "chat" ? "chat" : "coord");
-// The right side's tab: "graph" (the forge graph) or "pr" (the Pull request list and detail).
-const tabOf = (x) => (x === "pr" ? "pr" : "graph");
+// The right side's tab: "graph" (the forge graph), "pr" (the Pull request list and detail), or "refs" (the References list).
+const tabOf = (x) => (x === "pr" ? "pr" : x === "refs" ? "refs" : "graph");
 // Blocked node ids: `forge runs` gives them at the top level (older CLIs only in HEAD).
 const blockedOf = (f) => f.blocked ?? f.head?.blocked ?? [];
 // A coordinator's "blocked: <role> needs <tool>: <command>" that nothing has acted on yet (forge runs → needs).
@@ -95,11 +95,11 @@ function openRunWindow(f, view, tab) {
   const term = leftTerminal(f, v);
   // Left: the coordinator's own Claude terminal (or the run's chat), to type into as usual. Herdr closes a window
   // when its terminal ends, so at a phase handoff this list reopens it with the next one. With none running,
-  // a panel says so. Right: the Graph | Pull request tabs above one framed panel. A window cannot switch a block
+  // a panel says so. Right: the Graph | Pull request | References tabs above one framed panel. A window cannot switch a block
   // in place (layout.select reaches only the main layout), so a tab click reopens the window with the other mod;
   // each mod draws its cached data first, so the switch shows no empty frame.
   const panel = { background: "background", border: { width: 1, color: "border" }, radius: 8 };
-  const right = tb === "pr" ? { mod: "prs", props: { run: f.dir } } : { mod: "forge", props: { run: f.dir } };
+  const right = tb === "pr" ? { mod: "prs", props: { run: f.dir } } : tb === "refs" ? { mod: "forge-refs", props: { run: f.dir, worktree: f.worktree } } : { mod: "forge", props: { run: f.dir } };
   const win = { type: "column", background: "chrome", children: [
     { type: "block", size: { px: 40 }, content: { mod: "forge-window", props: { part: "bar", title, run: f.dir } } },
     { type: "row", padding: 8, gap: 8, children: [
