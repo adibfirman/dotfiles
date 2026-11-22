@@ -13,14 +13,16 @@ import { agentPath } from "./env";
 import { lessonsFile } from "./checks";
 
 const hcBin = () => process.env.FORGE_HC ?? "hc";
-export const isCoordinator = (role: string) => role.endsWith("-coord") || role === "classifier";
+/** Not a node: the driver (forge drive, a program) and the route agent (one follow-up). Started by forge coord and forge followup. */
+export const isCoordinator = (role: string) => role === "drive" || role === "route";
 
 /** The roles that load MCP servers and claude.ai connectors: they look things up. Every other agent starts with none. */
-export const MCP_ROLES: readonly string[] = ["fact-finder", "unit"];
+export const MCP_ROLES: readonly string[] = ["find-proof", "implement"];
 
 /**
  * Tools no forge agent has. An agent starts with the user's own claude config, whose rules say to delegate to
  * subagents and to ask the user. In a forge run nobody answers a question, and only forge starts agents.
+ * The role brief may start read-only search subagents, so it keeps Agent and Task.
  */
 export const FORGE_MODE_DENY: readonly string[] = ["Agent", "Task", "AskUserQuestion"];
 
@@ -42,11 +44,11 @@ export function terminalName(ticket: string, cycle: number, id: string, gen: num
 
 const abs = (p: string) => `//${p.replace(/^\//, "")}`;
 
-/** The role prompt: _common.md, then _coordinator.md for coordinators, then roles/<role>.md. */
+/** The role prompt: roles/_common.md, then roles/<role>.md. */
 function promptFile(home: string, role: string, spawnDir: string, id: string): string {
   const roleFile = join(home, "roles", `${role}.md`);
   if (!existsSync(roleFile)) throw new Refused(`no role prompt: ${roleFile}`);
-  const parts = [join(home, "roles", "_common.md"), ...(isCoordinator(role) ? [join(home, "roles", "_coordinator.md")] : []), roleFile];
+  const parts = [join(home, "roles", "_common.md"), roleFile];
   const file = join(spawnDir, `${id}-prompt.md`);
   writeFileSync(file, parts.filter(existsSync).map((p) => readFileSync(p, "utf8").trim()).join("\n\n---\n\n") + "\n");
   return file;
@@ -79,7 +81,7 @@ export function allowedFor(run: Run, nodeId: string, command: string) {
   const node = state.nodes.get(nodeId);
   if (!node) throw new Refused(`unknown node ${nodeId}`);
   const cwd = node.repo ? repoWorktree(run, node.repo) ?? run.worktree : run.worktree;
-  const { deny } = toolRules(run, node.phase, node.role ?? "unit", cwd);
+  const { deny } = toolRules(run, node.phase, node.role ?? "implement", cwd);
   const cmd = command.trim().replace(/\s+/g, " ");
   const denied = deny.find((d) => deniedBy(ruleOf(cmd), [d]));
   return { node: nodeId, command: cmd, allowed: !denied, ...(denied ? { deniedBy: denied } : {}) };
@@ -101,7 +103,8 @@ export function claudeArgs(run: Run, phase: string, role: string, id: string, cy
   const outDir = isCoordinator(role) ? cycleDir : join(cycleDir, phase);
   mkdirSync(outDir, { recursive: true });
   const stateDeny = ["**/events.jsonl", "**/queue.jsonl", "run.json", "HEAD"].map((f) => `Edit(${abs(join(run.dir, f))})`);
-  const deny = [...rules, ...stateDeny, ...FORGE_MODE_DENY];
+  const modeDeny = role === "brief" ? FORGE_MODE_DENY.filter((t) => t !== "Agent" && t !== "Task") : FORGE_MODE_DENY;
+  const deny = [...rules, ...stateDeny, ...modeDeny];
 
   // MCP_ROLES run without --strict-mcp-config, so the claude.ai connectors load too; the floor denies the ones
   // that post or write. Every other role gets an empty config and --strict-mcp-config: no server, no connector.
@@ -123,7 +126,7 @@ export function claudeArgs(run: Run, phase: string, role: string, id: string, cy
   }, null, 2) + "\n");
 
   // --setting-sources user: the user's own settings, hooks, skills, and CLAUDE.md load, as in their normal claude.
-  // The role prompt starts with "FORGE MODE: on"; ~/.claude/instructions/forge-mode.md says which user rules are off.
+  // The role prompt has the line "FORGE MODE: on" (roles/_common.md); ~/.claude/instructions/forge-mode.md says which user rules are off.
   const args = [
     "--setting-sources", "user",
     "--mcp-config", mcpConfig, ...(withMcp ? [] : ["--strict-mcp-config"]),
@@ -243,7 +246,7 @@ export function launch(run: Run, opts: { role: string; id: string; name: string;
 
 /** Run a forge command in a new hc terminal, as a coordinator: it outlives its parent and sends no note. Writes .spawn/<id>.json like launch. */
 export function launchProgram(run: Run, opts: { role: string; id: string; name: string; cycleDir: string; label: string; argv: string[] }): Launched {
-  // hc run has no environment option, so /usr/bin/env sets FORGE_NODE: a forge approve in the program then counts as an agent approval.
+  // hc run has no environment option, so /usr/bin/env sets FORGE_NODE: the program's forge commands then run as an agent's shell.
   const program = [process.execPath, join(import.meta.dir, "main.ts"), ...opts.argv, "--run", run.dir];
   const r = hc([
     "run", "--bg", "--json", "--name", opts.name, "--cwd", run.worktree, "--label", `forge=${opts.label}`,
@@ -324,7 +327,7 @@ export function spawnNode(run: Run, role: string, nodeId: string, task: string, 
     const wt = repoWorktree(run, node.repo);
     if (!wt) throw new Refused(`node ${nodeId} names repo ${node.repo}, which is not in this run: forge repo add ${node.repo}`);
     cwd = wt;
-  } else if (isWorkspace(run) && (role === "unit" || role === "commit" || role.startsWith("gate-"))) {
+  } else if (isWorkspace(run) && (role === "implement" || role === "commit" || role === "check")) {
     // These run git (diff, commit) and the repo's checks; the workspace root has no git.
     throw new Refused(`in a workspace run, a ${role} node needs data.repo (one repo per node)`);
   }

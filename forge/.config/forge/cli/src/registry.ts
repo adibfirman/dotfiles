@@ -2,9 +2,9 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { cycleDirs, loadState, readLines, Refused, type Run } from "./append";
+import { cycleDirs, cycleEvents, isLegacyDir, loadState, readLines, Refused, type Run } from "./append";
 import { needsOf } from "./checks";
-import { approvedBy, gateOwner } from "./gate";
+import { planLines } from "./facts";
 
 /** Every run on this machine, one JSON line each. The prs mod lists runs from here. */
 export const registryFile = () => process.env.FORGE_REGISTRY ?? join(homedir(), ".local", "state", "forge", "runs.jsonl");
@@ -75,12 +75,12 @@ export function rename(dir: string, title: string) {
 }
 
 /**
- * For notifications: the blocked nodes of the current cycle, the plan waves whose commit node is done
- * (commit-w<k>, or commit-w<k>-<repo> for every repo of that wave), and the plan's number of waves when known.
+ * For notifications: the blocked nodes of the current cycle, the waves whose implement nodes are all finished
+ * (a wave is done when every implement node with its wave number is done), and the plan's number of waves when known.
  */
 export function progressOf(e: Entry, head: any): { blocked: string[]; committed: number[]; waves: number | null } {
   if (!head?.dir) return { blocked: [], committed: [], waves: null };
-  let nodes: { id: string; status: string; blocked?: boolean }[] = [];
+  let nodes: { id: string; role?: string; wave?: number; status: string; blocked?: boolean }[] = [];
   try {
     nodes = [...loadState({ dir: e.dir, ticket: e.ticket, main: e.main, worktree: e.worktree }).state.nodes.values()] as any;
   } catch {
@@ -88,18 +88,14 @@ export function progressOf(e: Entry, head: any): { blocked: string[]; committed:
   }
   const byWave = new Map<number, boolean>();
   for (const n of nodes) {
-    const m = /^commit-w(\d+)(?:-|$)/.exec(n.id);
-    if (m) byWave.set(Number(m[1]), (byWave.get(Number(m[1])) ?? true) && n.status === "done");
+    if (n.role !== "implement" || !n.wave) continue;
+    byWave.set(n.wave, (byWave.get(n.wave) ?? true) && n.status === "done");
   }
   let waves: number | null = null;
   const plan = join(e.dir, "cycles", head.dir, "exec", "plan.md");
   if (existsSync(plan)) {
-    try {
-      const block = /```json\s*\n([\s\S]*?)\n```/.exec(readFileSync(plan, "utf8"));
-      if (block) waves = JSON.parse(block[1]).waves?.length ?? null;
-    } catch {
-      /* a plan being written: no total yet */
-    }
+    const lines = planLines(readFileSync(plan, "utf8"));
+    if (lines !== null && lines.length) waves = new Set(lines.map((p) => p.wave)).size;
   }
   return {
     blocked: nodes.filter((n) => n.blocked).map((n) => n.id),
@@ -112,8 +108,7 @@ export function progressOf(e: Entry, head: any): { blocked: string[]; committed:
 export function coordinatorOf(dir: string, head: any): { id: string; terminal: string } | null {
   if (!head?.dir) return null;
   const cycle = join(dir, "cycles", head.dir);
-  const starts = readLines(join(cycle, "events.jsonl")).map((l) => JSON.parse(l)).filter((e) => e.kind === "coord_start");
-  const last = starts[starts.length - 1];
+  const last: any = cycleEvents(cycle).filter((e) => e.kind === "coord_start").pop();
   if (!last) return null;
   const spawn = join(cycle, ".spawn", `${last.data.id}.json`);
   return existsSync(spawn) ? { id: last.data.id, terminal: JSON.parse(readFileSync(spawn, "utf8")).terminal } : null;
@@ -121,11 +116,11 @@ export function coordinatorOf(dir: string, head: any): { id: string; terminal: s
 
 /** Whether any cycle of the run has a spec (the grill draft or the gate copy). */
 function hasSpec(e: Entry): boolean {
-  return cycleDirs({ dir: e.dir, ticket: e.ticket, main: e.main, worktree: e.worktree }).some((d) => existsSync(join(d, "gate", "SPEC.md")) || existsSync(join(d, "grill", "SPEC.draft.md")));
+  return cycleDirs({ dir: e.dir, ticket: e.ticket, main: e.main, worktree: e.worktree }).some((d) => existsSync(join(d, "grill", "SPEC.md")));
 }
 
 /**
- * The registered runs with their HEAD (cycle, phase, approved, paused), their newest coordinator, their space
+ * The registered runs with their HEAD (cycle, phase, paused), their newest coordinator, their space
  * (forge init --space), whether they have a spec (hasSpec: "New run from this" needs one), and, for workspaces,
  * their repos.
  */
@@ -137,14 +132,9 @@ export function runs() {
     const p = progressOf(e, head);
     const repos = meta.mode === "workspace" ? (meta.repos ?? []).map((r: any) => ({ name: r.name, remote: r.remote, branch: r.branch, worktree: r.worktree })) : undefined;
     const run = { dir: e.dir, ticket: e.ticket, main: e.main, worktree: e.worktree };
-    // The gate: the run's option, who holds it now and why, and who approved this cycle.
-    let gate: { mode: "me" | "agent"; owner: "me" | "agent"; why: string | null; approvedBy: "user" | "agent" | null } | null = null;
-    try {
-      gate = { mode: meta.gate === "agent" ? "agent" : "me", ...gateOwner(run), approvedBy: approvedBy(run) };
-    } catch {
-      /* a run whose log does not load: no gate info */
-    }
-    return { ...e, mode: meta.mode ?? "repo", space: meta.space ?? null, hasSpec: hasSpec(e), ...(repos ? { repos } : {}), head, coordinator: coordinatorOf(e.dir, head), chat: meta.chat ?? null, blocked: p.blocked, progress: { committed: p.committed, waves: p.waves }, needs: needsOf(run), gate };
+    const dirs = cycleDirs(run);
+    const oldFlow = dirs.length > 0 && isLegacyDir(dirs[dirs.length - 1]);
+    return { ...e, mode: meta.mode ?? "repo", space: meta.space ?? null, hasSpec: hasSpec(e), ...(repos ? { repos } : {}), head, coordinator: coordinatorOf(e.dir, head), chat: meta.chat ?? null, blocked: p.blocked, progress: { committed: p.committed, waves: p.waves }, needs: needsOf(run), ...(oldFlow ? { oldFlow: true } : {}) };
   });
 }
 

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { Refused, withLock, type Run } from "./append";
+import { projectGrillRounds } from "./config";
 
 // Workspace mode: the run lives at a root that is not a git repo but holds repos (like ~/work with one folder per repo).
 // Each repo the run touches gets its own worktree at <root>/worktrees/<ticket>/<repo>. The user's own
@@ -45,7 +46,7 @@ function saveMeta(run: Run, m: any) {
   writeFileSync(join(run.dir, "run.json"), JSON.stringify(m, null, 2) + "\n");
 }
 
-/** Merge fields into run.json (home, grill, checks, chat). */
+/** Merge fields into run.json (home, grill, chat). */
 export function updateMeta(run: Run, fields: Record<string, unknown>) {
   saveMeta(run, { ...meta(run), ...fields });
 }
@@ -96,14 +97,12 @@ export function removeWorktrees(run: Run): { removed: string[]; skipped: { path:
 }
 
 /**
- * The run's grill mode and check level, chosen at start. A run made before they existed has neither: it
- * grills with agents and runs the full checks, as it did then. gate: who approves the spec, the user ("me", the
- * default) or an approver agent ("agent"). size: "small" (at most 2 invariants and 2 grill rounds) or "normal"
- * (the default, also for a run made before the option).
+ * The run's grill mode, chosen at start. A run made before the option grills with agents, as it did then.
+ * grillRounds: the round limit of the repo's project setting (grill-rounds), read now.
  */
-export function runOptions(run: Run): { grill: "auto" | "me"; checks: "full" | "light" | "off"; gate: "me" | "agent"; size: "small" | "normal" } {
+export function runOptions(run: Run): { grill: "auto" | "me"; grillRounds: number } {
   const m = meta(run);
-  return { grill: m.grill === "me" ? "me" : "auto", checks: ["full", "light", "off"].includes(m.checks) ? m.checks : "full", gate: m.gate === "agent" ? "agent" : "me", size: m.size === "small" ? "small" : "normal" };
+  return { grill: m.grill === "me" ? "me" : "auto", grillRounds: projectGrillRounds(m.main) };
 }
 
 export const isWorkspace = (run: Run) => meta(run).mode === "workspace";
@@ -158,7 +157,8 @@ export function branchRepos(run: Run): RepoEntry[] {
   return withLock(run, () => {
     const m = meta(run);
     if (m.mode !== "workspace") throw new Refused("forge repo branch works in a workspace run only");
-    const branch = `${m.type ?? "feat"}/${m.ticket}`;
+    const branch: string | null = m.branch ?? null;
+    if (!branch) throw new Refused("a workspace run needs branch: <name> in the front matter");
     for (const r of m.repos as RepoEntry[]) {
       if (r.branch) continue;
       fetchBase(r.path, r.base);

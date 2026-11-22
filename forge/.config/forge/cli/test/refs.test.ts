@@ -98,10 +98,10 @@ test("init fetches refs from the front matter, relative to the context file", as
   const env = setup();
   writeFileSync(join(env.root, "spec-notes.md"), "notes");
   const ctx = join(env.root, "ctx2.md");
-  writeFileSync(ctx, `---\nticket: ABC-5\nrefs:\n  - spec-notes.md\n  - ${base}/shot.png\n---\n# Two refs\n`);
+  writeFileSync(ctx, `---\nbranch: ABC-5\nrefs:\n  - spec-notes.md\n  - ${base}/shot.png\n---\n# Two refs\n`);
   process.chdir(env.repo);
   expect(await quiet(() => main(["init", ctx, "--here"]))).toBe(0);
-  const run = { dir: join(env.repo, ".forge", "tickets", "ABC-5"), ticket: "ABC-5", main: env.repo, worktree: env.repo };
+  const run = { dir: join(env.repo, ".forge", "tickets", "abc-5"), ticket: "abc-5", main: env.repo, worktree: env.repo };
   expect(listRefs(run).map((e) => e.kind)).toEqual(["file", "url"]);
 });
 
@@ -119,7 +119,7 @@ test("agent tasks name the refs index once refs exist", async () => {
   writeFileSync(join(env.root, "n.md"), "n");
   await addRef(env.run, join(env.root, "n.md"));
   add(env.run, "node_add", "a");
-  spawnNode(env.run, "fact-finder", "a", "Look.");
+  spawnNode(env.run, "find-proof", "a", "Look.");
   const run = hcCalls(env).find((c) => c[0] === "run")!;
   expect(run[run.length - 1]).toContain(`References for this run: ${join(env.run.dir, "refs", "INDEX.md")}`);
 });
@@ -167,10 +167,10 @@ describe("failures (Q40 to Q43)", () => {
   test("init with a failed ref creates no run", async () => {
     const env = setup();
     const ctx = join(env.root, "bad.md");
-    writeFileSync(ctx, `---\nticket: ABC-77\nrefs:\n  - ${url}/ok\n  - ${url}/gone\n---\n# Bad ref\n`);
+    writeFileSync(ctx, `---\nbranch: ABC-77\nrefs:\n  - ${url}/ok\n  - ${url}/gone\n---\n# Bad ref\n`);
     process.chdir(env.repo);
     expect(await quiet(() => main(["init", ctx, "--here"]))).toBe(1);
-    expect(require("node:fs").existsSync(join(env.repo, ".forge", "tickets", "ABC-77"))).toBe(false);
+    expect(require("node:fs").existsSync(join(env.repo, ".forge", "tickets", "abc-77"))).toBe(false);
   });
 
   test("followup with a failed ref sends nothing", async () => {

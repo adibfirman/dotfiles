@@ -2,7 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { appendEvent, currentCycleDir, loadState, Refused } from "../src/append";
+import { apply, emptyState, Event, GENESIS } from "../src/events";
 import { add, setup, toExec } from "./helpers";
+
+const openAt = (start: string) => apply(emptyState(), { ts: "", cycle: 1, phase: start as never, kind: "cycle_open", data: { start }, prev: GENESIS } as Event);
 
 const refused = (fn: () => unknown, msg: RegExp) => expect(fn).toThrow(msg);
 
@@ -50,9 +53,19 @@ describe("forward only", () => {
     refused(() => add(run, "phase_done"), /not done: a/);
   });
 
-  test("approved is valid only at the gate", () => {
+  test("an event of kind approved is refused as unknown", () => {
     const { run } = setup();
-    refused(() => add(run, "approved"), /only at the gate/);
+    refused(() => add(run, "approved" as never), /unknown kind approved/);
+  });
+
+  test("the phases run grill, verify, exec, done", () => {
+    const { run } = setup();
+    const phases = [loadState(run).state.phase];
+    for (let i = 0; i < 3; i++) {
+      add(run, "phase_done");
+      phases.push(loadState(run).state.phase);
+    }
+    expect(phases).toEqual(["grill", "verify", "exec", "done"]);
   });
 
   test("the event cannot set its own cycle or phase", () => {
@@ -143,10 +156,16 @@ describe("exec waves", () => {
     refused(() => add(run, "node_add", "u0", { wave: 1, files: ["b"] }), /lower than wave 2/);
   });
 
-  test("an exec node needs a wave", () => {
+  test("an exec node without a wave starts while a wave node waits", () => {
     const { run } = setup();
-    toExec(run);
-    refused(() => add(run, "node_add", "u1", { files: ["a"] }), /data.wave/);
+    add(run, "phase_done");
+    add(run, "phase_done");
+    add(run, "node_add", "u1", { wave: 1, files: ["a"] });
+    add(run, "node_add", "u2", { wave: 2, files: ["b"] });
+    add(run, "node_add", "n1", { files: ["a"] });
+    refused(() => add(run, "node_start", "u2"), /wave 2 waits for u1/);
+    add(run, "node_start", "n1");
+    add(run, "node_done", "n1");
   });
 });
 
@@ -163,36 +182,32 @@ describe("reopen (Forge.tla Reopen)", () => {
     refused(() => add(run, "cycle_open", undefined, { start: "exec" }), /later than the current phase grill/);
   });
 
-  test("a code-only cycle needs an approved spec and keeps it", () => {
+  test("a cycle reopens at grill from verify", () => {
     const { run } = setup();
-    toExec(run);
     add(run, "phase_done");
-    add(run, "cycle_open", undefined, { start: "exec", slug: "QA: login bug" });
-    const { state, cycleDir } = loadState(run);
-    expect([state.cycle, state.phase, state.approved]).toEqual([2, "exec", true]);
-    expect(cycleDir.endsWith("002-qa-login-bug")).toBe(true);
-  });
-
-  test("a spec change drops the approval and goes through the gate again", () => {
-    const { run } = setup();
-    toExec(run);
     add(run, "cycle_open", undefined, { start: "grill", slug: "add refunds" });
     const { state } = loadState(run);
-    expect([state.cycle, state.phase, state.approved]).toEqual([2, "grill", false]);
+    expect([state.cycle, state.phase]).toEqual([2, "grill"]);
     expect(readdirSync(join(run.dir, "cycles")).sort()).toEqual(["001-initial", "002-add-refunds"]);
   });
 
   test("HEAD follows the current cycle", () => {
     const { run } = setup();
-    toExec(run);
-    add(run, "cycle_open", undefined, { start: "verify", slug: "cex" });
-    expect(JSON.parse(readFileSync(join(run.dir, "HEAD"), "utf8"))).toMatchObject({ cycle: 2, dir: "002-cex", phase: "verify", approved: false, paused: false, events: 1 });
+    add(run, "phase_done");
+    add(run, "cycle_open", undefined, { start: "grill", slug: "cex" });
+    expect(JSON.parse(readFileSync(join(run.dir, "HEAD"), "utf8"))).toMatchObject({ cycle: 2, dir: "002-cex", phase: "grill", paused: false, events: 1 });
+  });
+
+  test("cycle_open starts at grill or exec, not at verify", () => {
+    expect(openAt("grill")).toBeNull();
+    expect(openAt("exec")).toBeNull();
+    expect(openAt("verify")).toMatch(/needs data.start: grill or exec/);
   });
 });
 
 test("Refused is the error type for rules", () => {
   const { run } = setup();
-  expect(() => add(run, "approved")).toThrow(Refused);
+  expect(() => add(run, "approved" as never)).toThrow(Refused);
 });
 
 describe("retry cap", () => {

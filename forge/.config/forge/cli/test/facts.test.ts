@@ -1,166 +1,409 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { fixMarks, outcomeOf, sigText, specInvariants, statusOf, summaryOf, type NodeFiles } from "../src/facts";
+import {
+  checkLaws,
+  findAnswers,
+  invariantSlugs,
+  lawMarks,
+  outcomeOf,
+  planLines,
+  refKind,
+  roundQuestions,
+  sigText,
+  specDecisions,
+  specInvariants,
+  statusOf,
+  summaryOf,
+  type Checks,
+  type NodeInput,
+} from "../src/facts";
 
-const MODEL = "/cycle/verify/models/no-loss";
+const LAW_DIR = "/cycle/verify/laws/no-loss";
+const MODEL = "/cycle/verify/model/MODEL.bend";
+const LAWS = "/cycle/verify/laws/no-loss/LAWS.bend";
 
-/** A fake machine check that records each folder it gets and answers `answer` (or `answerFor` for one folder). */
-function fakeCheck(answer: "PASS" | "FAIL" | "ERROR", answerFor?: Record<string, "PASS" | "FAIL" | "ERROR">) {
+/** Checks that pass by default. `calls` records each folder given to `check`. */
+function fakeChecks(over: Partial<Checks> = {}) {
   const calls: string[] = [];
-  const fn = (dir: string) => {
-    calls.push(dir);
-    return answerFor?.[dir.split("/").pop() ?? ""] ?? answer;
+  const checks: Checks = {
+    check: (dir) => {
+      calls.push(dir);
+      return "PASS";
+    },
+    lawCheck: () => ({ ok: true, out: "" }),
+    fileLines: () => 10,
+    isCommit: () => true,
+    sha: (p) => (p.endsWith("MODEL.bend") ? "h1" : "h2"),
+    ...over,
   };
-  return { fn, calls };
+  return { checks, calls };
 }
 
-const proof = (result: string | null, over: Partial<NodeFiles> = {}): NodeFiles => ({
-  role: "proof-writer",
-  output: "work\nSTATUS: done\n",
+/** An output file that ends with a done status. */
+const done = (body: string): string => `${body}\nSTATUS: done\n`;
+
+const LAWS_MD = (slugs: string[]): string =>
+  ["# Laws", "## Invariants", ...slugs.map((s, i) => `${i + 1}. ${s}: a sentence\n   decision: D${i + 1}`), "## Decisions", "- none"].join("\n");
+
+const SPEC_OK = [
+  "## 1. Goal",
+  "Build it.",
+  "## 2. Decisions",
+  "D1: use the file",
+  "REF: src/a.ts:1",
+  "## 3. Out of scope",
+  "none",
+].join("\n");
+
+const grill = (over: Partial<Extract<NodeInput, { role: "grill" }>> = {}): NodeInput => ({
+  role: "grill",
+  last: false,
+  output: done("NEXT: recap"),
   live: false,
-  slug: "no-loss",
-  result,
-  modelDir: MODEL,
+  roundText: null,
+  specText: SPEC_OK,
   ...over,
 });
 
-const done = (role: NodeFiles["role"], body: string, over: Partial<NodeFiles> = {}): NodeFiles => ({
-  role,
-  output: `${body}\nSTATUS: done\n`,
+const findProof = (roundText: string | null, output: string): NodeInput => ({
+  role: "find-proof",
+  output,
   live: false,
+  roundText,
+});
+
+const lawGen = (over: Partial<Extract<NodeInput, { role: "law-generate" }>> = {}): NodeInput => ({
+  role: "law-generate",
+  output: done("## Invariants\n- no-loss: new: first time\n## Fixes\n- none"),
+  live: false,
+  lawsMd: LAWS_MD(["no-loss"]),
+  modelExists: true,
+  lawsRoot: "/cycle/verify/laws",
+  lawFiles: ["no-loss"],
+  slugsBefore: [],
   ...over,
 });
+
+const proofResult = (verdict: string, mutation: string, extra = ""): string =>
+  `VERDICT: ${verdict}\nMUTATION: ${mutation}\n${extra}`;
+
+const lawProof = (result: string | null, over: Partial<Extract<NodeInput, { role: "law-proof" }>> = {}): NodeInput => ({
+  role: "law-proof",
+  output: done("work"),
+  live: false,
+  dir: LAW_DIR,
+  modelPath: MODEL,
+  lawsPath: LAWS,
+  stored: { model: "h1", laws: "h2" },
+  result,
+  ...over,
+});
+
+const CHECK_OK = ["VERDICT: PASS", "## Laws", "- no-loss | src/x.ts:3 | holds", "## Review", "none", "## Tests", "ok"].join("\n");
+
+const check = (output: string, lawSlugs: string[] = ["no-loss"]): NodeInput => ({
+  role: "check",
+  output: done(output),
+  live: false,
+  lawSlugs,
+});
+
+const triage = (body: string, setup = false): NodeInput => ({
+  role: "triage",
+  output: done(body),
+  live: false,
+  setup,
+});
+
+// generic rules
 
 test("no output: waiting while the terminal is live, agent gone when it is not", () => {
-  const { fn } = fakeCheck("PASS");
-  expect(outcomeOf({ role: "approver", output: null, live: true }, fn)).toEqual({ kind: "Waiting" });
-  expect(outcomeOf({ role: "approver", output: null, live: false }, fn)).toEqual({ kind: "Broken", sig: 5 });
+  const { checks } = fakeChecks();
+  expect(outcomeOf({ role: "implement", output: null, live: true }, checks)).toEqual({ kind: "Waiting" });
+  expect(outcomeOf({ role: "implement", output: null, live: false }, checks)).toMatchObject({ kind: "Broken", sig: 5 });
 });
 
-test("output with no STATUS line: waiting while live, agent gone when not", () => {
-  const { fn } = fakeCheck("PASS");
-  const text = "still writing\n";
-  expect(outcomeOf({ role: "triage", output: text, live: true }, fn)).toEqual({ kind: "Waiting" });
-  expect(outcomeOf({ role: "triage", output: text, live: false }, fn)).toEqual({ kind: "Broken", sig: 5 });
+test("output with no STATUS line: waiting while live, Broken 6 when the agent is gone", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf({ role: "commit", output: "still writing\n", live: true }, checks)).toEqual({ kind: "Waiting" });
+  expect(outcomeOf({ role: "commit", output: "still writing\n", live: false }, checks)).toMatchObject({ kind: "Broken", sig: 6 });
 });
 
-test("STATUS: failed: needs <x> is Broken 2 for each of the 4 roles", () => {
-  const { fn } = fakeCheck("PASS");
-  const text = "tried\nSTATUS: failed: needs curl\n";
-  for (const role of ["proof-writer", "spec-fix", "approver", "triage"] as const) {
-    expect(outcomeOf({ role, output: text, live: false }, fn)).toEqual({ kind: "Broken", sig: 2 });
+test("STATUS: failed: needs <tool> is Broken 2, another failed reason is Broken 4", () => {
+  const { checks } = fakeChecks();
+  const needs = "tried\nSTATUS: failed: needs curl\n";
+  const other = "tried\nSTATUS: failed: the model does not type check\n";
+  for (const role of ["implement", "check", "commit", "triage"] as const) {
+    const base = { role, output: needs, live: false } as NodeInput;
+    expect(outcomeOf(base, checks)).toMatchObject({ kind: "Broken", sig: 2 });
+    expect(outcomeOf({ ...base, output: other } as NodeInput, checks)).toMatchObject({ kind: "Broken", sig: 4 });
   }
 });
 
-test("STATUS: failed with another reason is Broken 4", () => {
-  const { fn } = fakeCheck("PASS");
-  const text = "tried\nSTATUS: failed: the model does not type check\n";
-  expect(outcomeOf({ role: "proof-writer", output: text, live: false, result: null }, fn)).toEqual({ kind: "Broken", sig: 4 });
+test("a STATUS that is neither done nor failed is Broken 6", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf({ role: "implement", output: "STATUS: maybe\n", live: false }, checks)).toMatchObject({ kind: "Broken", sig: 6 });
 });
 
-test("proof-writer PASS: both machine checks pass gives Pass, and the checks get the model and mutant folders", () => {
-  const { fn, calls } = fakeCheck("PASS");
-  const r = outcomeOf(proof("VERDICT: PASS\nMUTATION: caught\n"), fn);
-  expect(r).toEqual({ kind: "Pass" });
-  expect(calls).toEqual([MODEL, join(MODEL, "mutant")]);
+// grill
+
+test("grill NEXT: questions with a question line gives More", () => {
+  const { checks } = fakeChecks();
+  const out = grill({ output: done("NEXT: questions"), roundText: "Q1 [fact]: what is the cap?\n", specText: null });
+  expect(outcomeOf(out, checks)).toEqual({ kind: "More" });
 });
 
-test("proof-writer PASS: a failing mutant check gives Broken 8", () => {
-  const { fn, calls } = fakeCheck("PASS", { mutant: "FAIL" });
-  expect(outcomeOf(proof("VERDICT: PASS\nMUTATION: caught\n"), fn)).toEqual({ kind: "Broken", sig: 8 });
-  expect(calls).toEqual([MODEL, join(MODEL, "mutant")]);
+test("grill NEXT: questions with no round file or no question line gives Broken 6", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(grill({ output: done("NEXT: questions"), roundText: null }), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+  expect(outcomeOf(grill({ output: done("NEXT: questions"), roundText: "just text\n" }), checks)).toMatchObject({ kind: "Broken", sig: 6 });
 });
 
-test("proof-writer PASS: a failing model check gives Broken 8", () => {
-  const { fn } = fakeCheck("ERROR");
-  expect(outcomeOf(proof("VERDICT: PASS\nMUTATION: caught\n"), fn)).toEqual({ kind: "Broken", sig: 8 });
+test("grill NEXT: recap with 3 sections and a REF or AGENT-DECISION per decision gives Pass", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(grill(), checks)).toEqual({ kind: "Pass" });
+  const agent = SPEC_OK.replace("REF: src/a.ts:1", "AGENT-DECISION: plain choice");
+  expect(outcomeOf(grill({ specText: agent }), checks)).toEqual({ kind: "Pass" });
 });
 
-test("proof-writer PASS with MUTATION: not caught is Broken 9, and no check runs", () => {
-  const { fn, calls } = fakeCheck("PASS");
-  expect(outcomeOf(proof("VERDICT: PASS\nMUTATION: not caught\n"), fn)).toEqual({ kind: "Broken", sig: 9 });
+test("grill NEXT: recap with a decision that has no REF or AGENT-DECISION gives Broken 6", () => {
+  const { checks } = fakeChecks();
+  const noRef = SPEC_OK.replace("REF: src/a.ts:1\n", "");
+  expect(outcomeOf(grill({ specText: noRef }), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+});
+
+test("grill NEXT: recap with a missing section or no spec file gives Broken 6", () => {
+  const { checks } = fakeChecks();
+  const noThree = SPEC_OK.replace("## 3. Out of scope\nnone", "");
+  expect(outcomeOf(grill({ specText: noThree }), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+  expect(outcomeOf(grill({ specText: null }), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+});
+
+test("grill with another first line gives Broken 6", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(grill({ output: done("I think") }), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+});
+
+// find-proof
+
+test("find-proof: each fact answer with a valid file reference gives Pass, a choice needs no answer", () => {
+  const { checks } = fakeChecks();
+  const round = "Q1 [fact]: where?\nQ2 [choice]: which?\n";
+  const out = done("## Q1\nANSWER: in the cap\nREF: src/a.ts:4\n");
+  expect(outcomeOf(findProof(round, out), checks)).toEqual({ kind: "Pass" });
+});
+
+test("find-proof: a fact question with no answer gives Broken 12", () => {
+  const { checks } = fakeChecks();
+  const round = "Q1 [fact]: where?\n";
+  expect(outcomeOf(findProof(round, done("## Q1\nANSWER: x\n")), checks)).toMatchObject({ kind: "Broken", sig: 12 });
+});
+
+test("find-proof: a file reference past the last line gives Broken 12, and fileLines gets the path as written", () => {
+  const paths: string[] = [];
+  const { checks } = fakeChecks({ fileLines: (p) => (paths.push(p), 3) });
+  const round = "Q1 [fact]: where?\n";
+  expect(outcomeOf(findProof(round, done("## Q1\nANSWER: x\nREF: src/a.ts:9\n")), checks)).toMatchObject({ kind: "Broken", sig: 12 });
+  expect(paths).toEqual(["src/a.ts"]);
+});
+
+test("find-proof: a commit reference that is not a commit of a worktree gives Broken 12", () => {
+  const { checks } = fakeChecks({ isCommit: () => false });
+  const round = "Q1 [fact]: when?\n";
+  expect(outcomeOf(findProof(round, done("## Q1\nANSWER: x\nREF: commit abc1234\n")), checks)).toMatchObject({ kind: "Broken", sig: 12 });
+});
+
+// law-generate
+
+test("law-generate: a complete output gives Pass", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(lawGen(), checks)).toEqual({ kind: "Pass" });
+});
+
+test("law-generate: 0 or 5 invariants gives Broken 14", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(lawGen({ lawsMd: "## Invariants\n" }), checks)).toMatchObject({ kind: "Broken", sig: 14 });
+  const five = LAWS_MD(["a", "b", "c", "d", "e"]);
+  expect(outcomeOf(lawGen({ lawsMd: five, lawFiles: ["a", "b", "c", "d", "e"] }), checks)).toMatchObject({ kind: "Broken", sig: 14 });
+});
+
+test("law-generate: a slug of the laws before this node that is missing gives Broken 10", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(lawGen({ slugsBefore: ["gone"] }), checks)).toMatchObject({ kind: "Broken", sig: 10 });
+});
+
+test("law-generate: a slug with no mark, a missing MODEL.bend, or a missing LAWS.bend gives Broken 6", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(lawGen({ output: done("## Invariants\n## Fixes\n- x") }), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+  expect(outcomeOf(lawGen({ modelExists: false }), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+  expect(outcomeOf(lawGen({ lawFiles: [] }), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+});
+
+test("law-generate: Bend rejects a LAWS.bend gives Broken 13, and lawCheck gets the slug folder", () => {
+  const dirs: string[] = [];
+  const { checks } = fakeChecks({ lawCheck: (d) => (dirs.push(d), { ok: false, out: "Error: syntax" }) });
+  expect(outcomeOf(lawGen(), checks)).toMatchObject({ kind: "Broken", sig: 13 });
+  expect(dirs).toEqual([join("/cycle/verify/laws", "no-loss")]);
+});
+
+// law-proof
+
+test("law-proof: the hashes match and both checks pass gives Pass, and the checks get the folder and mutant", () => {
+  const { checks, calls } = fakeChecks();
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), checks)).toEqual({ kind: "Pass" });
+  expect(calls).toEqual([LAW_DIR, join(LAW_DIR, "mutant")]);
+});
+
+test("law-proof: MODEL.bend or LAWS.bend changed since the law-generate node gives Broken 11", () => {
+  const { checks, calls } = fakeChecks({ sha: (p) => (p.endsWith("MODEL.bend") ? "other" : "h2") });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), checks)).toMatchObject({ kind: "Broken", sig: 11 });
+  const laws = fakeChecks({ sha: (p) => (p.endsWith("MODEL.bend") ? "h1" : "other") });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), laws.checks)).toMatchObject({ kind: "Broken", sig: 11 });
   expect(calls).toEqual([]);
 });
 
-test("proof-writer COUNTEREXAMPLE with a Use case section and a passing cex check gives Cex", () => {
-  const { fn, calls } = fakeCheck("PASS");
-  const result = "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA user loses an order.\n";
-  expect(outcomeOf(proof(result), fn)).toEqual({ kind: "Cex" });
-  expect(calls).toEqual([join(MODEL, "cex")]);
-});
-
-test("proof-writer COUNTEREXAMPLE with a failing cex check gives Broken 8", () => {
-  const { fn } = fakeCheck("FAIL");
-  const result = "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA user loses an order.\n";
-  expect(outcomeOf(proof(result), fn)).toEqual({ kind: "Broken", sig: 8 });
-});
-
-test("proof-writer COUNTEREXAMPLE with no Use case section gives Broken 6", () => {
-  const { fn, calls } = fakeCheck("PASS");
-  expect(outcomeOf(proof("VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n"), fn)).toEqual({ kind: "Broken", sig: 6 });
+test("law-proof: PASS with MUTATION: not caught gives Broken 9, and no check runs", () => {
+  const { checks, calls } = fakeChecks();
+  expect(outcomeOf(lawProof(proofResult("PASS", "not caught")), checks)).toMatchObject({ kind: "Broken", sig: 9 });
   expect(calls).toEqual([]);
 });
 
-test("proof-writer UNVERIFIED gives Broken 7", () => {
-  const { fn } = fakeCheck("PASS");
-  expect(outcomeOf(proof("VERDICT: UNVERIFIED\nMUTATION: n/a\n"), fn)).toEqual({ kind: "Broken", sig: 7 });
+test("law-proof: a failing folder check or mutant check gives Broken 8", () => {
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), fakeChecks({ check: () => "ERROR" }).checks)).toMatchObject({ kind: "Broken", sig: 8 });
+  const mutantFail = fakeChecks({ check: (d) => (d.endsWith("mutant") ? "FAIL" : "PASS") });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), mutantFail.checks)).toMatchObject({ kind: "Broken", sig: 8 });
 });
 
-test("proof-writer with no result file gives Broken 6, and no check runs", () => {
-  const { fn, calls } = fakeCheck("PASS");
-  expect(outcomeOf(proof(null), fn)).toEqual({ kind: "Broken", sig: 6 });
-  expect(calls).toEqual([]);
+test("law-proof: COUNTEREXAMPLE with a Use case section and a passing cex check gives Cex", () => {
+  const { checks, calls } = fakeChecks();
+  const result = proofResult("COUNTEREXAMPLE", "n/a", "## Use case\nA user loses an order.\n");
+  expect(outcomeOf(lawProof(result), checks)).toEqual({ kind: "Cex" });
+  expect(calls).toEqual([join(LAW_DIR, "cex")]);
 });
 
-test("spec-fix: needs grill gives NeedsGrill", () => {
-  const { fn } = fakeCheck("PASS");
-  const out = "asked\nSTATUS: failed: needs grill: which API?\n";
-  expect(outcomeOf({ role: "spec-fix", output: out, live: false }, fn)).toEqual({ kind: "NeedsGrill" });
+test("law-proof: COUNTEREXAMPLE with no Use case section gives Broken 6, and a failing cex check gives Broken 8", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(lawProof(proofResult("COUNTEREXAMPLE", "n/a")), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+  const bad = fakeChecks({ check: () => "FAIL" });
+  const result = proofResult("COUNTEREXAMPLE", "n/a", "## Use case\nx\n");
+  expect(outcomeOf(lawProof(result), bad.checks)).toMatchObject({ kind: "Broken", sig: 8 });
 });
 
-test("spec-fix: a full output with every slug marked gives FixOk", () => {
-  const { fn } = fakeCheck("PASS");
-  const text = "## Fixes\n- rewrote D12\n## Invariants\n- a: same\n- b: changed: D12 changed\n";
-  expect(outcomeOf(done("spec-fix", text, { specDraftExists: true, slugsBefore: ["a", "b"] }), fn)).toEqual({ kind: "FixOk" });
+test("law-proof: UNVERIFIED gives Broken 7, no result file gives Broken 6", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(lawProof(proofResult("UNVERIFIED", "n/a")), checks)).toMatchObject({ kind: "Broken", sig: 7 });
+  expect(outcomeOf(lawProof(null), checks)).toMatchObject({ kind: "Broken", sig: 6 });
 });
 
-test("spec-fix: no Invariants section gives Broken 6", () => {
-  const { fn } = fakeCheck("PASS");
-  const text = "## Fixes\n- rewrote D12\n";
-  expect(outcomeOf(done("spec-fix", text, { specDraftExists: true, slugsBefore: ["a"] }), fn)).toEqual({ kind: "Broken", sig: 6 });
+// brief
+
+const brief = (planText: string | null, briefIds: string[] = ["01-a", "02-b"]): NodeInput => ({
+  role: "brief",
+  output: done("planned"),
+  live: false,
+  planText,
+  briefIds,
 });
 
-test("spec-fix: one slug of the spec before the fix missing gives Broken 10", () => {
-  const { fn } = fakeCheck("PASS");
-  const text = "## Fixes\n- x\n## Invariants\n- a: same\n";
-  expect(outcomeOf(done("spec-fix", text, { specDraftExists: true, slugsBefore: ["a", "b"] }), fn)).toEqual({ kind: "Broken", sig: 10 });
+test("brief: a plan with 2 briefs that share no file in one wave gives Pass", () => {
+  const { checks } = fakeChecks();
+  const plan = "- 01-a | wave 1 | files: x.ts, y.ts | laws: no-loss\n- 02-b | wave 1 | files: z.ts | laws: \n";
+  expect(outcomeOf(brief(plan), checks)).toEqual({ kind: "Pass" });
 });
 
-test("spec-fix: no SPEC.draft.md gives Broken 6", () => {
-  const { fn } = fakeCheck("PASS");
-  const text = "## Fixes\n- x\n## Invariants\n- a: same\n";
-  expect(outcomeOf(done("spec-fix", text, { specDraftExists: false, slugsBefore: ["a"] }), fn)).toEqual({ kind: "Broken", sig: 6 });
+test("brief: a shared file in one wave gives Broken 15, in two waves is fine", () => {
+  const { checks } = fakeChecks();
+  const same = "- 01-a | wave 1 | files: x.ts | laws: \n- 02-b | wave 1 | files: x.ts | laws: \n";
+  expect(outcomeOf(brief(same), checks)).toMatchObject({ kind: "Broken", sig: 15 });
+  const two = "- 01-a | wave 1 | files: x.ts | laws: \n- 02-b | wave 2 | files: x.ts | laws: \n";
+  expect(outcomeOf(brief(two), checks)).toEqual({ kind: "Pass" });
 });
 
-test("approver: APPROVE, FIX and REGRILL give Approved, SendFix and Regrill", () => {
-  const { fn } = fakeCheck("PASS");
-  const body = "## Reason\nwhy\n## Findings\nnone\n";
-  expect(outcomeOf(done("approver", `VERDICT: APPROVE\n${body}`), fn)).toEqual({ kind: "Approved" });
-  expect(outcomeOf(done("approver", `VERDICT: FIX\n${body}`), fn)).toEqual({ kind: "SendFix" });
-  expect(outcomeOf(done("approver", `VERDICT: REGRILL\n${body}`), fn)).toEqual({ kind: "Regrill" });
+test("brief: 3 files in one brief, a missing brief file, an empty plan, or a bad line gives Broken 15", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(brief("- 01-a | wave 1 | files: a, b, c | laws: \n"), checks)).toMatchObject({ kind: "Broken", sig: 15 });
+  expect(outcomeOf(brief("- 01-a | wave 1 | files: a | laws: \n", ["02-b"]), checks)).toMatchObject({ kind: "Broken", sig: 15 });
+  expect(outcomeOf(brief(""), checks)).toMatchObject({ kind: "Broken", sig: 15 });
+  expect(outcomeOf(brief("- nope\n"), checks)).toMatchObject({ kind: "Broken", sig: 15 });
 });
 
-test("approver: a first line that is not a verdict gives Broken 6", () => {
-  const { fn } = fakeCheck("PASS");
-  expect(outcomeOf(done("approver", "Looks fine\n## Reason\nwhy\n## Findings\nnone\n"), fn)).toEqual({ kind: "Broken", sig: 6 });
+// implement and check
+
+test("implement: STATUS: done gives Pass", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf({ role: "implement", output: done("wrote it"), live: false }, checks)).toEqual({ kind: "Pass" });
 });
 
-test("triage: RETRY gives Retry, BLOCK gives GiveUp, neither gives Broken 6", () => {
-  const { fn } = fakeCheck("PASS");
-  expect(outcomeOf(done("triage", "RETRY: read the file with the Read tool"), fn)).toEqual({ kind: "Retry" });
-  expect(outcomeOf(done("triage", "BLOCK: the repo has no test command"), fn)).toEqual({ kind: "GiveUp" });
-  expect(outcomeOf(done("triage", "I looked at it"), fn)).toEqual({ kind: "Broken", sig: 6 });
+test("check: VERDICT: PASS with the 3 sections and each law line gives Pass", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(check(CHECK_OK), checks)).toEqual({ kind: "Pass" });
 });
+
+test("check: a missing section gives Broken 6", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(check(CHECK_OK.replace("## Tests\nok", "")), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+});
+
+test("check: a law slug with no line in ## Laws gives Broken 6", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(check(CHECK_OK, ["no-loss", "other"]), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+});
+
+test("check: a law line whose path:line is past the end of the file gives Broken 6", () => {
+  const { checks } = fakeChecks({ fileLines: () => 2 });
+  expect(outcomeOf(check(CHECK_OK), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+});
+
+test("check: VERDICT: FAULT with ## Faults gives Fault, without it gives Broken 6", () => {
+  const { checks } = fakeChecks();
+  const fault = CHECK_OK.replace("VERDICT: PASS", "VERDICT: FAULT") + "\n## Faults\nfix x\n";
+  expect(outcomeOf(check(fault), checks)).toEqual({ kind: "Fault" });
+  expect(outcomeOf(check(CHECK_OK.replace("VERDICT: PASS", "VERDICT: FAULT")), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+});
+
+test("check: a first line that is no verdict gives Broken 6", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(check("looks fine\n" + CHECK_OK.split("\n").slice(1).join("\n")), checks)).toMatchObject({ kind: "Broken", sig: 6 });
+});
+
+// commit
+
+test("commit: a hash that is a commit of a worktree gives Pass, nothing to commit gives Pass", () => {
+  const { checks } = fakeChecks();
+  const ok: NodeInput = { role: "commit", output: done("## Commit\nabc1234 done\n## Files\n- a.ts"), live: false };
+  expect(outcomeOf(ok, checks)).toEqual({ kind: "Pass" });
+  const none: NodeInput = { role: "commit", output: done("nothing to commit"), live: false };
+  expect(outcomeOf(none, checks)).toEqual({ kind: "Pass" });
+});
+
+test("commit: a hash that is not a commit gives Broken 16", () => {
+  const { checks } = fakeChecks({ isCommit: () => false });
+  const bad: NodeInput = { role: "commit", output: done("## Commit\nabc1234\n"), live: false };
+  expect(outcomeOf(bad, checks)).toMatchObject({ kind: "Broken", sig: 16 });
+});
+
+// triage
+
+test("triage: RETRY with a ## Task section gives Retry, BLOCK gives GiveUp", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(triage("RETRY: run again\n## Task\nfix it"), checks)).toEqual({ kind: "Retry" });
+  expect(outcomeOf(triage("BLOCK: the repo has no test command"), checks)).toEqual({ kind: "GiveUp" });
+});
+
+test("triage: RETRY with no ## Task gives Broken 3, and a setup RETRY needs ## Command", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(triage("RETRY: run again"), checks)).toMatchObject({ kind: "Broken", sig: 3 });
+  expect(outcomeOf(triage("RETRY: run again\n## Task\nx"), checks)).toEqual({ kind: "Retry" });
+  expect(outcomeOf(triage("RETRY: run again\n## Task\nx", true), checks)).toMatchObject({ kind: "Broken", sig: 3 });
+  expect(outcomeOf(triage("RETRY: pnpm i\n## Command\npnpm i", true), checks)).toEqual({ kind: "Retry" });
+});
+
+test("triage: neither RETRY nor BLOCK gives Broken 3", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(triage("I looked at it"), checks)).toMatchObject({ kind: "Broken", sig: 3 });
+});
+
+// sigText, statusOf, summaryOf
 
 test("sigText gives the signature text of each code", () => {
   expect(sigText(1, "no-loss")).toBe("counterexample no-loss");
@@ -173,6 +416,12 @@ test("sigText gives the signature text of each code", () => {
   expect(sigText(8)).toBe("verdict not confirmed");
   expect(sigText(9)).toBe("vacuous model");
   expect(sigText(10)).toBe("invariant deleted");
+  expect(sigText(11)).toBe("law changed");
+  expect(sigText(12)).toBe("missing reference");
+  expect(sigText(13)).toBe("bend rejects laws");
+  expect(sigText(14)).toBe("wrong number of laws");
+  expect(sigText(15)).toBe("bad plan");
+  expect(sigText(16)).toBe("commit not found");
 });
 
 test("statusOf returns the last STATUS line, or null", () => {
@@ -186,40 +435,163 @@ test("summaryOf returns the SUMMARY line, or (no summary)", () => {
   expect(summaryOf("STATUS: done")).toBe("(no summary)");
 });
 
-test("fixMarks reads the same, changed and weakened marks", () => {
-  const text = "## Invariants\n- a: same\n- b: changed: D12 changed\n- c: weakened: allows a stray\n";
-  expect(fixMarks(text)).toEqual(new Map([["a", "same"], ["b", "changed"], ["c", "weakened"]]));
-});
+// parsers, with tolerant cases
 
-test("specInvariants reads the numbered lines under ## 5. and stops at the next heading", () => {
-  const spec = [
-    "# Spec",
-    "## 4. Other",
+test("specInvariants reads the numbered lines under ## Invariants with their decision line, and stops at the next heading", () => {
+  const laws = [
+    "# Laws",
+    "## Decisions",
     "1. nope: not this one",
-    "## 5. Invariants",
+    "## Invariants",
     "1. no-loss: no order is lost",
+    "   decision: D1",
     "2. one-cap: the cap holds",
-    "## 6. Next",
+    "## Fixes",
     "3. after: ignored",
     "",
   ].join("\n");
-  expect(specInvariants(spec)).toEqual([
-    { slug: "no-loss", sentence: "no order is lost" },
-    { slug: "one-cap", sentence: "the cap holds" },
+  expect(specInvariants(laws)).toEqual([
+    { slug: "no-loss", sentence: "no order is lost", decision: "D1" },
+    { slug: "one-cap", sentence: "the cap holds", decision: null },
   ]);
 });
 
-test("specInvariants reads a slug that has a note or bold marks before the colon", () => {
-  const spec = [
-    "## 5. Invariants",
+test("specInvariants reads a slug with a note or bold marks, and a decision line that is bold", () => {
+  const laws = [
+    "## Invariants",
     "1. one-btop (weakened): at most one terminal.",
+    "   **decision:** D4",
     "2. fresh-survives: a cleanup never kills a new terminal.",
     "3. **paid-once** [changed in round 2]: an order is paid at most once.",
+    "   decision: D7",
     "",
   ].join("\n");
-  expect(specInvariants(spec)).toEqual([
-    { slug: "one-btop", sentence: "at most one terminal." },
-    { slug: "fresh-survives", sentence: "a cleanup never kills a new terminal." },
-    { slug: "paid-once", sentence: "an order is paid at most once." },
+  expect(specInvariants(laws)).toEqual([
+    { slug: "one-btop", sentence: "at most one terminal.", decision: "D4" },
+    { slug: "fresh-survives", sentence: "a cleanup never kills a new terminal.", decision: null },
+    { slug: "paid-once", sentence: "an order is paid at most once.", decision: "D7" },
   ]);
+});
+
+test("roundQuestions reads fact and choice lines with bold marks, and DECISION and REASON under a question", () => {
+  const text = "**Q1 [fact]**: what is X?\n  Q2  [choice]:  which?\nDECISION: a\nREASON: b\n";
+  expect(roundQuestions(text)).toEqual([
+    { n: 1, kind: "fact", text: "what is X?", decision: null, reason: null },
+    { n: 2, kind: "choice", text: "which?", decision: "a", reason: "b" },
+  ]);
+});
+
+test("findAnswers reads each ## Q section with bold labels, and its REF lines", () => {
+  const text = "## Q1\n**ANSWER:** yes\nREF: src/a.ts:4\nREF: none: searched\n## Q2\nANSWER: no\n";
+  expect(findAnswers(text)).toEqual([
+    { n: 1, answer: "yes", refs: ["src/a.ts:4", "none: searched"] },
+    { n: 2, answer: "no", refs: [] },
+  ]);
+});
+
+test("specDecisions reads D lines under ## 2. with REF or AGENT-DECISION, bold ids allowed", () => {
+  const text = "## 2. Decisions\n**D1**: first\nREF: src/a.ts:1\nD2: second\nAGENT-DECISION: plain choice\n## 3. Out of scope\nD9: no\nREF: x\n";
+  expect(specDecisions(text)).toEqual([
+    { id: "D1", sentence: "first", ref: "src/a.ts:1", agentReason: null },
+    { id: "D2", sentence: "second", ref: null, agentReason: "plain choice" },
+  ]);
+});
+
+test("lawMarks reads new, same, changed and weakened, with bold slugs and an optional reason", () => {
+  const text = "## Invariants\n- **a**: new: first time\n- b: changed: D3 changed\n- c: same\n";
+  expect(lawMarks(text)).toEqual(
+    new Map([
+      ["a", { mark: "new", reason: "first time" }],
+      ["b", { mark: "changed", reason: "D3 changed" }],
+      ["c", { mark: "same", reason: "" }],
+    ]),
+  );
+});
+
+test("invariantSlugs reads the numbered slugs under ## Invariants, with a note after the slug", () => {
+  const text = "## Invariants\n1. no-loss (weakened): no order is lost\n   decision: D1\n2. **one-cap**: the cap holds\n## Decisions\n3. no: no\n";
+  expect(invariantSlugs(text)).toEqual(["no-loss", "one-cap"]);
+});
+
+test("planLines reads each plan line with extra spaces, bold marks, and a note after a slug", () => {
+  const text = "- **01-a** | wave 1 | files:  x.ts ,y.ts | laws: no-loss (weakened), one-cap\n";
+  expect(planLines(text)).toEqual([{ id: "01-a", wave: 1, files: ["x.ts", "y.ts"], laws: ["no-loss", "one-cap"] }]);
+});
+
+test("planLines returns null when a - line does not parse", () => {
+  expect(planLines("- 01-a | wave x\n")).toBeNull();
+});
+
+test("checkLaws reads the law lines under ## Laws, with bold slugs", () => {
+  const text = "## Laws\n- **a** | src/x.ts:12 | holds\n- b | a/b.ts:3 | broken\n";
+  expect(checkLaws(text)).toEqual([
+    { slug: "a", path: "src/x.ts", line: 12, holds: true },
+    { slug: "b", path: "a/b.ts", line: 3, holds: false },
+  ]);
+});
+
+test("refKind gives the form of each reference", () => {
+  expect(refKind("src/a.ts:4")).toEqual({ kind: "file", path: "src/a.ts", line: 4 });
+  expect(refKind("commit abc1234")).toEqual({ kind: "commit", hash: "abc1234" });
+  expect(refKind("https://example.com/x")).toEqual({ kind: "url" });
+  expect(refKind("none: grep")).toEqual({ kind: "none" });
+  expect(refKind("refs/notes.md")).toEqual({ kind: "refs" });
+  expect(refKind("plain words")).toEqual({ kind: "other" });
+});
+
+// ---- the last grill round, the details, tolerant reading, and the no-law check ----
+
+test("grill: the last round must write the recap; a question round there is Broken 6 with its detail", () => {
+  const { checks } = fakeChecks();
+  const r = outcomeOf(grill({ last: true, output: done("NEXT: questions"), roundText: "Q1 [fact]: is it?" }), checks);
+  expect(r).toEqual({ kind: "Broken", sig: 6, detail: "the last round must write the recap" });
+  expect(outcomeOf(grill({ last: false, output: done("NEXT: questions"), roundText: "Q1 [fact]: is it?" }), checks)).toEqual({ kind: "More" });
+});
+
+test("grill: a decision with no REF names the decision in the detail", () => {
+  const { checks } = fakeChecks();
+  const spec = SPEC_OK.replace("REF: src/a.ts:1", "");
+  expect(outcomeOf(grill({ specText: spec }), checks)).toEqual({ kind: "Broken", sig: 6, detail: "decision D1 has no REF or AGENT-DECISION line" });
+});
+
+test("a failed STATUS gives the agent's reason as the detail", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf({ role: "implement", output: "STATUS: failed: needs node\n", live: false }, checks)).toEqual({ kind: "Broken", sig: 2, detail: "needs node" });
+});
+
+test("find-proof: a reference past the end gives the line count in the detail", () => {
+  const { checks } = fakeChecks({ fileLines: () => 30 });
+  const out = done("## Q1\nANSWER: yes\nREF: src/a.ts:42\n");
+  expect(outcomeOf(findProof("Q1 [fact]: is it?", out), checks)).toEqual({ kind: "Broken", sig: 12, detail: "REF src/a.ts:42: the file has 30 lines" });
+});
+
+test("find-proof: a reference with a range or a note is checked at its first line", () => {
+  const seen: string[] = [];
+  const { checks } = fakeChecks({ fileLines: (p) => (seen.push(p), 50) });
+  const out = done("## Q1\nANSWER: yes\nREF: src/a.ts:10-20\nREF: src/b.ts:42 (note)\n");
+  expect(outcomeOf(findProof("Q1 [fact]: is it?", out), checks)).toEqual({ kind: "Pass" });
+  expect(seen).toEqual(["src/a.ts", "src/b.ts"]);
+});
+
+test("tolerant reading: bold marks, a list dash, a final period, and a heading note are accepted", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf({ role: "implement", output: "- **STATUS:** done.\n", live: false }, checks)).toEqual({ kind: "Pass" });
+  const spec = "### **1. Goal** — the aim\nBuild it.\n## 2. Decisions\n- **D1:** use the file\n  - REF: src/a.ts:1\n## 3. Out of scope\nnone\n";
+  expect(outcomeOf(grill({ output: done("NEXT: recap"), specText: spec }), checks)).toEqual({ kind: "Pass" });
+});
+
+test("commit: the judge tries each hash until one is a commit of a worktree", () => {
+  const { checks } = fakeChecks({ isCommit: (h) => h === "bbbbbbb" });
+  expect(outcomeOf({ role: "commit", output: done("## Commit\naaaaaaa and bbbbbbb\n## Files\n- x"), live: false }, checks)).toEqual({ kind: "Pass" });
+});
+
+test("check: a cycle with no law is Broken 6 with its detail", () => {
+  const { checks } = fakeChecks();
+  const out = done("VERDICT: PASS\n## Laws\n## Review\n## Tests\n");
+  expect(outcomeOf({ role: "check", lawSlugs: [], output: out, live: false }, checks)).toEqual({ kind: "Broken", sig: 6, detail: "the cycle has no law" });
+});
+
+test("law-generate: a rejected LAWS.bend gives the last lines of Bend's output in the detail", () => {
+  const { checks } = fakeChecks({ lawCheck: () => ({ ok: false, out: "a\nError: bad\n" }) });
+  expect(outcomeOf(lawGen(), checks)).toEqual({ kind: "Broken", sig: 13, detail: "Bend rejects laws/no-loss/LAWS.bend: a | Error: bad" });
 });

@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { loadState, readLines, type Run } from "./append";
+import { cycleEvents, loadState, type Run } from "./append";
 import { commandLike, projectForced } from "./config";
 import { agentPath, onAgentPath } from "./env";
 import { childRepos, isRepo, listRepos } from "./repos";
@@ -129,7 +129,7 @@ export function needsOf(run: Run): Needs | null {
   } catch {
     return null;
   }
-  const evs = readLines(join(cycleDir, "events.jsonl")).map((l) => JSON.parse(l));
+  const evs: any[] = cycleEvents(cycleDir);
   let found: { e: any; i: number } | null = null;
   evs.forEach((e, i) => {
     if (e.kind === "comment" && /^blocked:/i.test(String(e.data?.text ?? ""))) found = { e, i };

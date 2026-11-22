@@ -18,8 +18,8 @@ name (their read tools run) and all of Gmail and Google Calendar.
 Format:
 
 - `## <sections>`: phases (`grill`, `verify`, `exec`), `all` (every agent),
-  `coordinator` (the `*-coord` roles and `classifier`), or a role name such as
-  `gate-review`. Text in parentheses is a comment.
+  `coordinator` (the `drive` program and the `route` agent), or a role name such as
+  `check`. Text in parentheses is a comment.
 - `- deny: a, b`: a command prefix (`kubectl delete` denies
   `kubectl delete pod x`), a tool rule (`WebFetch`, `Edit(path)`,
   `mcp__server`), or a claude.ai connector by name (`claude.ai Sentry`).
@@ -31,13 +31,10 @@ Format:
 ## all (one shared worktree: never switch its branch or stash other agents' work)
 - deny: git checkout, git switch, git stash
 
-## all (a PR is the user's: only exec-coord edits the open PR of its branch, at cycle end)
+## all (a PR is the user's: no agent edits an open PR)
 - deny: gh pr edit
 
-## exec-coord
-- !deny: gh pr edit
-
-## grill, verify, coordinator, planner, gate-beh, gate-spec, gate-sec, gate-review (read only: they report, units change code)
+## grill, verify, find-proof, law-generate, law-proof, brief, implement, check, triage, route (only the commit role commits: the others never add, commit, or merge)
 - deny: git add, git commit, git mv, git rm, git merge, git cherry-pick, git revert, git reset, git tag
 
 ## grill

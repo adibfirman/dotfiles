@@ -4,34 +4,43 @@ import type { Outcome } from "./facts";
 // Only this file knows the Bend tags. Every value that goes in is checked, and every value that comes out is
 // checked. A value that the border does not know throws an Error that names the field or the tag.
 
-export type Role = "Prove" | "Fix" | "Approve" | "Triage";
+export type Role = "Grill" | "Find" | "LawGen" | "Proof" | "Brief" | "Impl" | "Check" | "Commit" | "Triage";
 export type Status = "Pending" | "Running" | "Failed" | "Finished";
 export type Proof = { kind: "NoProof" } | { kind: "Valid"; node: number } | { kind: "Stale"; node: number };
-export interface SnapNode { id: number; role: Role; inv: number; target: number; status: Status; outcome: Outcome; fails: number; same: number; blocked: boolean; used: boolean }
-export interface SnapInv { idx: number; proof: Proof }
-export interface Snap { nodes: SnapNode[]; invs: SnapInv[]; cap: number; paused: boolean; owner: "Me" | "Agent"; verdict: Outcome | null; fixRounds: number; written: boolean }
+// id: from 1, unique in the snapshot. law: Proof nodes, the index of the law; else 0. target: Triage nodes, the id of the node; else 0.
+// wave: Impl nodes, from 1; else 0. used: Triage nodes, true when its answer was acted on.
+export interface SnapNode { id: number; role: Role; law: number; target: number; wave: number; status: Status; outcome: Outcome; fails: number; same: number; blocked: boolean; used: boolean }
+export interface SnapLaw { idx: number; proof: Proof }
+export interface GrillSnap { nodes: SnapNode[]; cap: number; paused: boolean; mode: "Me" | "Auto"; asked: number; answered: number; maxRounds: number; spec: boolean }
+export interface VerifySnap { nodes: SnapNode[]; laws: SnapLaw[]; lawsOk: boolean; cap: number; paused: boolean; genRounds: number }
+export interface ExecSnap { nodes: SnapNode[]; cap: number; paused: boolean; planned: boolean; tests: boolean; faults: number; fixRounds: number; maxFix: number; passed: boolean; report: boolean }
 export type FixKind = "Free" | "NoNewRule" | "WeakenOnly";
 export type Act =
   | { kind: "JudgeDone"; node: number } | { kind: "JudgeFail"; node: number; sig: number }
   | { kind: "Evolve"; node: number } | { kind: "Block"; node: number } | { kind: "Start"; node: number }
-  | { kind: "AddProve"; inv: number } | { kind: "AddFix"; fix: FixKind; fromApprover: boolean }
-  | { kind: "AddApprove" } | { kind: "AddTriage"; target: number }
-  | { kind: "Write" } | { kind: "EndPhase" } | { kind: "AgentApprove" } | { kind: "OpenGate" }
-  | { kind: "Regrill" } | { kind: "Wait" } | { kind: "Stop" };
+  | { kind: "AddTriage"; target: number }
+  | { kind: "AddGrill"; last: boolean } | { kind: "AddFind" }
+  | { kind: "AddLawGen"; fix: FixKind } | { kind: "AddProof"; law: number }
+  | { kind: "AddBrief" } | { kind: "AddImpls" } | { kind: "AddFix" } | { kind: "RunTests" }
+  | { kind: "AddCheck" } | { kind: "AddCommit" } | { kind: "WriteReport" }
+  | { kind: "EndPhase" } | { kind: "Wait" } | { kind: "Stop" };
 
 // The emitted module. Its type is not known to TypeScript, so it is loaded with require and typed here.
-const core: { verify_next(s: unknown): unknown } = require("./core.mjs").default;
+const core: {
+  grill_next(s: unknown): unknown;
+  verify_next(s: unknown): unknown;
+  exec_next(s: unknown): unknown;
+} = require("./core.mjs").default;
 
 type Tags<T extends string> = Record<T, string>;
 type Bend = { $: string; [field: string]: unknown };
 
-const ROLE: Tags<Role> = { Prove: "RProve", Fix: "RFix", Approve: "RApprove", Triage: "RTriage" };
+const ROLE: Tags<Role> = { Grill: "RGrill", Find: "RFind", LawGen: "RLawGen", Proof: "RProof", Brief: "RBrief", Impl: "RImpl", Check: "RCheck", Commit: "RCommit", Triage: "RTriage" };
 const STATUS: Tags<Status> = { Pending: "SPend", Running: "SRun", Failed: "SFail", Finished: "SFin" };
 const OUTCOME: Tags<Outcome["kind"]> = {
-  Waiting: "OWait", Pass: "OPass", Cex: "OCex", FixOk: "OFixOk", NeedsGrill: "ONeedsGrill",
-  Approved: "OApproved", SendFix: "OSendFix", Regrill: "ORegrill", Retry: "ORetry", GiveUp: "OGiveUp", Broken: "OBroken",
+  Waiting: "OWait", Pass: "OPass", More: "OMore", Cex: "OCex", Fault: "OFault", Retry: "ORetry", GiveUp: "OGiveUp", Broken: "OBroken",
 };
-const OWNER: Tags<"Me" | "Agent"> = { Me: "WhoMe", Agent: "WhoAgent" };
+const MODE: Tags<"Me" | "Auto"> = { Me: "MMe", Auto: "MAuto" };
 const FIX: Tags<FixKind> = { Free: "FKFree", NoNewRule: "FKNoNewRule", WeakenOnly: "FKWeakenOnly" };
 
 function describe(v: unknown): string {
@@ -101,8 +110,9 @@ function encNode(v: unknown, field: string): Bend {
     $: "MkNode",
     id: nat(n.id, `${field}.id`),
     role: { $: tag(ROLE, n.role, `${field}.role`) },
-    inv: nat(n.inv, `${field}.inv`),
+    lidx: nat(n.law, `${field}.law`),
     target: nat(n.target, `${field}.target`),
+    wave: nat(n.wave, `${field}.wave`),
     status: { $: tag(STATUS, n.status, `${field}.status`) },
     outcome: encOutcome(n.outcome, `${field}.outcome`),
     fails: nat(n.fails, `${field}.fails`),
@@ -112,26 +122,57 @@ function encNode(v: unknown, field: string): Bend {
   };
 }
 
-function encInv(v: unknown, field: string): Bend {
-  const i = obj(v, field);
-  return { $: "MkInv", idx: nat(i.idx, `${field}.idx`), proof: encProof(i.proof, `${field}.proof`) };
+function encLaw(v: unknown, field: string): Bend {
+  const l = obj(v, field);
+  return { $: "MkLaw", idx: nat(l.idx, `${field}.idx`), proof: encProof(l.proof, `${field}.proof`) };
 }
 
-function encSnap(v: unknown): Bend {
-  const s = obj(v, "snap");
-  const nodes = arr(s.nodes, "snap.nodes").map((n, i) => encNode(n, `snap.nodes[${i}]`));
-  const invs = arr(s.invs, "snap.invs").map((i, k) => encInv(i, `snap.invs[${k}]`));
-  const verdict: Bend = s.verdict === null ? { $: "VNone" } : { $: "VHas", outcome: encOutcome(s.verdict, "snap.verdict") };
+function encNodes(v: unknown, field: string): Bend {
+  return list(arr(v, field).map((n, i) => encNode(n, `${field}[${i}]`)));
+}
+
+function encGrill(v: unknown): Bend {
+  const s = obj(v, "grill snap");
   return {
-    $: "MkSnap",
-    nodes: list(nodes),
-    invs: list(invs),
-    cap: nat(s.cap, "snap.cap"),
-    paused: bool(s.paused, "snap.paused"),
-    owner: { $: tag(OWNER, s.owner, "snap.owner") },
-    verdict,
-    fix_rounds: nat(s.fixRounds, "snap.fixRounds"),
-    written: bool(s.written, "snap.written"),
+    $: "GSnap",
+    nodes: encNodes(s.nodes, "grill snap.nodes"),
+    cap: nat(s.cap, "grill snap.cap"),
+    paused: bool(s.paused, "grill snap.paused"),
+    mode: { $: tag(MODE, s.mode, "grill snap.mode") },
+    asked: nat(s.asked, "grill snap.asked"),
+    answered: nat(s.answered, "grill snap.answered"),
+    max_rounds: nat(s.maxRounds, "grill snap.maxRounds"),
+    spec: bool(s.spec, "grill snap.spec"),
+  };
+}
+
+function encVerify(v: unknown): Bend {
+  const s = obj(v, "verify snap");
+  return {
+    $: "VSnap",
+    nodes: encNodes(s.nodes, "verify snap.nodes"),
+    laws: list(arr(s.laws, "verify snap.laws").map((l, i) => encLaw(l, `verify snap.laws[${i}]`))),
+    laws_ok: bool(s.lawsOk, "verify snap.lawsOk"),
+    cap: nat(s.cap, "verify snap.cap"),
+    paused: bool(s.paused, "verify snap.paused"),
+    gen_rounds: nat(s.genRounds, "verify snap.genRounds"),
+  };
+}
+
+function encExec(v: unknown): Bend {
+  const s = obj(v, "exec snap");
+  return {
+    $: "ESnap",
+    nodes: encNodes(s.nodes, "exec snap.nodes"),
+    cap: nat(s.cap, "exec snap.cap"),
+    paused: bool(s.paused, "exec snap.paused"),
+    planned: bool(s.planned, "exec snap.planned"),
+    tests: bool(s.tests, "exec snap.tests"),
+    faults: nat(s.faults, "exec snap.faults"),
+    fix_rounds: nat(s.fixRounds, "exec snap.fixRounds"),
+    max_fix: nat(s.maxFix, "exec snap.maxFix"),
+    passed: bool(s.passed, "exec snap.passed"),
+    report: bool(s.report, "exec snap.report"),
   };
 }
 
@@ -147,6 +188,10 @@ function decList(v: unknown): unknown[] {
     out.push(cell.head);
     c = cell.tail;
   }
+}
+
+function decNat(v: unknown, field: string): number {
+  return nat(v, field);
 }
 
 function decFix(v: unknown, field: string): FixKind {
@@ -168,33 +213,41 @@ function decAct(v: unknown): Act {
   const t = a.$;
   switch (t) {
     case "AJudgeDone":
-      return { kind: "JudgeDone", node: nat(a.node, "AJudgeDone.node") };
+      return { kind: "JudgeDone", node: decNat(a.node, "AJudgeDone.node") };
     case "AJudgeFail":
-      return { kind: "JudgeFail", node: nat(a.node, "AJudgeFail.node"), sig: nat(a.sig, "AJudgeFail.sig") };
+      return { kind: "JudgeFail", node: decNat(a.node, "AJudgeFail.node"), sig: decNat(a.sig, "AJudgeFail.sig") };
     case "AEvolve":
-      return { kind: "Evolve", node: nat(a.node, "AEvolve.node") };
+      return { kind: "Evolve", node: decNat(a.node, "AEvolve.node") };
     case "ABlock":
-      return { kind: "Block", node: nat(a.node, "ABlock.node") };
+      return { kind: "Block", node: decNat(a.node, "ABlock.node") };
     case "AStart":
-      return { kind: "Start", node: nat(a.node, "AStart.node") };
-    case "AAddProve":
-      return { kind: "AddProve", inv: nat(a.inv, "AAddProve.inv") };
-    case "AAddFix":
-      return { kind: "AddFix", fix: decFix(a.kind, "AAddFix.kind"), fromApprover: bool(a.from_approver, "AAddFix.from_approver") };
-    case "AAddApprove":
-      return { kind: "AddApprove" };
+      return { kind: "Start", node: decNat(a.node, "AStart.node") };
     case "AAddTriage":
-      return { kind: "AddTriage", target: nat(a.target, "AAddTriage.target") };
-    case "AWrite":
-      return { kind: "Write" };
+      return { kind: "AddTriage", target: decNat(a.target, "AAddTriage.target") };
+    case "AAddGrill":
+      return { kind: "AddGrill", last: bool(a.last, "AAddGrill.last") };
+    case "AAddFind":
+      return { kind: "AddFind" };
+    case "AAddLawGen":
+      return { kind: "AddLawGen", fix: decFix(a.fix, "AAddLawGen.fix") };
+    case "AAddProof":
+      return { kind: "AddProof", law: decNat(a.lidx, "AAddProof.lidx") };
+    case "AAddBrief":
+      return { kind: "AddBrief" };
+    case "AAddImpls":
+      return { kind: "AddImpls" };
+    case "AAddFix":
+      return { kind: "AddFix" };
+    case "ARunTests":
+      return { kind: "RunTests" };
+    case "AAddCheck":
+      return { kind: "AddCheck" };
+    case "AAddCommit":
+      return { kind: "AddCommit" };
+    case "AWriteReport":
+      return { kind: "WriteReport" };
     case "AEndPhase":
       return { kind: "EndPhase" };
-    case "AAgentApprove":
-      return { kind: "AgentApprove" };
-    case "AOpenGate":
-      return { kind: "OpenGate" };
-    case "ARegrill":
-      return { kind: "Regrill" };
     case "AWait":
       return { kind: "Wait" };
     case "AStop":
@@ -204,7 +257,21 @@ function decAct(v: unknown): Act {
   }
 }
 
-/** Ask the Bend core what to do next. Throws on a value that the border does not know, in either direction. */
-export function verifyNext(s: Snap): Act[] {
-  return decList(core.verify_next(encSnap(s))).map(decAct);
+function decActs(v: unknown): Act[] {
+  return decList(v).map(decAct);
+}
+
+/** Next actions of the grill phase. Throws on a value that the border does not know, in either direction. */
+export function grillNext(s: GrillSnap): Act[] {
+  return decActs(core.grill_next(encGrill(s)));
+}
+
+/** Next actions of the verify phase. Throws on a value that the border does not know, in either direction. */
+export function verifyNext(s: VerifySnap): Act[] {
+  return decActs(core.verify_next(encVerify(s)));
+}
+
+/** Next actions of the exec phase. Throws on a value that the border does not know, in either direction. */
+export function execNext(s: ExecSnap): Act[] {
+  return decActs(core.exec_next(encExec(s)));
 }

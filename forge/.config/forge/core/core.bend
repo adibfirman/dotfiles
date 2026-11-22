@@ -5,9 +5,14 @@ import Base
 # ---------------------------------------------------------------------------
 
 type Role is Data:
-  RProve{}
-  RFix{}
-  RApprove{}
+  RGrill{}
+  RFind{}
+  RLawGen{}
+  RProof{}
+  RBrief{}
+  RImpl{}
+  RCheck{}
+  RCommit{}
   RTriage{}
 
 type Status is Data:
@@ -19,37 +24,36 @@ type Status is Data:
 type Outcome is Data:
   OWait{}
   OPass{}
+  OMore{}
   OCex{}
-  OFixOk{}
-  ONeedsGrill{}
-  OApproved{}
-  OSendFix{}
-  ORegrill{}
+  OFault{}
   ORetry{}
   OGiveUp{}
   OBroken{sig: Nat}
-
-type Node is Data:
-  MkNode{id: Nat, role: Role, inv: Nat, target: Nat, status: Status, outcome: Outcome, fails: Nat, same: Nat, blocked: Bool, used: Bool}
 
 type Proof is Data:
   PNone{}
   PValid{node: Nat}
   PStale{node: Nat}
 
-type Inv is Data:
-  MkInv{idx: Nat, proof: Proof}
+type Node is Data:
+  MkNode{id: Nat, role: Role, lidx: Nat, target: Nat, wave: Nat, status: Status, outcome: Outcome, fails: Nat, same: Nat, blocked: Bool, used: Bool}
 
-type Owner is Data:
-  WhoMe{}
-  WhoAgent{}
+type Law is Data:
+  MkLaw{idx: Nat, proof: Proof}
 
-type Verdict is Data:
-  VNone{}
-  VHas{outcome: Outcome}
+type Mode is Data:
+  MMe{}
+  MAuto{}
 
-type Snap is Data:
-  MkSnap{nodes: List<&2, Node>, invs: List<&2, Inv>, cap: Nat, paused: Bool, owner: Owner, verdict: Verdict, fix_rounds: Nat, written: Bool}
+type GSnap is Data:
+  GSnap{nodes: List<&2, Node>, cap: Nat, paused: Bool, mode: Mode, asked: Nat, answered: Nat, max_rounds: Nat, spec: Bool}
+
+type VSnap is Data:
+  VSnap{nodes: List<&2, Node>, laws: List<&2, Law>, laws_ok: Bool, cap: Nat, paused: Bool, gen_rounds: Nat}
+
+type ESnap is Data:
+  ESnap{nodes: List<&2, Node>, cap: Nat, paused: Bool, planned: Bool, tests: Bool, faults: Nat, fix_rounds: Nat, max_fix: Nat, passed: Bool, report: Bool}
 
 type FixKind is Data:
   FKFree{}
@@ -62,15 +66,19 @@ type Act is Data:
   AEvolve{node: Nat}
   ABlock{node: Nat}
   AStart{node: Nat}
-  AAddProve{inv: Nat}
-  AAddFix{kind: FixKind, from_approver: Bool}
-  AAddApprove{}
   AAddTriage{target: Nat}
-  AWrite{}
+  AAddGrill{last: Bool}
+  AAddFind{}
+  AAddLawGen{fix: FixKind}
+  AAddProof{lidx: Nat}
+  AAddBrief{}
+  AAddImpls{}
+  AAddFix{}
+  ARunTests{}
+  AAddCheck{}
+  AAddCommit{}
+  AWriteReport{}
   AEndPhase{}
-  AAgentApprove{}
-  AOpenGate{}
-  ARegrill{}
   AWait{}
   AStop{}
 
@@ -78,29 +86,46 @@ type Found is Data:
   Hit{node: Node}
   Miss{}
 
+# One rule step. A paid step uses one unit of the cap budget. An unpaid step never does.
+type Cell is Data:
+  MkCell{paid: Bool, acts: List<&2, Act>}
+
 # ---------------------------------------------------------------------------
-# Small predicates
+# Numbers and lists
 # ---------------------------------------------------------------------------
 
-def nat_if(b: Bool, r: Nat) -> Nat:
+def nat_pos(+n: Nat) -> Bool:
+  match n:
+    case 0n:
+      False{}
+    case 1n+p:
+      True{}
+
+def nat_lt(+a: Nat, +b: Nat) -> Bool:
+  match a:
+    case 0n:
+      nat_pos(b)
+    case 1n+p:
+      match b:
+        case 0n:
+          False{}
+        case 1n+q:
+          nat_lt(p, q)
+
+def nat_ge(+a: Nat, +b: Nat) -> Bool:
+  Bool.not(nat_lt(a, b))
+
+def nat_ge2(+n: Nat) -> Bool:
+  nat_lt(1n, n)
+
+def nat_if(+b: Bool, +r: Nat) -> Nat:
   match b:
     case True{}:
       1n+r
     case False{}:
       r
 
-def nat_ge2(n: Nat) -> Bool:
-  match n:
-    case 0n:
-      False{}
-    case 1n+p:
-      match p:
-        case 0n:
-          False{}
-        case 1n+q:
-          True{}
-
-def fix_kind(fr: Nat) -> FixKind:
+def fix_kind(+fr: Nat) -> FixKind:
   match fr:
     case 0n:
       FKFree{}
@@ -111,341 +136,305 @@ def fix_kind(fr: Nat) -> FixKind:
         case 1n+q:
           FKWeakenOnly{}
 
-def st_active(s: Status) -> Bool:
-  match s:
-    case SPend{}:
-      True{}
-    case SRun{}:
-      True{}
-    case SFail{}:
-      False{}
-    case SFin{}:
-      False{}
-
-def st_run(s: Status) -> Bool:
-  match s:
-    case SRun{}:
-      True{}
-    case SPend{}:
-      False{}
-    case SFail{}:
-      False{}
-    case SFin{}:
-      False{}
-
-def st_pend(s: Status) -> Bool:
-  match s:
-    case SPend{}:
-      True{}
-    case SRun{}:
-      False{}
-    case SFail{}:
-      False{}
-    case SFin{}:
-      False{}
-
-def st_fail(s: Status) -> Bool:
-  match s:
-    case SFail{}:
-      True{}
-    case SPend{}:
-      False{}
-    case SRun{}:
-      False{}
-    case SFin{}:
-      False{}
-
-def st_fin(s: Status) -> Bool:
-  match s:
-    case SFin{}:
-      True{}
-    case SPend{}:
-      False{}
-    case SRun{}:
-      False{}
-    case SFail{}:
-      False{}
-
-def is_triage(r: Role) -> Bool:
-  match r:
-    case RTriage{}:
-      True{}
-    case RProve{}:
-      False{}
-    case RFix{}:
-      False{}
-    case RApprove{}:
-      False{}
-
-def is_fix(r: Role) -> Bool:
-  match r:
-    case RFix{}:
-      True{}
-    case RProve{}:
-      False{}
-    case RApprove{}:
-      False{}
-    case RTriage{}:
-      False{}
-
-def is_prove(r: Role) -> Bool:
-  match r:
-    case RProve{}:
-      True{}
-    case RFix{}:
-      False{}
-    case RApprove{}:
-      False{}
-    case RTriage{}:
-      False{}
-
-def outcome_waiting(o: Outcome) -> Bool:
-  match o:
-    case OWait{}:
-      True{}
-    case _:
-      False{}
-
-def outcome_needs_grill(o: Outcome) -> Bool:
-  match o:
-    case ONeedsGrill{}:
-      True{}
-    case _:
-      False{}
-
-def is_cex(r: Role, o: Outcome) -> Bool:
-  match r o:
-    case RProve{} OCex{}:
-      True{}
-    case _ _:
-      False{}
-
-# Pairs that give JudgeDone.
-def is_done_pair(r: Role, o: Outcome) -> Bool:
-  match r o:
-    case RProve{} OPass{}:
-      True{}
-    case RFix{} OFixOk{}:
-      True{}
-    case RFix{} ONeedsGrill{}:
-      True{}
-    case RApprove{} OApproved{}:
-      True{}
-    case RApprove{} OSendFix{}:
-      True{}
-    case RApprove{} ORegrill{}:
-      True{}
-    case RTriage{} ORetry{}:
-      True{}
-    case RTriage{} OGiveUp{}:
-      True{}
-    case _ _:
-      False{}
-
-def is_start_act(a: Act) -> Bool:
+# First list if it has an action, else the second.
+def pick(+a: List<&2, Act>, +b: List<&2, Act>) -> List<&2, Act>:
   match a:
-    case AStart{n}:
-      True{}
-    case AAddProve{i}:
-      True{}
-    case AAddFix{k, f}:
-      True{}
-    case AAddApprove{}:
-      True{}
-    case AAddTriage{t}:
-      True{}
-    case AJudgeDone{n}:
-      False{}
-    case AJudgeFail{n, s}:
-      False{}
-    case AEvolve{n}:
-      False{}
-    case ABlock{n}:
-      False{}
-    case AWrite{}:
-      False{}
-    case AEndPhase{}:
-      False{}
-    case AAgentApprove{}:
-      False{}
-    case AOpenGate{}:
-      False{}
-    case ARegrill{}:
-      False{}
-    case AWait{}:
-      False{}
-    case AStop{}:
-      False{}
+    case Nil{}:
+      b
+    case Con{h, t}:
+      a
+
+def app(+xs: List<&2, Act>, +ys: List<&2, Act>) -> List<&2, Act>:
+  match xs:
+    case Nil{}:
+      ys
+    case Con{h, t}:
+      h <> app(t, ys)
+
+def cell_app(+xs: List<&2, Cell>, +ys: List<&2, Cell>) -> List<&2, Cell>:
+  match xs:
+    case Nil{}:
+      ys
+    case Con{h, t}:
+      h <> cell_app(t, ys)
+
+# Keep the list if the Bool is True.
+def gate_list(+b: Bool, +xs: List<&2, Act>) -> List<&2, Act>:
+  match b:
+    case True{}:
+      xs
+    case False{}:
+      Nil{}
+
+# One cell when the Bool is True, else no cell.
+def cell_if(+b: Bool, +paid: Bool, +acts: List<&2, Act>) -> List<&2, Cell>:
+  match b:
+    case True{}:
+      MkCell{paid, acts} <> Nil{}
+    case False{}:
+      Nil{}
+
+def unpaid_if(+b: Bool, +acts: List<&2, Act>) -> List<&2, Cell>:
+  cell_if(b, False{}, acts)
+
+def paid_if(+b: Bool, +acts: List<&2, Act>) -> List<&2, Cell>:
+  cell_if(b, True{}, acts)
+
+# Choice for one cell. r_same: the rest with the same budget. r_dec: the rest with one unit spent.
+def cell_choose(+st: Bool, +pos: Bool, +a: List<&2, Act>, +r_same: List<&2, Act>, +r_dec: List<&2, Act>) -> List<&2, Act>:
+  match st:
+    case False{}:
+      app(a, r_same)
+    case True{}:
+      match pos:
+        case False{}:
+          r_same
+        case True{}:
+          app(a, r_dec)
+
+# Keep the cells that fit the budget. Paid cells take one unit each. Unpaid cells are always kept.
+def gate_cells(+cells: List<&2, Cell>, +budget: Nat) -> List<&2, Act>:
+  match cells:
+    case Nil{}:
+      Nil{}
+    case Con{+c, +t}:
+      match c:
+        case MkCell{paid, acts}:
+          cell_choose(paid, nat_pos(budget), acts, gate_cells(t, budget), gate_cells(t, Nat.sub(budget, 1n)))
+
+# A rule that adds one paid action. It gives nothing when the budget is spent.
+def rule_paid(+b: Bool, +a: Act, +budget: Nat) -> List<&2, Act>:
+  gate_cells(paid_if(b, a <> Nil{}), budget)
+
+# A rule that gives one action that uses no budget.
+def rule_free(+b: Bool, +a: Act) -> List<&2, Act>:
+  gate_cells(unpaid_if(b, a <> Nil{}), 0n)
 
 # ---------------------------------------------------------------------------
-# Node and list helpers
+# Node and outcome helpers. Each reads one field.
 # ---------------------------------------------------------------------------
 
-# Active: Running, or Pending and not blocked.
-def node_active(n: Node) -> Bool:
+def status_code(+s: Status) -> Nat:
+  match s:
+    case SPend{}:
+      0n
+    case SRun{}:
+      1n
+    case SFail{}:
+      2n
+    case SFin{}:
+      3n
+
+def role_code(+r: Role) -> Nat:
+  match r:
+    case RGrill{}:
+      0n
+    case RFind{}:
+      1n
+    case RLawGen{}:
+      2n
+    case RProof{}:
+      3n
+    case RBrief{}:
+      4n
+    case RImpl{}:
+      5n
+    case RCheck{}:
+      6n
+    case RCommit{}:
+      7n
+    case RTriage{}:
+      8n
+
+def n_id(+n: Node) -> Nat:
   match n:
-    case MkNode{id, role, inv, target, +status, outcome, fails, same, +blocked, used}:
-      Bool.or(st_run(status), Bool.and(st_pend(status), Bool.not(blocked)))
+    case MkNode{id, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      id
 
-def node_fail(n: Node) -> Bool:
+def n_role(+n: Node) -> Nat:
   match n:
-    case MkNode{id, role, inv, target, status, outcome, fails, same, blocked, used}:
-      st_fail(status)
+    case MkNode{id, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      role_code(role)
 
-def node_fin(n: Node) -> Bool:
+def n_law(+n: Node) -> Nat:
   match n:
-    case MkNode{id, role, inv, target, status, outcome, fails, same, blocked, used}:
-      st_fin(status)
+    case MkNode{id, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      lidx
 
-def node_run(n: Node) -> Bool:
+def n_target(+n: Node) -> Nat:
   match n:
-    case MkNode{id, role, inv, target, status, outcome, fails, same, blocked, used}:
-      st_run(status)
+    case MkNode{id, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      target
 
-def any_active(nodes: List<&2, Node>) -> Bool:
-  match nodes:
-    case Nil{}:
-      False{}
-    case Con{n, t}:
-      Bool.or(node_active(n), any_active(t))
+def n_wave(+n: Node) -> Nat:
+  match n:
+    case MkNode{id, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      wave
 
-def any_failed(nodes: List<&2, Node>) -> Bool:
-  match nodes:
-    case Nil{}:
-      False{}
-    case Con{n, t}:
-      Bool.or(node_fail(n), any_failed(t))
+def n_status(+n: Node) -> Nat:
+  match n:
+    case MkNode{id, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      status_code(status)
 
-def all_finished(nodes: List<&2, Node>) -> Bool:
-  match nodes:
-    case Nil{}:
+def n_outcome(+n: Node) -> Outcome:
+  match n:
+    case MkNode{id, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      outcome
+
+def n_same(+n: Node) -> Nat:
+  match n:
+    case MkNode{id, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      same
+
+def n_blocked(+n: Node) -> Bool:
+  match n:
+    case MkNode{id, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      blocked
+
+def n_used(+n: Node) -> Bool:
+  match n:
+    case MkNode{id, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      used
+
+def out_is_cex(+o: Outcome) -> Bool:
+  match o:
+    case OCex{}:
       True{}
-    case Con{n, t}:
-      Bool.and(node_fin(n), all_finished(t))
+    case _:
+      False{}
 
-def count_running(nodes: List<&2, Node>) -> Nat:
+def out_is_sig2(+o: Outcome) -> Bool:
+  match o:
+    case OBroken{sig}:
+      Nat.is_eq(sig, 2n)
+    case _:
+      False{}
+
+# True when a node has a status below k. Status codes: Pending 0, Running 1, Failed 2, Finished 3.
+def any_status_lt(+nodes: List<&2, Node>, +k: Nat) -> Bool:
+  match nodes:
+    case Nil{}:
+      False{}
+    case Con{+n, t}:
+      Bool.or(nat_lt(n_status(n), k), any_status_lt(t, k))
+
+# True when a node with role rk has a status below lim. A lim of 4 means any node with role rk.
+def any_role_lt(+nodes: List<&2, Node>, +rk: Nat, +lim: Nat) -> Bool:
+  match nodes:
+    case Nil{}:
+      False{}
+    case Con{+n, t}:
+      Bool.or(Bool.and(Nat.is_eq(n_role(n), rk), nat_lt(n_status(n), lim)), any_role_lt(t, rk, lim))
+
+# True when a node with role rk is Finished.
+def any_role_fin(+nodes: List<&2, Node>, +rk: Nat) -> Bool:
+  match nodes:
+    case Nil{}:
+      False{}
+    case Con{+n, t}:
+      Bool.or(Bool.and(Nat.is_eq(n_role(n), rk), Nat.is_eq(n_status(n), 3n)), any_role_fin(t, rk))
+
+def count_running(+nodes: List<&2, Node>) -> Nat:
   match nodes:
     case Nil{}:
       0n
-    case Con{n, t}:
-      nat_if(node_run(n), count_running(t))
+    case Con{+n, t}:
+      nat_if(Nat.is_eq(n_status(n), 1n), count_running(t))
 
-def node_is_fix_needs_grill(n: Node) -> Bool:
-  match n:
-    case MkNode{id, role, inv, target, status, outcome, fails, same, blocked, used}:
-      Bool.and(is_fix(role), Bool.and(st_fin(status), outcome_needs_grill(outcome)))
+def node_is_id(+n: Node, +id: Nat) -> Bool:
+  Nat.is_eq(n_id(n), id)
 
-def any_fix_needs_grill(nodes: List<&2, Node>) -> Bool:
-  match nodes:
-    case Nil{}:
-      False{}
-    case Con{n, t}:
-      Bool.or(node_is_fix_needs_grill(n), any_fix_needs_grill(t))
-
-# Does a node with this id exist and sit at the first match?
-def node_id_is(n: Node, id: Nat) -> Bool:
-  match n:
-    case MkNode{nid, role, inv, target, status, outcome, fails, same, blocked, used}:
-      Nat.is_eq(nid, id)
-
-def find_pick(hit: Bool, n: Node, rest: Found) -> Found:
+def find_pick(+hit: Bool, +n: Node, +rest: Found) -> Found:
   match hit:
     case True{}:
       Hit{n}
     case False{}:
       rest
 
-def find_node(nodes: List<&2, Node>, +id: Nat) -> Found:
+def find_node(+nodes: List<&2, Node>, +id: Nat) -> Found:
   match nodes:
     case Nil{}:
       Miss{}
     case Con{+n, t}:
-      find_pick(node_id_is(n, id), n, find_node(t, id))
+      find_pick(node_is_id(n, id), n, find_node(t, id))
 
-# Found node: fail, not blocked.
-def node_fail_unblocked(n: Node) -> Bool:
-  match n:
-    case MkNode{id, role, inv, target, status, outcome, fails, same, blocked, used}:
-      Bool.and(st_fail(status), Bool.not(blocked))
-
-def node_same2(n: Node) -> Bool:
-  match n:
-    case MkNode{id, role, inv, target, status, outcome, fails, same, blocked, used}:
-      nat_ge2(same)
-
-def found_usable(+f: Found) -> Bool:
+# The found node is Failed and not blocked.
+def found_fail_unb(+f: Found) -> Bool:
   match f:
     case Hit{n}:
-      node_fail_unblocked(n)
+      Bool.and(Nat.is_eq(n_status(n), 2n), Bool.not(n_blocked(n)))
     case Miss{}:
       False{}
 
 def found_same2(+f: Found) -> Bool:
   match f:
     case Hit{n}:
-      node_same2(n)
+      nat_ge2(n_same(n))
     case Miss{}:
       False{}
 
 def found_fin(+f: Found) -> Bool:
   match f:
     case Hit{n}:
-      node_fin(n)
+      Nat.is_eq(n_status(n), 3n)
     case Miss{}:
       False{}
 
-def node_finished_by_id(nodes: List<&2, Node>, +id: Nat) -> Bool:
+def found_fin_by_id(+nodes: List<&2, Node>, +id: Nat) -> Bool:
   found_fin(find_node(nodes, id))
 
-# Is there an active Triage node, or a Finished unused one, that judges this id?
-def triage_skips_one(n: Node, +id: Nat) -> Bool:
-  match n:
-    case MkNode{nid, role, inv, target, +status, outcome, fails, same, +blocked, +used}:
-      Bool.and(is_triage(role), Bool.and(Nat.is_eq(target, id), Bool.or(Bool.or(st_run(status), Bool.and(st_pend(status), Bool.not(blocked))), Bool.and(st_fin(status), Bool.not(used)))))
+# A triage node skips a node when it is Pending, Running, or Finished and not used.
+def skip_status(+s: Status, +used: Bool) -> Bool:
+  match s:
+    case SPend{}:
+      True{}
+    case SRun{}:
+      True{}
+    case SFail{}:
+      False{}
+    case SFin{}:
+      Bool.not(used)
 
-def has_triage_skip(nodes: List<&2, Node>, +id: Nat) -> Bool:
+def skip_one(+n: Node, +id: Nat) -> Bool:
+  match n:
+    case MkNode{nid, role, lidx, target, wave, status, outcome, fails, same, blocked, used}:
+      Bool.and(Nat.is_eq(role_code(role), 8n), Bool.and(Nat.is_eq(target, id), skip_status(status, used)))
+
+def has_triage_skip(+nodes: List<&2, Node>, +id: Nat) -> Bool:
   match nodes:
     case Nil{}:
       False{}
-    case Con{n, t}:
-      Bool.or(triage_skips_one(n, id), has_triage_skip(t, id))
+    case Con{+n, t}:
+      Bool.or(skip_one(n, id), has_triage_skip(t, id))
 
 # ---------------------------------------------------------------------------
-# Invariant and proof helpers
+# Law helpers
 # ---------------------------------------------------------------------------
 
-def inv_proof(+iv: Inv) -> Proof:
-  match iv:
-    case MkInv{idx, proof}:
+def law_idx_is(+l: Law, +idx: Nat) -> Bool:
+  match l:
+    case MkLaw{li, proof}:
+      Nat.is_eq(li, idx)
+
+def law_proof_of(+l: Law) -> Proof:
+  match l:
+    case MkLaw{li, proof}:
       proof
 
-def inv_idx_is(iv: Inv, idx: Nat) -> Bool:
-  match iv:
-    case MkInv{ii, proof}:
-      Nat.is_eq(ii, idx)
-
-def proof_pick(hit: Bool, +iv: Inv, rest: Proof) -> Proof:
+def law_pick(+hit: Bool, +l: Law, +rest: Proof) -> Proof:
   match hit:
     case True{}:
-      inv_proof(iv)
+      law_proof_of(l)
     case False{}:
       rest
 
-def proof_of(invs: List<&2, Inv>, +idx: Nat) -> Proof:
-  match invs:
+# The proof of the law with this index. No law gives PNone.
+def law_proof(+laws: List<&2, Law>, +idx: Nat) -> Proof:
+  match laws:
     case Nil{}:
       PNone{}
-    case Con{+iv, t}:
-      proof_pick(inv_idx_is(iv, idx), iv, proof_of(t, idx))
-
-def proof_valid_for(+p: Proof, +id: Nat) -> Bool:
-  match p:
-    case PValid{x}:
-      Nat.is_eq(x, id)
-    case PStale{x}:
-      False{}
-    case PNone{}:
-      False{}
+    case Con{+l, t}:
+      law_pick(law_idx_is(l, idx), l, law_proof(t, idx))
 
 def proof_stale_for(+p: Proof, +id: Nat) -> Bool:
   match p:
@@ -456,7 +445,7 @@ def proof_stale_for(+p: Proof, +id: Nat) -> Bool:
     case PNone{}:
       False{}
 
-def proof_is_valid(p: Proof) -> Bool:
+def proof_is_valid(+p: Proof) -> Bool:
   match p:
     case PValid{x}:
       True{}
@@ -465,395 +454,305 @@ def proof_is_valid(p: Proof) -> Bool:
     case PNone{}:
       False{}
 
-def proof_needs_prove(+p: Proof, +nodes: List<&2, Node>) -> Bool:
-  match p:
-    case PNone{}:
-      True{}
-    case PValid{x}:
-      False{}
-    case PStale{x}:
-      node_finished_by_id(nodes, x)
-
-def all_inv_valid(invs: List<&2, Inv>) -> Bool:
-  match invs:
+def all_law_valid(+laws: List<&2, Law>) -> Bool:
+  match laws:
     case Nil{}:
       True{}
-    case Con{iv, t}:
-      Bool.and(proof_is_valid(inv_proof(iv)), all_inv_valid(t))
+    case Con{l, t}:
+      Bool.and(proof_is_valid(law_proof_of(l)), all_law_valid(t))
 
-# Rule 7 test for one node: a failed, unblocked Prove node with a Cex outcome and a Valid proof of its own id.
-def rule7_node(n: Node, +invs: List<&2, Inv>) -> Bool:
-  match n:
-    case MkNode{+id, +role, +inv, target, status, outcome, fails, same, blocked, used}:
-      Bool.and(is_prove(role),Bool.and(st_fail(status), Bool.and(Bool.not(blocked), Bool.and(is_cex(role, outcome), proof_valid_for(proof_of(invs, inv), id)))))
+def laws_nonempty(+laws: List<&2, Law>) -> Bool:
+  match laws:
+    case Nil{}:
+      False{}
+    case Con{l, t}:
+      True{}
 
-def any_rule7(nodes: List<&2, Node>, +invs: List<&2, Inv>) -> Bool:
+# A held proof: a Failed Proof node with outcome Cex, not blocked, whose law is not Stale on that node.
+def held_one(+n: Node, +laws: List<&2, Law>) -> Bool:
+  Bool.and(Nat.is_eq(n_role(n), 3n), Bool.and(Nat.is_eq(n_status(n), 2n), Bool.and(Bool.not(n_blocked(n)), Bool.and(out_is_cex(n_outcome(n)), Bool.not(proof_stale_for(law_proof(laws, n_law(n)), n_id(n)))))))
+
+def any_held(+nodes: List<&2, Node>, +laws: List<&2, Law>) -> Bool:
   match nodes:
     case Nil{}:
       False{}
-    case Con{n, t}:
-      Bool.or(rule7_node(n, invs), any_rule7(t, invs))
+    case Con{+n, t}:
+      Bool.or(held_one(n, laws), any_held(t, laws))
 
-# ---------------------------------------------------------------------------
-# Action list helpers
-# ---------------------------------------------------------------------------
-
-def act_app(xs: List<&2, Act>, ys: List<&2, Act>) -> List<&2, Act>:
-  match xs:
-    case Nil{}:
-      ys
-    case Con{h, t}:
-      h <> act_app(t, ys)
-
-# First list if it has an action, else the second.
-def pick(+a: List<&2, Act>, b: List<&2, Act>) -> List<&2, Act>:
-  match a:
-    case Nil{}:
-      b
-    case Con{h, t}:
-      a
-
-def nat_pos(n: Nat) -> Bool:
-  match n:
-    case 0n:
-      False{}
-    case 1n+p:
+# A law needs a Prove node when it has no proof, or its proof is Stale on a node that is Finished.
+def law_needs_prove(+p: Proof, +nodes: List<&2, Node>) -> Bool:
+  match p:
+    case PNone{}:
       True{}
+    case PValid{x}:
+      False{}
+    case PStale{x}:
+      found_fin_by_id(nodes, x)
 
-# Gate on a Bool: keep the list if the Bool is True.
-def gate_list(b: Bool, xs: List<&2, Act>) -> List<&2, Act>:
-  match b:
-    case True{}:
-      xs
-    case False{}:
-      Nil{}
+def law_cell(+l: Law, +nodes: List<&2, Node>) -> List<&2, Cell>:
+  match l:
+    case MkLaw{idx, proof}:
+      paid_if(law_needs_prove(proof, nodes), AAddProof{idx} <> Nil{})
 
-# Choose one of two lists by a Bool.
-def choose_list(b: Bool, +yes: List<&2, Act>, no: List<&2, Act>) -> List<&2, Act>:
-  match b:
-    case True{}:
-      yes
-    case False{}:
-      no
-
-# Keep the actions that fit the budget. Starts use one unit each. Other actions are always kept.
-# r_same: the rest with the same budget. r_dec: the rest with one unit spent.
-def cap_choose(st: Bool, pos: Bool, +a: Act, r_same: List<&2, Act>, r_dec: List<&2, Act>) -> List<&2, Act>:
-  match st:
-    case False{}:
-      a <> r_same
-    case True{}:
-      match pos:
-        case False{}:
-          r_same
-        case True{}:
-          a <> r_dec
-
-def cap_go(acts: List<&2, Act>, +budget: Nat) -> List<&2, Act>:
-  match acts:
+def law_cells(+laws: List<&2, Law>, +nodes: List<&2, Node>) -> List<&2, Cell>:
+  match laws:
     case Nil{}:
       Nil{}
-    case Con{+a, +t}:
-      cap_choose(is_start_act(a), nat_pos(budget), a, cap_go(t, budget), cap_go(t, Nat.sub(budget, 1n)))
+    case Con{l, t}:
+      cell_app(law_cell(l, nodes), law_cells(t, nodes))
 
 # ---------------------------------------------------------------------------
-# Rule 2: judge the Running nodes that have an outcome
+# The generic rules G2 to G5, as cells
 # ---------------------------------------------------------------------------
 
-def judge_plain(id: Nat, done: Bool, cex: Bool) -> Act:
-  match done:
-    case True{}:
-      AJudgeDone{id}
-    case False{}:
-      match cex:
-        case True{}:
-          AJudgeFail{id, 1n}
-        case False{}:
-          AJudgeFail{id, 3n}
-
-def judge_act(id: Nat, +role: Role, +outcome: Outcome) -> Act:
-  match outcome:
+# G2: judge a Running node with an outcome that is not Waiting.
+def judge_out(+id: Nat, +o: Outcome) -> List<&2, Act>:
+  match o:
+    case OWait{}:
+      Nil{}
+    case OCex{}:
+      AJudgeFail{id, 1n} <> Nil{}
     case OBroken{sig}:
-      AJudgeFail{id, sig}
+      AJudgeFail{id, sig} <> Nil{}
     case _:
-      judge_plain(id, is_done_pair(role, outcome), is_cex(role, outcome))
+      AJudgeDone{id} <> Nil{}
 
-def judge_if(run: Bool, wait: Bool, id: Nat, +role: Role, +outcome: Outcome, rest: List<&2, Act>) -> List<&2, Act>:
-  match run:
-    case False{}:
-      rest
-    case True{}:
-      match wait:
-        case True{}:
-          rest
-        case False{}:
-          judge_act(id, role, outcome) <> rest
+def judge_one(+n: Node) -> List<&2, Cell>:
+  unpaid_if(Nat.is_eq(n_status(n), 1n), judge_out(n_id(n), n_outcome(n)))
 
-def judge_node(n: Node, rest: List<&2, Act>) -> List<&2, Act>:
-  match n:
-    case MkNode{id, role, inv, target, status, +outcome, fails, same, blocked, used}:
-      judge_if(st_run(status), outcome_waiting(outcome), id, role, outcome, rest)
-
-def judge_list(nodes: List<&2, Node>) -> List<&2, Act>:
+def judge_cells(+nodes: List<&2, Node>) -> List<&2, Cell>:
   match nodes:
     case Nil{}:
       Nil{}
-    case Con{n, t}:
-      judge_node(n, judge_list(t))
+    case Con{+n, t}:
+      cell_app(judge_one(n), judge_cells(t))
 
-# ---------------------------------------------------------------------------
-# Rule 3: a fix node needs the grill phase, and nothing is active
-# ---------------------------------------------------------------------------
-
-def rule3(+nodes: List<&2, Node>) -> List<&2, Act>:
-  gate_list(Bool.and(Bool.not(any_active(nodes)), any_fix_needs_grill(nodes)), ARegrill{} <> Nil{})
-
-# ---------------------------------------------------------------------------
-# Rule 4: use a triage answer
-# ---------------------------------------------------------------------------
-
-def retry_acts(ok: Bool, same2: Bool, +target: Nat) -> List<&2, Act>:
+# G3: a Finished triage node that was not used, with a Failed unblocked target.
+def retry_cells(+ok: Bool, +same2: Bool, +target: Nat) -> List<&2, Cell>:
   match ok:
     case False{}:
       Nil{}
     case True{}:
       match same2:
         case True{}:
-          AEvolve{target} <> (AStart{target} <> Nil{})
+          paid_if(True{}, AEvolve{target} <> (AStart{target} <> Nil{}))
         case False{}:
-          AStart{target} <> Nil{}
+          paid_if(True{}, AStart{target} <> Nil{})
 
-def giveup_acts(ok: Bool, target: Nat) -> List<&2, Act>:
-  match ok:
-    case False{}:
-      Nil{}
-    case True{}:
-      ABlock{target} <> Nil{}
+def giveup_cells(+ok: Bool, +target: Nat) -> List<&2, Cell>:
+  unpaid_if(ok, ABlock{target} <> Nil{})
 
-def triage_by(+outcome: Outcome, +target: Nat, +found: Found) -> List<&2, Act>:
+def triage_by(+outcome: Outcome, +target: Nat, +found: Found) -> List<&2, Cell>:
   match outcome:
     case ORetry{}:
-      retry_acts(found_usable(found), found_same2(found), target)
+      retry_cells(found_fail_unb(found), found_same2(found), target)
     case OGiveUp{}:
-      giveup_acts(found_usable(found), target)
+      giveup_cells(found_fail_unb(found), target)
     case _:
       Nil{}
 
-def triage_ready(ready: Bool, +outcome: Outcome, +target: Nat, +all: List<&2, Node>) -> List<&2, Act>:
-  match ready:
-    case False{}:
-      Nil{}
-    case True{}:
-      triage_by(outcome, target, find_node(all, target))
-
-def triage_one(n: Node, +all: List<&2, Node>) -> List<&2, Act>:
-  match n:
-    case MkNode{id, role, inv, +target, status, +outcome, fails, same, blocked, used}:
-      triage_ready(Bool.and(is_triage(role), Bool.and(st_fin(status), Bool.not(used))), outcome, target, all)
-
-def triage_all(+all: List<&2, Node>, nodes: List<&2, Node>) -> List<&2, Act>:
-  match nodes:
-    case Nil{}:
-      Nil{}
-    case Con{n, t}:
-      act_app(triage_one(n, all), triage_all(all, t))
-
-# ---------------------------------------------------------------------------
-# Rule 5: failed nodes that are not blocked
-# ---------------------------------------------------------------------------
-
-def sig_of(+outcome: Outcome) -> Nat:
-  match outcome:
-    case OBroken{sig}:
-      sig
-    case OCex{}:
-      1n
-    case _:
-      3n
-
-def start_evolve(ge2: Bool, +id: Nat) -> List<&2, Act>:
-  match ge2:
-    case True{}:
-      AEvolve{id} <> (AStart{id} <> Nil{})
-    case False{}:
-      AStart{id} <> Nil{}
-
-# Signature 2 (needs a tool) or two same failures in a row: ask for triage. Else start again.
-def fallback_pick(b: Bool, +id: Nat) -> List<&2, Act>:
-  match b:
-    case True{}:
-      AAddTriage{id} <> Nil{}
-    case False{}:
-      AStart{id} <> Nil{}
-
-def fallback_acts(id: Nat, sig: Nat, same: Nat) -> List<&2, Act>:
-  fallback_pick(Bool.or(Nat.is_eq(sig, 2n), nat_ge2(same)), id)
-
-def cex_pick(stale: Bool, valid: Bool, +id: Nat, +same: Nat) -> List<&2, Act>:
-  match stale:
-    case True{}:
-      start_evolve(nat_ge2(same), id)
-    case False{}:
-      match valid:
-        case True{}:
-          Nil{}
-        case False{}:
-          fallback_acts(id, 1n, same)
-
-def fail_cex(+id: Nat, +p: Proof, +same: Nat) -> List<&2, Act>:
-  cex_pick(proof_stale_for(p, id), proof_valid_for(p, id), id, same)
-
-def fail_kind(+id: Nat, +role: Role, +inv: Nat, +outcome: Outcome, +same: Nat, +invs: List<&2, Inv>) -> List<&2, Act>:
-  choose_list(is_cex(role, outcome), fail_cex(id, proof_of(invs, inv), same), fallback_acts(id, sig_of(outcome), same))
-
-def fail_gate(ok: Bool, +id: Nat, +role: Role, +inv: Nat, +outcome: Outcome, +same: Nat, +invs: List<&2, Inv>) -> List<&2, Act>:
+def triage_gate(+ok: Bool, +n: Node, +all: List<&2, Node>) -> List<&2, Cell>:
   match ok:
     case False{}:
       Nil{}
     case True{}:
-      fail_kind(id, role, inv, outcome, same, invs)
+      triage_by(n_outcome(n), n_target(n), find_node(all, n_target(n)))
 
-def fail_one(n: Node, +all: List<&2, Node>, +invs: List<&2, Inv>) -> List<&2, Act>:
-  match n:
-    case MkNode{+id, +role, +inv, target, status, +outcome, fails, +same, blocked, used}:
-      fail_gate(Bool.and(st_fail(status), Bool.and(Bool.not(blocked), Bool.not(has_triage_skip(all, id)))), id, role, inv, outcome, same, invs)
+def triage_one(+n: Node, +all: List<&2, Node>) -> List<&2, Cell>:
+  triage_gate(Bool.and(Nat.is_eq(n_role(n), 8n), Bool.and(Nat.is_eq(n_status(n), 3n), Bool.not(n_used(n)))), n, all)
 
-def fail_all(+all: List<&2, Node>, +invs: List<&2, Inv>, nodes: List<&2, Node>) -> List<&2, Act>:
+def triage_cells(+nodes: List<&2, Node>, +all: List<&2, Node>) -> List<&2, Cell>:
   match nodes:
     case Nil{}:
       Nil{}
-    case Con{n, t}:
-      act_app(fail_one(n, all, invs), fail_all(all, invs, t))
+    case Con{+n, t}:
+      cell_app(triage_one(n, all), triage_cells(t, all))
 
-# ---------------------------------------------------------------------------
-# Rule 6: start pending nodes, and add proofs
-# ---------------------------------------------------------------------------
-
-def start_if(b: Bool, id: Nat, rest: List<&2, Act>) -> List<&2, Act>:
-  match b:
+# G4: a Failed unblocked node with no triage node on it.
+def start_again(+same2: Bool, +id: Nat) -> List<&2, Cell>:
+  match same2:
     case True{}:
-      AStart{id} <> rest
+      paid_if(True{}, AEvolve{id} <> (AStart{id} <> Nil{}))
     case False{}:
-      rest
+      paid_if(True{}, AStart{id} <> Nil{})
 
-# Start only a Pending node that is not blocked.
-def pend_one(n: Node, rest: List<&2, Act>) -> List<&2, Act>:
-  match n:
-    case MkNode{id, role, inv, target, status, outcome, fails, same, blocked, used}:
-      start_if(Bool.and(st_pend(status), Bool.not(blocked)), id, rest)
+# proof_cex: a Proof node with outcome Cex. stale: its law is Stale on this node.
+def fail_branch(+proof_cex: Bool, +stale: Bool, +same2: Bool, +to_triage: Bool, +id: Nat) -> List<&2, Cell>:
+  match proof_cex:
+    case False{}:
+      match to_triage:
+        case True{}:
+          paid_if(True{}, AAddTriage{id} <> Nil{})
+        case False{}:
+          paid_if(True{}, AStart{id} <> Nil{})
+    case True{}:
+      match stale:
+        case False{}:
+          Nil{}
+        case True{}:
+          start_again(same2, id)
 
-def start_pending(nodes: List<&2, Node>) -> List<&2, Act>:
+def fail_gate(+ok: Bool, +n: Node, +laws: List<&2, Law>) -> List<&2, Cell>:
+  match ok:
+    case False{}:
+      Nil{}
+    case True{}:
+      fail_branch(Bool.and(Nat.is_eq(n_role(n), 3n), out_is_cex(n_outcome(n))), proof_stale_for(law_proof(laws, n_law(n)), n_id(n)), nat_ge2(n_same(n)), Bool.or(out_is_sig2(n_outcome(n)), nat_ge2(n_same(n))), n_id(n))
+
+def fail_one(+n: Node, +all: List<&2, Node>, +laws: List<&2, Law>) -> List<&2, Cell>:
+  fail_gate(Bool.and(Nat.is_eq(n_status(n), 2n), Bool.and(Bool.not(n_blocked(n)), Bool.not(has_triage_skip(all, n_id(n))))), n, laws)
+
+def fail_cells(+nodes: List<&2, Node>, +all: List<&2, Node>, +laws: List<&2, Law>) -> List<&2, Cell>:
   match nodes:
     case Nil{}:
       Nil{}
-    case Con{n, t}:
-      pend_one(n, start_pending(t))
+    case Con{+n, t}:
+      cell_app(fail_one(n, all, laws), fail_cells(t, all, laws))
 
-def add_prove_if(b: Bool, idx: Nat, rest: List<&2, Act>) -> List<&2, Act>:
-  match b:
+# G5: a Pending unblocked node. An Impl node waits until every Impl node of a lower wave is Finished.
+def lower_ok(+m: Node, +w: Nat) -> Bool:
+  Bool.or(Bool.not(Bool.and(Nat.is_eq(n_role(m), 5n), nat_lt(n_wave(m), w))), Nat.is_eq(n_status(m), 3n))
+
+def lower_done(+nodes: List<&2, Node>, +w: Nat) -> Bool:
+  match nodes:
+    case Nil{}:
+      True{}
+    case Con{m, t}:
+      Bool.and(lower_ok(m, w), lower_done(t, w))
+
+def wave_gate(+is_impl: Bool, +all: List<&2, Node>, +n: Node) -> Bool:
+  match is_impl:
     case True{}:
-      AAddProve{idx} <> rest
+      lower_done(all, n_wave(n))
     case False{}:
-      rest
+      True{}
 
-def inv_one(iv: Inv, +nodes: List<&2, Node>, rest: List<&2, Act>) -> List<&2, Act>:
-  match iv:
-    case MkInv{idx, proof}:
-      add_prove_if(proof_needs_prove(proof, nodes), idx, rest)
+def wave_ok(+all: List<&2, Node>, +n: Node) -> Bool:
+  wave_gate(Nat.is_eq(n_role(n), 5n), all, n)
 
-def prove_needed(+nodes: List<&2, Node>, invs: List<&2, Inv>) -> List<&2, Act>:
-  match invs:
+def start_gate(+ok: Bool, +n: Node) -> List<&2, Cell>:
+  match ok:
+    case False{}:
+      Nil{}
+    case True{}:
+      paid_if(True{}, AStart{n_id(n)} <> Nil{})
+
+def start_one(+n: Node, +all: List<&2, Node>) -> List<&2, Cell>:
+  start_gate(Bool.and(Nat.is_eq(n_status(n), 0n), Bool.and(Bool.not(n_blocked(n)), wave_ok(all, n))), n)
+
+def start_cells(+nodes: List<&2, Node>, +all: List<&2, Node>) -> List<&2, Cell>:
+  match nodes:
     case Nil{}:
       Nil{}
-    case Con{iv, t}:
-      inv_one(iv, nodes, prove_needed(nodes, t))
+    case Con{+n, t}:
+      cell_app(start_one(n, all), start_cells(t, all))
 
 # ---------------------------------------------------------------------------
-# Rule 7: a fix for a counterexample
+# The shared pipeline: G2 to G5, then the phase rules, then Wait or Stop
 # ---------------------------------------------------------------------------
 
-# An add action is one start. With no active node, the free places are cap. With cap 0 the answer is Stop.
-def add_or_stop(room: Bool, a: Act) -> List<&2, Act>:
-  match room:
+def solve(+nodes: List<&2, Node>, +cap: Nat, +laws: List<&2, Law>, +phase: List<&2, Act>) -> List<&2, Act>:
+  pick(gate_cells(judge_cells(nodes), 0n), pick(gate_cells(triage_cells(nodes, nodes), Nat.sub(cap, count_running(nodes))), pick(gate_cells(fail_cells(nodes, nodes, laws), Nat.sub(cap, count_running(nodes))), pick(gate_cells(start_cells(nodes, nodes), Nat.sub(cap, count_running(nodes))), pick(phase, pick(gate_list(any_status_lt(nodes, 2n), AWait{} <> Nil{}), AStop{} <> Nil{}))))))
+
+# ---------------------------------------------------------------------------
+# Grill phase: PG1 to PG4
+# ---------------------------------------------------------------------------
+
+def is_auto(+m: Mode) -> Bool:
+  match m:
+    case MAuto{}:
+      True{}
+    case MMe{}:
+      False{}
+
+def is_me(+m: Mode) -> Bool:
+  match m:
+    case MMe{}:
+      True{}
+    case MAuto{}:
+      False{}
+
+def grill_phase(+nodes: List<&2, Node>, +cap: Nat, +mode: Mode, +asked: Nat, +answered: Nat, +max_rounds: Nat, +spec: Bool) -> List<&2, Act>:
+  pick(rule_free(Bool.and(spec, Bool.not(any_status_lt(nodes, 3n))), AEndPhase{}), pick(rule_paid(Bool.and(nat_lt(answered, asked), Bool.not(any_role_lt(nodes, 1n, 3n))), AAddFind{}, Nat.sub(cap, count_running(nodes))), pick(rule_paid(Bool.and(is_auto(mode), Bool.and(Bool.not(spec), Bool.and(Nat.is_eq(asked, answered), Bool.not(any_role_lt(nodes, 0n, 3n))))), AAddGrill{nat_ge(answered, max_rounds)}, Nat.sub(cap, count_running(nodes))), rule_paid(Bool.and(is_me(mode), Bool.not(any_role_lt(nodes, 0n, 4n))), AAddGrill{False{}}, Nat.sub(cap, count_running(nodes))))))
+
+# ---------------------------------------------------------------------------
+# Verify phase: PV1 to PV4
+# ---------------------------------------------------------------------------
+
+# PV2 needs the laws to be OK and every LawGen node to be Finished.
+def pv2_cells(+b: Bool, +laws: List<&2, Law>, +nodes: List<&2, Node>) -> List<&2, Cell>:
+  match b:
     case True{}:
-      a <> Nil{}
+      law_cells(laws, nodes)
+    case False{}:
+      Nil{}
+
+def pv2_rule(+b: Bool, +laws: List<&2, Law>, +nodes: List<&2, Node>, +cap: Nat) -> List<&2, Act>:
+  gate_cells(pv2_cells(b, laws, nodes), Nat.sub(cap, count_running(nodes)))
+
+# PV3: a held Proof node exists and nothing is Pending or Running. With cap 0 the answer is Stop.
+def pv3_pos(+pos: Bool, +gen_rounds: Nat) -> List<&2, Act>:
+  match pos:
+    case True{}:
+      AAddLawGen{fix_kind(gen_rounds)} <> Nil{}
     case False{}:
       AStop{} <> Nil{}
 
-def rule7(+nodes: List<&2, Node>, +invs: List<&2, Inv>, +fix_rounds: Nat, +cap: Nat) -> List<&2, Act>:
-  gate_list(Bool.and(Bool.not(any_active(nodes)), any_rule7(nodes, invs)), add_or_stop(nat_pos(cap), AAddFix{fix_kind(fix_rounds), False{}}))
-
-# ---------------------------------------------------------------------------
-# Rules 8 and 9
-# ---------------------------------------------------------------------------
-
-def rule8(nodes: List<&2, Node>) -> List<&2, Act>:
-  gate_list(any_active(nodes), AWait{} <> Nil{})
-
-# Reached only when no node is active: any node not Finished (Failed, or a blocked Pending node) ends in Stop.
-def rule9(nodes: List<&2, Node>) -> List<&2, Act>:
-  gate_list(Bool.not(all_finished(nodes)), AStop{} <> Nil{})
-
-# ---------------------------------------------------------------------------
-# Rule 10: the phase is done, so write, end the phase, and approve
-# If the gate is not met, the answer is Stop.
-# ---------------------------------------------------------------------------
-
-# room: True when cap is above 0, so one add action has a free place.
-def verdict_acts(o: Outcome, room: Bool) -> List<&2, Act>:
-  match o:
-    case OApproved{}:
-      AEndPhase{} <> (AAgentApprove{} <> (AStop{} <> Nil{}))
-    case OSendFix{}:
-      add_or_stop(room, AAddFix{FKFree{}, True{}})
-    case ORegrill{}:
-      ARegrill{} <> Nil{}
-    case _:
-      AStop{} <> Nil{}
-
-def agent_acts(v: Verdict, room: Bool) -> List<&2, Act>:
-  match v:
-    case VNone{}:
-      add_or_stop(room, AAddApprove{})
-    case VHas{o}:
-      verdict_acts(o, room)
-
-def owner_acts(+owner: Owner, +verdict: Verdict, room: Bool) -> List<&2, Act>:
-  match owner:
-    case WhoMe{}:
-      AEndPhase{} <> (AOpenGate{} <> (AStop{} <> Nil{}))
-    case WhoAgent{}:
-      agent_acts(verdict, room)
-
-def written_pick(written: Bool, +owner: Owner, +verdict: Verdict, room: Bool) -> List<&2, Act>:
-  match written:
+def pv3_act(+ok: Bool, +pos: Bool, +gen_rounds: Nat) -> List<&2, Act>:
+  match ok:
     case False{}:
-      AWrite{} <> Nil{}
+      Nil{}
     case True{}:
-      owner_acts(owner, verdict, room)
+      pv3_pos(pos, gen_rounds)
 
-def gate10(g: Bool, written: Bool, +owner: Owner, +verdict: Verdict, room: Bool) -> List<&2, Act>:
-  match g:
+def verify_phase(+nodes: List<&2, Node>, +cap: Nat, +laws: List<&2, Law>, +laws_ok: Bool, +gen_rounds: Nat) -> List<&2, Act>:
+  pick(rule_paid(Bool.not(any_role_lt(nodes, 2n, 4n)), AAddLawGen{FKFree{}}, Nat.sub(cap, count_running(nodes))), pick(pv2_rule(Bool.and(laws_ok, Bool.not(any_role_lt(nodes, 2n, 3n))), laws, nodes, cap), pick(pv3_act(Bool.and(any_held(nodes, laws), Bool.not(any_status_lt(nodes, 2n))), nat_pos(cap), gen_rounds), rule_free(Bool.and(Bool.not(any_status_lt(nodes, 3n)), Bool.and(laws_ok, Bool.and(laws_nonempty(laws), all_law_valid(laws)))), AEndPhase{}))))
+
+# ---------------------------------------------------------------------------
+# Exec phase: PE1 to PE5
+# ---------------------------------------------------------------------------
+
+# PE3 to PE5 need the run to be Idle (no node Pending, Running, or Failed) and planned.
+def exec_idle_rules(+nodes: List<&2, Node>, +cap: Nat, +tests: Bool, +faults: Nat, +fix_rounds: Nat, +max_fix: Nat, +passed: Bool, +report: Bool) -> List<&2, Act>:
+  pick(rule_free(Bool.and(Bool.not(passed), Bool.and(Nat.is_eq(faults, fix_rounds), Bool.not(tests))), ARunTests{}), pick(rule_paid(Bool.and(Bool.not(passed), Bool.and(Nat.is_eq(faults, fix_rounds), tests)), AAddCheck{}, Nat.sub(cap, count_running(nodes))), pick(rule_paid(Bool.and(nat_lt(fix_rounds, faults), nat_lt(fix_rounds, max_fix)), AAddFix{}, Nat.sub(cap, count_running(nodes))), pick(rule_free(Bool.and(nat_lt(fix_rounds, faults), Bool.not(nat_lt(fix_rounds, max_fix))), AStop{}), pick(rule_paid(Bool.and(passed, Bool.not(any_role_lt(nodes, 7n, 4n))), AAddCommit{}, Nat.sub(cap, count_running(nodes))), pick(rule_free(Bool.and(passed, Bool.and(any_role_fin(nodes, 7n), Bool.not(report))), AWriteReport{}), rule_free(Bool.and(passed, Bool.and(any_role_fin(nodes, 7n), report)), AEndPhase{})))))))
+
+def exec_gate(+ok: Bool, +nodes: List<&2, Node>, +cap: Nat, +tests: Bool, +faults: Nat, +fix_rounds: Nat, +max_fix: Nat, +passed: Bool, +report: Bool) -> List<&2, Act>:
+  match ok:
     case False{}:
-      AStop{} <> Nil{}
+      Nil{}
     case True{}:
-      written_pick(written, owner, verdict, room)
+      exec_idle_rules(nodes, cap, tests, faults, fix_rounds, max_fix, passed, report)
 
-def rule10(+nodes: List<&2, Node>, +invs: List<&2, Inv>, written: Bool, owner: Owner, verdict: Verdict, +cap: Nat) -> List<&2, Act>:
-  gate10(Bool.and(all_finished(nodes), all_inv_valid(invs)), written, owner, verdict, nat_pos(cap))
+def exec_phase(+nodes: List<&2, Node>, +cap: Nat, +planned: Bool, +tests: Bool, +faults: Nat, +fix_rounds: Nat, +max_fix: Nat, +passed: Bool, +report: Bool) -> List<&2, Act>:
+  pick(rule_paid(Bool.not(any_role_lt(nodes, 4n, 4n)), AAddBrief{}, Nat.sub(cap, count_running(nodes))), pick(rule_free(Bool.and(any_role_fin(nodes, 4n), Bool.not(planned)), AAddImpls{}), exec_gate(Bool.and(planned, Bool.not(any_status_lt(nodes, 3n))), nodes, cap, tests, faults, fix_rounds, max_fix, passed, report)))
 
 # ---------------------------------------------------------------------------
-# The rules in priority order
+# Entry points. A paused run waits.
 # ---------------------------------------------------------------------------
 
-def rest_rules(+nodes: List<&2, Node>, +invs: List<&2, Inv>, +cap: Nat, owner: Owner, verdict: Verdict, fix_rounds: Nat, written: Bool) -> List<&2, Act>:
-  pick(judge_list(nodes), pick(rule3(nodes), pick(cap_go(triage_all(nodes, nodes), Nat.sub(cap, count_running(nodes))), pick(cap_go(fail_all(nodes, invs, nodes), Nat.sub(cap, count_running(nodes))), pick(cap_go(act_app(start_pending(nodes), prove_needed(nodes, invs)), Nat.sub(cap, count_running(nodes))), pick(rule7(nodes, invs, fix_rounds, cap), pick(rule8(nodes), pick(rule9(nodes), rule10(nodes, invs, written, owner, verdict, cap)))))))))
-
-def verify_next(s: Snap) -> List<&2, Act>:
+def grill_next(+s: GSnap) -> List<&2, Act>:
   match s:
-    case MkSnap{+nodes, +invs, +cap, paused, owner, verdict, fix_rounds, written}:
+    case GSnap{+nodes, +cap, paused, +mode, asked, answered, max_rounds, spec}:
       match paused:
         case True{}:
           AWait{} <> Nil{}
         case False{}:
-          rest_rules(nodes, invs, cap, owner, verdict, fix_rounds, written)
+          solve(nodes, cap, Nil{}, grill_phase(nodes, cap, mode, asked, answered, max_rounds, spec))
+
+def verify_next(+s: VSnap) -> List<&2, Act>:
+  match s:
+    case VSnap{+nodes, +laws, laws_ok, +cap, paused, gen_rounds}:
+      match paused:
+        case True{}:
+          AWait{} <> Nil{}
+        case False{}:
+          solve(nodes, cap, laws, verify_phase(nodes, cap, laws, laws_ok, gen_rounds))
+
+def exec_next(+s: ESnap) -> List<&2, Act>:
+  match s:
+    case ESnap{+nodes, +cap, paused, planned, tests, faults, fix_rounds, max_fix, passed, report}:
+      match paused:
+        case True{}:
+          AWait{} <> Nil{}
+        case False{}:
+          solve(nodes, cap, Nil{}, exec_phase(nodes, cap, planned, tests, faults, fix_rounds, max_fix, passed, report))

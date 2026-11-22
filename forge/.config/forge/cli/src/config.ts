@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Refused } from "./append";
+import { DEFAULT_RETRY_CAP } from "./events";
 import { toolPrefix } from "./mcp";
 import { blockersOf, denyFloor, denyRule, denyRules, effectiveDeny, forgeHome, ignoredLines, mcpServerName, mergeSources, NEVER_LIFT, parseSources, scriptDenies } from "./sources";
 
@@ -9,14 +10,7 @@ import { blockersOf, denyFloor, denyRule, denyRules, effectiveDeny, forgeHome, i
 
 export const MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
 export const GRILL_MODES = ["auto", "me"] as const;
-export const CHECK_LEVELS = ["full", "light", "off"] as const;
-export const GATE_MODES = ["me", "agent"] as const;
-export const SIZES = ["small", "normal"] as const;
-export const COORDS = ["agent", "program"] as const;
 export type GrillMode = (typeof GRILL_MODES)[number];
-export type CheckLevel = (typeof CHECK_LEVELS)[number];
-export type GateMode = (typeof GATE_MODES)[number];
-export type Size = (typeof SIZES)[number];
 const projectDir = (main: string) => join(main, ".forge");
 const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : "");
 
@@ -67,47 +61,92 @@ export function projectGrill(main: string): GrillMode {
   return (GRILL_MODES as readonly string[]).includes(v) ? v : "auto";
 }
 
-/** The repo's default check level for exec: "full", "light" (the default), or "off". */
-export function projectChecks(main: string): CheckLevel {
-  const v = readConfig(main).checks;
-  return (CHECK_LEVELS as readonly string[]).includes(v) ? v : "light";
+/** The repo's default number of grill rounds for new runs: a whole number from 1 to 10 (the default is 3). */
+export function projectGrillRounds(main: string): number {
+  const v = readConfig(main)["grill-rounds"];
+  return Number.isInteger(v) && v >= 1 && v <= 10 ? v : 3;
 }
 
-/** The repo's default gate for new runs: "me" (the user approves the spec, the default) or "agent" (an approver agent does). */
-export function projectGate(main: string): GateMode {
-  const v = readConfig(main).gate;
-  return (GATE_MODES as readonly string[]).includes(v) ? v : "me";
+/** Set the repo's default number of grill rounds: a whole number from 1 to 10. */
+export function setGrillRounds(main: string, n: number) {
+  if (!Number.isInteger(n) || n < 1 || n > 10) throw new Refused("grill-rounds must be 1 to 10");
+  writeConfig(main, { ...readConfig(main), "grill-rounds": n });
 }
 
-/** The repo's default task size for new runs: "normal" (the default) or "small" (at most 2 invariants and 2 grill rounds). */
-export function projectSize(main: string): Size {
-  const v = readConfig(main).size;
-  return (SIZES as readonly string[]).includes(v) ? v : "normal";
+/** A whole number setting: its value when it is a whole number from min to max, else the default. */
+function wholeSetting(main: string, key: string, min: number, max: number, def: number): number {
+  const v = readConfig(main)[key];
+  return Number.isInteger(v) && v >= min && v <= max ? v : def;
 }
 
-/** Who runs the verify phase in this repo: "agent" (the verify-coord agent, the default) or "program" (forge drive, with the Bend core). */
-export function projectCoord(main: string): (typeof COORDS)[number] {
-  const v = readConfig(main).coord;
-  return (COORDS as readonly string[]).includes(v) ? v : "agent";
+/** Set a whole number setting. The name in the message is the command word, so the user sees what to type. */
+function setWhole(main: string, key: string, n: number, min: number, max: number) {
+  if (!Number.isInteger(n) || n < min || n > max) throw new Refused(`${key} must be ${min} to ${max}`);
+  writeConfig(main, { ...readConfig(main), [key]: n });
 }
 
-/** Set who runs the verify phase in this repo. */
-export function setCoord(main: string, value: string) {
-  if (!(COORDS as readonly string[]).includes(value)) throw new Refused(`coord must be ${COORDS.join(", ")}, not "${value}"`);
-  writeConfig(main, { ...readConfig(main), coord: value });
+/** The repo's fix rounds: how many times a fault goes back to implement, a whole number from 0 to 5 (default 2). */
+export const projectFixRounds = (main: string): number => wholeSetting(main, "fix-rounds", 0, 5, 2);
+
+/** Set the repo's fix rounds: a whole number from 0 to 5. */
+export const setFixRounds = (main: string, n: number) => setWhole(main, "fix-rounds", n, 0, 5);
+
+/** The repo's retry cap: failures of one agent before it is blocked, a whole number from 1 to 8 (default 4). */
+export const projectRetryCap = (main: string): number => wholeSetting(main, "retry-cap", 1, 8, DEFAULT_RETRY_CAP);
+
+/** Set the repo's retry cap: a whole number from 1 to 8. */
+export const setRetryCap = (main: string, n: number) => setWhole(main, "retry-cap", n, 1, 8);
+
+/** The retry cap of a new cycle: the FORGE_RETRY_CAP environment value when it is valid, else the repo's setting. */
+export function retryCapFor(main: string): number {
+  return envRetryCap() ?? projectRetryCap(main);
 }
 
-/** Keep the dialog's last pick of the grill mode, the check level, the gate, or the task size for this repo. */
-export function setRunDefault(main: string, key: "grill" | "checks" | "gate" | "size", value: string) {
-  const ok: readonly string[] = key === "grill" ? GRILL_MODES : key === "checks" ? CHECK_LEVELS : key === "gate" ? GATE_MODES : SIZES;
-  if (!ok.includes(value)) throw new Refused(`${key} must be ${ok.join(", ")}, not "${value}"`);
+/** The repo's setup tries: triage tries after a failed install, a whole number from 0 to 5 (default 2). */
+export const projectSetupTries = (main: string): number => wholeSetting(main, "setup-tries", 0, 5, 2);
+
+/** Set the repo's setup tries: a whole number from 0 to 5. */
+export const setSetupTries = (main: string, n: number) => setWhole(main, "setup-tries", n, 0, 5);
+
+/** The repo's setup command, run to install dependencies in a new worktree, or null when none is set. */
+export function projectSetup(main: string): string | null {
+  const v = readConfig(main).setup;
+  return typeof v === "string" && commandLike(v.trim()) ? v.trim() : null;
+}
+
+/** The project setting `setup` as written, trimmed, or null. The caller checks it with commandLike before a run. */
+export function rawSetup(main: string): string | null {
+  const v = readConfig(main).setup;
+  return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+}
+
+/** Set the repo's setup command: a program and plain words, like "pnpm install --frozen-lockfile". */
+export function setSetup(main: string, command: string) {
+  const v = command.trim();
+  if (!commandLike(v)) throw new Refused(`"${v}" is not a command: give a program and its words`);
+  writeConfig(main, { ...readConfig(main), setup: v });
+}
+
+/** Keep the dialog's last pick of the grill mode for this repo. */
+export function setRunDefault(main: string, key: "grill", value: string) {
+  if (!(GRILL_MODES as readonly string[]).includes(value)) throw new Refused(`${key} must be ${GRILL_MODES.join(", ")}, not "${value}"`);
   writeConfig(main, { ...readConfig(main), [key]: value });
+}
+
+/** An environment value that is a whole number from min to max; any other value is ignored (null). */
+function envWhole(name: string, min: number, max: number): number | null {
+  const n = Number(process.env[name]);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
 }
 
 /** The FORGE_CAP environment value when it is a whole number from 1 to 8; any other value is ignored (null). */
 export function envCap(): number | null {
-  const n = Number(process.env.FORGE_CAP);
-  return Number.isInteger(n) && n >= 1 && n <= 8 ? n : null;
+  return envWhole("FORGE_CAP", 1, 8);
+}
+
+/** The FORGE_RETRY_CAP environment value when it is a whole number from 1 to 8; any other value is ignored (null). */
+export function envRetryCap(): number | null {
+  return envWhole("FORGE_RETRY_CAP", 1, 8);
 }
 
 export function projectCap(main: string): number | null {
@@ -148,10 +187,17 @@ export function settings(main: string, worktree = main) {
     models,
     cap: { value: cap ?? envCap() ?? 4, from: cap ? "project" : "default" },
     grill: { value: projectGrill(main), from: readConfig(main).grill ? "project" : "default" },
-    checks: { value: projectChecks(main), from: readConfig(main).checks ? "project" : "default" },
-    gate: { value: projectGate(main), from: readConfig(main).gate ? "project" : "default" },
-    size: { value: projectSize(main), from: readConfig(main).size ? "project" : "default" },
-    coord: { value: projectCoord(main), from: readConfig(main).coord ? "project" : "default" },
+    "grill-rounds": { value: projectGrillRounds(main), from: readConfig(main)["grill-rounds"] ? "project" : "default" },
+    setup: { value: projectSetup(main), from: projectSetup(main) ? "project" : "default" },
+    // The limits in force for this repo: each is the project value, or its default when not set.
+    // The environment value wins when it is valid (the value a new cycle takes), else the repo's setting.
+    limits: {
+      cap: envCap() ?? cap ?? 4,
+      grillRounds: projectGrillRounds(main),
+      fixRounds: projectFixRounds(main),
+      retryCap: envRetryCap() ?? projectRetryCap(main),
+      setupTries: projectSetupTries(main),
+    },
     sources,
     scripts,
     deny,

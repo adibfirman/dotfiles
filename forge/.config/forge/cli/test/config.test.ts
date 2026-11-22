@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadState } from "../src/append";
-import { deny, force, settings, setCap, setModels, undeny, unforce } from "../src/config";
+import { deny, force, settings, setCap, setFixRounds, setModels, setRetryCap, setSetupTries, undeny, unforce } from "../src/config";
 import { main } from "../src/main";
 import { claudeArgs } from "../src/spawn";
 import { currentCycleDir } from "../src/append";
@@ -11,18 +11,18 @@ import { add, setup, toExec } from "./helpers";
 test("settings: defaults, then project overrides marked as project", () => {
   const env = setup();
   let s = settings(env.repo);
-  expect(s.models["grill-coord"]).toEqual({ value: "opus", from: "default" });
-  expect(s.models["unit"]).toEqual({ value: "sonnet", from: "default" });
+  expect(s.models["grill"]).toEqual({ value: "opus", from: "default" });
+  expect(s.models["implement"]).toEqual({ value: "sonnet", from: "default" });
   expect(s.cap).toEqual({ value: 4, from: "default" });
   expect(s.sources.grill.deny).toContain("Bash(git push:*)");
-  setModels(env.repo, ["unit=opus", "grill-coord=haiku"]);
+  setModels(env.repo, ["implement=opus", "grill=haiku"]);
   setCap(env.repo, 2);
   s = settings(env.repo);
-  expect(s.models["unit"]).toEqual({ value: "opus", from: "project" });
+  expect(s.models["implement"]).toEqual({ value: "opus", from: "project" });
   expect(s.cap).toEqual({ value: 2, from: "project" });
-  setModels(env.repo, ["unit=default"]);
-  expect(settings(env.repo).models["unit"].from).toBe("default");
-  expect(readFileSync(join(env.repo, ".forge", "models.md"), "utf8")).toContain("- grill-coord: haiku");
+  setModels(env.repo, ["implement=default"]);
+  expect(settings(env.repo).models["implement"].from).toBe("default");
+  expect(readFileSync(join(env.repo, ".forge", "models.md"), "utf8")).toContain("- grill: haiku");
 });
 
 test("deny and undeny: project entries per phase; notes and bad phases refused", () => {
@@ -46,8 +46,60 @@ test("deny and undeny: project entries per phase; notes and bad phases refused",
 test("bad values are refused", () => {
   const env = setup();
   expect(() => setModels(env.repo, ["nobody=opus"])).toThrow(/unknown role/);
-  expect(() => setModels(env.repo, ["unit=gpt"])).toThrow(/opus, sonnet, haiku, or default/);
+  expect(() => setModels(env.repo, ["implement=gpt"])).toThrow(/opus, sonnet, haiku, or default/);
   expect(() => setCap(env.repo, 9)).toThrow(/1 to 8/);
+});
+
+test("limits: each setter takes its range; settings shows the 5 values in force", () => {
+  const env = setup();
+  expect(settings(env.repo).limits).toEqual({ cap: 4, grillRounds: 3, fixRounds: 2, retryCap: 4, setupTries: 2 });
+  setCap(env.repo, 2);
+  setFixRounds(env.repo, 0);
+  setRetryCap(env.repo, 8);
+  setSetupTries(env.repo, 5);
+  expect(settings(env.repo).limits).toEqual({ cap: 2, grillRounds: 3, fixRounds: 0, retryCap: 8, setupTries: 5 });
+  expect(() => setFixRounds(env.repo, 6)).toThrow("fix-rounds must be 0 to 5");
+  expect(() => setFixRounds(env.repo, -1)).toThrow("fix-rounds must be 0 to 5");
+  expect(() => setRetryCap(env.repo, 0)).toThrow("retry-cap must be 1 to 8");
+  expect(() => setRetryCap(env.repo, 9)).toThrow("retry-cap must be 1 to 8");
+  expect(() => setSetupTries(env.repo, 6)).toThrow("setup-tries must be 0 to 5");
+  expect(() => setSetupTries(env.repo, 1.5)).toThrow("setup-tries must be 0 to 5");
+  expect(settings(env.repo).limits).toEqual({ cap: 2, grillRounds: 3, fixRounds: 0, retryCap: 8, setupTries: 5 });
+});
+
+test("the retry cap of a new cycle: the repo setting, or FORGE_RETRY_CAP when it is set", () => {
+  const env = setup();
+  setRetryCap(env.repo, 6);
+  toExec(env.run);
+  add(env.run, "phase_done");
+  add(env.run, "cycle_open", undefined, { start: "grill", slug: "next" });
+  expect(loadState(env.run).state.retryCap).toBe(6);
+  toExec(env.run);
+  add(env.run, "phase_done");
+  process.env.FORGE_RETRY_CAP = "3";
+  try {
+    add(env.run, "cycle_open", undefined, { start: "grill", slug: "third" });
+  } finally {
+    delete process.env.FORGE_RETRY_CAP;
+  }
+  expect(loadState(env.run).state.retryCap).toBe(3);
+});
+
+test("fix-rounds, retry-cap, setup-tries: the CLI sets them; an agent's shell is refused", async () => {
+  const env = setup();
+  expect(await main(["config", "fix-rounds", "3", "--main", env.repo])).toBe(0);
+  expect(await main(["config", "retry-cap", "5", "--main", env.repo])).toBe(0);
+  expect(await main(["config", "setup-tries", "0", "--main", env.repo])).toBe(0);
+  expect(settings(env.repo).limits).toMatchObject({ fixRounds: 3, retryCap: 5, setupTries: 0 });
+  process.env.FORGE_NODE = "drive-1";
+  try {
+    expect(await main(["config", "fix-rounds", "1", "--main", env.repo])).toBe(1);
+    expect(await main(["config", "retry-cap", "1", "--main", env.repo])).toBe(1);
+    expect(await main(["config", "setup-tries", "1", "--main", env.repo])).toBe(1);
+  } finally {
+    delete process.env.FORGE_NODE;
+  }
+  expect(settings(env.repo).limits).toMatchObject({ fixRounds: 3, retryCap: 5, setupTries: 0 });
 });
 
 test("the project cap applies from the next cycle", () => {
@@ -56,7 +108,7 @@ test("the project cap applies from the next cycle", () => {
   expect(loadState(env.run).state.cap).toBe(4); // this cycle keeps its cap
   toExec(env.run);
   add(env.run, "phase_done");
-  add(env.run, "cycle_open", undefined, { start: "exec", slug: "next" });
+  add(env.run, "cycle_open", undefined, { start: "grill", slug: "next" });
   expect(loadState(env.run).state.cap).toBe(2);
 });
 
@@ -71,14 +123,14 @@ test("force (Lift for this repo): lifts the floor rule for this repo and phase o
   expect(s.sources.grill.deny).toContain("Bash(git push:*)");
   expect(s.sources.exec.forced).toHaveLength(1);
 
-  const { args } = claudeArgs(run, "exec", "unit", "u1", currentCycleDir(run));
+  const { args } = claudeArgs(run, "exec", "implement", "u1", currentCycleDir(run));
   const denied = args.slice(args.indexOf("--disallowedTools") + 1, args.indexOf("--add-dir"));
   expect(denied).not.toContain("Bash(git push:*)");
   expect(denied).toContain("Bash(git push --force:*)");
   const settingsFile = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
   expect(settingsFile.permissions.deny).not.toContain("Bash(git push:*)");
   // Another phase still has the full floor.
-  const grill = claudeArgs(run, "grill", "fact-finder", "f1", currentCycleDir(run)).args;
+  const grill = claudeArgs(run, "grill", "find-proof", "f1", currentCycleDir(run)).args;
   expect(grill.slice(grill.indexOf("--disallowedTools") + 1)).toContain("Bash(git push:*)");
 
   expect(() => force(env.repo, "exec", "tools", "Edit(~/.claude/**)")).toThrow("never lift");
@@ -96,13 +148,14 @@ const quietMain = async (argv: string[]) => {
 test("forge config: an agent's shell cannot change a setting; a read still works", async () => {
   const env = setup();
   const was = process.env.FORGE_NODE;
-  process.env.FORGE_NODE = "exec-coord-1";
+  process.env.FORGE_NODE = "impl-01-a";
   try {
     expect(await quietMain(["config", "force", "exec", "bash", "git push", "--main", env.repo])).toBe(1);
-    expect(await quietMain(["config", "coord", "program", "--main", env.repo])).toBe(1);
+    expect(await quietMain(["config", "grill", "me", "--main", env.repo])).toBe(1);
     expect(settings(env.repo).sources.exec.forced).toEqual([]);
-    expect(settings(env.repo).coord.value).toBe("agent");
-    expect(await quietMain(["config", "sources-file", "--main", env.repo])).toBe(0);
+    expect(settings(env.repo).grill.value).toBe("auto");
+    expect(await quietMain(["config", "sources-file", "--main", env.repo])).toBe(1);
+    expect(await quietMain(["settings", "--main", env.repo])).toBe(0);
   } finally {
     if (was === undefined) delete process.env.FORGE_NODE;
     else process.env.FORGE_NODE = was;
@@ -114,8 +167,8 @@ test("forge config: without FORGE_NODE the user's changes still work", async () 
   const was = process.env.FORGE_NODE;
   delete process.env.FORGE_NODE;
   try {
-    expect(await quietMain(["config", "coord", "program", "--main", env.repo])).toBe(0);
-    expect(settings(env.repo).coord.value).toBe("program");
+    expect(await quietMain(["config", "grill", "me", "--main", env.repo])).toBe(0);
+    expect(settings(env.repo).grill.value).toBe("me");
     expect(await quietMain(["config", "force", "exec", "bash", "git push", "--main", env.repo])).toBe(0);
     expect(settings(env.repo).sources.exec.forced).toHaveLength(1);
   } finally {
@@ -144,7 +197,7 @@ test("FORGE_CAP: only a whole number from 1 to 8 is used; anything else gives th
     for (const [value, name, want] of values) {
       process.env.FORGE_CAP = value;
       const ctx = join(env.root, `${name}.md`);
-      writeFileSync(ctx, "---\nticket: none\n---\nCap check.\n");
+      writeFileSync(ctx, "---\nbranch: none\n---\nCap check.\n");
       process.chdir(env.repo);
       expect(await quietMain(["init", ctx])).toBe(0);
       const run = { dir: join(env.repo, ".forge", "tickets", `local-${name}`), ticket: `local-${name}`, main: env.repo, worktree: env.repo };
@@ -155,4 +208,55 @@ test("FORGE_CAP: only a whole number from 1 to 8 is used; anything else gives th
     if (was === undefined) delete process.env.FORGE_CAP;
     else process.env.FORGE_CAP = was;
   }
+});
+
+test("FORGE_RETRY_CAP: the same check as FORGE_CAP; a value that is not 1 to 8 gives the repo setting", () => {
+  const env = setup();
+  setRetryCap(env.repo, 6);
+  const was = process.env.FORGE_RETRY_CAP;
+  try {
+    for (const bad of ["0", "9", "abc", ""]) {
+      process.env.FORGE_RETRY_CAP = bad;
+      expect(settings(env.repo).limits.retryCap).toBe(6);
+    }
+    process.env.FORGE_RETRY_CAP = "3";
+    expect(settings(env.repo).limits.retryCap).toBe(3);
+    process.env.FORGE_RETRY_CAP = "abc";
+    toExec(env.run);
+    add(env.run, "phase_done");
+    add(env.run, "cycle_open", undefined, { start: "grill", slug: "bad-env" });
+    expect(loadState(env.run).state.retryCap).toBe(6);
+  } finally {
+    if (was === undefined) delete process.env.FORGE_RETRY_CAP;
+    else process.env.FORGE_RETRY_CAP = was;
+  }
+});
+
+test("limits.cap shows the FORGE_CAP value in force when it is valid, else the repo cap", () => {
+  const env = setup();
+  setCap(env.repo, 2);
+  const was = process.env.FORGE_CAP;
+  try {
+    process.env.FORGE_CAP = "3";
+    expect(settings(env.repo).limits.cap).toBe(3);
+    process.env.FORGE_CAP = "9";
+    expect(settings(env.repo).limits.cap).toBe(2);
+  } finally {
+    if (was === undefined) delete process.env.FORGE_CAP;
+    else process.env.FORGE_CAP = was;
+  }
+});
+
+test("forge config: a value must be a plain decimal integer; 0x3, 2.5, 1e1, and an empty value are refused", async () => {
+  const env = setup();
+  const before = settings(env.repo).limits;
+  expect(await quietMain(["config", "retry-cap", "0x3", "--main", env.repo])).toBe(1);
+  expect(await quietMain(["config", "retry-cap", "", "--main", env.repo])).toBe(1);
+  expect(await quietMain(["config", "fix-rounds", "2.5", "--main", env.repo])).toBe(1);
+  expect(await quietMain(["config", "grill-rounds", "1e1", "--main", env.repo])).toBe(1);
+  expect(await quietMain(["config", "setup-tries", "0x1", "--main", env.repo])).toBe(1);
+  expect(await quietMain(["config", "cap", "", "--main", env.repo])).toBe(1);
+  expect(settings(env.repo).limits).toEqual(before);
+  expect(await quietMain(["config", "grill-rounds", "7", "--main", env.repo])).toBe(0);
+  expect(settings(env.repo).limits.grillRounds).toBe(7);
 });

@@ -48,10 +48,10 @@ export function setup(opts: { cap?: number; sources?: string; registry?: Record<
 
   const home = join(root, "forge-home");
   mkdirSync(join(home, "roles"), { recursive: true });
-  for (const role of ["_common", "_coordinator", "unit", "fact-finder", "grill-coord", "verify-coord", "exec-coord", "classifier", "gate-beh"]) writeFileSync(join(home, "roles", `${role}.md`), `You are ${role}.\n`);
+  for (const role of ["_common", "grill", "find-proof", "law-generate", "law-proof", "brief", "implement", "check", "commit", "triage", "route"]) writeFileSync(join(home, "roles", `${role}.md`), `You are ${role}.\n`);
   writeFileSync(join(home, "SOURCES.md"), opts.sources ?? "## all\n- tools: Read\n## grill\n- bash: git log\n## exec\n- tools: Edit\n- bash: git commit\n");
   writeFileSync(join(home, "deny-floor.json"), JSON.stringify({ permissions: { deny: ["Bash(git push:*)", "Edit(~/.claude/**)"] } }));
-  writeFileSync(join(home, "models.md"), "- default: sonnet\n- grill-coord: opus\n");
+  writeFileSync(join(home, "models.md"), "- default: sonnet\n- grill: opus\n");
   const registry = join(root, "mcp-servers.json");
   writeFileSync(registry, JSON.stringify({ mcpServers: opts.registry ?? { context7: { type: "http", url: "https://example.invalid/mcp" } } }));
 
@@ -70,7 +70,7 @@ export function setup(opts: { cap?: number; sources?: string; registry?: Record<
   delete process.env.FAKE_HC_SCREENS;
 
   const ctx = join(root, "task.md");
-  writeFileSync(ctx, "---\nticket: none\n---\nBuild the thing.\n");
+  writeFileSync(ctx, "---\nbranch: none\n---\nBuild the thing.\n");
   const run = init(ctx, repo, opts.cap ?? 4);
   return { root, repo, home, log, run };
 }
@@ -81,9 +81,8 @@ export function hcCalls(env: Env): string[][] {
   return existsSync(env.log) ? readFileSync(env.log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
 }
 
-/** Walk the current cycle to the exec phase with an approval. */
+/** Walk the current cycle from grill to exec: 2 phase_done events. */
 export function toExec(run: Run) {
   add(run, "phase_done");
   add(run, "phase_done");
-  add(run, "approved");
 }

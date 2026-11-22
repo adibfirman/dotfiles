@@ -18,7 +18,7 @@ test("init registers the run with its title and current branch", () => {
   expect(runs()[0].head).toMatchObject({ cycle: 1, phase: "grill" });
   expect(runs()[0].coordinator).toBeNull();
   startCoordinator(env.run);
-  expect(runs()[0].coordinator).toEqual({ id: "grill-coord-1", terminal: "t-f-local-task-1-grillc-g1" });
+  expect(runs()[0].coordinator).toEqual({ id: "drive-1", terminal: "t-f-local-task-1-drive-g1" });
 });
 
 test("repo comes from the origin remote", () => {
@@ -45,19 +45,19 @@ test("init --here uses this checkout and its branch, with the ticket as the run 
   const env = setup();
   spawnSync("git", ["checkout", "-q", "-b", "feat/ABC-9"], { cwd: env.repo });
   const ctx = join(env.root, "here.md");
-  writeFileSync(ctx, "---\nticket: ABC-9\n---\n# Retry payments\n");
+  writeFileSync(ctx, "---\nbranch: feat/ABC-9\n---\n# Retry payments\n");
   const run = init(ctx, env.repo, 4, true);
-  expect([run.ticket, run.worktree]).toEqual(["ABC-9", env.repo]);
-  expect(entries().find((e) => e.ticket === "ABC-9")).toMatchObject({ branch: "feat/ABC-9", title: "Retry payments" });
+  expect([run.ticket, run.worktree]).toEqual(["feat-abc-9", env.repo]);
+  expect(entries().find((e) => e.ticket === "feat-abc-9")).toMatchObject({ branch: "feat/ABC-9", title: "Retry payments" });
 });
 
 test("init --space saves the space in run.json, and runs() shows it (null without it)", async () => {
   const env = setup();
   const ctx = join(env.root, "space.md");
-  writeFileSync(ctx, "---\nticket: ABC-7\n---\n# Space pick\n");
+  writeFileSync(ctx, "---\nbranch: ABC-7\n---\n# Space pick\n");
   process.chdir(env.repo);
   expect(await main(["init", ctx, "--here", "--space", "work"])).toBe(0);
-  expect(runs().find((r) => r.ticket === "ABC-7")?.space).toBe("work");
+  expect(runs().find((r) => r.ticket === "abc-7")?.space).toBe("work");
   expect(runs().find((r) => r.ticket === env.run.ticket)?.space).toBeNull();
 });
 
@@ -69,8 +69,8 @@ test("removeRun: ends live agents, takes the run off the list, and deletes its f
   const env = setup();
   startCoordinator(env.run);
   const r = removeRun(env.run);
-  expect(r.killed).toEqual(["t-f-local-task-1-grillc-g1"]);
-  expect(hcCalls(env).some((c) => c[0] === "kill" && c[1] === "t-f-local-task-1-grillc-g1")).toBe(true);
+  expect(r.killed).toEqual(["t-f-local-task-1-drive-g1"]);
+  expect(hcCalls(env).some((c) => c[0] === "kill" && c[1] === "t-f-local-task-1-drive-g1")).toBe(true);
   expect(entries()).toHaveLength(0);
   expect(existsSync(env.run.dir)).toBe(false);
   // A ticket-less run works in the main checkout: no worktree of its own to remove.
@@ -78,12 +78,12 @@ test("removeRun: ends live agents, takes the run off the list, and deletes its f
   expect(existsSync(env.repo)).toBe(true);
 });
 
-test("hasSpec: false until a cycle has a grill draft", () => {
+test("hasSpec: false until a cycle has a grill spec", () => {
   const env = setup();
   expect(runs()[0].hasSpec).toBe(false);
   const { cycleDir } = loadState(env.run);
   mkdirSync(join(cycleDir, "grill"), { recursive: true });
-  writeFileSync(join(cycleDir, "grill", "SPEC.draft.md"), "d");
+  writeFileSync(join(cycleDir, "grill", "SPEC.md"), "d");
   expect(runs()[0].hasSpec).toBe(true);
 });
 
@@ -94,7 +94,7 @@ test("forge remove: refused in an agent's shell; --keep-worktrees keeps the work
     console.log = console.error = () => {};
     try { return await main(argv); } finally { console.log = log; console.error = err; }
   };
-  process.env.FORGE_NODE = "unit-1";
+  process.env.FORGE_NODE = "implement-1";
   try {
     expect(await quiet(["remove", "--run", env.run.dir])).toBe(1);
   } finally {

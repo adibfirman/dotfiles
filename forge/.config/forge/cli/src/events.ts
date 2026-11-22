@@ -1,16 +1,16 @@
 import { createHash } from "node:crypto";
 
-export const PHASES = ["grill", "verify", "gate", "exec", "done"] as const;
+export const PHASES = ["grill", "verify", "exec", "done"] as const;
 export type Phase = (typeof PHASES)[number];
 export const WORK: readonly Phase[] = ["grill", "verify", "exec"];
 
 export const KINDS = [
   "cycle_open", "node_add", "node_start", "node_done", "node_fail", "node_evolve",
-  "phase_done", "approved", "comment", "followup", "pause", "resume", "coord_start", "node_retry", "node_skip", "node_block",
+  "phase_done", "comment", "followup", "pause", "resume", "coord_start", "node_retry", "node_skip", "node_block",
 ] as const;
 
-/** Kinds only the user sends (the gate and the retry-cap decisions). An agent (FORGE_NODE set) is refused. */
-export const HUMAN_KINDS: readonly string[] = ["approved", "node_retry", "node_skip"];
+/** Kinds only the user sends (the retry-cap decisions). An agent (FORGE_NODE set) is refused. */
+export const HUMAN_KINDS: readonly string[] = ["node_retry", "node_skip"];
 /** Failures of one node, since the user last decided, after which forge stops starting it. */
 export const DEFAULT_RETRY_CAP = 4;
 export type Kind = (typeof KINDS)[number];
@@ -54,7 +54,6 @@ export interface State {
   cycle: number;
   slug: string;
   phase: Phase;
-  approved: boolean;
   paused: boolean;
   cap: number;
   retryCap: number;
@@ -70,12 +69,12 @@ export const idx = (p: Phase) => PHASES.indexOf(p);
 export const hashLine = (line: string) => createHash("sha256").update(line).digest("hex");
 
 export function emptyState(): State {
-  return { cycle: 0, slug: "", phase: "grill", approved: false, paused: false, cap: 4, retryCap: DEFAULT_RETRY_CAP, nodes: new Map(), lastHash: GENESIS, count: 0 };
+  return { cycle: 0, slug: "", phase: "grill", paused: false, cap: 4, retryCap: DEFAULT_RETRY_CAP, nodes: new Map(), lastHash: GENESIS, count: 0 };
 }
 
 export const running = (s: State) => [...s.nodes.values()].filter((n) => n.status === "running");
 
-const nextPhase: Partial<Record<Phase, Phase>> = { grill: "verify", verify: "gate", exec: "done" };
+const nextPhase: Partial<Record<Phase, Phase>> = { grill: "verify", verify: "exec", exec: "done" };
 
 function text(data: Data | undefined, key: string): string | null {
   const v = data?.[key];
@@ -90,9 +89,8 @@ export function startBlock(s: State, n: NodeState): string | null {
   if (n.status === "failed" && n.sameErr >= 2) return `node ${n.id} failed twice with the same error: evolve it`;
   if (s.paused) return "the run is paused";
   if (running(s).length >= s.cap) return `cap reached: ${s.cap} agents running`;
-  if (n.phase === "exec") {
-    if (!s.approved) return "exec needs an approved spec";
-    const waiting = [...s.nodes.values()].filter((o) => o.phase === "exec" && (o.wave ?? 0) < (n.wave ?? 0) && o.status !== "done");
+  if (n.phase === "exec" && n.wave !== undefined) {
+    const waiting = [...s.nodes.values()].filter((o) => o.phase === "exec" && o.wave !== undefined && o.wave < n.wave! && o.status !== "done");
     if (waiting.length) return `wave ${n.wave} waits for ${waiting.map((o) => o.id).join(", ")}`;
   }
   return null;
@@ -111,13 +109,11 @@ export function apply(s: State, e: Event): string | null {
   switch (e.kind) {
     case "cycle_open": {
       const start = text(e.data, "start") as Phase | null;
-      if (!start || !WORK.includes(start)) return "cycle_open needs data.start: grill, verify, or exec";
-      const approved = e.data?.approved === true;
-      if (start === "exec" && !approved) return "a cycle can start at exec only with an approved spec";
+      if (start !== "grill" && start !== "exec") return "cycle_open needs data.start: grill or exec";
       const cap = e.data?.cap;
       const retryCap = e.data?.retryCap;
       Object.assign(s, {
-        cycle: e.cycle, phase: start, approved, slug: text(e.data, "slug") ?? "",
+        cycle: e.cycle, phase: start, slug: text(e.data, "slug") ?? "",
         cap: typeof cap === "number" && cap > 0 ? cap : 4,
         retryCap: typeof retryCap === "number" && retryCap > 0 ? retryCap : DEFAULT_RETRY_CAP,
       });
@@ -130,11 +126,11 @@ export function apply(s: State, e: Event): string | null {
       if (!WORK.includes(s.phase)) return `no nodes can be added in phase ${s.phase}`;
       const files = Array.isArray(e.data?.files) ? (e.data!.files as unknown[]).map(String) : [];
       let wave: number | undefined;
-      if (s.phase === "exec") {
-        const w = e.data?.wave;
-        if (typeof w !== "number" || !Number.isInteger(w) || w < 1) return "an exec node needs data.wave, an integer from 1";
+      if (s.phase === "exec" && e.data?.wave !== undefined) {
+        const w = e.data.wave;
+        if (typeof w !== "number" || !Number.isInteger(w) || w < 1) return "data.wave of an exec node must be an integer from 1";
         wave = w;
-        const started = [...s.nodes.values()].filter((o) => o.phase === "exec" && o.status !== "pending").map((o) => o.wave ?? 0);
+        const started = [...s.nodes.values()].filter((o) => o.phase === "exec" && o.wave !== undefined && o.status !== "pending").map((o) => o.wave!);
         if (started.length && w < Math.max(...started)) return `wave ${w} is lower than wave ${Math.max(...started)}, which already started`;
         for (const o of s.nodes.values()) {
           if (o.phase !== "exec" || o.wave !== w) continue;
@@ -216,19 +212,13 @@ export function apply(s: State, e: Event): string | null {
       s.phase = to;
       break;
     }
-    case "approved": {
-      if (s.phase !== "gate") return `approved is valid only at the gate, the cycle is in ${s.phase}`;
-      s.phase = "exec";
-      s.approved = true;
-      break;
-    }
     case "comment":
     case "followup": {
       if (!text(e.data, "text")) return `${e.kind} needs data.text`;
       break;
     }
     case "coord_start": {
-      // A coordinator or classifier is not a node: it runs the phase, so it is not in the cap or the barrier.
+      // A coordinator (the driver or a route agent) is not a node: it is not in the cap or the barrier.
       if (!text(e.data, "role") || !text(e.data, "id")) return "coord_start needs data.role and data.id";
       break;
     }

@@ -34,21 +34,21 @@ test("needs: the newest blocked comment, until a coordinator or node starts; its
   const env = setup();
   toExec(env.run);
   expect(needsOf(env.run)).toBeNull();
-  add(env.run, "comment", undefined, { text: "blocked: unit needs git: git log --oneline -n 3" });
-  expect(needsOf(env.run)).toMatchObject({ role: "unit", tool: "git", command: "git log --oneline -n 3", prefix: "git log", phase: "exec", floor: "env" });
+  add(env.run, "comment", undefined, { text: "blocked: implement needs git: git log --oneline -n 3" });
+  expect(needsOf(env.run)).toMatchObject({ role: "implement", tool: "git", command: "git log --oneline -n 3", prefix: "git log", phase: "exec", floor: "env" });
   expect(status(env.run).needs?.prefix).toBe("git log");
-  add(env.run, "comment", undefined, { text: "blocked: unit needs git push: git push origin HEAD" });
+  add(env.run, "comment", undefined, { text: "blocked: implement needs git push: git push origin HEAD" });
   expect(needsOf(env.run)).toMatchObject({ key: "bash", floor: "lift", deniedBy: "Bash(git push:*)" });
   deny(env.repo, "exec", "kubectl delete");
-  add(env.run, "comment", undefined, { text: "blocked: unit needs kubectl: kubectl delete pod web-1" });
+  add(env.run, "comment", undefined, { text: "blocked: implement needs kubectl: kubectl delete pod web-1" });
   expect(needsOf(env.run)).toMatchObject({ floor: "project", deniedBy: "Bash(kubectl delete:*)", prefix: "kubectl delete pod" });
-  add(env.run, "comment", undefined, { text: "blocked: unit needs sudo: sudo ls" });
+  add(env.run, "comment", undefined, { text: "blocked: implement needs sudo: sudo ls" });
   expect(needsOf(env.run)!.floor).toBe("never");
   // A note, not a command: no button.
-  add(env.run, "comment", undefined, { text: "blocked: fact-finder needs cluster access: kubectl/helm not allowed, the MCP needs a browser login" });
+  add(env.run, "comment", undefined, { text: "blocked: find-proof needs cluster access: kubectl/helm not allowed, the MCP needs a browser login" });
   expect(needsOf(env.run)!.floor).toBe("env");
-  add(env.run, "node_add", "u1", { role: "unit", wave: 100, files: ["a.ts"] });
-  spawnNode(env.run, "unit", "u1", "do it");
+  add(env.run, "node_add", "u1", { role: "implement", wave: 100, files: ["a.ts"] });
+  spawnNode(env.run, "implement", "u1", "do it");
   expect(needsOf(env.run)).toBeNull();
   expect([allowPrefix("pnpm test src/x"), allowPrefix("go test ./..."), allowPrefix("./scripts/gen.sh --all"), allowPrefix("kubectl get pods -n web"), allowPrefix("kubectl --help")])
     .toEqual(["pnpm test", "go test", "./scripts/gen.sh", "kubectl get pods", "kubectl"]);
@@ -58,9 +58,9 @@ test("needs: a blocked MCP tool is checked as a tool, so the floor rule that den
   const env = setup();
   writeFileSync(join(env.home, "deny-floor.json"), JSON.stringify({ permissions: { deny: ["Bash(git push:*)", "mcp__claude_ai_Gmail", "mcp__claude_ai_Slack__slack_send_message"] } }));
   toExec(env.run);
-  add(env.run, "comment", undefined, { text: "blocked: unit needs mcp__claude_ai_Slack__slack_send_message: mcp__claude_ai_Slack__slack_send_message" });
+  add(env.run, "comment", undefined, { text: "blocked: implement needs mcp__claude_ai_Slack__slack_send_message: mcp__claude_ai_Slack__slack_send_message" });
   expect(needsOf(env.run)).toMatchObject({ key: "tools", floor: "lift", deniedBy: "mcp__claude_ai_Slack__slack_send_message" });
-  add(env.run, "comment", undefined, { text: "blocked: unit needs Gmail: mcp__claude_ai_Gmail__send_email" });
+  add(env.run, "comment", undefined, { text: "blocked: implement needs Gmail: mcp__claude_ai_Gmail__send_email" });
   expect(needsOf(env.run)).toMatchObject({ key: "tools", prefix: "mcp__claude_ai_Gmail__send_email", floor: "lift", deniedBy: "mcp__claude_ai_Gmail" });
   // The run window lifts with that key: the floor rule that blocks the tool is lifted.
   expect(force(env.repo, "exec", "tools", "mcp__claude_ai_Gmail__send_email").lifts).toEqual(["mcp__claude_ai_Gmail"]);
@@ -68,7 +68,7 @@ test("needs: a blocked MCP tool is checked as a tool, so the floor rule that den
 
 test("needs in grill: the phase is grill, so a lift goes to the grill phase; notes are refused as rules", () => {
   const env = setup();
-  add(env.run, "comment", undefined, { text: "blocked: fact-finder needs git: git log -n 1" });
+  add(env.run, "comment", undefined, { text: "blocked: find-proof needs git: git log -n 1" });
   expect(needsOf(env.run)!.phase).toBe("grill");
   expect(commandLike("kubectl get pods")).toBe(true);
   expect(commandLike("./scripts/gen.sh")).toBe(true);
@@ -83,8 +83,8 @@ test("lessons: one line each, no duplicates; every node's task points at the fil
   addLesson(env.repo, "Tests: `pnpm test <paths>`; `npx vitest` is denied.");
   const text = lessons(env.repo).text;
   expect(text.match(/npx vitest/g)).toHaveLength(1);
-  add(env.run, "node_add", "a", { role: "fact-finder" });
-  spawnNode(env.run, "fact-finder", "a", "find it");
+  add(env.run, "node_add", "a", { role: "find-proof" });
+  spawnNode(env.run, "find-proof", "a", "find it");
   const run = hcCalls(env).filter((c) => c[0] === "run").pop()!;
   expect(run[run.length - 1]).toContain(`Lessons from earlier blocks in this repo: ${join(env.repo, ".forge", "lessons.md")}`);
 });

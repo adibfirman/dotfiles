@@ -10,7 +10,7 @@ describe("spawn", () => {
     const env = setup();
     process.env.HC_TERMINAL_ID = "t1";
     add(env.run, "node_add", "facts-auth");
-    const r = spawnNode(env.run, "fact-finder", "facts-auth", "Find where tokens are refreshed.");
+    const r = spawnNode(env.run, "find-proof", "facts-auth", "Find where tokens are refreshed.");
     expect(r.status).toBe("started");
     const [call] = hcCalls(env);
     expect(call.slice(0, 3)).toEqual(["run", "--bg", "--json"]);
@@ -22,7 +22,7 @@ describe("spawn", () => {
     expect(settings.env).toMatchObject({ FORGE_RUN: env.run.dir, FORGE_NODE: "facts-auth-g0" });
     expect(settings.env.PATH.split(":")).toEqual(expect.arrayContaining((process.env.PATH ?? "").split(":").filter(Boolean)));
     const prompt = require("node:fs").readFileSync(call[call.indexOf("--append-system-prompt-file") + 1], "utf8");
-    expect(prompt).toBe("You are _common.\n\n---\n\nYou are fact-finder.\n");
+    expect(prompt).toBe("You are _common.\n\n---\n\nYou are find-proof.\n");
     expect(settings.permissions.deny).toContain("Bash(git push:*)");
     expect(settings.attribution).toEqual({ commit: "", pr: "" });
     expect(settings.claudeMdExcludes).toBeUndefined(); // the user's own CLAUDE.md loads
@@ -35,17 +35,17 @@ describe("spawn", () => {
   test("a coordinator role cannot be spawned as a node", async () => {
     const env = setup();
     add(env.run, "node_add", "coord");
-    expect(() => spawnNode(env.run, "grill-coord", "coord", "BOOT")).toThrow(/use forge coord/);
+    expect(() => spawnNode(env.run, "drive", "coord", "BOOT")).toThrow(/use forge coord/);
   });
 
   test("queues at the cap and starts the queued node when a slot frees", async () => {
     const env = setup({ cap: 1 });
     add(env.run, "node_add", "a");
     add(env.run, "node_add", "b");
-    expect(spawnNode(env.run, "fact-finder", "a", "task a").status).toBe("started");
-    const q = spawnNode(env.run, "fact-finder", "b", "task b");
+    expect(spawnNode(env.run, "find-proof", "a", "task a").status).toBe("started");
+    const q = spawnNode(env.run, "find-proof", "b", "task b");
     expect(q).toMatchObject({ status: "queued", reason: "cap reached: 1 agents running" });
-    expect(status(env.run).queue).toEqual([{ node: "b", role: "fact-finder" }]);
+    expect(status(env.run).queue).toEqual([{ node: "b", role: "find-proof" }]);
     add(env.run, "node_done", "a");
     const started = drainQueue(env.run);
     expect(started.map((s) => [s.node, s.status])).toEqual([["b", "started"]]);
@@ -58,8 +58,8 @@ describe("spawn", () => {
     toExec(env.run);
     add(env.run, "node_add", "u1", { wave: 1, files: ["a"] });
     add(env.run, "node_add", "u2", { wave: 2, files: ["a"] });
-    expect(spawnNode(env.run, "unit", "u2", "task 2").status).toBe("queued");
-    spawnNode(env.run, "unit", "u1", "task 1");
+    expect(spawnNode(env.run, "implement", "u2", "task 2").status).toBe("queued");
+    spawnNode(env.run, "implement", "u1", "task 1");
     add(env.run, "node_done", "u1");
     expect(drainQueue(env.run).map((s) => s.node)).toEqual(["u2"]);
   });
@@ -68,15 +68,15 @@ describe("spawn", () => {
     const env = setup();
     add(env.run, "node_add", "a");
     add(env.run, "pause");
-    expect(() => spawnNode(env.run, "fact-finder", "a", "x")).toThrow(/paused/);
-    expect(() => spawnNode(env.run, "fact-finder", "zzz", "x")).toThrow(/unknown node zzz/);
+    expect(() => spawnNode(env.run, "find-proof", "a", "x")).toThrow(/paused/);
+    expect(() => spawnNode(env.run, "find-proof", "zzz", "x")).toThrow(/unknown node zzz/);
   });
 
   test("an unsent first message: read the screen, then send once", async () => {
     const env = setup();
     process.env.FAKE_HC_MODE = "unsent";
     add(env.run, "node_add", "a");
-    const r = spawnNode(env.run, "fact-finder", "a", "Find the retry logic in payments.");
+    const r = spawnNode(env.run, "find-proof", "a", "Find the retry logic in payments.");
     expect(r.recovered).toBe(true);
     const calls = hcCalls(env).map((c) => c[0]);
     expect(calls).toContain("run");
@@ -88,14 +88,14 @@ describe("spawn", () => {
     const env = setup();
     process.env.FAKE_HC_MODE = "trust";
     add(env.run, "node_add", "a");
-    expect(spawnNode(env.run, "fact-finder", "a", "x").trusted).toBe(true);
+    expect(spawnNode(env.run, "find-proof", "a", "x").trusted).toBe(true);
     expect(hcCalls(env).find((c) => c[0] === "keys")).toEqual(["keys", "t-f-local-task-1-a-g0", "down", "enter"]);
   });
 
   test("no trust dialog, no keys", async () => {
     const env = setup();
     add(env.run, "node_add", "a");
-    expect(spawnNode(env.run, "fact-finder", "a", "x").trusted).toBe(false);
+    expect(spawnNode(env.run, "find-proof", "a", "x").trusted).toBe(false);
     expect(hcCalls(env).map((c) => c[0])).toEqual(["run", "read"]);
   });
 
@@ -105,7 +105,7 @@ describe("spawn", () => {
     const env = setup();
     add(env.run, "node_add", "a");
     process.env.FAKE_HC_SCREENS = JSON.stringify([addDir(env.run.dir)]);
-    const r = spawnNode(env.run, "fact-finder", "a", "x");
+    const r = spawnNode(env.run, "find-proof", "a", "x");
     expect(r.stuck).toBe(false);
     expect(hcCalls(env).filter((c) => c[0] === "keys")).toEqual([["keys", "t-f-local-task-1-a-g0", "down", "enter"]]);
   });
@@ -114,7 +114,7 @@ describe("spawn", () => {
     const env = setup();
     add(env.run, "node_add", "a");
     process.env.FAKE_HC_SCREENS = JSON.stringify([addDir("/somewhere/else")]);
-    const r = spawnNode(env.run, "fact-finder", "a", "x");
+    const r = spawnNode(env.run, "find-proof", "a", "x");
     expect(r.stuck).toBe(true);
     expect(hcCalls(env).map((c) => c[0])).not.toContain("keys");
     expect(loadState(env.run).state.nodes.get("a")?.status).toBe("failed");
@@ -124,7 +124,7 @@ describe("spawn", () => {
     const env = setup();
     add(env.run, "node_add", "a");
     process.env.FAKE_HC_SCREENS = JSON.stringify([" ❯ No, exit\n   Yes, I trust this folder", addDir(env.run.dir)]);
-    const r = spawnNode(env.run, "fact-finder", "a", "x");
+    const r = spawnNode(env.run, "find-proof", "a", "x");
     expect(r).toMatchObject({ trusted: true, stuck: false });
     expect(hcCalls(env).filter((c) => c[0] === "keys")).toHaveLength(2);
   });
@@ -132,9 +132,9 @@ describe("spawn", () => {
   test("a retry ends the old terminal before it reuses the name", async () => {
     const env = setup();
     add(env.run, "node_add", "a");
-    spawnNode(env.run, "fact-finder", "a", "x");
+    spawnNode(env.run, "find-proof", "a", "x");
     add(env.run, "node_fail", "a", { sig: "E1" });
-    spawnNode(env.run, "fact-finder", "a", "x");
+    spawnNode(env.run, "find-proof", "a", "x");
     const calls = hcCalls(env).map((c) => c[0]);
     expect(calls.filter((c) => c === "run")).toHaveLength(2);
     expect(calls.indexOf("kill")).toBeGreaterThan(calls.indexOf("run"));
@@ -145,14 +145,14 @@ describe("spawn", () => {
     const env = setup();
     process.env.FAKE_HC_MODE = "fail";
     add(env.run, "node_add", "a");
-    expect(() => spawnNode(env.run, "fact-finder", "a", "x")).toThrow(/hc run failed/);
+    expect(() => spawnNode(env.run, "find-proof", "a", "x")).toThrow(/hc run failed/);
     const n = loadState(env.run).state.nodes.get("a")!;
     expect([n.status, n.lastSig]).toEqual(["failed", "spawn: hc run failed"]);
   });
 
   test("terminal names fit hc's 32 characters", async () => {
     expect(terminalName("ABC-123", 2, "facts", 0)).toBe("f-abc-123-2-facts-g0");
-    const long = terminalName("ABC-12345", 12, "fact-finder-payment-retry-backoff", 3);
+    const long = terminalName("ABC-12345", 12, "find-proof-payment-retry-backoff", 3);
     expect(long.length).toBe(32);
     expect(long).toMatch(/^[a-z0-9_-]+$/);
   });
@@ -176,10 +176,10 @@ describe("CLI", () => {
     add(env.run, "node_add", "a");
     const f = require("node:path").join(env.root, "task-a.md");
     require("node:fs").writeFileSync(f, "Model /\\ this `safely`; with $vars\n");
-    expect(await quiet(() => main(["spawn", "fact-finder", "a", "--task-file", f]))).toBe(0);
+    expect(await quiet(() => main(["spawn", "find-proof", "a", "--task-file", f]))).toBe(0);
     const run = hcCalls(env).find((c) => c[0] === "run")!;
     expect(run[run.length - 1].startsWith("Model /\\ this `safely`; with $vars")).toBe(true);
-    expect(await quiet(() => main(["spawn", "fact-finder", "a", "--task-file", "/nope"]))).toBe(2);
+    expect(await quiet(() => main(["spawn", "find-proof", "a", "--task-file", "/nope"]))).toBe(2);
   });
 
   test("exit codes: ok, refused, usage, queued", async () => {
@@ -187,11 +187,11 @@ describe("CLI", () => {
     process.env.FORGE_RUN = env.run.dir;
     expect(await quiet(() => main(["append", "node_add", "--node", "a"]))).toBe(0);
     expect(await quiet(() => main(["append", "node_add", "--node", "b"]))).toBe(0);
-    expect(await quiet(() => main(["append", "approved"]))).toBe(1);
+    expect(await quiet(() => main(["append", "phase_done"]))).toBe(1);
     expect(await quiet(() => main(["append", "nope"]))).toBe(2);
     expect(await quiet(() => main(["append", "comment", "--data", "{bad"]))).toBe(2);
-    expect(await quiet(() => main(["spawn", "fact-finder", "a", "task a"]))).toBe(0);
-    expect(await quiet(() => main(["spawn", "fact-finder", "b", "task b"]))).toBe(3);
+    expect(await quiet(() => main(["spawn", "find-proof", "a", "task a"]))).toBe(0);
+    expect(await quiet(() => main(["spawn", "find-proof", "b", "task b"]))).toBe(3);
     expect(await quiet(() => main(["append", "node_done", "--node", "a"]))).toBe(0);
     expect(status(env.run).nodes.find((n) => n.id === "b")!.status).toBe("running");
   });
@@ -200,15 +200,15 @@ describe("CLI", () => {
     const env = setup();
     add(env.run, "node_add", "a", { role: "asker" });
     const s = status(env.run);
-    expect(s).toMatchObject({ cycle: 1, cycleDir: "001-initial", phase: "grill", approved: false, cap: 4, running: 0 });
+    expect(s).toMatchObject({ cycle: 1, cycleDir: "001-initial", phase: "grill", cap: 4, running: 0 });
     expect(s.nodes).toEqual([{ id: "a", phase: "grill", gen: 0, status: "pending", sameErr: 0, fails: 0, role: "asker" }]);
   });
 });
 
 test("allowedFor: anything a deny rule does not cover is allowed (bypass mode)", () => {
-  const env = setup({ sources: "## exec\n- deny: kubectl delete\n## unit\n- deny: pnpm publish\n" });
+  const env = setup({ sources: "## exec\n- deny: kubectl delete\n## implement\n- deny: pnpm publish\n" });
   toExec(env.run);
-  add(env.run, "node_add", "u1", { role: "unit", wave: 1 });
+  add(env.run, "node_add", "u1", { role: "implement", wave: 1 });
   expect(allowedFor(env.run, "u1", "pnpm   lint --fix")).toEqual({ node: "u1", command: "pnpm lint --fix", allowed: true });
   expect(allowedFor(env.run, "u1", "pnpm publish --tag x")).toMatchObject({ allowed: false, deniedBy: "Bash(pnpm publish:*)" });
   expect(allowedFor(env.run, "u1", "kubectl delete pod x")).toMatchObject({ allowed: false, deniedBy: "Bash(kubectl delete:*)" });
@@ -219,7 +219,7 @@ test("allowedFor: anything a deny rule does not cover is allowed (bypass mode)",
 test("allowedFor: MCP tools and tool rules are checked as tools, not as shell commands", () => {
   const env = setup({ sources: "## exec\n- deny: mcp__sentry, WebFetch\n" });
   toExec(env.run);
-  add(env.run, "node_add", "u1", { role: "unit", wave: 1 });
+  add(env.run, "node_add", "u1", { role: "implement", wave: 1 });
   expect(allowedFor(env.run, "u1", "mcp__sentry__search_issues")).toMatchObject({ allowed: false, deniedBy: "mcp__sentry" });
   expect(allowedFor(env.run, "u1", "WebFetch")).toMatchObject({ allowed: false, deniedBy: "WebFetch" });
   expect(allowedFor(env.run, "u1", "mcp__context7__query-docs")).toMatchObject({ allowed: true });

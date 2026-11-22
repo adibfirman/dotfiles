@@ -27,3 +27,16 @@ export function bend(dirArg: string): { code: number; verdict: "PASS" | "FAIL" |
   const verdict = failed ? "FAIL" : out.includes("ALL PROOFS CHECK") ? "PASS" : "ERROR";
   return { code: r.status ?? 1, verdict, tail: out.split("\n").slice(-25).join("\n") };
 }
+
+/**
+ * Bend accepts a LAWS.bend when its only error is the count of open laws. Each law with no proof is open, and bend then
+ * exits with 1 and prints one line, `Error: <n> TODO found.`. Any other `Error:` line (a syntax or type error) rejects the file.
+ */
+export function lawsAccepted(dirArg: string): boolean {
+  const dir = resolve(dirArg);
+  if (!existsSync(join(dir, "LAWS.bend"))) return false;
+  const r = spawnSync(bendBin(), ["LAWS.bend"], { cwd: dir, encoding: "utf8", env: { ...process.env, BEND_NO_TELEMETRY: "1" }, timeout: 10 * 60_000 });
+  if (r.status === 0) return true;
+  const errors = `${r.stdout ?? ""}${r.stderr ?? ""}`.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("Error:"));
+  return errors.length === 1 && /^Error: \d+ TODO found\.$/.test(errors[0]);
+}

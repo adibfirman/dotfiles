@@ -27,7 +27,7 @@ test("every agent loads the registry servers with no strict MCP config, so conne
   const env = setup();
   const fs = require("node:fs");
   fs.writeFileSync(join(env.home, "deny-floor.json"), JSON.stringify({ permissions: { deny: ["Bash(git push:*)", "mcp__claude_ai_Slack"] } }));
-  const { args } = claudeArgs(env.run, "grill", "fact-finder", "f1", currentCycleDir(env.run));
+  const { args } = claudeArgs(env.run, "grill", "find-proof", "f1", currentCycleDir(env.run));
   expect(args).not.toContain("--strict-mcp-config");
   const denied = args.slice(args.indexOf("--disallowedTools") + 1, args.indexOf("--add-dir"));
   expect(denied).toContain("mcp__claude_ai_Slack");

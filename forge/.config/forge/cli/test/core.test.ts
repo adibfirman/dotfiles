@@ -3,179 +3,307 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { verifyNext, type Act, type Proof, type Role, type Snap, type SnapInv, type SnapNode, type Status } from "../src/core";
+import { execNext, grillNext, verifyNext, type ExecSnap, type GrillSnap, type Role, type SnapLaw, type SnapNode, type Status, type VerifySnap } from "../src/core";
 import type { Outcome } from "../src/facts";
 
-// ---- builders: typed snapshots with the same defaults as the check script ----
+// ---- builders: typed snapshots with the defaults of an idle run ----
 
-const P: Role = "Prove";
-const A: Role = "Approve";
-const T: Role = "Triage";
-
-const none: Proof = { kind: "NoProof" };
-const valid = (node: number): Proof => ({ kind: "Valid", node });
-const stale = (node: number): Proof => ({ kind: "Stale", node });
-const inv = (idx: number, proof: Proof): SnapInv => ({ idx, proof });
-
-function node(o: Partial<SnapNode> & { id: number; role: Role; status: Status }): SnapNode {
-  return { inv: 0, target: 0, outcome: { kind: "Waiting" }, fails: 0, same: 0, blocked: false, used: false, ...o };
-}
-
-function snap(o: Partial<Snap> = {}): Snap {
-  return { nodes: [], invs: [], cap: 4, paused: false, owner: "Agent", verdict: null, fixRounds: 0, written: false, ...o };
-}
-
-// ---- the 29 scenarios, the same as check.ts ----
-
-const scenarios: [string, () => Snap, Act[]][] = [];
-const add = (name: string, s: () => Snap, expected: Act[]) => scenarios.push([name, s, expected]);
-
-// S1 boot
-add("S1 boot", () => snap({ invs: [inv(0, none), inv(1, none)], owner: "Agent" }),
-  [{ kind: "AddProve", inv: 0 }, { kind: "AddProve", inv: 1 }]);
-
-// S2
-add("S2a 2 pending, cap 4", () => snap({ nodes: [node({ id: 1, role: P, status: "Pending" }), node({ id: 2, role: P, status: "Pending" })], cap: 4 }),
-  [{ kind: "Start", node: 1 }, { kind: "Start", node: 2 }]);
-add("S2b 2 pending, cap 1", () => snap({ nodes: [node({ id: 1, role: P, status: "Pending" }), node({ id: 2, role: P, status: "Pending" })], cap: 1 }),
-  [{ kind: "Start", node: 1 }]);
-add("S2c 1 running waiting + 1 pending, cap 1", () => snap({ nodes: [node({ id: 1, role: P, status: "Running" }), node({ id: 2, role: P, status: "Pending" })], cap: 1 }),
-  [{ kind: "Wait" }]);
-
-// S3 / S4
-add("S3 prove running Pass", () => snap({ nodes: [node({ id: 1, role: P, status: "Running", outcome: { kind: "Pass" } })] }),
-  [{ kind: "JudgeDone", node: 1 }]);
-add("S4 prove running Cex", () => snap({ nodes: [node({ id: 1, role: P, status: "Running", outcome: { kind: "Cex" } })] }),
-  [{ kind: "JudgeFail", node: 1, sig: 1 }]);
-
-// S5: A failed with Cex and Valid{A}; B finished with Pass and Valid{B}; nothing active
-const s5 = (fixRounds: number) => () => snap({
-  nodes: [
-    node({ id: 1, role: P, inv: 0, status: "Failed", outcome: { kind: "Cex" }, same: 1 }),
-    node({ id: 2, role: P, inv: 1, status: "Finished", outcome: { kind: "Pass" } }),
-  ],
-  invs: [inv(0, valid(1)), inv(1, valid(2))],
-  fixRounds,
+const node = (o: Partial<SnapNode> & { id: number; role: Role; status: Status }): SnapNode => ({
+  law: 0, target: 0, wave: 0, outcome: { kind: "Waiting" }, fails: 0, same: 0, blocked: false, used: false, ...o,
 });
-add("S5a AddFix fix_rounds 0", s5(0), [{ kind: "AddFix", fix: "Free", fromApprover: false }]);
-add("S5b AddFix fix_rounds 1", s5(1), [{ kind: "AddFix", fix: "NoNewRule", fromApprover: false }]);
-add("S5c AddFix fix_rounds 2", s5(2), [{ kind: "AddFix", fix: "WeakenOnly", fromApprover: false }]);
-add("S5d AddFix fix_rounds 3", s5(3), [{ kind: "AddFix", fix: "WeakenOnly", fromApprover: false }]);
+const grill = (o: Partial<GrillSnap> = {}): GrillSnap => ({
+  nodes: [], cap: 4, paused: false, mode: "Me", asked: 0, answered: 0, maxRounds: 3, spec: false, ...o,
+});
+const verify = (o: Partial<VerifySnap> = {}): VerifySnap => ({
+  nodes: [], laws: [], lawsOk: false, cap: 4, paused: false, genRounds: 0, ...o,
+});
+const exec = (o: Partial<ExecSnap> = {}): ExecSnap => ({
+  nodes: [], cap: 4, paused: false, planned: true, tests: true, faults: 0, fixRounds: 0, maxFix: 2, passed: false, report: false, ...o,
+});
+const lawOf = (idx: number, proof: SnapLaw["proof"]): SnapLaw => ({ idx, proof });
+const fin: Outcome = { kind: "Pass" };
+const broken = (sig: number): Outcome => ({ kind: "Broken", sig });
 
-// S6
-add("S6a Stale A same 1 -> Start A", () => snap({
-  nodes: [
-    node({ id: 1, role: P, inv: 0, status: "Failed", outcome: { kind: "Cex" }, same: 1 }),
-    node({ id: 2, role: P, inv: 1, status: "Finished", outcome: { kind: "Pass" } }),
-  ],
-  invs: [inv(0, stale(1)), inv(1, valid(2))],
-}), [{ kind: "Start", node: 1 }]);
-add("S6b Stale A same 2 -> Evolve A, Start A", () => snap({
-  nodes: [
-    node({ id: 1, role: P, inv: 0, status: "Failed", outcome: { kind: "Cex" }, same: 2 }),
-    node({ id: 2, role: P, inv: 1, status: "Finished", outcome: { kind: "Pass" } }),
-  ],
-  invs: [inv(0, stale(1)), inv(1, valid(2))],
-}), [{ kind: "Evolve", node: 1 }, { kind: "Start", node: 1 }]);
-add("S6c Stale B finished -> AddProve for B's inv", () => snap({
-  nodes: [
-    node({ id: 1, role: P, inv: 0, status: "Finished", outcome: { kind: "Pass" } }),
-    node({ id: 2, role: P, inv: 1, status: "Finished", outcome: { kind: "Pass" } }),
-  ],
-  invs: [inv(0, valid(1)), inv(1, stale(2))],
-}), [{ kind: "AddProve", inv: 1 }]);
+// ---- section 5, the generic rules and the phase rules of the grill phase ----
 
-// S7
-const fin2 = (): SnapNode[] => [
-  node({ id: 1, role: P, inv: 0, status: "Finished", outcome: { kind: "Pass" } }),
-  node({ id: 2, role: P, inv: 1, status: "Finished", outcome: { kind: "Pass" } }),
-];
-const valid2 = (): SnapInv[] => [inv(0, valid(1)), inv(1, valid(2))];
-const approveNode = (): SnapNode => node({ id: 3, role: A, status: "Finished", outcome: { kind: "Approved" } });
-add("S7a not written -> Write", () => snap({ nodes: fin2(), invs: valid2(), written: false }), [{ kind: "Write" }]);
-add("S7b written, owner Me", () => snap({ nodes: fin2(), invs: valid2(), written: true, owner: "Me" }),
-  [{ kind: "EndPhase" }, { kind: "OpenGate" }, { kind: "Stop" }]);
-add("S7c written, owner Agent, NoVerdict", () => snap({ nodes: fin2(), invs: valid2(), written: true, owner: "Agent" }),
-  [{ kind: "AddApprove" }]);
-add("S7d verdict Approved", () => snap({ nodes: [...fin2(), approveNode()], invs: valid2(), written: true, owner: "Agent", verdict: { kind: "Approved" } }),
-  [{ kind: "EndPhase" }, { kind: "AgentApprove" }, { kind: "Stop" }]);
-add("S7e verdict SendFix", () => snap({ nodes: [...fin2(), approveNode()], invs: valid2(), written: true, owner: "Agent", verdict: { kind: "SendFix" } }),
-  [{ kind: "AddFix", fix: "Free", fromApprover: true }]);
-add("S7f verdict Regrill", () => snap({ nodes: [...fin2(), approveNode()], invs: valid2(), written: true, owner: "Agent", verdict: { kind: "Regrill" } }),
-  [{ kind: "Regrill" }]);
-
-// S8
-const failedBroken = (same: number, sig: number, blocked = false): SnapNode =>
-  node({ id: 1, role: P, inv: 0, status: "Failed", outcome: { kind: "Broken", sig }, same, blocked });
-const triageNode = (outcome: Outcome, used = false): SnapNode =>
-  node({ id: 2, role: T, target: 1, status: "Finished", outcome, used });
-add("S8a Broken 5 same 1 -> Start", () => snap({ nodes: [failedBroken(1, 5)], invs: [inv(0, none)] }), [{ kind: "Start", node: 1 }]);
-add("S8b Broken 5 same 2 -> AddTriage", () => snap({ nodes: [failedBroken(2, 5)], invs: [inv(0, none)] }), [{ kind: "AddTriage", target: 1 }]);
-add("S8c Broken 2 same 1 -> AddTriage", () => snap({ nodes: [failedBroken(1, 2)], invs: [inv(0, none)] }), [{ kind: "AddTriage", target: 1 }]);
-add("S8d Triage Retry, target same 2 -> Evolve, Start", () => snap({ nodes: [failedBroken(2, 5), triageNode({ kind: "Retry" })], invs: [inv(0, none)] }),
-  [{ kind: "Evolve", node: 1 }, { kind: "Start", node: 1 }]);
-add("S8e Triage GiveUp -> Block", () => snap({ nodes: [failedBroken(2, 5), triageNode({ kind: "GiveUp" })], invs: [inv(0, none)] }),
-  [{ kind: "Block", node: 1 }]);
-add("S8f blocked failed node, nothing open -> Stop", () => snap({ nodes: [failedBroken(1, 5, true)], invs: [inv(0, valid(1))] }),
-  [{ kind: "Stop" }]);
-
-// S9
-add("S9 paused with pending nodes", () => snap({ nodes: [node({ id: 1, role: P, status: "Pending" }), node({ id: 2, role: P, status: "Pending" })], paused: true }),
-  [{ kind: "Wait" }]);
-
-// S10: cap 0, A failed Cex with Valid{A}, B finished Pass: rule 7 needs a start but cap is 0, so Stop.
-add("S10 cap 0, rule 7 fix needed -> Stop", () => snap({
-  nodes: [node({ id: 1, role: P, inv: 0, status: "Failed", outcome: { kind: "Cex" } }), node({ id: 2, role: P, inv: 1, status: "Finished", outcome: { kind: "Pass" } })],
-  invs: [inv(0, valid(1)), inv(1, valid(2))],
-  cap: 0,
-}), [{ kind: "Stop" }]);
-// S11: one blocked Pending node, cap 4, invariant Valid: not active, not Finished, so Stop.
-add("S11 one blocked pending node -> Stop", () => snap({
-  nodes: [node({ id: 1, role: P, status: "Pending", blocked: true })], invs: [inv(0, valid(1))], cap: 4,
-}), [{ kind: "Stop" }]);
-// S12: cap 0, all Finished, written, owner Agent, NoVerdict: AddApprove needs a place, so Stop.
-add("S12 cap 0, approve needed -> Stop", () => snap({ nodes: fin2(), invs: valid2(), written: true, owner: "Agent", cap: 0 }), [{ kind: "Stop" }]);
-
-test("the border has 29 scenarios", () => {
-  expect(scenarios.length).toBe(29);
+test("G1: a paused snapshot gives [Wait] in all three phases", () => {
+  expect(grillNext(grill({ paused: true, nodes: [node({ id: 1, role: "Grill", status: "Pending" })] }))).toEqual([{ kind: "Wait" }]);
+  expect(verifyNext(verify({ paused: true, nodes: [node({ id: 1, role: "Proof", status: "Pending" })] }))).toEqual([{ kind: "Wait" }]);
+  expect(execNext(exec({ paused: true, nodes: [node({ id: 1, role: "Impl", status: "Pending", wave: 1 })] }))).toEqual([{ kind: "Wait" }]);
 });
 
-for (const [name, s, expected] of scenarios) {
-  test(name, () => {
-    expect(verifyNext(s())).toEqual(expected);
-  });
-}
+test("G2: a Running node with Pass gives JudgeDone", () => {
+  expect(grillNext(grill({ nodes: [node({ id: 1, role: "Grill", status: "Running", outcome: fin })] })))
+    .toEqual([{ kind: "JudgeDone", node: 1 }]);
+});
 
-test("the border reads every action kind across the scenarios", () => {
-  const kinds = new Set(scenarios.flatMap(([, s]) => verifyNext(s()).map((a) => a.kind)));
-  const all: Act["kind"][] = [
-    "AddApprove", "AddFix", "AddProve", "AddTriage", "AgentApprove", "Block", "Evolve", "EndPhase", "JudgeDone",
-    "JudgeFail", "OpenGate", "Regrill", "Start", "Stop", "Wait", "Write",
+test("G2: a Running node with Cex gives JudgeFail with signature 1", () => {
+  expect(grillNext(grill({ nodes: [node({ id: 1, role: "Grill", status: "Running", outcome: { kind: "Cex" } })] })))
+    .toEqual([{ kind: "JudgeFail", node: 1, sig: 1 }]);
+});
+
+test("G2: a Running node with Broken gives JudgeFail with its own signature", () => {
+  expect(grillNext(grill({ nodes: [node({ id: 1, role: "Grill", status: "Running", outcome: broken(5) })] })))
+    .toEqual([{ kind: "JudgeFail", node: 1, sig: 5 }]);
+});
+
+test("G3: a Retry answer for a target with same 2 gives Evolve, then Start", () => {
+  const nodes = [
+    node({ id: 1, role: "Impl", status: "Failed", outcome: broken(5), same: 2, wave: 1 }),
+    node({ id: 2, role: "Triage", status: "Finished", outcome: { kind: "Retry" }, target: 1 }),
   ];
-  expect([...kinds].sort()).toEqual([...all].sort());
-  expect(kinds.size).toBe(16);
+  expect(execNext(exec({ nodes }))).toEqual([{ kind: "Evolve", node: 1 }, { kind: "Start", node: 1 }]);
 });
 
-// ---- wrong input: each one throws, and the message names the field ----
-
-test("an unknown role throws", () => {
-  expect(() => verifyNext(snap({ nodes: [node({ id: 1, role: "Nope" as any, status: "Pending" })] }))).toThrow("role");
+test("G3: a Retry answer for a target with same 1 gives Start only", () => {
+  const nodes = [
+    node({ id: 1, role: "Impl", status: "Failed", outcome: broken(5), same: 1, wave: 1 }),
+    node({ id: 2, role: "Triage", status: "Finished", outcome: { kind: "Retry" }, target: 1 }),
+  ];
+  expect(execNext(exec({ nodes }))).toEqual([{ kind: "Start", node: 1 }]);
 });
 
-test("an unknown outcome kind throws", () => {
-  expect(() => verifyNext(snap({ nodes: [node({ id: 1, role: P, status: "Running", outcome: { kind: "Nope" } as any })] }))).toThrow("outcome");
+test("G3: a GiveUp answer gives Block", () => {
+  const nodes = [
+    node({ id: 1, role: "Impl", status: "Failed", outcome: broken(5), same: 2, wave: 1 }),
+    node({ id: 2, role: "Triage", status: "Finished", outcome: { kind: "GiveUp" }, target: 1 }),
+  ];
+  expect(execNext(exec({ nodes }))).toEqual([{ kind: "Block", node: 1 }]);
 });
 
-test("a negative cap throws", () => {
-  expect(() => verifyNext(snap({ cap: -1 }))).toThrow("cap");
+test("G3: a Retry answer for a blocked target gives nothing, so the run stops", () => {
+  const nodes = [
+    node({ id: 1, role: "Grill", status: "Failed", outcome: broken(5), same: 2, blocked: true }),
+    node({ id: 2, role: "Triage", status: "Finished", outcome: { kind: "Retry" }, target: 1 }),
+  ];
+  expect(grillNext(grill({ nodes }))).toEqual([{ kind: "Stop" }]);
 });
 
-test("a fails of 1.5 throws", () => {
-  expect(() => verifyNext(snap({ nodes: [node({ id: 1, role: P, status: "Pending", fails: 1.5 })] }))).toThrow("fails");
+test("G4: a Failed node with Broken 2 asks for triage", () => {
+  const nodes = [node({ id: 1, role: "Grill", status: "Failed", outcome: broken(2) })];
+  expect(grillNext(grill({ nodes }))).toEqual([{ kind: "AddTriage", target: 1 }]);
 });
 
-test("an owner of Nobody throws", () => {
-  expect(() => verifyNext(snap({ owner: "Nobody" as any }))).toThrow("owner");
+test("G4: a Failed node with same 2 asks for triage", () => {
+  const nodes = [node({ id: 1, role: "Grill", status: "Failed", outcome: broken(5), same: 2 })];
+  expect(grillNext(grill({ nodes }))).toEqual([{ kind: "AddTriage", target: 1 }]);
+});
+
+test("G4: a Failed node with same 1 starts again", () => {
+  const nodes = [node({ id: 1, role: "Grill", status: "Failed", outcome: broken(5), same: 1 })];
+  expect(grillNext(grill({ nodes }))).toEqual([{ kind: "Start", node: 1 }]);
+});
+
+test("G4: a Failed node with a Pending triage node on it gets no action of its own", () => {
+  const nodes = [
+    node({ id: 1, role: "Grill", status: "Failed", outcome: broken(5), same: 1 }),
+    node({ id: 2, role: "Triage", status: "Pending", target: 1 }),
+  ];
+  expect(grillNext(grill({ nodes }))).toEqual([{ kind: "Start", node: 2 }]);
+});
+
+test("G4: a held counterexample proof is not started (PV3 then asks for a fix round)", () => {
+  const nodes = [
+    node({ id: 1, role: "LawGen", status: "Finished", outcome: fin }),
+    node({ id: 2, role: "Proof", status: "Failed", outcome: { kind: "Cex" }, law: 0, same: 1 }),
+  ];
+  expect(verifyNext(verify({ nodes, laws: [lawOf(0, { kind: "Valid", node: 2 })] }))).toEqual([{ kind: "AddLawGen", fix: "Free" }]);
+});
+
+test("G4: a stale counterexample proof starts again, never triage", () => {
+  const nodes = [
+    node({ id: 1, role: "LawGen", status: "Finished", outcome: fin }),
+    node({ id: 2, role: "Proof", status: "Failed", outcome: { kind: "Cex" }, law: 0, same: 1 }),
+  ];
+  expect(verifyNext(verify({ nodes, laws: [lawOf(0, { kind: "Stale", node: 2 })] }))).toEqual([{ kind: "Start", node: 2 }]);
+});
+
+test("G4: a stale counterexample proof with same 2 evolves, then starts", () => {
+  const nodes = [
+    node({ id: 1, role: "LawGen", status: "Finished", outcome: fin }),
+    node({ id: 2, role: "Proof", status: "Failed", outcome: { kind: "Cex" }, law: 0, same: 2 }),
+  ];
+  expect(verifyNext(verify({ nodes, laws: [lawOf(0, { kind: "Stale", node: 2 })] })))
+    .toEqual([{ kind: "Evolve", node: 2 }, { kind: "Start", node: 2 }]);
+});
+
+test("G5: Pending nodes start up to cap minus running", () => {
+  const nodes = [node({ id: 1, role: "Grill", status: "Pending" }), node({ id: 2, role: "Grill", status: "Pending" })];
+  expect(grillNext(grill({ nodes, cap: 4 }))).toEqual([{ kind: "Start", node: 1 }, { kind: "Start", node: 2 }]);
+  expect(grillNext(grill({ nodes, cap: 1 }))).toEqual([{ kind: "Start", node: 1 }]);
+});
+
+test("G5: a running node takes a unit of the cap, so no Pending node starts", () => {
+  const nodes = [node({ id: 1, role: "Grill", status: "Running" }), node({ id: 2, role: "Grill", status: "Pending" })];
+  expect(grillNext(grill({ nodes, cap: 1 }))).toEqual([{ kind: "Wait" }]);
+});
+
+test("G5: an Impl node of wave 2 waits for the Impl nodes of wave 1", () => {
+  const nodes = [
+    node({ id: 1, role: "Impl", status: "Pending", wave: 2 }),
+    node({ id: 2, role: "Impl", status: "Pending", wave: 1 }),
+  ];
+  expect(execNext(exec({ nodes }))).toEqual([{ kind: "Start", node: 2 }]);
+});
+
+test("GW: a Running node with nothing else to do gives Wait", () => {
+  expect(grillNext(grill({ nodes: [node({ id: 1, role: "Grill", status: "Running" })] }))).toEqual([{ kind: "Wait" }]);
+});
+
+test("GS: nothing to do, and no node is active, gives Stop", () => {
+  const nodes = [node({ id: 1, role: "Grill", status: "Failed", outcome: broken(5), same: 0, blocked: true })];
+  expect(grillNext(grill({ nodes }))).toEqual([{ kind: "Stop" }]);
+});
+
+test("PG1: the spec is written and every node is Finished gives EndPhase", () => {
+  expect(grillNext(grill({ spec: true, nodes: [node({ id: 1, role: "Find", status: "Finished", outcome: fin })] })))
+    .toEqual([{ kind: "EndPhase" }]);
+});
+
+test("PG2: an open answer round with every Find node Finished asks for a find round", () => {
+  expect(grillNext(grill({ mode: "Auto", asked: 2, answered: 1, nodes: [node({ id: 1, role: "Find", status: "Finished", outcome: fin })] })))
+    .toEqual([{ kind: "AddFind" }]);
+});
+
+test("PG3: auto mode, every answer in, not the last round: add a question round", () => {
+  expect(grillNext(grill({ mode: "Auto", asked: 1, answered: 1, maxRounds: 3, nodes: [node({ id: 1, role: "Grill", status: "Finished", outcome: fin })] })))
+    .toEqual([{ kind: "AddGrill", last: false }]);
+});
+
+test("PG3: auto mode at the round limit: add the last question round", () => {
+  expect(grillNext(grill({ mode: "Auto", asked: 3, answered: 3, maxRounds: 3 }))).toEqual([{ kind: "AddGrill", last: true }]);
+});
+
+test("PG4: mode me with no Grill node: add the one Grill node", () => {
+  expect(grillNext(grill({ mode: "Me" }))).toEqual([{ kind: "AddGrill", last: false }]);
+});
+
+// ---- the verify phase ----
+
+test("PV1: no LawGen node: add the first law round", () => {
+  expect(verifyNext(verify({ laws: [lawOf(0, { kind: "NoProof" })] }))).toEqual([{ kind: "AddLawGen", fix: "Free" }]);
+});
+
+test("PV2: laws OK and every LawGen node Finished: add a Prove node for a law with no proof", () => {
+  const nodes = [node({ id: 1, role: "LawGen", status: "Finished", outcome: fin })];
+  expect(verifyNext(verify({ nodes, lawsOk: true, laws: [lawOf(0, { kind: "NoProof" })] }))).toEqual([{ kind: "AddProof", law: 0 }]);
+});
+
+test("PV2: a law whose Stale proof node is Finished gets a new Prove node", () => {
+  const nodes = [
+    node({ id: 1, role: "LawGen", status: "Finished", outcome: fin }),
+    node({ id: 2, role: "Proof", status: "Finished", outcome: fin, law: 0 }),
+  ];
+  expect(verifyNext(verify({ nodes, lawsOk: true, laws: [lawOf(0, { kind: "Stale", node: 2 })] }))).toEqual([{ kind: "AddProof", law: 0 }]);
+});
+
+test("PV2: a law with a Running Prove node is Valid, so no second Prove node is added", () => {
+  const nodes = [
+    node({ id: 1, role: "LawGen", status: "Finished", outcome: fin }),
+    node({ id: 2, role: "Proof", status: "Running", law: 0 }),
+  ];
+  expect(verifyNext(verify({ nodes, lawsOk: true, laws: [lawOf(0, { kind: "Valid", node: 2 })] }))).toEqual([{ kind: "Wait" }]);
+});
+
+test("PV3: a held proof with cap 0 gives Stop", () => {
+  const nodes = [
+    node({ id: 1, role: "LawGen", status: "Finished", outcome: fin }),
+    node({ id: 2, role: "Proof", status: "Failed", outcome: { kind: "Cex" }, law: 0, same: 1 }),
+  ];
+  expect(verifyNext(verify({ nodes, cap: 0, laws: [lawOf(0, { kind: "Valid", node: 2 })] }))).toEqual([{ kind: "Stop" }]);
+});
+
+test("PV3: a held proof gives the fix kind of its round: Free, NoNewRule, then WeakenOnly", () => {
+  const nodes = [
+    node({ id: 1, role: "LawGen", status: "Finished", outcome: fin }),
+    node({ id: 2, role: "Proof", status: "Failed", outcome: { kind: "Cex" }, law: 0, same: 1 }),
+  ];
+  const laws = [lawOf(0, { kind: "Valid", node: 2 })];
+  expect(verifyNext(verify({ nodes, laws, genRounds: 0 }))).toEqual([{ kind: "AddLawGen", fix: "Free" }]);
+  expect(verifyNext(verify({ nodes, laws, genRounds: 1 }))).toEqual([{ kind: "AddLawGen", fix: "NoNewRule" }]);
+  expect(verifyNext(verify({ nodes, laws, genRounds: 2 }))).toEqual([{ kind: "AddLawGen", fix: "WeakenOnly" }]);
+});
+
+test("PV3: a blocked counterexample proof is not held, so no fix round is added and the run stops", () => {
+  const nodes = [
+    node({ id: 1, role: "LawGen", status: "Finished", outcome: fin }),
+    node({ id: 2, role: "Proof", status: "Failed", outcome: { kind: "Cex" }, law: 0, same: 1, blocked: true }),
+  ];
+  const laws = [lawOf(0, { kind: "Valid", node: 2 })];
+  expect(verifyNext(verify({ nodes, laws, genRounds: 1 }))).toEqual([{ kind: "Stop" }]);
+});
+
+test("PV4: every node Finished, laws OK, and every law Valid gives EndPhase", () => {
+  const nodes = [
+    node({ id: 1, role: "LawGen", status: "Finished", outcome: fin }),
+    node({ id: 2, role: "Proof", status: "Finished", outcome: fin, law: 0 }),
+  ];
+  expect(verifyNext(verify({ nodes, lawsOk: true, laws: [lawOf(0, { kind: "Valid", node: 2 })] }))).toEqual([{ kind: "EndPhase" }]);
+});
+
+// ---- the exec phase ----
+
+test("PE1: no Brief node: add the brief", () => {
+  expect(execNext(exec({ planned: false }))).toEqual([{ kind: "AddBrief" }]);
+});
+
+test("PE2: a Finished Brief node that is not planned: add the impl nodes", () => {
+  const nodes = [node({ id: 1, role: "Brief", status: "Finished", outcome: fin })];
+  expect(execNext(exec({ nodes, planned: false }))).toEqual([{ kind: "AddImpls" }]);
+});
+
+const planned = (extra: SnapNode[], o: Partial<ExecSnap> = {}): ExecSnap =>
+  exec({ nodes: [node({ id: 1, role: "Brief", status: "Finished", outcome: fin }), node({ id: 2, role: "Impl", status: "Finished", outcome: fin, wave: 1 }), ...extra], ...o });
+
+test("PE3: no failed check yet and tests not run: run the tests", () => {
+  expect(execNext(planned([], { tests: false, faults: 0, fixRounds: 0 }))).toEqual([{ kind: "RunTests" }]);
+});
+
+test("PE3: tests run and no check yet: add a check", () => {
+  expect(execNext(planned([], { tests: true, faults: 0, fixRounds: 0 }))).toEqual([{ kind: "AddCheck" }]);
+});
+
+test("PE4: a fault with fix rounds left: add a fix node", () => {
+  expect(execNext(planned([], { faults: 1, fixRounds: 0, maxFix: 2 }))).toEqual([{ kind: "AddFix" }]);
+});
+
+test("PE4: a fault with no fix rounds left: Stop", () => {
+  expect(execNext(planned([], { faults: 3, fixRounds: 2, maxFix: 2 }))).toEqual([{ kind: "Stop" }]);
+});
+
+test("PE5: passed and no Commit node: add the commit", () => {
+  expect(execNext(planned([], { passed: true }))).toEqual([{ kind: "AddCommit" }]);
+});
+
+test("PE5: passed, commit Finished, no report: write the report", () => {
+  const commit = node({ id: 3, role: "Commit", status: "Finished", outcome: fin });
+  expect(execNext(planned([commit], { passed: true, report: false }))).toEqual([{ kind: "WriteReport" }]);
+});
+
+test("PE5: passed, commit Finished, report written: end the phase", () => {
+  const commit = node({ id: 3, role: "Commit", status: "Finished", outcome: fin });
+  expect(execNext(planned([commit], { passed: true, report: true }))).toEqual([{ kind: "EndPhase" }]);
+});
+
+// ---- the border: a value that the border does not know throws an Error that names it ----
+
+test("border: an unknown role names the field", () => {
+  const bad = { ...node({ id: 1, role: "Grill", status: "Pending" }), role: "Nope" as unknown as Role };
+  expect(() => grillNext(grill({ nodes: [bad] }))).toThrow(/nodes\[0\]\.role: unknown value "Nope"/);
+});
+
+test("border: a negative cap names the field", () => {
+  expect(() => grillNext(grill({ cap: -1 }))).toThrow(/grill snap\.cap must be an integer/);
+});
+
+test("border: an unknown outcome kind names the field", () => {
+  const bad = node({ id: 1, role: "Grill", status: "Running" });
+  bad.outcome = { kind: "Maybe" } as unknown as Outcome;
+  expect(() => grillNext(grill({ nodes: [bad] }))).toThrow(/outcome\.kind: unknown value "Maybe"/);
+});
+
+test("border: a non-boolean flag names the field", () => {
+  expect(() => execNext(exec({ passed: "yes" as unknown as boolean }))).toThrow(/exec snap\.passed must be a boolean/);
 });
 
 // ---- the Bend side: the emitted file is current, and the proofs check ----
@@ -190,7 +318,7 @@ const realBend = [process.env.FORGE_BEND, join(userInfo().homedir, ".bend", "bin
   .filter((c): c is string => Boolean(c))
   .find((c) => existsSync(c)) ?? null;
 
-test("core.mjs is current", () => {
+test("core.mjs is a fresh emit of core.bend", () => {
   if (!realBend) return; // no bend binary: nothing to check
   const out = mkdtempSync(join(tmpdir(), "forge-core-"));
   const target = join(out, "core.mjs");
@@ -208,4 +336,4 @@ test("the proofs check", () => {
   });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   expect(out).toContain("ALL PROOFS CHECK");
-}, 10 * 60_000); // the check takes about 10 seconds; bun's default test timeout is 5 seconds
+}, 10 * 60_000); // the check takes about 90 seconds; bun's default test timeout is 5 seconds
