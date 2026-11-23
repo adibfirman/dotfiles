@@ -32,3 +32,68 @@ export function pasteName(date) {
 export function pasteLine(code, path) {
   return code === 0 ? path : null;
 }
+
+/** The slug of a goal: its first four words, lower case, joined by "-". "run" when no word is left. */
+export function slugOf(goal) {
+  return goal.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").split("-").slice(0, 4).join("-") || "run";
+}
+
+/** The request file text: front matter with branch, repos and refs, then the goal. One writer, read back by parseRequest. */
+export function requestText({ branch, repos = [], refs = [], goal }) {
+  const repoLines = repos.length ? `repos:\n${repos.map((x) => `  - ${x}`).join("\n")}\n` : "";
+  const refLines = refs.length ? `refs:\n${refs.map((x) => `  - ${x}`).join("\n")}\n` : "";
+  return `---\nbranch: ${branch || "none"}\n${repoLines}${refLines}---\n${goal}\n`;
+}
+
+/** Reads the text of requestText back. A text without front matter is all goal. */
+export function parseRequest(text) {
+  const lines = text.split("\n");
+  const end = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
+  if (end < 0) return { branch: "", repos: [], refs: [], goal: text.trim() };
+  let branch = "";
+  const repos = [];
+  const refs = [];
+  let list = null;
+  for (const line of lines.slice(1, end)) {
+    if (line.startsWith("branch:")) {
+      const value = line.slice("branch:".length).trim();
+      branch = value === "none" ? "" : value;
+      list = null;
+    } else if (line === "repos:") {
+      list = repos;
+    } else if (line === "refs:") {
+      list = refs;
+    } else if (list && line.startsWith("  - ")) {
+      list.push(line.slice("  - ".length));
+    }
+  }
+  let goal = lines.slice(end + 1).join("\n");
+  if (goal.endsWith("\n")) goal = goal.slice(0, -1);
+  return { branch, repos, refs, goal };
+}
+
+/** True when a draft can be saved: a space and a repo are picked, and the goal is not blank. */
+export function canSaveDraft({ space, repo, goal }) {
+  return Boolean(space && repo && goal.trim());
+}
+
+/** The file for a draft. A bound file is kept, so later saves rewrite the same draft. Else a new name: slug plus suffix. */
+export function draftFile(dir, bound, goal, suffix) {
+  return typeof bound === "string" && bound ? bound : `${dir}/${slugOf(goal)}-${suffix}.md`;
+}
+
+/** The drafts to show: each file with its parsed request and a title (the goal's first line). Blank goals are dropped. */
+export function draftRows(entries) {
+  const rows = [];
+  for (const { file, text } of entries) {
+    const request = parseRequest(text);
+    if (!request.goal.trim()) continue;
+    rows.push({ file, text, title: request.goal.split("\n")[0], ...request });
+  }
+  return rows;
+}
+
+/** The draft file to delete after a Start: only when Start worked and the draft was bound. Else null. */
+export function draftToRemove(bound, ok) {
+  return ok && typeof bound === "string" && bound ? bound : null;
+}

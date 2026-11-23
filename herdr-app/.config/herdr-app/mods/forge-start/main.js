@@ -4,9 +4,9 @@
 // Opened as: openOverlay({ mod: "forge-start", kind: "dialog", props: { spaces: [{ id, name, folder }] } }).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { props, openOverlay, closeOverlay, theme, exec, home, writeTextFile, notify, run, setShared, settings as appSettings, window } from "herdr";
+import { props, openOverlay, closeOverlay, theme, exec, home, readTextFile, writeTextFile, notify, run, setShared, settings as appSettings, window } from "herdr";
 import * as fs from "fs/promises";
-import { PASTE_SCRIPT, pasteLine, pasteName } from "./model.js";
+import { PASTE_SCRIPT, pasteLine, pasteName, requestText, slugOf, canSaveDraft, draftFile, draftRows, draftToRemove } from "./model.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -36,7 +36,7 @@ export default class ForgeStart extends View {
   init(_props, cx) {
     const p = props() ?? {};
     // Nothing is picked at the start: the run goes to the space you pick, never to the active one on its own.
-    Object.assign(this, { spaces: p.spaces ?? [], space: null, folder: null, overlay: p.overlay, repo: null, runs: [], error: null, busy: null, settings: null, settingsOpen: false, merged: new Set() });
+    Object.assign(this, { spaces: p.spaces ?? [], space: null, folder: null, overlay: p.overlay, repo: null, runs: [], error: null, busy: null, settings: null, settingsOpen: false, merged: new Set(), drafts: [], bound: null, boundText: null });
     this.branchIn = InputState.new({ placeholder: "Branch name, like feat/ABC-123 (empty: this branch)" });
     this.goal = TextareaState.new({ placeholder: "The goal, the rules, and the files it should touch", rows: 5 });
     // References: one per line (a doc URL, a Confluence page, a Jira key, a GitHub link, a file or image path).
@@ -54,9 +54,27 @@ export default class ForgeStart extends View {
   // A click on a space chip: forget what the last space loaded, then load this one.
   pick(cx, s) {
     if (this.busy || s.id === this.space) return;
-    Object.assign(this, { space: s.id, folder: s.folder ?? null, repo: null, runs: [], error: null, settings: null, settingsError: null, lessons: null, notRepo: false, workspace: false, childRepos: [], merged: new Set(), doc: null });
+    Object.assign(this, { space: s.id, folder: s.folder ?? null, repo: null, runs: [], error: null, settings: null, settingsError: null, lessons: null, notRepo: false, workspace: false, childRepos: [], merged: new Set(), doc: null, drafts: [], bound: null, boundText: null });
     cx.notify();
     this.load(cx);
+  }
+
+  // Drafts live in <main>/.forge/drafts: one request file each, written by "Save draft" and listed in the dialog.
+  draftDir() {
+    return `${this.repo.main}/.forge/drafts`;
+  }
+
+  // The drafts to list, by file name. A missing folder means no drafts. A file that cannot be read is skipped.
+  async loadDrafts() {
+    const dir = this.draftDir();
+    const names = await fs.readdir(dir).catch(() => []);
+    const entries = [];
+    for (const name of names.filter((x) => x.endsWith(".md")).sort()) {
+      const file = `${dir}/${name}`;
+      const text = await readTextFile(file).catch(() => null);
+      if (text !== null) entries.push({ file, text });
+    }
+    return draftRows(entries);
   }
 
   // The picked space's folder: its repo (or workspace), runs, settings, and lessons. Each pick makes the loads
@@ -96,6 +114,8 @@ export default class ForgeStart extends View {
         if (stale()) return;
         if (!r.ok) throw new Error(r.err);
         this.runs = JSON.parse(r.out).filter((x) => x.main === this.repo.main);
+        this.drafts = await this.loadDrafts();
+        if (stale()) return;
         const st = await forge(["settings", "--main", this.repo.main], this.repo.main);
         if (stale()) return;
         if (st.ok) this.settings = JSON.parse(st.out);
@@ -430,24 +450,59 @@ export default class ForgeStart extends View {
     });
   }
 
+  // The request as the form shows it now. Start and Save draft write this text.
+  formRequest() {
+    return requestText({
+      branch: this.branchIn.value().trim(),
+      repos: this.workspace ? this.repoIn.value().split(/[\s,]+/).map((x) => x.trim()).filter(Boolean) : [],
+      refs: this.refList(),
+      goal: this.goal.value().trim(),
+    });
+  }
+
+  // Save the form as a draft. A draft that Load picked is rewritten in place. Else a new file is made.
+  saveDraft(cx) {
+    if (!canSaveDraft({ space: this.space, repo: this.repo, goal: this.goal.value() })) return;
+    this.task(cx, "save draft", async () => {
+      const dir = this.draftDir();
+      await fs.mkdir(dir, { recursive: true });
+      const file = draftFile(dir, this.bound, this.goal.value().trim(), Date.now().toString(36).slice(-4));
+      await writeTextFile(file, this.formRequest(), this.bound ? this.boundText : null);
+      return "Draft saved.";
+    });
+  }
+
+  // Load a draft into the form. It replaces what the form holds, with no confirm. The grill mode stays as it is.
+  loadDraft(cx, d) {
+    this.branchIn.set_value(d.branch);
+    this.repoIn.set_value(d.repos.join(", "));
+    this.goal.set_value(d.goal);
+    this.refs.set_value(d.refs.join("\n"));
+    Object.assign(this, { bound: d.file, boundText: d.text, error: null });
+    cx.notify();
+  }
+
+  // Delete a draft file. When the form was bound to that draft, the form is unbound.
+  deleteDraft(cx, d) {
+    if (this.busy) return;
+    fs.unlink(d.file).catch(() => {});
+    this.drafts = this.drafts.filter((x) => x.file !== d.file);
+    if (this.bound === d.file) Object.assign(this, { bound: null, boundText: null });
+    cx.notify();
+  }
+
   start(cx) {
     const goal = this.goal.value().trim();
     if (!goal || !this.repo || !this.space) return;
-    const branch = this.branchIn.value().trim();
     this.task(cx, "new run", async () => {
       // A missing tool found now costs seconds; found in exec it costs an hour of grill and laws.
       const doc = await this.doctor();
       if (doc && !doc.ok) throw new Error(`Not started: ${doc.items.filter((x) => !x.ok).length} missing for the agents (see the list above Start).`);
       const inbox = `${this.repo.main}/.forge/inbox`;
       // The run's inbox file is named after the goal's first words, plus a short suffix.
-      const slug = goal.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").split("-").slice(0, 4).join("-") || "run";
-      const file = `${inbox}/${slug}-${Date.now().toString(36).slice(-4)}.md`;
+      const file = `${inbox}/${slugOf(goal)}-${Date.now().toString(36).slice(-4)}.md`;
       await exec("mkdir", ["-p", inbox]);
-      const refs = this.refList();
-      const refLines = refs.length ? `refs:\n${refs.map((x) => `  - ${x}`).join("\n")}\n` : "";
-      const repos = this.workspace ? this.repoIn.value().split(/[\s,]+/).map((x) => x.trim()).filter(Boolean) : [];
-      const repoLines = repos.length ? `repos:\n${repos.map((x) => `  - ${x}`).join("\n")}\n` : "";
-      await writeTextFile(file, `---\nbranch: ${branch || "none"}\n${repoLines}${refLines}---\n${goal}\n`, null);
+      await writeTextFile(file, this.formRequest(), null);
       // A workspace root has no git: forge init sees that and starts a workspace run. A repo runs --here.
       // --grill: the switch above the Start button (also kept as this repo's default).
       // --space: the space picked at the top (saved in run.json; the sidebar colors the run with it).
@@ -462,6 +517,9 @@ export default class ForgeStart extends View {
         await forge(["remove", "--keep-worktrees", "--run", st.run], this.repo.main);
         throw new Error(coord.err);
       }
+      // Start worked, so a bound draft is used up: remove its file. An earlier failure keeps the draft.
+      const gone = draftToRemove(this.bound, true);
+      if (gone) await fs.unlink(gone).catch(() => {});
       // "With me": the run window opens now, so round 1 shows up in front of you. An Auto run opens only when you
       // click its row in projects (a long run should not cover your work).
       if (opts[1] === "me") {
@@ -530,6 +588,18 @@ export default class ForgeStart extends View {
                   .when(Boolean(r.hasSpec), (x) => x.child(button(`fs-cont-${i}`, "New run from this", (cx) => this.continueFrom(cx, r)))));
             }))
             .when(!this.runs.length && !this.error, (x) => x.child(div().text_size(12).text_color(t.dim).child(`No forge run in this ${where} yet.`))))
+          .when(this.drafts.length > 0, (x) => x.child(v_flex().gap(8)
+            .child(h_flex().gap(6).items_center()
+              .child(div().text_size(12).font_semibold().child("Drafts"))
+              .child(div().px(6).rounded(5).bg(t.raised).text_size(11).text_color(t.muted).child(String(this.drafts.length))))
+            .children(this.drafts.map((d, i) => v_flex().id(`fs-draft-${i}`).gap(8).p(10).rounded(8).bg(t.surface).border_1().border_color(t.border)
+              .child(v_flex().min_w(0)
+                .child(div().font_semibold().truncate().child(d.title))
+                .child(div().text_size(11.5).text_color(t.dim).truncate().child(d.branch || "this branch")))
+              .child(h_flex().gap(8).justify_end().items_center()
+                .when(this.bound === d.file, (y) => y.child(div().flex_1().text_size(11.5).text_color(t.done).child("Loaded")))
+                .child(button(`fs-draft-load-${i}`, "Load", (cx) => this.loadDraft(cx, d)))
+                .child(button(`fs-draft-del-${i}`, "Delete", (cx) => this.deleteDraft(cx, d))))))))
           .child(v_flex().gap(8).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border)
             .child(h_flex().justify_between().items_center()
               .child(div().text_size(12).font_semibold().child("New run"))
@@ -545,7 +615,9 @@ export default class ForgeStart extends View {
             .child(this.runOptions(t))
             .child(h_flex().gap(12).items_center().pt(2)
               .child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child(`${this.settings?.grill?.value === "me" ? "You answer the grill" : "Agents grill it"}, then they prove the laws, write the code, and write a report.`))
-              .child(button("fs-start", "Start", (cx) => this.start(cx), true)))))
+              .child(h_flex().gap(8)
+                .child(button("fs-save-draft", "Save draft", (cx) => this.saveDraft(cx)))
+                .child(button("fs-start", "Start", (cx) => this.start(cx), true))))))
         .child(h_flex().id("fs-settings-toggle").gap(4).items_center().text_size(12).font_semibold().text_color(t.muted).cursor_pointer().hover((x) => x.text_color(t.foreground))
           .on_click((_e, cx) => { this.settingsOpen = !this.settingsOpen; cx.notify(); })
           .child(ico(this.settingsOpen ? "chevron-down" : "chevron-right", 12)).child("Settings"))
