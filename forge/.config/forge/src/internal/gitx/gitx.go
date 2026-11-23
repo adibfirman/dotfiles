@@ -1,0 +1,468 @@
+// Package gitx runs git, git worktrees, and the test command of a repo for a forge run.
+// Every git command of the program goes through here, so the commands live in one place.
+package gitx
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Git runs git in dir with the given arguments and returns the trimmed stdout.
+// An empty dir means the current folder. The error holds the trimmed stderr.
+func Git(dir string, args ...string) (string, error) {
+	out, err := gitRaw(dir, args...)
+	return strings.TrimSpace(out), err
+}
+
+// gitRaw runs git and returns stdout untrimmed. Porcelain output has leading spaces that matter.
+func gitRaw(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	return runCmd(cmd)
+}
+
+// runCmd runs cmd and returns its untrimmed stdout. A failure carries the trimmed stderr.
+func runCmd(cmd *exec.Cmd) (string, error) {
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return stdout.String(), fmt.Errorf("%s: %w: %s", cmd.String(), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String(), nil
+}
+
+// MainCheckout returns the main checkout that owns the repo at cwd, also from a linked worktree.
+// The path is resolved through symlinks so that two spellings of one folder compare equal.
+func MainCheckout(cwd string) (string, error) {
+	common, err := Git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", fmt.Errorf("find the main checkout: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(common)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", common, err)
+	}
+	return filepath.Dir(resolved), nil
+}
+
+// IsRepo reports whether dir is inside a git repo.
+func IsRepo(dir string) bool {
+	_, err := Git(dir, "rev-parse", "--git-dir")
+	return err == nil
+}
+
+// Head returns the commit hash that HEAD points at in dir.
+func Head(dir string) (string, error) {
+	return Git(dir, "rev-parse", "HEAD")
+}
+
+// CurrentBranch returns the branch name checked out in dir. A detached HEAD gives "HEAD".
+func CurrentBranch(dir string) (string, error) {
+	return Git(dir, "rev-parse", "--abbrev-ref", "HEAD")
+}
+
+// DefaultBase returns the base branch of a repo: the origin default, else main, else master, else the current branch.
+// An empty string means git could not tell the branch.
+func DefaultBase(repo string) string {
+	if ref, err := Git(repo, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
+		return strings.TrimPrefix(ref, "refs/remotes/origin/")
+	}
+	for _, name := range []string{"main", "master"} {
+		if refExists(repo, "refs/remotes/origin/"+name) {
+			return name
+		}
+	}
+	branch, err := CurrentBranch(repo)
+	if err != nil {
+		return ""
+	}
+	return branch
+}
+
+// ValidBranch reports whether name is a branch name that git accepts.
+func ValidBranch(name string) bool {
+	_, err := Git("", "check-ref-format", "--branch", name)
+	return err == nil
+}
+
+// WorktreeOf returns the path of the worktree that has branch checked out, if there is one.
+func WorktreeOf(repo, branch string) (string, bool) {
+	out, err := Git(repo, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", false
+	}
+	var path string
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			path = strings.TrimPrefix(line, "worktree ")
+		case line == "branch refs/heads/"+branch:
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// AddRepoWorktree makes a worktree of branch at path inside a workspace repo.
+// The branch starts from origin/base when that exists, else from base. A failed fetch is not an error,
+// because the local base still works.
+func AddRepoWorktree(repo, path, branch, base string, fetch bool) error {
+	if existing, ok := WorktreeOf(repo, branch); ok && samePath(existing, path) {
+		return nil
+	}
+	if refExists(repo, "refs/heads/"+branch) {
+		if _, err := Git(repo, "worktree", "add", path, branch); err != nil {
+			return fmt.Errorf("add worktree of %s: %w", branch, err)
+		}
+		return nil
+	}
+	if fetch {
+		_, _ = Git(repo, "fetch", "origin", base) // a failed fetch falls back to the local base
+	}
+	start := base
+	if refExists(repo, "refs/remotes/origin/"+base) {
+		start = "origin/" + base
+	}
+	if _, err := Git(repo, "worktree", "add", "-b", branch, path, start); err != nil {
+		return fmt.Errorf("add worktree of new branch %s: %w", branch, err)
+	}
+	return nil
+}
+
+// CreateRunWorktree returns the worktree of branch in the main checkout, and asks herdr to make it when missing.
+// A nil run runs the real herdr binary, which is FORGE_HERDR or "herdr".
+func CreateRunWorktree(main, branch, base string, run func(name string, args ...string) (string, error)) (string, error) {
+	if path, ok := WorktreeOf(main, branch); ok {
+		return path, nil
+	}
+	if run == nil {
+		run = execRun
+	}
+	name := os.Getenv("FORGE_HERDR")
+	if name == "" {
+		name = "herdr"
+	}
+	args := []string{"worktree", "create", "--cwd", main, "--branch", branch}
+	if base != "" {
+		args = append(args, "--base", base)
+	}
+	args = append(args, "--no-focus", "--json")
+	if _, err := run(name, args...); err != nil {
+		return "", fmt.Errorf("create the worktree of %s: %w", branch, err)
+	}
+	path, ok := WorktreeOf(main, branch)
+	if !ok {
+		return "", fmt.Errorf("herdr made no worktree of branch %s", branch)
+	}
+	return path, nil
+}
+
+// execRun runs a program and returns its trimmed stdout.
+func execRun(name string, args ...string) (string, error) {
+	out, err := runCmd(exec.Command(name, args...))
+	return strings.TrimSpace(out), err
+}
+
+// Dirty returns the paths that have changes in the worktree, untracked files included.
+// A renamed file is listed by its new path.
+func Dirty(worktree string) ([]string, error) {
+	out, err := gitRaw(worktree, "status", "--porcelain", "-z", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	entries := strings.Split(out, "\x00")
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
+		if len(entry) < 4 {
+			continue
+		}
+		paths = append(paths, entry[3:])
+		if entry[0] == 'R' || entry[0] == 'C' {
+			i++ // with -z, a rename is followed by its old path, which is not listed
+		}
+	}
+	return paths, nil
+}
+
+// ChangedSince returns the sorted files that differ from base, committed or not, plus the untracked files.
+func ChangedSince(worktree, base string) ([]string, error) {
+	// -z gives the names as they are on disk: no quotes, no escapes, one name per NUL.
+	diff, err := gitRaw(worktree, "diff", "--name-only", "-z", base)
+	if err != nil {
+		return nil, err
+	}
+	untracked, err := gitRaw(worktree, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var files []string
+	for _, out := range []string{diff, untracked} {
+		for _, file := range nulFields(out) {
+			if !seen[file] {
+				seen[file] = true
+				files = append(files, file)
+			}
+		}
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// ValidRef reports whether name is safe to pass to git as a ref name.
+// It rejects an empty name, a leading "-", a space or control character, "..", a trailing "/" or
+// ".lock", and the characters ~ ^ : ? * [ and backslash.
+func ValidRef(name string) bool {
+	if name == "" || strings.HasPrefix(name, "-") || strings.Contains(name, "..") ||
+		strings.HasSuffix(name, "/") || strings.HasSuffix(name, ".lock") {
+		return false
+	}
+	for _, r := range name {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune("~^:?*[\\", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// RecentSubjects returns the subject lines of the last n commits, newest first.
+// A git error gives nil, because the subjects only help the agent write a commit message.
+func RecentSubjects(worktree string, n int) []string {
+	out, err := Git(worktree, "log", fmt.Sprintf("-n%d", n), "--format=%s")
+	if err != nil {
+		return nil
+	}
+	return lines(out)
+}
+
+// Tracked reports whether git tracks file in the worktree.
+func Tracked(worktree, file string) bool {
+	_, err := Git(worktree, "ls-files", "--error-unmatch", "--", file)
+	return err == nil
+}
+
+// lockfiles lists the lock files in the order that picks the package manager.
+var lockfiles = []struct{ file, manager string }{
+	{"bun.lock", "bun"},
+	{"bun.lockb", "bun"},
+	{"pnpm-lock.yaml", "pnpm"},
+	{"yarn.lock", "yarn"},
+	{"package-lock.json", "npm"},
+}
+
+// PackageManager returns the package manager of the worktree, or "" when there is no package.json.
+// It returns "pm" when pm is on the agent PATH. Else it uses the first lock file that git tracks.
+func PackageManager(worktree string, pmOnPath bool) string {
+	if _, err := os.Stat(filepath.Join(worktree, "package.json")); err != nil {
+		return ""
+	}
+	if pmOnPath {
+		return "pm"
+	}
+	for _, lock := range lockfiles {
+		if Tracked(worktree, lock.file) {
+			return lock.manager
+		}
+	}
+	return "npm"
+}
+
+// TestInput holds what TestCommand needs to choose a test command.
+type TestInput struct {
+	Worktree      string
+	ConfigCommand string
+	PlanCommand   string
+	PmOnPath      bool
+}
+
+// missingModules is the reason the tests do not run when the packages are not installed.
+const missingModules = "node_modules is missing: install the packages, then run forge resume"
+
+// TestCommand returns the test command and, when there is none, the reason.
+// The order is: the config command, then the plan command, then the package manager test script.
+func TestCommand(in TestInput) (string, string) {
+	if in.ConfigCommand != "" {
+		return in.ConfigCommand, ""
+	}
+	if plan := strings.TrimSpace(in.PlanCommand); plan != "" {
+		// "none" alone, or "none:" with a reason, means no test command. Any case.
+		if lower := strings.ToLower(plan); lower == "none" || strings.HasPrefix(lower, "none:") {
+			reason := strings.TrimSpace(plan[len("none"):])
+			return "", strings.TrimSpace(strings.TrimPrefix(reason, ":"))
+		}
+		return plan, ""
+	}
+	if !hasTestScript(in.Worktree) {
+		return "", "no test command found"
+	}
+	if _, err := os.Stat(filepath.Join(in.Worktree, "node_modules")); err != nil {
+		return "", missingModules
+	}
+	manager := PackageManager(in.Worktree, in.PmOnPath)
+	if manager == "npm" {
+		return "npm run test", ""
+	}
+	return manager + " test", ""
+}
+
+// hasTestScript reports whether package.json in the worktree has a test script.
+func hasTestScript(worktree string) bool {
+	data, err := os.ReadFile(filepath.Join(worktree, "package.json"))
+	if err != nil {
+		return false
+	}
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if json.Unmarshal(data, &pkg) != nil {
+		return false
+	}
+	_, ok := pkg.Scripts["test"]
+	return ok
+}
+
+// ConfigTestCommand reads the test command from <main>/.forge/config.json.
+// For a workspace repo, the entry for that repo wins over the single "test" key.
+func ConfigTestCommand(main, repo string) string {
+	data, err := os.ReadFile(filepath.Join(main, ".forge", "config.json"))
+	if err != nil {
+		return ""
+	}
+	var cfg struct {
+		Test struct {
+			Command string `json:"command"`
+		} `json:"test"`
+		Tests map[string]string `json:"tests"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return ""
+	}
+	if repo != "" {
+		if command, ok := cfg.Tests[repo]; ok {
+			return command
+		}
+	}
+	return cfg.Test.Command
+}
+
+// RunTests runs command with /bin/sh in the worktree, with PATH set to path and CI=1.
+// Stdout and stderr go to outFile. It returns ok for exit code 0. A timeout is a failed run.
+// The error is only for a command that could not start.
+func RunTests(worktree, command, path, outFile string, timeout time.Duration) (bool, error) {
+	if err := os.MkdirAll(filepath.Dir(outFile), 0o755); err != nil {
+		return false, fmt.Errorf("create the folder of %s: %w", outFile, err)
+	}
+	out, err := os.Create(outFile)
+	if err != nil {
+		return false, fmt.Errorf("create %s: %w", outFile, err)
+	}
+	defer out.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	cmd.Dir = worktree
+	// FORGE_NODE=tests marks the command as a test run, so a forge command in it is refused.
+	cmd.Env = append(withoutEnv(os.Environ(), "FORGE_NODE"), "PATH="+path, "CI=1", "FORGE_NODE=tests")
+	cmd.Stdout = out
+	cmd.Stderr = out
+	// The command gets its own process group, so a timeout kills its children too.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 3 * time.Second
+	runErr := cmd.Run()
+
+	if ctx.Err() == context.DeadlineExceeded {
+		fmt.Fprintf(out, "forge: the command timed out after %s\n", timeout)
+		return false, nil
+	}
+	if runErr == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(runErr, &exitErr) {
+		return false, nil
+	}
+	return false, fmt.Errorf("start the command %q: %w", command, runErr)
+}
+
+// withoutEnv returns env without the entries of the variable name.
+func withoutEnv(env []string, name string) []string {
+	var out []string
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, name+"=") {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// WorkspaceRepos returns the names of the git repos directly under root, sorted.
+// Folders that start with "." and the folder "worktrees" are left out.
+func WorkspaceRepos(root string) []string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var repos []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(name, ".") || name == "worktrees" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, name, ".git")); err == nil {
+			repos = append(repos, name)
+		}
+	}
+	return repos
+}
+
+// refExists reports whether ref resolves in repo.
+func refExists(repo, ref string) bool {
+	_, err := Git(repo, "rev-parse", "--verify", "--quiet", ref)
+	return err == nil
+}
+
+// samePath reports whether two paths name one folder, following symlinks when both exist.
+func samePath(a, b string) bool {
+	resolvedA, errA := filepath.EvalSymlinks(a)
+	resolvedB, errB := filepath.EvalSymlinks(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return resolvedA == resolvedB
+}
+
+// nulFields splits -z command output into its non-empty names.
+func nulFields(out string) []string {
+	var result []string
+	for _, name := range strings.Split(out, "\x00") {
+		if name != "" {
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
+// lines splits command output into its non-empty lines.
+func lines(out string) []string {
+	var result []string
+	for _, line := range strings.Split(out, "\n") {
+		if line != "" {
+			result = append(result, line)
+		}
+	}
+	return result
+}

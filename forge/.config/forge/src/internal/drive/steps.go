@@ -1,0 +1,1833 @@
+package drive
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"forge/internal/agent"
+	"forge/internal/bendx"
+	"forge/internal/gitx"
+	"forge/internal/hc"
+	"forge/internal/judge"
+	"forge/internal/store"
+	"forge/internal/tasks"
+)
+
+// outputOf returns the file that holds the output of a node. A proof node writes its result in its law folder.
+func outputOf(run store.Run, n int, node store.Node) string {
+	if node.Kind == store.KindProof {
+		return filepath.Join(run.LawDir(node.Law), "result.md")
+	}
+	return run.OutPath(n, node.ID)
+}
+
+// checkNode looks at one running agent node. It judges the node when its output is ready.
+// Otherwise it starts a failed try when the agent is gone or silent, or it waits.
+func checkNode(run *store.Run, d *Deps, r *store.Round, id string) (bool, error) {
+	node := r.Node(id)
+	out := outputOf(*run, r.N, *node)
+	text, err := readOptional(out)
+	if err != nil {
+		return false, err
+	}
+	done, reason, hasStatus := judge.Status(text)
+	ready := hasStatus
+	// A proof result without a STATUS line is ready once the agent stops writing.
+	if !ready && node.Kind == store.KindProof && hasVerdict(text) && d.Agent.State(node.Terminal) != hc.Working {
+		ready, done = true, true
+	}
+	if !ready {
+		return silentNode(run, d, r, id, out)
+	}
+	// A laws try may not change a (user) decision of SPEC.md, whether it says done or failed.
+	if node.Kind == store.KindLaws {
+		problem, err := lawsDecisionProblem(*run, r.N)
+		if err != nil {
+			return true, err
+		}
+		if problem != "" {
+			return true, stopRound(run, d, r, "the proof needs a change of a decision of the user: "+problem)
+		}
+	}
+	if !done {
+		if strings.HasPrefix(reason, "needs the user") {
+			return true, stopRound(run, d, r, reason)
+		}
+		return true, failTry(run, d, r, id, reason)
+	}
+	return true, judgeDone(run, d, r, id, text)
+}
+
+// silentNode handles an agent that has written no output yet. A gone terminal fails the try.
+// An idle agent gets one reminder, and fails the try when it stays silent for 2 minutes after it.
+func silentNode(run *store.Run, d *Deps, r *store.Round, id, out string) (bool, error) {
+	node := r.Node(id)
+	state := d.Agent.State(node.Terminal)
+	if state == hc.Gone {
+		return true, failTry(run, d, r, id, "the terminal closed with no output")
+	}
+	key := fmt.Sprintf("%s|%d|%s|%d", run.Dir, r.N, id, node.Tries)
+	if state != hc.Idle || (id == "explore" && exploreMode(*run, *r) == "me") {
+		// The agent works or waits on purpose: the next idle state starts a new wait.
+		delete(d.idle, key)
+		return false, nil
+	}
+	if d.idle == nil {
+		d.idle = map[string]time.Time{}
+	}
+	if !node.Nudged {
+		if err := d.Agent.Nudge(node.Terminal, out, node.Kind == store.KindProof); err != nil {
+			return false, fmt.Errorf("remind %s: %w", id, err)
+		}
+		d.idle[key] = d.now()
+		node.Nudged = true
+		return true, logLine(run, d, r.N, id, "notice", "the idle agent got one reminder")
+	}
+	// One reminder per try. The wait counts from the reminder, or from the first idle state after the agent worked again.
+	since, waiting := d.idle[key]
+	if !waiting {
+		since = d.now()
+		d.idle[key] = since
+	}
+	if d.now().Sub(since) < nudgeWait {
+		return false, nil
+	}
+	return true, failTry(run, d, r, id, "the agent ended its turn with no output file")
+}
+
+// judgeDone runs the check of a node whose STATUS is done. A problem is a failed try.
+func judgeDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
+	node := r.Node(id)
+	if node.Kind == store.KindProof {
+		return judgeProof(run, d, r, id, text)
+	}
+	problem, err := checkKind(run, d, r, *node, text)
+	if err != nil {
+		return err
+	}
+	if problem != "" {
+		return failTry(run, d, r, id, problem)
+	}
+	return completeNode(run, d, r, id, text)
+}
+
+// checkKind runs the check of one node kind. It returns the problem text, or "" when the check passes.
+func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text string) (string, error) {
+	switch node.Kind {
+	case store.KindExplore:
+		return checkExplore(*run, *r)
+	case store.KindLaws:
+		return checkLaws(*run, d, *r)
+	case store.KindPlan:
+		return checkPlan(run, d, r)
+	case store.KindReview:
+		_, problems := judge.ParseReview(text)
+		return strings.Join(problems, "; "), nil
+	case store.KindCommit:
+		return checkCommit(*run, *r, node.Repo)
+	}
+	return "", nil
+}
+
+// checkExplore compares the new spec with the spec from the start of the node.
+func checkExplore(run store.Run, r store.Round) (string, error) {
+	if !exists(run.SpecPath()) {
+		return "the spec file is missing: " + run.SpecPath(), nil
+	}
+	spec, err := readOptional(run.SpecPath())
+	if err != nil {
+		return "", err
+	}
+	before, err := readOptional(specBeforePath(run, r.N))
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(judge.CheckSpec(before, spec), "; "), nil
+}
+
+// checkLaws checks the laws file, the Bend files, and the laws that must stay. It saves the hashes of the laws.
+func checkLaws(run store.Run, d *Deps, r store.Round) (string, error) {
+	if !exists(lawsMdPath(run)) {
+		return "laws/laws.md is missing", nil
+	}
+	laws, problems, err := lawsList(run)
+	if err != nil {
+		return "", err
+	}
+	if len(problems) > 0 {
+		return strings.Join(problems, "; "), nil
+	}
+	slugs := slugsOf(laws)
+	var issues []string
+	before, err := readLawsBefore(run, r.N)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range before {
+		if !contains(slugs, s) {
+			issues = append(issues, "law "+s+" was deleted")
+		}
+	}
+	proved, err := store.LoadProved(run)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range sortedKeys(proved) {
+		if !contains(slugs, s) {
+			issues = append(issues, "law "+s+" was proved and is now deleted")
+		}
+	}
+	for _, p := range d.Bend.CheckLaws(run.LawsDir(), slugs) {
+		issues = append(issues, p.Slug+": "+p.Text)
+	}
+	if len(issues) > 0 {
+		return strings.Join(issues, "; "), nil
+	}
+	hashes := map[string]bendx.Hash{}
+	for _, slug := range slugs {
+		h, err := bendx.Hashes(run.LawsDir(), slug)
+		if err != nil {
+			return "cannot hash the laws: " + err.Error(), nil
+		}
+		hashes[slug] = h
+	}
+	return "", writeJSON(lawsHashesPath(run, r.N), hashes)
+}
+
+// checkPlan checks the plan. A repo that is new to the run gets its worktree and its branch.
+func checkPlan(run *store.Run, d *Deps, r *store.Round) (string, error) {
+	if !exists(run.PlanPath(r.N)) {
+		return "the plan file is missing: " + run.PlanPath(r.N), nil
+	}
+	text, err := readOptional(run.PlanPath(r.N))
+	if err != nil {
+		return "", err
+	}
+	plan, problems := judge.ParsePlan(text)
+	if len(problems) > 0 {
+		return strings.Join(problems, "; "), nil
+	}
+	var folders []string
+	if run.Mode == "workspace" {
+		folders = gitx.WorkspaceRepos(run.Main)
+	}
+	var fresh []string
+	for _, t := range plan.Tasks {
+		if repoByName(*run, t.Repo) != nil || contains(fresh, t.Repo) {
+			continue
+		}
+		if run.Mode == "workspace" && contains(folders, t.Repo) {
+			fresh = append(fresh, t.Repo)
+			continue
+		}
+		return fmt.Sprintf("task %s names repo %s, which is not in the run", t.ID, t.Repo), nil
+	}
+	for _, name := range fresh {
+		problem, err := addRepo(run, d, r, name)
+		if err != nil {
+			return "", err
+		}
+		if problem != "" {
+			return problem, nil
+		}
+	}
+	return "", nil
+}
+
+// addRepo makes the worktree of a new repo of the run and records its base commit in the round.
+// A git error comes back as the problem text, so the plan is a failed try. The bool error is for files.
+func addRepo(run *store.Run, d *Deps, r *store.Round, name string) (string, error) {
+	path := filepath.Join(run.Main, name)
+	base := gitx.DefaultBase(path)
+	if base == "" {
+		return "cannot tell the base branch of repo " + name, nil
+	}
+	wt := filepath.Join(run.Main, "worktrees", run.ID, name)
+	if err := gitx.AddRepoWorktree(path, wt, run.Branch, base, d.Fetch); err != nil {
+		return err.Error(), nil
+	}
+	head, err := gitx.Head(wt)
+	if err != nil {
+		return err.Error(), nil
+	}
+	run.Repos = append(run.Repos, store.Repo{
+		Name: name, Path: path, Worktree: wt, Branch: run.Branch, Base: base, BaseCommit: head,
+	})
+	if r.BaseCommits == nil {
+		r.BaseCommits = map[string]string{}
+	}
+	r.BaseCommits[name] = head
+	if err := store.SaveRun(*run); err != nil {
+		return "", err
+	}
+	return "", logLine(run, d, r.N, "", "notice", "added repo "+name+" on branch "+run.Branch)
+}
+
+// checkCommit checks that the commit node left a clean worktree and moved HEAD.
+func checkCommit(run store.Run, r store.Round, repo string) (string, error) {
+	rp := repoByName(run, repo)
+	if rp == nil {
+		return "", fmt.Errorf("the commit names repo %s, which is not in the run", repo)
+	}
+	left, err := gitx.Dirty(rp.Worktree)
+	if err != nil {
+		return "", err
+	}
+	if len(left) > 0 {
+		return "files are left after the commit: " + strings.Join(left, ", "), nil
+	}
+	head, err := gitx.Head(rp.Worktree)
+	if err != nil {
+		return "", err
+	}
+	if head == r.BaseCommits[repo] {
+		return "no commit was made: HEAD is still the base commit", nil
+	}
+	return "", nil
+}
+
+// judgeProof turns the result of a proof into proved, back to the laws node, or a failed try.
+func judgeProof(run *store.Run, d *Deps, r *store.Round, id, text string) error {
+	node := r.Node(id)
+	law := node.Law
+	hashes, err := readLawsHashes(*run, r.N)
+	if err != nil {
+		return err
+	}
+	atLaws, ok := hashes[law]
+	if !ok {
+		return failTry(run, d, r, id, "the laws node has no hashes for law "+law)
+	}
+	res := d.Bend.JudgeProof(run.LawsDir(), law, atLaws)
+	switch res.Kind {
+	case "proved":
+		h, err := bendx.Hashes(run.LawsDir(), law)
+		if err != nil {
+			return failTry(run, d, r, id, "cannot hash the proof files: "+err.Error())
+		}
+		proved, err := store.LoadProved(*run)
+		if err != nil {
+			return err
+		}
+		proved[law] = store.Proved{Model: h.Model, Laws: h.Laws, Proof: h.Proof, Round: r.N}
+		if err := store.SaveProved(*run, proved); err != nil {
+			return err
+		}
+		return completeNode(run, d, r, id, text)
+	case "counterexample", "untestable":
+		return sendBackToLaws(run, d, r, id, law, res.Kind)
+	}
+	return failTry(run, d, r, id, res.Detail)
+}
+
+// sendBackToLaws closes a proof that found a counterexample or an untestable law. The proof waits,
+// and the laws node runs again with the law as its fix case. This is not a failed try.
+func sendBackToLaws(run *store.Run, d *Deps, r *store.Round, proofID, slug, kind string) error {
+	proof := r.Node(proofID)
+	if err := d.Agent.Close(*run, r.N, proofID, proof.Tries+1, proof.Terminal); err != nil {
+		return fmt.Errorf("close %s: %w", proofID, err)
+	}
+	proof.Terminal = ""
+	if err := logLine(run, d, r.N, proofID, "notice", fmt.Sprintf("law %s is %s: the laws node runs again", slug, kind)); err != nil {
+		return err
+	}
+	laws := r.Node("laws")
+	if laws == nil {
+		return fmt.Errorf("law %s came back, but the round has no laws node", slug)
+	}
+	laws.Law = slug
+	if err := writeLawsBefore(*run, r.N); err != nil {
+		return err
+	}
+	if err := bump(run, d, r, proofID); err != nil {
+		return err
+	}
+	return bump(run, d, r, "laws")
+}
+
+// completeNode marks an agent node done, closes its terminal, and runs the step that follows it.
+func completeNode(run *store.Run, d *Deps, r *store.Round, id, text string) error {
+	node := r.Node(id)
+	if err := d.Agent.Close(*run, r.N, id, node.Tries+1, node.Terminal); err != nil {
+		return fmt.Errorf("close %s: %w", id, err)
+	}
+	node.Terminal = ""
+	node.Status = store.NodeDone
+	node.Summary = judge.Summary(text)
+	node.Ended = d.stamp()
+	// The change text and the failure context belong to the tries of one failure. A done node keeps neither.
+	node.Hint = ""
+	node.LastError = ""
+	if err := clearOverride(*run, r.N, id); err != nil {
+		return err
+	}
+	if err := logLine(run, d, r.N, id, "done", node.Title); err != nil {
+		return err
+	}
+	return afterDone(run, d, r, id, text)
+}
+
+// afterDone runs the step that follows a node that finished. Laws and review have such steps.
+func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
+	node := r.Node(id)
+	switch node.Kind {
+	case store.KindLaws:
+		node.Law = ""
+		if strings.EqualFold(lastValue(text, "CODE"), "wrong") {
+			return codeWrong(run, d, r)
+		}
+	case store.KindReview:
+		return afterReview(run, d, r, text)
+	}
+	return nil
+}
+
+// codeWrong starts a fix when the laws agent says the code is wrong, then runs the tests and the review again.
+func codeWrong(run *store.Run, d *Deps, r *store.Round) error {
+	if r.Node("tests") == nil || r.Node("review") == nil {
+		return nil
+	}
+	if err := addFix(run, d, r, "fix-code", "review", ""); err != nil {
+		return err
+	}
+	return requeueChecks(run, d, r, "fix-code")
+}
+
+// afterReview applies the verdict and the compare result of the review.
+func afterReview(run *store.Run, d *Deps, r *store.Round, text string) error {
+	rv, _ := judge.ParseReview(text)
+	switch {
+	case rv.Verdict == "fix":
+		if err := addFix(run, d, r, "fix-review", "review", ""); err != nil {
+			return err
+		}
+		return requeueChecks(run, d, r, "fix-review")
+	case rv.Compare == "mismatch" && !r.Reproved:
+		return reproveOnce(run, d, r, rv.Mismatch)
+	case rv.Compare == "mismatch":
+		return stopRound(run, d, r, "the code and the spec still differ after one proof round: "+firstLine(rv.Mismatch))
+	}
+	return finishExecute(run, d, r)
+}
+
+// requeueChecks puts the tests and the review in the queue again, after a fix node.
+func requeueChecks(run *store.Run, d *Deps, r *store.Round, fixID string) error {
+	if t := r.Node("tests"); t != nil {
+		addDep(t, fixID)
+		t.Status = store.NodeWaiting
+	}
+	if r.Node("review") != nil {
+		if err := addDepTo(r, "review", fixID); err != nil {
+			return err
+		}
+		return bump(run, d, r, "review")
+	}
+	return nil
+}
+
+// reproveOnce adds the mismatch to SPEC.md and runs the laws again. It runs once per round.
+func reproveOnce(run *store.Run, d *Deps, r *store.Round, mismatch string) error {
+	r.Reproved = true
+	spec, err := readOptional(run.SpecPath())
+	if err != nil {
+		return err
+	}
+	date := d.now().Format("2006-01-02")
+	if err := writeText(run.SpecPath(), judge.AddFollowupNote(spec, date, "review", mismatch)); err != nil {
+		return err
+	}
+	if err := logLine(run, d, r.N, "", "notice", "the mismatch went to SPEC.md, and the laws run again"); err != nil {
+		return err
+	}
+	if err := writeLawsBefore(*run, r.N); err != nil {
+		return err
+	}
+	if r.Node("laws") == nil {
+		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, nil))
+	} else if err := bump(run, d, r, "laws"); err != nil {
+		return err
+	}
+	if t := r.Node("tests"); t != nil {
+		t.Status = store.NodeWaiting
+	}
+	if r.Node("review") != nil {
+		return bump(run, d, r, "review")
+	}
+	return nil
+}
+
+// finishExecute adds one commit node for each repo with changes, then the report.
+func finishExecute(run *store.Run, d *Deps, r *store.Round) error {
+	names, err := changedNames(*run, *r)
+	if err != nil {
+		return err
+	}
+	var commits []string
+	for _, name := range names {
+		id := "commit-" + name
+		if r.Node(id) == nil {
+			n := newNode(id, store.StepExecute, store.KindCommit, []string{"review"})
+			n.Repo = name
+			n.Title = tasks.Title("commit", "", "", "", "", commitTitleRepo(*run, name))
+			r.Upsert(n)
+		}
+		commits = append(commits, id)
+	}
+	if len(commits) == 0 {
+		commits = []string{"review"}
+	}
+	if r.Node("report") == nil {
+		r.Upsert(newNode("report", store.StepExecute, store.KindReport, commits))
+	}
+	return nil
+}
+
+// commitTitleRepo returns the repo name for a commit title. A run with one repo shows no name.
+func commitTitleRepo(run store.Run, name string) string {
+	if len(run.Repos) > 1 {
+		return name
+	}
+	return ""
+}
+
+// advance adds the nodes that follow from the nodes that finished. Every addition is idempotent.
+func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
+	changed := false
+	if e := r.Node("explore"); e != nil && e.Status == store.NodeDone && r.Node("laws") == nil {
+		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, []string{"explore"}))
+		changed = true
+	}
+	if l := r.Node("laws"); l != nil && l.Status == store.NodeDone {
+		c, err := advanceProofs(run, d, r)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || c
+	}
+	if p := r.Node("plan"); p != nil && p.Status == store.NodeDone && !hasKind(*r, store.KindCode) {
+		if err := addCodeNodes(*run, r); err != nil {
+			return false, err
+		}
+		changed = true
+	}
+	if hasKind(*r, store.KindCode) && r.Node("tests") == nil {
+		r.Upsert(newNode("tests", store.StepExecute, store.KindTests, []string{lastCodeID(*r)}))
+		changed = true
+	}
+	if r.Node("tests") != nil && r.Node("review") == nil {
+		r.Upsert(newNode("review", store.StepExecute, store.KindReview, []string{"tests"}))
+		changed = true
+	}
+	return changed, nil
+}
+
+// advanceProofs adds a proof node for each law that needs one, and the plan once no proof is open.
+// A done proof that needs a run again goes back to the queue.
+func advanceProofs(run *store.Run, d *Deps, r *store.Round) (bool, error) {
+	laws, _, err := lawsList(*run)
+	if err != nil {
+		return false, err
+	}
+	slugs := slugsOf(laws)
+	proved, err := store.LoadProved(*run)
+	if err != nil {
+		return false, err
+	}
+	hashes := map[string]bendx.Hash{}
+	for slug, p := range proved {
+		hashes[slug] = bendx.Hash{Model: p.Model, Laws: p.Laws, Proof: p.Proof}
+	}
+	changed := false
+	for _, slug := range bendx.NeedsProof(run.LawsDir(), slugs, hashes) {
+		id := "proof-" + slug
+		if n := r.Node(id); n != nil {
+			if n.Status == store.NodeDone {
+				if err := bump(run, d, r, id); err != nil {
+					return false, err
+				}
+				changed = true
+			}
+			continue
+		}
+		n := newNode(id, store.StepProve, store.KindProof, []string{"laws"})
+		n.Law = slug
+		n.Title = tasks.Title("proof", slug, lawTitle(laws, slug), "", "", "")
+		r.Upsert(n)
+		changed = true
+	}
+	if !anyOpenProof(*r) && r.Node("plan") == nil {
+		deps := proofIDs(*r)
+		if len(deps) == 0 {
+			deps = []string{"laws"}
+		}
+		r.Upsert(newNode("plan", store.StepPlan, store.KindPlan, deps))
+		changed = true
+	}
+	return changed, nil
+}
+
+// addCodeNodes adds one code node for each task of the plan, each after the one before it.
+func addCodeNodes(run store.Run, r *store.Round) error {
+	text, err := readOptional(run.PlanPath(r.N))
+	if err != nil {
+		return err
+	}
+	plan, problems := judge.ParsePlan(text)
+	if len(problems) > 0 {
+		return fmt.Errorf("the plan of round %d has problems: %s", r.N, strings.Join(problems, "; "))
+	}
+	prev := "plan"
+	for _, t := range plan.Tasks {
+		id := "code-" + strings.ToLower(t.ID)
+		n := newNode(id, store.StepExecute, store.KindCode, []string{prev})
+		n.Repo = t.Repo
+		n.Task = t.ID
+		n.Title = tasks.Title("code", "", "", t.ID, t.Title, "")
+		r.Upsert(n)
+		prev = id
+	}
+	return nil
+}
+
+// startWaiting starts the waiting nodes whose deps are done. A program node runs to its end here.
+func startWaiting(run *store.Run, d *Deps, r *store.Round) (bool, error) {
+	changed := false
+	attempted := map[string]bool{}
+	for r.Status == store.RoundRunning {
+		id, ok := nextStartable(*r, attempted, d.parallel())
+		if !ok {
+			break
+		}
+		attempted[id] = true
+		changed = true
+		var err error
+		if isProgram(r.Node(id).Kind) {
+			err = runProgram(run, d, r, id)
+		} else {
+			err = startAgentNode(run, d, r, id)
+		}
+		if err != nil {
+			return changed, err
+		}
+		if err := persist(run, r); err != nil {
+			return changed, err
+		}
+	}
+	return changed, nil
+}
+
+// nextStartable returns the first waiting node that may start now. Only the proof nodes run in parallel.
+// Every other node waits for the running agents to end, and for the laws and proofs to be done.
+func nextStartable(r store.Round, attempted map[string]bool, limit int) (string, bool) {
+	agents, proofs := 0, 0
+	blocked := false
+	for _, n := range r.Nodes {
+		if n.Status == store.NodeRunning {
+			agents++
+			if n.Kind == store.KindProof {
+				proofs++
+			}
+		}
+		if (n.Kind == store.KindProof || n.Kind == store.KindLaws) &&
+			(n.Status == store.NodeWaiting || n.Status == store.NodeRunning) {
+			blocked = true
+		}
+	}
+	for _, n := range r.Nodes {
+		if n.Status != store.NodeWaiting || attempted[n.ID] || !depsDone(r, n.Deps) {
+			continue
+		}
+		if n.Kind == store.KindProof {
+			if agents-proofs > 0 || proofs >= limit {
+				continue
+			}
+			return n.ID, true
+		}
+		if agents > 0 || (blocked && n.Kind != store.KindLaws) {
+			continue
+		}
+		return n.ID, true
+	}
+	return "", false
+}
+
+// startAgentNode archives the earlier output, builds the task, and starts the agent of one node.
+func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
+	node := *r.Node(id)
+	if err := d.Agent.Archive(*run, r.N, id, node.Tries); err != nil {
+		return err
+	}
+	if node.Kind == store.KindProof {
+		if err := archiveResult(run.LawDir(node.Law), node.Tries); err != nil {
+			return err
+		}
+	}
+	if node.Kind == store.KindPlan {
+		if err := archivePlan(*run, r.N, node.Tries); err != nil {
+			return err
+		}
+	}
+	if node.Kind == store.KindLaws {
+		if err := snapshotLawsSpec(*run, r.N); err != nil {
+			return err
+		}
+	}
+	if node.Tries == 0 {
+		if err := snapshotStart(*run, r.N, node); err != nil {
+			return err
+		}
+	}
+	task, err := taskFor(run, d, r, node)
+	if err != nil {
+		return err
+	}
+	cwd, extra, err := folderFor(*run, *r, node)
+	if err != nil {
+		return err
+	}
+	try := node.Tries + 1
+	started, err := d.Agent.Start(agent.Spec{
+		Run: *run, Round: r.N, Node: id, Try: try, Role: roleOf(node),
+		Cwd: cwd, Task: task, ExtraDirs: extra,
+	})
+	if err != nil {
+		return failTry(run, d, r, id, "the agent did not start: "+err.Error())
+	}
+	live := r.Node(id)
+	live.Status = store.NodeRunning
+	live.Terminal = started.Terminal
+	live.Nudged = false
+	live.Started = d.stamp()
+	// Save the running node before any later step can fail. Then a crash or a failed log write
+	// cannot leave the node waiting, which would start a second agent for the same try.
+	if err := persist(run, r); err != nil {
+		return err
+	}
+	return logLine(run, d, r.N, id, "start", fmt.Sprintf("try %d", try))
+}
+
+// snapshotStart saves what a node must not break, at the first try of the node.
+func snapshotStart(run store.Run, n int, node store.Node) error {
+	switch node.Kind {
+	case store.KindExplore:
+		spec, err := readOptional(run.SpecPath())
+		if err != nil {
+			return err
+		}
+		return writeText(specBeforePath(run, n), spec)
+	case store.KindLaws:
+		return writeLawsBefore(run, n)
+	}
+	return nil
+}
+
+// taskFor returns the task text of a try. An override file replaces it. A later try gets the retry section.
+func taskFor(run *store.Run, d *Deps, r *store.Round, node store.Node) (string, error) {
+	if p := overridePath(*run, r.N, node.ID); exists(p) {
+		return readOptional(p)
+	}
+	built, err := buildTask(run, d, *r, node)
+	if err != nil {
+		return "", err
+	}
+	// The retry section needs a failure that is still open. A done node has neither, so its later run has none.
+	if node.Tries > 0 && (node.LastError != "" || node.Hint != "") {
+		earlier, err := earlierTasks(*run, r.N, node)
+		if err != nil {
+			return "", err
+		}
+		built = tasks.WithRetry(built, &tasks.Retry{
+			Try: node.Tries + 1, Error: node.LastError, Hint: node.Hint, Earlier: earlier,
+		})
+	}
+	return built, nil
+}
+
+// earlierTasks lists the earlier failed tries of a node, with their errors and hints.
+func earlierTasks(run store.Run, n int, node store.Node) ([]tasks.Earlier, error) {
+	errs, err := errorsByTry(run, n, node.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tasks.Earlier, 0, len(node.Decisions))
+	for _, d := range node.Decisions {
+		out = append(out, tasks.Earlier{Try: d.Try, Error: errs[d.Try], Hint: d.Hint})
+	}
+	return out, nil
+}
+
+// buildTask builds the task text of a node kind, before any retry section is added.
+func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string, error) {
+	switch node.Kind {
+	case store.KindExplore:
+		return buildExplore(*run, r, node), nil
+	case store.KindLaws:
+		return buildLaws(*run, r, node)
+	case store.KindProof:
+		return buildProof(*run, node)
+	case store.KindPlan:
+		return buildPlan(*run, d, r, node), nil
+	case store.KindCode:
+		return buildCode(*run, d, r, node)
+	case store.KindFix:
+		return buildFix(*run, d, r, node)
+	case store.KindReview:
+		return buildReview(*run, r, node)
+	case store.KindCommit:
+		return buildCommit(*run, r, node)
+	}
+	return "", fmt.Errorf("node %s has no agent task", node.ID)
+}
+
+// buildExplore builds the explore task.
+func buildExplore(run store.Run, r store.Round, node store.Node) string {
+	var folders []string
+	if run.Mode == "workspace" {
+		folders = gitx.WorkspaceRepos(run.Main)
+	}
+	return tasks.Explore(tasks.ExploreInput{
+		Mode:        exploreMode(run, r),
+		RequestPath: run.RequestPath(),
+		SpecPath:    run.SpecPath(),
+		OutputPath:  run.OutPath(r.N, node.ID),
+		Worktree:    run.Worktree,
+		Repos:       repoRefs(run),
+		OldSpecPath: oldSpecPath(run),
+		Followup:    followupText(r),
+		Workspace:   run.Mode == "workspace",
+		Root:        run.Main,
+		RepoFolders: folders,
+	})
+}
+
+// buildLaws builds the laws task. It has the mismatch of a review, or the fix case of a proof.
+func buildLaws(run store.Run, r store.Round, node store.Node) (string, error) {
+	laws, _, err := lawsList(run)
+	if err != nil {
+		return "", err
+	}
+	slugs := slugsOf(laws)
+	proved, err := store.LoadProved(run)
+	if err != nil {
+		return "", err
+	}
+	existing := append([]string{}, slugs...)
+	for _, s := range sortedKeys(proved) {
+		if !contains(existing, s) {
+			existing = append(existing, s)
+		}
+	}
+	files := []string{lawsMdPath(run), filepath.Join(run.LawsDir(), "MODEL.bend")}
+	for _, s := range slugs {
+		files = append(files, filepath.Join(run.LawDir(s), "LAWS.bend"))
+	}
+	mismatch, err := mismatchText(run, r)
+	if err != nil {
+		return "", err
+	}
+	fix, err := lawFix(run, node)
+	if err != nil {
+		return "", err
+	}
+	var followup *tasks.FollowupText
+	if r.Start == store.StepProve {
+		followup = followupText(r)
+	}
+	return tasks.Laws(tasks.LawsInput{
+		SpecPath:      run.SpecPath(),
+		LawsDir:       run.LawsDir(),
+		Files:         files,
+		OutputPath:    run.OutPath(r.N, node.ID),
+		ExistingSlugs: existing,
+		Mismatch:      mismatch,
+		Fix:           fix,
+		Followup:      followup,
+	}), nil
+}
+
+// mismatchText returns the mismatch of the review, while the laws run again after it.
+func mismatchText(run store.Run, r store.Round) (string, error) {
+	if !r.Reproved {
+		return "", nil
+	}
+	text, err := readOptional(run.OutPath(r.N, "review"))
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(lastValue(text, "COMPARE"), "mismatch") {
+		return "", nil
+	}
+	m, _ := judge.Section(text, "Mismatch")
+	return m, nil
+}
+
+// lawFix reads the counterexample of a law that sent the laws node back. It returns nil for a normal run.
+func lawFix(run store.Run, node store.Node) (*tasks.LawFix, error) {
+	if node.Law == "" {
+		return nil, nil
+	}
+	text, err := readOptional(filepath.Join(run.LawDir(node.Law), "result.md"))
+	if err != nil {
+		return nil, err
+	}
+	kind := "counterexample"
+	if strings.EqualFold(lastValue(text, "VERDICT"), "UNTESTABLE") {
+		kind = "untestable"
+	}
+	useCase, _ := judge.Section(text, "Use case")
+	return &tasks.LawFix{Slug: node.Law, Kind: kind, UseCase: useCase}, nil
+}
+
+// buildProof builds the task of one proof node.
+func buildProof(run store.Run, node store.Node) (string, error) {
+	laws, _, err := lawsList(run)
+	if err != nil {
+		return "", err
+	}
+	lawDir := run.LawDir(node.Law)
+	text := tasks.Proof(tasks.ProofInput{
+		Slug:      node.Law,
+		LawTitle:  lawTitle(laws, node.Law),
+		LawDir:    lawDir,
+		ModelPath: filepath.Join(run.LawsDir(), "MODEL.bend"),
+		Files: []string{
+			filepath.Join(lawDir, "PROOF.bend"),
+			filepath.Join(lawDir, "mutant"),
+			filepath.Join(lawDir, "cex"),
+			filepath.Join(lawDir, "result.md"),
+		},
+		CheckCommand: "bend PROOF.bend --verdict",
+	})
+	return text + "\n" + proofOutputNote + "\n", nil
+}
+
+// proofOutputNote tells a proof agent that result.md is its output. The agent package adds an
+// out/<node>.md line to every task, and this note says that line does not apply to a proof.
+const proofOutputNote = "For this node, `result.md` in the law folder is your output. Write the same SUMMARY and STATUS lines to the output path below, and nothing else there."
+
+// prPath returns the pull request text of a repo. A round with more than one commit node gets one file per repo.
+func prPath(run store.Run, r store.Round, repo string) string {
+	commits := 0
+	for _, n := range r.Nodes {
+		if n.Kind == store.KindCommit {
+			commits++
+		}
+	}
+	if commits > 1 {
+		return filepath.Join(run.RoundDir(r.N), "PR-"+repo+".md")
+	}
+	return run.PRPath(r.N)
+}
+
+// buildPlan builds the plan task.
+func buildPlan(run store.Run, d *Deps, r store.Round, node store.Node) string {
+	var folders []string
+	if run.Mode == "workspace" {
+		folders = gitx.WorkspaceRepos(run.Main)
+	}
+	return tasks.Plan(tasks.PlanInput{
+		SpecPath:     run.SpecPath(),
+		LawsPath:     lawsMdPath(run),
+		PlanPath:     run.PlanPath(r.N),
+		OutputPath:   run.OutPath(r.N, node.ID),
+		Workspace:    run.Mode == "workspace",
+		Root:         run.Main,
+		RepoFolders:  folders,
+		Repos:        repoCmds(run, d),
+		Followup:     followupText(r),
+		LastPlanPath: newestPlan(run, r.N-1),
+	})
+}
+
+// buildCode builds the task of one code node. The follow-up code node takes the follow-up text.
+func buildCode(run store.Run, d *Deps, r store.Round, node store.Node) (string, error) {
+	if node.ID == "code-followup" {
+		repo := tasks.RepoRef{Worktree: run.Worktree}
+		if len(run.Repos) == 1 {
+			repo = repoRef(run.Repos[0])
+		}
+		f := followupText(r)
+		body := ""
+		if f != nil {
+			body = fmt.Sprintf("Follow-up (source: %s): %s", f.Source, f.Text)
+		}
+		body += "\nEarlier plan, read it first: " + newestPlan(run, r.N-1)
+		return tasks.Code(tasks.CodeInput{
+			TaskID:         "followup",
+			TaskTitle:      "follow-up",
+			TaskBody:       body,
+			Repo:           repo,
+			PackageManager: gitx.PackageManager(repo.Worktree, d.PmOnPath),
+			SpecPath:       run.SpecPath(),
+			LawsPath:       lawsMdPath(run),
+			PlanPath:       newestPlan(run, r.N-1),
+			OutputPath:     run.OutPath(r.N, node.ID),
+		}), nil
+	}
+	task, err := findTask(run, r.N, node.Task)
+	if err != nil {
+		return "", err
+	}
+	rp := repoByName(run, node.Repo)
+	if rp == nil {
+		return "", fmt.Errorf("code node %s names repo %s, which is not in the run", node.ID, node.Repo)
+	}
+	repo := repoRef(*rp)
+	return tasks.Code(tasks.CodeInput{
+		TaskID:         task.ID,
+		TaskTitle:      task.Title,
+		TaskBody:       task.Body,
+		Repo:           repo,
+		PackageManager: gitx.PackageManager(repo.Worktree, d.PmOnPath),
+		SpecPath:       run.SpecPath(),
+		LawsPath:       lawsMdPath(run),
+		PlanPath:       newestPlan(run, r.N),
+		OutputPath:     run.OutPath(r.N, node.ID),
+	}), nil
+}
+
+// findTask returns one task of the newest plan up to round n.
+func findTask(run store.Run, n int, id string) (judge.Task, error) {
+	text, err := readOptional(newestPlan(run, n))
+	if err != nil {
+		return judge.Task{}, err
+	}
+	plan, _ := judge.ParsePlan(text)
+	for _, t := range plan.Tasks {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	return judge.Task{}, fmt.Errorf("the plan has no task %s", id)
+}
+
+// buildFix builds the task of a fix node. The fix kind comes from the node id.
+func buildFix(run store.Run, d *Deps, r store.Round, node store.Node) (string, error) {
+	in := tasks.FixInput{
+		SpecPath:   run.SpecPath(),
+		PlanPath:   newestPlan(run, r.N),
+		OutputPath: run.OutPath(r.N, node.ID),
+	}
+	review, err := readOptional(run.OutPath(r.N, "review"))
+	if err != nil {
+		return "", err
+	}
+	switch node.ID {
+	case "fix-tests":
+		in.Kind = "tests"
+		failing, err := failingRepos(run, r.N)
+		if err != nil {
+			return "", err
+		}
+		var paths, outs []string
+		for _, name := range failing {
+			text, err := readOptional(run.TestsPath(r.N, name))
+			if err != nil {
+				return "", err
+			}
+			paths = append(paths, run.TestsPath(r.N, name))
+			outs = append(outs, "== "+name+" ==\n"+text)
+		}
+		in.TestOutputPath = strings.Join(paths, ", ")
+		in.TestOutput = strings.Join(outs, "\n")
+		in.Repos, err = repoCmdsFor(run, d, failing)
+		if err != nil {
+			return "", err
+		}
+	case "fix-review":
+		in.Kind = "review"
+		in.MustFix, _ = judge.Section(review, "Must fix")
+		names, err := changedNames(run, r)
+		if err != nil {
+			return "", err
+		}
+		in.Repos, err = repoCmdsFor(run, d, names)
+		if err != nil {
+			return "", err
+		}
+	default:
+		in.Kind = "counterexample"
+		in.Law = "review mismatch"
+		in.UseCase, _ = judge.Section(review, "Mismatch")
+		names, err := changedNames(run, r)
+		if err != nil {
+			return "", err
+		}
+		in.Repos, err = repoCmdsFor(run, d, names)
+		if err != nil {
+			return "", err
+		}
+	}
+	return tasks.Fix(in), nil
+}
+
+// buildReview builds the review task for the repos with changes.
+func buildReview(run store.Run, r store.Round, node store.Node) (string, error) {
+	names, err := changedNames(run, r)
+	if err != nil {
+		return "", err
+	}
+	var repos []tasks.ReviewRepo
+	for _, name := range names {
+		rp := repoByName(run, name)
+		files, err := gitx.ChangedSince(rp.Worktree, r.BaseCommits[name])
+		if err != nil {
+			return "", err
+		}
+		repos = append(repos, tasks.ReviewRepo{RepoRef: repoRef(*rp), BaseCommit: r.BaseCommits[name], ChangedFiles: files})
+	}
+	tests, err := testResult(run, r.N)
+	if err != nil {
+		return "", err
+	}
+	return tasks.Review(tasks.ReviewInput{
+		Repos:      repos,
+		SpecPath:   run.SpecPath(),
+		LawsPath:   lawsMdPath(run),
+		OutputPath: run.OutPath(r.N, node.ID),
+		Tests:      tests,
+	}), nil
+}
+
+// buildCommit builds the commit task of one repo.
+func buildCommit(run store.Run, r store.Round, node store.Node) (string, error) {
+	rp := repoByName(run, node.Repo)
+	if rp == nil {
+		return "", fmt.Errorf("commit node %s names repo %s, which is not in the run", node.ID, node.Repo)
+	}
+	base := r.BaseCommits[node.Repo]
+	committed, err := gitx.ChangedSince(rp.Worktree, base)
+	if err != nil {
+		return "", err
+	}
+	dirty, err := gitx.Dirty(rp.Worktree)
+	if err != nil {
+		return "", err
+	}
+	subjects := gitx.RecentSubjects(rp.Worktree, 10)
+	recs, err := readTests(run, r.N)
+	if err != nil {
+		return "", err
+	}
+	return tasks.Commit(tasks.CommitInput{
+		Repo:           repoRef(*rp),
+		Branch:         run.Branch,
+		BaseCommit:     base,
+		ChangedFiles:   union(committed, dirty),
+		RecentSubjects: subjects,
+		TestLine:       testLine(recs[node.Repo]),
+		PRPath:         prPath(run, r, node.Repo),
+		OutputPath:     run.OutPath(r.N, node.ID),
+	}), nil
+}
+
+// testLine describes the test result of one repo for the commit task.
+func testLine(rec testRecord) string {
+	switch {
+	case rec.Ran && rec.OK:
+		return "passed: " + rec.Command
+	case rec.Ran:
+		return "failed: " + rec.Command
+	case rec.Reason != "":
+		return "not run: " + rec.Reason
+	}
+	return "not run: no test record"
+}
+
+// folderFor returns the working folder of a node and the folders that the agent may also use.
+func folderFor(run store.Run, r store.Round, node store.Node) (string, []string, error) {
+	var names []string
+	var err error
+	switch {
+	case node.Kind == store.KindExplore, node.Kind == store.KindPlan,
+		node.Kind == store.KindLaws, node.Kind == store.KindProof:
+		return run.Worktree, nil, nil
+	case node.Kind == store.KindCommit, node.Kind == store.KindCode && node.ID != "code-followup":
+		names = []string{node.Repo}
+	case node.ID == "code-followup":
+		names = repoNames(run)
+	case node.ID == "fix-tests":
+		names, err = failingRepos(run, r.N)
+	case node.Kind == store.KindReview, node.Kind == store.KindFix:
+		names, err = changedNames(run, r)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return workingFolder(run, names)
+}
+
+// workingFolder returns the folder for one repo, or the run folder with every repo folder added for several.
+func workingFolder(run store.Run, names []string) (string, []string, error) {
+	switch len(names) {
+	case 0:
+		return run.Worktree, nil, nil
+	case 1:
+		rp := repoByName(run, names[0])
+		if rp == nil {
+			return "", nil, fmt.Errorf("repo %s is not in the run", names[0])
+		}
+		return rp.Worktree, nil, nil
+	}
+	var extra []string
+	for _, name := range names {
+		rp := repoByName(run, name)
+		if rp == nil {
+			return "", nil, fmt.Errorf("repo %s is not in the run", name)
+		}
+		extra = append(extra, rp.Worktree)
+	}
+	return run.Worktree, extra, nil
+}
+
+// roleOf returns the agent role of a node. A fix and a follow-up code node use the code role,
+// because the agent package reads the prompt of a role from roles/<role>.md and there is no fix.md.
+func roleOf(node store.Node) string {
+	switch node.Kind {
+	case store.KindExplore:
+		return "explore"
+	case store.KindLaws:
+		return "laws"
+	case store.KindProof:
+		return "proof"
+	case store.KindPlan:
+		return "plan"
+	case store.KindReview:
+		return "review"
+	case store.KindCommit:
+		return "commit"
+	}
+	return "code"
+}
+
+// bump sends a finished or waiting node back to the queue as a new run. The run counts as a try,
+// so the output of the earlier run gets its own name. The notice rule applies to it.
+func bump(run *store.Run, d *Deps, r *store.Round, id string) error {
+	node := r.Node(id)
+	node.Status = store.NodeWaiting
+	node.Tries++
+	node.Terminal = ""
+	node.Nudged = false
+	if err := clearOverride(*run, r.N, id); err != nil {
+		return err
+	}
+	title, tries := node.Title, node.Tries
+	if err := logLine(run, d, r.N, id, "notice", title+" runs again"); err != nil {
+		return err
+	}
+	if isNotice(tries) {
+		return logLine(run, d, r.N, id, "notice", fmt.Sprintf("%s counts %d tries", title, tries))
+	}
+	return nil
+}
+
+// addFix adds a fix node, or sends the existing fix node back to the queue. A fix node has no deps.
+func addFix(run *store.Run, d *Deps, r *store.Round, id, task, law string) error {
+	if r.Node(id) != nil {
+		return bump(run, d, r, id)
+	}
+	n := newNode(id, store.StepExecute, store.KindFix, nil)
+	n.Task = task
+	n.Law = law
+	n.Title = fixTitle(id)
+	r.Upsert(n)
+	return logLine(run, d, r.N, id, "notice", n.Title+" is added")
+}
+
+// fixTitle returns the plain title of a fix node.
+func fixTitle(id string) string {
+	switch id {
+	case "fix-tests":
+		return "Fix: failing tests"
+	case "fix-review":
+		return "Fix: review findings"
+	}
+	return "Fix: code that the spec rejects"
+}
+
+// updateStep sets the round step to the step of the earliest node that is not done.
+func updateStep(run *store.Run, d *Deps, r *store.Round) (bool, error) {
+	next := r.Step
+	if r.Status == store.RoundDone {
+		next = store.StepDone
+	} else {
+		for _, step := range store.StepOrder {
+			if anyNotDone(*r, step) {
+				next = step
+				break
+			}
+		}
+	}
+	if next == r.Step {
+		return false, nil
+	}
+	r.Step = next
+	return true, logLine(run, d, r.N, "", "step", string(next))
+}
+
+// anyNotDone reports whether a node of the step is not done.
+func anyNotDone(r store.Round, step store.Step) bool {
+	for _, n := range r.Nodes {
+		if n.Step == step && n.Status != store.NodeDone {
+			return true
+		}
+	}
+	return false
+}
+
+// runningKindOK reports whether a node kind can be started by the driver as an agent.
+func isProgram(kind store.NodeKind) bool {
+	return kind == store.KindTests || kind == store.KindReport
+}
+
+// runProgram runs a program node to its end: the tests or the report.
+func runProgram(run *store.Run, d *Deps, r *store.Round, id string) error {
+	if r.Node(id).Kind == store.KindTests {
+		return runTests(run, d, r)
+	}
+	return runReport(run, d, r)
+}
+
+// exploreMode returns the explore mode of the round: a follow-up can ask for me, else the run mode.
+func exploreMode(run store.Run, r store.Round) string {
+	if r.Followup != nil && r.Followup.Explore == "me" {
+		return "me"
+	}
+	if run.Explore == "" {
+		return "auto"
+	}
+	return run.Explore
+}
+
+// followupText returns the follow-up of a round, or nil for round 1.
+func followupText(r store.Round) *tasks.FollowupText {
+	if r.Followup == nil {
+		return nil
+	}
+	return &tasks.FollowupText{Text: r.Followup.Text, Source: r.Followup.Source}
+}
+
+// oldSpecPath returns the old spec copy of an old run, or "" when the run has none.
+func oldSpecPath(run store.Run) string {
+	p := filepath.Join(run.Dir, "old-SPEC.md")
+	if exists(p) {
+		return p
+	}
+	return ""
+}
+
+// repoRef turns a run repo into a task repo reference.
+func repoRef(rp store.Repo) tasks.RepoRef {
+	return tasks.RepoRef{Name: rp.Name, Path: rp.Path, Worktree: rp.Worktree}
+}
+
+// repoRefs returns every repo of the run as a task repo reference.
+func repoRefs(run store.Run) []tasks.RepoRef {
+	out := make([]tasks.RepoRef, 0, len(run.Repos))
+	for _, rp := range run.Repos {
+		out = append(out, repoRef(rp))
+	}
+	return out
+}
+
+// repoCmds returns every repo of the run with its package manager.
+func repoCmds(run store.Run, d *Deps) []tasks.RepoCmd {
+	out := make([]tasks.RepoCmd, 0, len(run.Repos))
+	for _, rp := range run.Repos {
+		out = append(out, tasks.RepoCmd{RepoRef: repoRef(rp), PackageManager: gitx.PackageManager(rp.Worktree, d.PmOnPath)})
+	}
+	return out
+}
+
+// repoCmdsFor returns the named repos with their package managers, in run order.
+func repoCmdsFor(run store.Run, d *Deps, names []string) ([]tasks.RepoCmd, error) {
+	var out []tasks.RepoCmd
+	for _, name := range names {
+		rp := repoByName(run, name)
+		if rp == nil {
+			return nil, fmt.Errorf("repo %s is not in the run", name)
+		}
+		out = append(out, tasks.RepoCmd{RepoRef: repoRef(*rp), PackageManager: gitx.PackageManager(rp.Worktree, d.PmOnPath)})
+	}
+	return out, nil
+}
+
+// repoNames returns the names of every repo of the run.
+func repoNames(run store.Run) []string {
+	out := make([]string, 0, len(run.Repos))
+	for _, rp := range run.Repos {
+		out = append(out, rp.Name)
+	}
+	return out
+}
+
+// repoByName returns the run repo with the name, or nil.
+func repoByName(run store.Run, name string) *store.Repo {
+	for i := range run.Repos {
+		if run.Repos[i].Name == name {
+			return &run.Repos[i]
+		}
+	}
+	return nil
+}
+
+// changedNames returns the repos that have a change since the round's base commit, or that are dirty.
+func changedNames(run store.Run, r store.Round) ([]string, error) {
+	var names []string
+	for _, rp := range run.Repos {
+		base := r.BaseCommits[rp.Name]
+		if base == "" {
+			return nil, fmt.Errorf("repo %s has no base commit in round %d", rp.Name, r.N)
+		}
+		files, err := gitx.ChangedSince(rp.Worktree, base)
+		if err != nil {
+			return nil, err
+		}
+		dirty, err := gitx.Dirty(rp.Worktree)
+		if err != nil {
+			return nil, err
+		}
+		if len(files)+len(dirty) > 0 {
+			names = append(names, rp.Name)
+		}
+	}
+	return names, nil
+}
+
+// failingRepos returns the repos whose test run failed in round n, in name order.
+func failingRepos(run store.Run, n int) ([]string, error) {
+	recs, err := readTests(run, n)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, name := range sortedKeys(recs) {
+		if recs[name].Ran && !recs[name].OK {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// readTests reads tests.json of round n. A missing file is an empty result.
+func readTests(run store.Run, n int) (map[string]testRecord, error) {
+	text, err := readOptional(testsPath(run, n))
+	if err != nil {
+		return nil, err
+	}
+	recs := map[string]testRecord{}
+	if text == "" {
+		return recs, nil
+	}
+	if err := json.Unmarshal([]byte(text), &recs); err != nil {
+		return nil, fmt.Errorf("parse tests.json of round %d: %w", n, err)
+	}
+	return recs, nil
+}
+
+// testResult summarizes the test results of round n for the review task.
+func testResult(run store.Run, n int) (tasks.TestResult, error) {
+	recs, err := readTests(run, n)
+	if err != nil {
+		return tasks.TestResult{}, err
+	}
+	var ran, reasons, paths []string
+	for _, name := range sortedKeys(recs) {
+		rec := recs[name]
+		if rec.Ran {
+			ran = append(ran, name)
+			paths = append(paths, run.TestsPath(n, name))
+		} else {
+			reasons = append(reasons, name+": "+rec.Reason)
+		}
+	}
+	res := tasks.TestResult{Status: "passed", Reason: strings.Join(reasons, "; "), OutputPaths: paths}
+	if len(ran) == 0 {
+		res.Status = "not run"
+	}
+	return res, nil
+}
+
+// lawsList reads laws.md. It returns the laws, the problems of the file, and an error for a read failure.
+func lawsList(run store.Run) ([]judge.Law, []string, error) {
+	text, err := readOptional(lawsMdPath(run))
+	if err != nil {
+		return nil, nil, err
+	}
+	laws, _, problems := judge.ParseLaws(text)
+	return laws, problems, nil
+}
+
+// slugsOf returns the slugs of the laws, in list order.
+func slugsOf(laws []judge.Law) []string {
+	out := make([]string, 0, len(laws))
+	for _, l := range laws {
+		out = append(out, l.Slug)
+	}
+	return out
+}
+
+// lawTitle returns the title of a law, or its slug when the list has none.
+func lawTitle(laws []judge.Law, slug string) string {
+	for _, l := range laws {
+		if l.Slug == slug {
+			return l.Title
+		}
+	}
+	return slug
+}
+
+// lawsMdPath returns the path of laws.md.
+func lawsMdPath(run store.Run) string {
+	return filepath.Join(run.LawsDir(), "laws.md")
+}
+
+// specBeforePath returns the copy of SPEC.md from the start of the explore node.
+func specBeforePath(run store.Run, n int) string {
+	return filepath.Join(run.RoundDir(n), "spec-before.md")
+}
+
+// lawsBeforePath returns the list of law slugs from the start of the laws node.
+func lawsBeforePath(run store.Run, n int) string {
+	return filepath.Join(run.RoundDir(n), "laws-before.json")
+}
+
+// lawsHashesPath returns the hashes that the laws node saved for the proof nodes.
+func lawsHashesPath(run store.Run, n int) string {
+	return filepath.Join(run.RoundDir(n), "laws-hashes.json")
+}
+
+// writeLawsBefore saves the law slugs that the laws node starts with.
+func writeLawsBefore(run store.Run, n int) error {
+	laws, _, err := lawsList(run)
+	if err != nil {
+		return err
+	}
+	slugs := slugsOf(laws)
+	return writeJSON(lawsBeforePath(run, n), slugs)
+}
+
+// readLawsBefore reads the law slugs from the start of the laws node. A missing file is an empty list.
+func readLawsBefore(run store.Run, n int) ([]string, error) {
+	text, err := readOptional(lawsBeforePath(run, n))
+	if err != nil {
+		return nil, err
+	}
+	if text == "" {
+		return nil, nil
+	}
+	var slugs []string
+	if err := json.Unmarshal([]byte(text), &slugs); err != nil {
+		return nil, fmt.Errorf("parse laws-before.json of round %d: %w", n, err)
+	}
+	return slugs, nil
+}
+
+// readLawsHashes reads the hashes that the laws node saved. A missing file is an empty map.
+func readLawsHashes(run store.Run, n int) (map[string]bendx.Hash, error) {
+	text, err := readOptional(lawsHashesPath(run, n))
+	if err != nil {
+		return nil, err
+	}
+	hashes := map[string]bendx.Hash{}
+	if text == "" {
+		return hashes, nil
+	}
+	if err := json.Unmarshal([]byte(text), &hashes); err != nil {
+		return nil, fmt.Errorf("parse laws-hashes.json of round %d: %w", n, err)
+	}
+	return hashes, nil
+}
+
+// clearOverride removes the change text of a node. It is for the next try of one failure only.
+// A missing file is not an error.
+func clearOverride(run store.Run, n int, id string) error {
+	if err := os.Remove(overridePath(run, n, id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove the change text of %s: %w", id, err)
+	}
+	return nil
+}
+
+// snapshotLawsSpec saves SPEC.md at the start of a laws try, so the check can see what the try changed.
+func snapshotLawsSpec(run store.Run, n int) error {
+	spec, err := readOptional(run.SpecPath())
+	if err != nil {
+		return err
+	}
+	return writeText(specBeforeLawsPath(run, n), spec)
+}
+
+// specBeforeLawsPath returns the copy of SPEC.md from the start of the laws try.
+func specBeforeLawsPath(run store.Run, n int) string {
+	return filepath.Join(run.RoundDir(n), "spec-before-laws.md")
+}
+
+// lawsDecisionProblem returns the problem text when the laws try changed or dropped a (user) decision.
+// The spec is then restored from the copy of the laws try. It returns "" when every (user) decision is kept.
+func lawsDecisionProblem(run store.Run, n int) (string, error) {
+	before, err := readOptional(specBeforeLawsPath(run, n))
+	if err != nil {
+		return "", err
+	}
+	now, err := readOptional(run.SpecPath())
+	if err != nil {
+		return "", err
+	}
+	var problems []string
+	for _, p := range judge.CheckSpec(before, now) {
+		if strings.HasPrefix(p, "user decision ") {
+			problems = append(problems, p)
+		}
+	}
+	if len(problems) == 0 {
+		return "", nil
+	}
+	if err := writeText(run.SpecPath(), before); err != nil {
+		return "", err
+	}
+	return strings.Join(problems, "; "), nil
+}
+
+// archivePlan moves plan.impl.md of round n aside before a new try of the plan node.
+// It is named with the try that wrote it, like the output of that try.
+func archivePlan(run store.Run, n, tries int) error {
+	src := run.PlanPath(n)
+	if !exists(src) {
+		return nil
+	}
+	dst := filepath.Join(run.RoundDir(n), fmt.Sprintf("plan.impl-t%d.md", tries))
+	if err := os.Rename(src, dst); err != nil {
+		return fmt.Errorf("archive the plan %s: %w", src, err)
+	}
+	return nil
+}
+
+// archiveResult moves result.md of a proof out of the way before the proof runs again.
+func archiveResult(lawDir string, tries int) error {
+	src := filepath.Join(lawDir, "result.md")
+	if !exists(src) {
+		return nil
+	}
+	return os.Rename(src, filepath.Join(lawDir, fmt.Sprintf("result-t%d.md", tries)))
+}
+
+// errorsByTry returns the error of each failed try of a node, read from the log of round n.
+func errorsByTry(run store.Run, n int, node string) (map[int]string, error) {
+	lines, err := store.ReadLog(run, n)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int]string{}
+	for _, l := range lines {
+		if l.Node != node || l.Kind != "failed" {
+			continue
+		}
+		head, msg, ok := strings.Cut(l.Text, ": ")
+		if !ok {
+			continue
+		}
+		try, err := strconv.Atoi(strings.TrimPrefix(head, "try "))
+		if err != nil {
+			continue
+		}
+		out[try] = msg
+	}
+	return out, nil
+}
+
+// newestPlan returns the newest plan.impl.md of rounds 1 to upTo, or "" when there is none.
+func newestPlan(run store.Run, upTo int) string {
+	return newestFile(run, upTo, run.PlanPath)
+}
+
+// newestFile returns the newest existing file of rounds 1 to upTo. pathOf gives the path of a round.
+func newestFile(run store.Run, upTo int, pathOf func(int) string) string {
+	for n := upTo; n >= 1; n-- {
+		if p := pathOf(n); exists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// newNode returns a waiting node with the given id, step, kind, and deps. The title is the default one of its kind.
+func newNode(id string, step store.Step, kind store.NodeKind, deps []string) store.Node {
+	if deps == nil {
+		deps = []string{}
+	}
+	return store.Node{
+		ID:        id,
+		Step:      step,
+		Kind:      kind,
+		Title:     tasks.Title(string(kind), "", "", "", "", ""),
+		Status:    store.NodeWaiting,
+		Deps:      deps,
+		Decisions: []store.Decision{},
+	}
+}
+
+// addDep adds a dep to a node, once.
+func addDep(n *store.Node, dep string) {
+	if !contains(n.Deps, dep) {
+		n.Deps = append(n.Deps, dep)
+	}
+}
+
+// addDepTo adds a dep to the node with the id.
+func addDepTo(r *store.Round, id, dep string) error {
+	n := r.Node(id)
+	if n == nil {
+		return fmt.Errorf("round %d has no node %s", r.N, id)
+	}
+	addDep(n, dep)
+	return nil
+}
+
+// depsDone reports whether every dep is a done node of the round.
+func depsDone(r store.Round, deps []string) bool {
+	for _, dep := range deps {
+		n := r.Node(dep)
+		if n == nil || n.Status != store.NodeDone {
+			return false
+		}
+	}
+	return true
+}
+
+// hasKind reports whether the round has a node of the kind.
+func hasKind(r store.Round, kind store.NodeKind) bool {
+	for _, n := range r.Nodes {
+		if n.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// lastCodeID returns the id of the last code node of the round.
+func lastCodeID(r store.Round) string {
+	id := ""
+	for _, n := range r.Nodes {
+		if n.Kind == store.KindCode {
+			id = n.ID
+		}
+	}
+	return id
+}
+
+// anyOpenProof reports whether a proof node is not done.
+func anyOpenProof(r store.Round) bool {
+	for _, n := range r.Nodes {
+		if n.Kind == store.KindProof && n.Status != store.NodeDone {
+			return true
+		}
+	}
+	return false
+}
+
+// proofIDs returns the ids of the proof nodes of the round.
+func proofIDs(r store.Round) []string {
+	var ids []string
+	for _, n := range r.Nodes {
+		if n.Kind == store.KindProof {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids
+}
+
+// hasVerdict reports whether a text has a VERDICT line.
+func hasVerdict(text string) bool {
+	_, ok := judge.LastLabel(text, "VERDICT")
+	return ok
+}
+
+// lastValue returns the value of the last line with the label, or "".
+func lastValue(text, label string) string {
+	v, _ := judge.LastLabel(text, label)
+	return v
+}
+
+// firstLine returns the first non-empty line of a text, trimmed.
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(line)
+}
+
+// contains reports whether the list has the item.
+func contains(list []string, item string) bool {
+	for _, x := range list {
+		if x == item {
+			return true
+		}
+	}
+	return false
+}
+
+// union returns the items of both lists, once each, in order.
+func union(a, b []string) []string {
+	var out []string
+	for _, list := range [][]string{a, b} {
+		for _, x := range list {
+			if !contains(out, x) {
+				out = append(out, x)
+			}
+		}
+	}
+	return out
+}
+
+// sortedKeys returns the keys of a map in order.
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// readOptional returns the text of a file, or "" when the file does not exist.
+func readOptional(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+	return string(data), nil
+}
+
+// exists reports whether a path exists.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// writeText writes text to a file and creates its folder first.
+func writeText(path, text string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create folder for %s: %w", path, err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+// writeJSON writes a value as indented JSON with a final newline.
+func writeJSON(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", path, err)
+	}
+	return writeText(path, string(data)+"\n")
+}

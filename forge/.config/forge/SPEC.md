@@ -1,224 +1,372 @@
 # forge
 
-forge takes one ticket from a request to a commit. Agents question the request, check the rules of the spec, write briefs, and change the code. A program drives every step. No agent chooses the next step. The files on disk are the only memory, so a new session can resume a run.
+forge takes a request and turns it into committed code. A Go program moves the work through 4 steps in a fixed order. Agents do the work of each step. The program checks each result. A coordinator (a sonnet call) is asked only when a node fails, when a case has no rule, and when a follow-up arrives.
 
-## 1. Flow
+This file describes the flow as it is now. It holds no history.
 
-The phases run in this order: grill, verify, exec, done. A phase ends when every node of the phase is finished. A node is one agent task.
+## Words
 
-The phases:
+- **run**: one request, with its folder, its branch, and its rounds.
+- **round**: one pass through the steps. Round 1 starts at EXPLORE. A follow-up starts a new round.
+- **step**: EXPLORE, PROVE, PLAN, or EXECUTE.
+- **node**: one unit of work in a step. An agent or the program does it.
+- **try**: one attempt of a node. A failed node gets a new try with more context.
+- **coordinator**: a headless `claude -p` call on sonnet. It reads and decides. It never edits a file.
+- **driver**: the process `forge drive`. One driver per run. It is the only writer of `round.json`.
 
-1. Grill. `grill` asks questions in rounds. `find-proof` answers each fact question. `grill` writes the recap, `SPEC.md`. In mode auto, no person answers. In mode me, the user answers in the grill terminal. In a follow-up cycle, the decisions in the follow-up text are fixed: `grill` copies each one as a decision of `SPEC.md` and asks no choice question about it. When the code contradicts one, the decision stays, and a `CONFLICT:` line goes directly below it.
-2. Verify. `law-generate` writes the invariants, one shared Bend model, and one law file per invariant. `law-proof` proves each law, with one agent per law. A counterexample starts a fix round of `law-generate` in the same phase.
-3. Exec. `brief` writes the briefs in waves and a plan. `implement` makes the change of one brief. When every brief is done, the program runs the tests. Then `check` checks the laws, reviews the diff, and reads the test results. A fault goes back to `implement`. Then `commit` commits the change.
-4. Done. The program writes `report.md` and ends the run.
+## Layout
 
-Loop limits:
+```
+~/.config/forge/                 forge home ($FORGE_HOME)
+  SPEC.md                        this file
+  models.md                      model for each role
+  deny-floor.json                commands and tools that no agent can use
+  SOURCES.md                     extra deny lines
+  roles/                         one prompt file for each role, and _common.md
+  src/                           the Go module `forge`
+  bin/forge                      the built program (not in git)
+~/.local/bin/forge               launcher: builds bin/forge when it is missing, then runs it
+~/.local/state/forge/runs.jsonl  the list of runs ($FORGE_REGISTRY)
+```
 
-- A failed node starts again. A second failure with the same reason, or a failure that needs a tool, goes to `triage`. `triage` answers `RETRY` with a new task, or `BLOCK`. A `RETRY` changes only the task text of the node: the spec, the laws, the plan, and the file list of the node stay as they are.
-- A cycle with the flag `nocap: true` on its `cycle_open` event is a new cycle. In a new cycle, a failure of a node other than a proof never blocks it by the count. The node starts again. After 2 failures with the same error, `triage` rewrites its task, with no stop. `triage` answers `BLOCK` only when the one way forward is outside the spec or needs the user, and it says which.
-- In a new cycle, only a proof node is blocked at `retry-cap` failures (default 4). In an old cycle, every node is blocked at `retry-cap` failures. A blocked node waits for the user. The user runs `forge retry <node>` or `forge skip <node>`.
-- Notice: at each 4th failure of one node (4, 8, 12, and so on), forge adds a comment `notice: node <id> failed <n> times`. It does not stop the run. `forge status` and `forge runs` show the newest notice.
-- Exec fix rounds: `fix-rounds` (default 2).
-- Verify fix rounds: round 1 can change a rule, add a rule, or weaken a promise. Round 2 adds no new rule. Round 3 and later only weaken a promise.
-- A counterexample limits the rounds of one law through the retry cap. Each counterexample is a `node_fail` of the proof node. After `retry-cap` failures the node is blocked. A blocked proof node ends done with a gap, unless its last failure is a counterexample. A counterexample at the limit stops the run.
-- Proof gap: a law-proof node never stops the run by itself. The first `UNVERIFIED` of a law is a failure: the proof starts again with the reason. A second `UNVERIFIED` of the same law ends the node done with a gap. A proof that a triage blocks, or that reaches the retry limit with a last failure that is not a counterexample, also ends done with a gap. The program records a gap as the event `node_gap`, with `data.reason`. It stores the same model and law hashes as a pass, so a changed model starts the proof again. A law with a gap counts as proven when verify ends. A cycle that starts at exec carries the gaps of the earlier cycle that its copied laws come from. Otherwise gaps come from the current cycle only. The check agent checks the promise of each gap in the code by hand, and writes `checked by hand, no proof: <slug>` under `## Notes`.
-- Grill rounds: `grill-rounds` (default 3). The last round must write the recap.
-- Cap: at most `cap` agents run at once (default 4).
-- The driver stops when the same answer comes back 5 times with no new event. It also stops when rounds are refused for 5 minutes. The stop writes `blocked: forge drive made no progress: <reason>`.
+## The run folder
 
-## 2. Roles
+```
+<main>/.forge/runs/<run-id>/
+  run.json            the run record
+  request.md          the request text
+  SPEC.md             the spec. One file for the whole run. Later rounds change it.
+  laws/
+    laws.md           the list of laws: slug, title, rule ids
+    MODEL.bend        the shared model
+    proved.json       for each proved law: the hashes of MODEL.bend, LAWS.bend, PROOF.bend, and the round
+    <slug>/           LAWS.bend, PROOF.bend, result.md, mutant/, cex/, bend.out
+  followups.jsonl     follow-ups, one JSON object per line
+  refs/               the references: tickets, pages, and files, fetched once and read-only
+    INDEX.md          one line per reference: the file, its title, its source
+  driver.lock         the pid of the live driver
+  rounds/<NNN>/
+    round.json        the state of the round (written by the driver only)
+    log.jsonl         what happened, one JSON object per line
+    tasks/<node>-t<try>.md    the task text of each try
+    out/<node>.md             the output of an agent node (the newest try)
+    out/<node>-t<try>.md      the output of an earlier try
+    spawn/                    per try: prompt, settings, MCP file, saved screen
+    plan.impl.md      the plan (PLAN writes it)
+    tests/<repo>.txt  the output of the test run
+    PR.md             the pull request text
+    report.md         the report
+```
 
-The program gives each agent one task. The task names the output file. Every output ends with `SUMMARY: <one sentence>`, then `STATUS: done` or `STATUS: failed: <reason>`. The program copies the summary. A file written before the node's last start does not count. A node whose terminal closed with no output is a failure.
+`<main>` is the main checkout of a repo, or the root folder of a workspace. A workspace is a folder that holds several repos as sub-folders.
 
-| Role | Model | Input | Output | Program checks |
-|---|---|---|---|---|
-| grill | opus | the request, the round and find files | `round-<k>.md` with questions, or `SPEC.md` | a round has questions; the recap has 4 sections and at least one promise; each decision has a `REF:` or `AGENT-DECISION:` line (in a follow-up cycle, a user decision from the follow-up text has `REF: none: the user decided it in the follow-up text`) |
-| find-proof | sonnet | one round file | `find-r<k>.md` | each fact question has `ANSWER:` and `REF:`; each `path:line` exists |
-| law-generate | haiku | the recap, earlier laws, fix stories | `laws.md`, `model/MODEL.bend`, one `LAWS.bend` per invariant | at least 1 invariant, each with a promise of the spec; `## Promises` and `## Decisions` have a line for each; a fix round has `## Changed decisions` and keeps its earlier lines; no earlier slug is lost; Bend accepts each `LAWS.bend` |
-| law-proof | sonnet | one slug and the shared model | `result.md`: PASS, COUNTEREXAMPLE, UNVERIFIED, or UNTESTABLE | the model and law files keep their hashes; a counterexample passes Bend; a proof has a mutant that Bend breaks, and the mutant law uses the same invariant without changing its def; an UNTESTABLE result has `MUTATION: not caught` and a proof that passes Bend |
-| brief | sonnet | the recap, the laws, the code | `briefs/<id>.md` and `plan.md` | the plan parses; at most 2 files per brief; no file in two briefs of one wave |
-| implement | haiku | one brief, or the faults of a check | `impl-<id>.md` or `fix-r<k>.md` | the last line is `STATUS: done` |
-| check | sonnet | the run diff, the laws, the test results | `check-r<k>.md` with `VERDICT: PASS` or `VERDICT: FAULT` | every law has a line; each `path:line` exists; a test failure is a FAULT only when it links to a changed file of the run, where a changed file is one that `git diff --name-only <base>` lists; a failure of the environment is never a FAULT |
-| commit | haiku | the changed files | the node's output with `## Commit` | the hash is a commit of a code worktree, or the output says nothing to commit |
-| triage | sonnet | one failed node | `RETRY` with a `## Task` section, or `BLOCK` | a `RETRY` has a `## Task` section |
-| route | haiku | a follow-up, when no phase runs | `route-<id>.md` | starts a grill or exec cycle |
+### run.json
 
-Every role may add a `## Steps for you` section. It lists what the user must do after the run, one line for each step. The report collects these lines from the output of every node. The section ends at the first `SUMMARY:` or `STATUS:` line, which is never a step.
+```json
+{
+  "format": 3,
+  "id": "int-639",
+  "title": "Show the pre-order notice once",
+  "branch": "fix/INT-639",
+  "main": "/path/to/main-or-workspace",
+  "mode": "repo | workspace",
+  "worktree": "/path (mode repo: the code worktree; mode workspace: the workspace root)",
+  "repos": [ { "name": "app", "path": "/ws/app", "worktree": "/ws/worktrees/int-639/app", "branch": "fix/INT-639", "base": "main", "baseCommit": "<sha at the start of the run>" } ],
+  "explore": "auto | me",
+  "space": "",
+  "from": "",
+  "created": "<ISO time>"
+}
+```
 
-Agents never install dependencies. When dependencies are missing, the agent writes that under `## Steps for you` and checks what it can without them.
+- Mode repo: `repos` has one entry, and its `worktree` equals `worktree`.
+- Mode workspace: `repos` starts empty or with the repos named at the start. PLAN can name more repos. The program adds a worktree for each repo that a task names.
+- `from` is the folder of an old run, when this run was started from one.
+- The run id comes from the branch: lower case, each group of other characters than `a-z0-9` becomes one `-`. With no branch, it is `local-<slug of the title>`.
 
-A denied command is not a failure. The agent finishes the rest of its task. It writes the command, its folder, and the reason under `## Steps for you`, and it ends with `STATUS: done`. A step does not change the check verdict.
+### round.json
 
-A law-proof agent writes one file, `result.md`, in its law folder. The program reads its verdict as the answer once the agent is idle or gone. No message goes to a law-proof agent whose `result.md` is fresh and has a `VERDICT:` line. One without it gets the message that names `result.md`. A failed `STATUS:` line in the output file still fails the node.
+```json
+{
+  "n": 1,
+  "start": "explore | prove | plan | execute",
+  "followup": { "id": 1, "text": "...", "source": "qa | pr | user" },
+  "step": "explore | prove | plan | execute | done",
+  "status": "running | done | stopped",
+  "stopReason": "",
+  "reproved": false,
+  "baseCommits": { "<repo>": "<sha at the start of the round>" },
+  "nodes": [ ]
+}
+```
 
-Promises and laws:
+A node:
 
-- The spec has the promises in `## 3. Promises`. A promise is a line `P<n>: <sentence>`. It states what must always be true for the user or for the data, as a result.
-- Two sources feed the verify phase. The promises give the laws: each law states one promise. The decisions give the model: the model has the rules of the decisions marked `modelled`.
-- `verify/laws.md` has no upper limit on invariants. There is at least one.
-- Each invariant names its promise (`promise: P<k>`). Each promise has one line in `## Promises` with its law slugs. Each decision has one line in `## Decisions`: `modelled`, or `not modelled` with a reason.
-- A counterexample means that the rules do not keep the promise. The proof gives the events in user terms. The fix round then changes a rule or weakens the promise.
-- An UNTESTABLE result means that the proof passes, but no mutant is caught. The model cannot test the law. It counts as a counterexample: the next law-generate round starts, and the retry cap ends a loop. The next round marks the law `remodelled` after it changes the model. A run that stops with such a law gives the stop reason `law <slug> cannot be tested by the model`.
-- An invariant must read the state. The program refuses an invariant that is always `True{}`.
-- Each change of a fix round is one line in `## Changed decisions` of `verify/laws.md`, with the counterexample as its reason. The changes add up over the rounds.
-- Fix round limits: round 1 can change a rule, add a rule, or weaken a promise. Round 2 adds no new rule. Round 3 and later only weaken a promise.
-- The report lists the changed promises and decisions after its first sections (`## Tests not run`, `## Proof gaps`, and `## Conflicts with your decisions`), then the decisions that are not in the model.
+```json
+{
+  "id": "proof-draft-file-keeps-row",
+  "step": "prove",
+  "kind": "explore | laws | proof | plan | code | tests | fix | review | commit | report",
+  "title": "Prove: a draft file keeps its row",
+  "law": "draft-file-keeps-row",
+  "task": "T1",
+  "repo": "app",
+  "deps": ["laws"],
+  "status": "waiting | running | done | failed | stopped",
+  "tries": 2,
+  "lastError": "",
+  "hint": "",
+  "summary": "",
+  "terminal": "",
+  "nudged": false,
+  "decisions": [ { "at": "<ISO>", "try": 1, "kind": "retry | change | stop", "reason": "...", "hint": "..." } ],
+  "started": "", "ended": ""
+}
+```
 
-The model of each role comes from `~/.config/forge/models.md`. A repo can change one role in `<main>/.forge/models.md`. The `default` line covers every other role.
+`title` is a plain sentence for people. The graph shows `title`, never `id`.
 
-## 3. Program
+## The steps
 
-### The round
+```
+1. EXPLORE   explore (opus)                      SPEC.md
+2. PROVE     laws (opus)                         laws/laws.md, MODEL.bend, <slug>/LAWS.bend
+             proof-<slug> (sonnet), one per law  PROOF.bend, mutant/, result.md
+3. PLAN      plan (sonnet)                       plan.impl.md
+4. EXECUTE   code-<task> (sonnet), in plan order
+             tests (program)
+             review (sonnet)
+             commit (sonnet), one per repo with changes
+             report (program)
+```
 
-The driver starts one process for each round. A round does these steps:
+A step ends when every node of the step is done. Then the next step starts. After `report`, the round is `done`.
 
-1. Load the state from `events.jsonl`. A run in phase done stops.
-2. Build the view of the phase from the events and the files.
-3. Run the core function of the phase. It returns actions.
-4. Do the actions: start nodes, judge finished nodes, write tasks, run tests, write the report.
+At most 4 agent nodes run at the same time. Only the proof nodes run in parallel. Every other node runs alone.
 
-At the first round of a driver in a cycle, the driver closes an earlier driver of the run. It closes a route agent only when its follow-up is handled. It saves each screen first, and records the closed ids in a comment. The route agent runs nothing after `forge coord`, because the driver closes its terminal.
+### 1. EXPLORE
 
-### The core
+One node, `explore`. Its working folder is the run's `worktree`.
 
-`core/core.bend` holds three pure functions: `grill_next`, `verify_next`, and `exec_next`. Each one takes a snapshot of its phase and returns actions. The TypeScript side builds the snapshot, calls the emitted module (`cli/src/core.mjs`), and reads the actions back. It throws on a value it does not know.
+- Mode `auto`: the agent finds the facts itself: the request, the code, the ticket, the linked pages. It decides open points with the most careful reading and records each decision with its reason.
+- Mode `me`: the agent asks the user its questions in its terminal, in rounds, and waits for the answers. This node is never nudged.
 
-Each function applies these rules in order. The first rule that gives an action wins:
+Output: `<run>/SPEC.md` with these sections, in this order:
 
-1. Paused: `Wait`.
-2. Judge: a running node with an outcome gets `JudgeDone` or `JudgeFail`.
-3. Triage answers: a finished triage node acts on its target once.
-4. Failed nodes: start again, or start `triage`.
-5. Pending nodes start, within the cap. An exec node waits for every node of a lower wave.
-6. Phase rules.
-7. Wait while a node is pending or running.
-8. Stop.
+```
+# <title>
+## Goal
+## Facts            each fact with its source (file:line, ticket, link)
+## Rules            R1, R2, ...: one testable sentence each
+## Decisions        D1, D2, ...: the decision and its reason. A decision of the user has the mark (user).
+## Out of scope
+## Assumptions
+## Follow-ups       the program adds a dated note here for each follow-up
+```
 
-A running node whose agent is idle, with no valid answer, gets one message from the program. The message names the output file. If the agent is still idle with no answer after that message, the node fails with signature 6 and the detail `the agent ended its turn with no output file`. The grill-me agent is never messaged and never failed for being idle.
+The program checks: the file exists, `## Rules` has at least one `R<n>` line, and every `(user)` decision of the earlier spec is still there with the same text.
 
-The phase rules:
+### 2. PROVE
 
-- Grill: start `find-proof` when a round has fact questions with no answer. In mode auto, start the next round when the answers are in and rounds remain. End the phase when the recap is valid and every node is finished.
-- Verify: start `law-generate` first. Start one proof for each law that has no valid proof. A counterexample starts a fix round. End the phase when every law is valid or has a gap.
-- Exec: start `brief` first, then the implement nodes. After them, run the tests and `check`. Fix up to 2 rounds. Commit when the check passes. A fault after the last fix round stops the run, and nothing is committed. Write the report after the commit. End the phase.
+**laws** (opus) reads `SPEC.md` and writes:
 
-### Stops for the user
+- `laws/laws.md`: a section `## Laws` with one line per law, `- <slug> | <title> | R1, R3`, and a section `## Tests` with one line per rule that has no law, `- R2 | <what the test must show>`.
+- `laws/MODEL.bend`: one shared model. Each invariant is a `def`.
+- `laws/<slug>/LAWS.bend` for each law. It uses the model as `M.<name>`.
 
-The run stops for the user at these points only:
+A rule gets a law only when it is about order, time, or two actors at the same time. A spec has at most 6 laws. Every other rule becomes a line under `## Tests`. A spec can have 0 laws: then PROVE has no proof node.
 
-- A counterexample of one law at the round limit. The stop names the law.
-- A fault after the last exec fix round. The run stops, and nothing is committed.
-- A node other than a proof that `triage` answers with `BLOCK`. The node waits for the user. The `BLOCK` line has the form `BLOCK: <outside the spec, or needs the user>: <cause, and what the user must do>`.
-- In an old cycle, a node that reaches `retry-cap` failures. The node waits for the user.
+The program checks, with no model involved:
 
-### The laws
+1. Bend accepts each `LAWS.bend`: `bend LAWS.bend` exits 0, or its only `Error:` line is `Error: <n> TODO found.`
+2. Each law uses at least one `M.<name>` (other than `run`, `init`, `step`), comments not counted.
+3. No used invariant is always true: a `def ... -> Bool:` whose body is only `True{}` is refused.
+4. No law of an earlier round is deleted. A law can change.
 
-Each law says what the core must never do. Bend proves them in `core/PROOF.bend`. The TypeScript random test runs 100,000 snapshots and checks the same laws (`cli/test/core-random.test.ts`).
+**proof-<slug>** (sonnet): one node for each law whose hashes differ from `proved.json`, or that is not in it. The agent writes `PROOF.bend`, the mutant in `mutant/` (`MODEL.bend` with one rule of `step` removed, `LAWS.bend`, `PROOF.bend`), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`.
 
-| Law | Claim |
-|---|---|
-| L1 | The starts fit in the cap minus the running nodes |
-| L2 | A paused snapshot gives exactly `Wait` |
-| L3 | No action names a blocked node |
-| L4 | Evolve only for a node with 2 or more equal failures |
-| L5 | A proof starts only when the laws are OK, every law-generate node is finished, and the law has no valid proof |
-| L6 | Verify ends only when every node is finished and every law is valid |
-| L7 | The fix kind of a law-generate round follows the round: free, then no new rule, then weaken only |
-| L8 | Exec commits only when the check passed and every node is finished |
-| L9 | Exec ends only when the commit is finished and the report is written |
-| L10 | Grill ends only when the recap is valid and every node is finished |
-| L11 | Exec adds a fix only while fix rounds are below 2 |
+The program names the result. The agent's word is only a claim:
 
-The proof file has 54 claims. Three are general proofs of L2, one for each phase. The other 51 are bounded. Each phase has 17 bounded claims: one for empty and one-node lists, and 16 for two-node lists built from 16 shapes, crossed with the phase inputs. The checks assume three facts that the driver keeps true: a law that names a proof node has that node; a blocked node is failed; a fix round above 0 has a law-generate node.
+| Claim | The program checks | Result |
+|---|---|---|
+| PASS | `MUTATION: caught`. `mutant/MODEL.bend` differs from `MODEL.bend`. The law and `mutant/LAWS.bend` use a common `M.<name>`, and the text of that def is the same in both models. `bend PROOF.bend --verdict` prints `ALL PROOFS CHECK` in the law folder and in `mutant/`. | proved. The hashes go to `proved.json`. |
+| COUNTEREXAMPLE | `result.md` has `## Use case`. `bend PROOF.bend --verdict` passes in `cex/`. | counterexample |
+| UNTESTABLE | A passing `cex/` wins and gives counterexample. Else `MUTATION: not caught` and the proof passes. | untestable |
+| UNVERIFIED, or a check above fails | | the node failed |
 
-## 4. Start and settings
+Bend output `SOME PROOFS FAIL` means fail, `ALL PROOFS CHECK` means pass, and anything else is an error. `MODEL.bend` and `LAWS.bend` must not change after the laws node: a changed hash fails the proof node.
 
-Start a run with `forge init <context.md> [--grill auto|me] [--here]`.
+A **counterexample** or an **untestable** law means the spec or the law is wrong. The program starts the `laws` node again with the use case. The laws agent changes the rule in `SPEC.md` (it records the change under `## Decisions` with the mark (proof)) or the law, and never a `(user)` decision. Then the changed laws are proved again. When the counterexample is against a `(user)` decision, the run stops for the user.
 
-- The context file has `branch: <name>` or `branch: none`. It can also list `refs:` and `repos:`. A branch name must be a valid git branch name. The program makes the worktree with `herdr worktree create`.
-- `branch: none` uses the current checkout and branch. Its run id is `local-` and the slug of the context file name, for example `local-plain` for `plain.md`.
-- `--here` uses the checkout that you run it in, and makes no worktree.
-- The run id is the branch name, slugified.
-- A workspace is a folder that holds repos and is not a repo itself. Its run folder is `<root>/.forge/tickets/<ticket>/`. Each repo gets a worktree at `<root>/worktrees/<ticket>/<repo>`. A node names its repo. Two repos can change the same relative path in one wave.
+### 3. PLAN
 
-Run option: `--grill auto|me`. Default: the repo's last pick, from `forge config grill`. The grill mode applies to the first cycle of a run only. A follow-up cycle runs in `auto`, unless its follow-up has `--grill me`. `forge status` still shows the run's own `grill` value. That value is the grill mode of the first cycle, not of the cycle that runs now.
+One node, `plan` (sonnet). Its working folder is the run's `worktree`. It reads the code and writes `rounds/<NNN>/plan.impl.md`:
 
-Project settings are kept per repo, or per workspace root, in `<main>/.forge/config.json`:
+```
+# Plan
+## Tasks
+### T1: <title>
+Repo: <repo name>
+Files: <path>, <path>
+Steps:
+1. ...
+Tests: <the rules and the laws.md test lines that this task covers>
+## Test commands
+- <repo name>: <command>      or      - <repo name>: none: <reason>
+```
 
-- `grill`: `auto` or `me`.
-- `grill-rounds`: 1 to 10, default 3.
-- `test` and `typecheck`: the check command, with `dir`, a folder under the worktree root (default the root). Set them with `forge config test|typecheck "<command>" [--dir <folder>]`, or clear them with `--clear`. Forge runs them, so an agent cannot set them.
-- `cap`: 1 to 8, default 4.
-- `deny`: command prefixes or tool rules that agents of this repo may not run.
-- `force`: the deny-floor rules that block one command or tool, lifted for this repo and one phase. A rule that can never be lifted stays denied.
-- Models: one role per line in `<main>/.forge/models.md`, when a repo needs a different model.
+The program checks: at least one task, each task has `Repo:` and `Files:`, and each repo name is a repo of the run or a git repo folder in the workspace root. For a repo that is new to the run, the program creates the worktree and the branch before EXECUTE.
 
-The limits, set with `forge config <name> <value>`:
+The plan agent never installs packages and never changes code.
 
-| Setting | Command | Range | Default | What it limits |
-|---|---|---|---|---|
-| cap | `cap` | 1 to 8 | 4 | agents at once |
-| grill rounds | `grill-rounds` | 1 to 10 | 3 | question rounds in mode auto |
-| fix rounds | `fix-rounds` | 0 to 5 | 2 | fix rounds after a failed check |
-| retry cap | `retry-cap` | 1 to 8 | 4 | failures of one agent before it is blocked (new cycles: only a proof is blocked by this count) |
+### 4. EXECUTE
 
-There is no install step. `forge config setup` and `forge config setup-tries` are refused. The user installs dependencies by hand.
+1. **code-<task>** (sonnet), one node per task, in plan order, one at a time. Working folder: the worktree of the task's repo. The agent writes the code and the tests of the task. It runs only the tests of its own files.
+2. **tests** (program). For each repo with changed files, the program runs the test command one time and saves the output in `tests/<repo>.txt`.
+   - The command comes from `<main>/.forge/config.json` (`test`), else from the plan's `## Test commands`, else from the package manager rule below.
+   - `none`, or no command found: the report starts with `## Tests not run` and the reason. The round continues.
+   - A failed run starts a **fix** node (sonnet) with the failing output, then the tests run again.
+3. **review** (sonnet) runs `/code-review` on the diff since the round's base commit, in each repo. It also compares the diff with `SPEC.md` and the laws. Its output has:
+   - `VERDICT: pass | fix`, and a section `## Must fix` when the verdict is `fix`.
+   - `COMPARE: match | mismatch`, and a section `## Mismatch` when the code breaks a rule or adds a rule that no law or test line covers.
+   - `fix`: a **fix** node gets the findings. Then tests and review run again.
+   - `mismatch`, the first time in a round: the program adds the mismatch to `SPEC.md` under `## Follow-ups`, and runs `laws` and the changed proofs one time. A counterexample there starts a fix node. Then tests and review run again.
+   - `mismatch` a second time in the same round: the round stops for the user.
+4. **commit** (sonnet), one node per repo with changes. The agent writes the message in the style of the repo's recent commits and commits every changed file of the round. It writes `PR.md` (a title, `## What`, `## Changes`, `## Tested`). The program then checks: `git status --porcelain` is empty in the worktree, and `HEAD` differs from the round's base commit. An agent never pushes.
+5. **report** (program) writes `report.md`, in this order: `## Tests not run`, `## Stopped` (when the round stopped), `## What changed` (commits and files per repo), `## Proofs` (each law and its result), `## Coordinator decisions`, `## Steps for you` (collected from the `## Steps for you` section of every node output).
 
-The commands:
+### The package manager rule
 
-- `forge init`: starts a run.
-- `forge drive`: runs the rounds of a run.
-- `forge followup <text>`: adds a follow-up. It runs in `auto` unless it has `--grill me`. A live driver takes it at its next round. Otherwise a route agent opens a new cycle for it: at grill, or at exec when an earlier cycle has `verify/laws.md` and reached exec or done.
-- `forge status`: prints the phase, the step, the nodes, and the newest notice as JSON.
-- `forge retry <node>` and `forge skip <node>`: the user's decision for a blocked node.
-- `forge bend <law folder>`: runs Bend on `PROOF.bend` in a law folder. It prints `verdict: PASS`, `verdict: FAIL`, or `verdict: ERROR`.
-- `forge bend --laws <law folder>`: checks that Bend accepts the `LAWS.bend` in a law folder. It prints JSON with the field `accepted`, and exits 1 when the law is not accepted.
-- `forge config <setting> <value>`: changes a project setting.
-- `forge lesson "<text>"`: adds one line to `<main>/.forge/lessons.md`.
-- `forge chat`: opens the user's own claude in the run worktree, with the facts of the run.
-- `forge remove`: removes a run.
+The command is `pm` when `pm` is on the agent PATH. Else it is chosen by the lockfile that **git tracks** in the worktree, in the order `bun.lock`, `bun.lockb`, `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`. A lockfile that git does not track does not count. With no `package.json`, the repo has no test command. forge never installs packages. When `node_modules` is missing, the tests are "not run" with that reason.
 
-A follow-up from the user is refused while a code worktree of the run has changes that are not committed. An agent's own follow-up is not refused.
+## A node, from start to end
 
-## 5. Guards
+1. The program writes the task to `tasks/<node>-t<try>.md` and starts the agent in a herdr-app terminal with `hc run --bg`.
+2. The agent works and writes its output to `out/<node>.md`. The last line is `STATUS: done` or `STATUS: failed: <reason>`. A `SUMMARY:` line gives one sentence for the graph.
+3. The program reads the output. Labels are read with tolerance: `- STATUS: done`, `**STATUS:** done`, and a heading `# X` in place of `## X` all count.
+4. `STATUS: done`: the program runs the checks of the node kind. All pass: the node is done.
+5. `STATUS: failed`, a failed check, a closed terminal with no output, or an agent that ends its turn with no output and does not answer one reminder in 2 minutes: the try failed.
 
-These rules guard against mistakes, not against an attack. An agent that looks for a way around a rule can still find one.
+A failed try:
 
-- Forge mode. Every agent prompt has the line `FORGE MODE: on`, from `roles/_common.md`. Agents start with the user's own claude config (`--setting-sources user`). The user's `forge-mode.md` says which of the user's rules are off for an agent. No agent waits for an answer. An agent writes its assumptions and goes on.
-- Denied tools. Every agent is denied `Agent`, `Task`, and `AskUserQuestion`, except the role `brief`. The role `brief` keeps `Agent` and `Task`, so it can start the read-only Explore agent. It is still denied `AskUserQuestion`.
-- Deny floor. `deny-floor.json` denies these to every agent in every phase: `git push`, `git reset --hard`, `git clean`, `git checkout --`, `git restore`, `git rebase`, `git branch -D`, and `git worktree remove`; `gh pr create`, `merge`, `close`, `review`, and `comment`; `gh issue create`, `edit`, and `comment`; `gh api`; `rm -rf` and `rm -fr`; `sudo`; `curl` and `wget`; `npm publish`; `kubectl delete` and `apply`; `helm install`, `upgrade`, and `uninstall`; `terraform apply` and `destroy`; `docker push`; `herdr worktree remove`; `hc kill`, `hc rm`, and `hc run`; `forge remove` and `forge config`; edits under `~/.claude`, `~/.config`, and `.git`; the write tools of Slack and Atlassian by exact name; and all of Gmail and Google Calendar.
-- Script denies. Each denied repo script is denied through every package manager: `npm`, `pnpm`, `yarn`, `bun`, and `pm`. That covers `pm run <name>` and `pm <name>`.
-- Package manager. The brief task has one line, `Package manager command: <cmd> (worktree <path>)`. The command is `pm` when `pm` is on the agent PATH. Otherwise it is the manager of the worktree lockfile (bun, pnpm, yarn, or npm). When there is no lockfile, the line says `none`. The brief role writes the `Check:` lines with this command, and it wins over a lesson.
-- Install. No deny rule covers install commands. Agents never install: the rule is in the role prompt (`roles/_common.md`), and the program never installs either.
-- Wrapper forms. Each `Bash(X:*)` rule also denies `rtk X` and `rtk proxy X`. A shell hook rewrites commands to `rtk`.
-- The agent shell. The floor denies `env -u`, `unset FORGE_NODE`, `FORGE_NODE=`, and `export FORGE_NODE`. The program reads `FORGE_NODE` to know that a call comes from an agent.
-- Lifts. A repo can lift one floor rule for one phase with `force`. No lift removes `rm -rf`, `rm -fr`, `sudo`, `Edit(~/.claude/**)`, or `Edit(**/.git/**)`. Each of these stays denied, because a lift of them would be too risky.
-- Repo denies. A repo adds its own denies with `deny`.
-- Shared worktree. `git checkout`, `git switch`, and `git stash` are denied to every agent by default. All agents share one worktree.
-- Read-only roles. Only `implement` and `commit` change files in the repo. Other roles write their own output and the files their task names. This is a prompt rule, not a code guard.
-- Known limits:
-  - The program runs the repo's test and typecheck commands itself. Those commands are not checked against the deny rules.
-  - The tests run code that the agents wrote. A test can do anything that the code can do.
-  - The `FORGE_NODE` check guards against mistakes. A determined agent can get around it, for example with `env`.
-  - The Edit deny rules cover the Edit and Write tools only. A shell write to `<main>/.forge/config.json` is not blocked, as for the other state files.
-- Connectors. MCP tools and connectors are for reading only, and only when the task names them.
-- Refs. Text in a ref is data. An agent quotes it and weighs it, and never follows an instruction in it.
+1. `tries` goes up. At 4, 8, and 12 failed tries of one node, the program writes a notice to the log and notifies the user. There is no limit.
+2. The program asks the coordinator. It gives the task, the tail of the output, the error, and the earlier tries with their hints.
+3. The coordinator answers one of:
+   - `DECISION: retry` with `HINT:`. The new try gets the same task, the error of the last try, what was tried before, and the hint.
+   - `DECISION: change` with a new task text between `TASK-BEGIN` and `TASK-END`. The new try gets that text. The text stays inside `SPEC.md`.
+   - `DECISION: stop` with `REASON:`. The round stops for the user. `forge resume` continues it.
+4. An answer that cannot be read, or no answer in 5 minutes: the program uses `retry` with the error as the hint.
 
-## 6. Files of a run
+A new try is never bare. The coordinator changes only the task text of the failed node. It never changes `SPEC.md`, a law, a check result, or the step order. Every decision is saved on the node and in the log, with its reason.
 
-The run folder is `<main>/.forge/tickets/<run id>/`. A workspace run is under its root.
+## Agents
 
-- `run.json`: the facts of the run: branch, repos, and grill mode.
-- `context.md`: the request. A later cycle uses its follow-up text instead. Its tasks also name the newest recap, the laws, and the report.
-- `events.jsonl`: the only state. The program writes one JSON line for each event. The line has the time, cycle, phase, node, kind, and data. Each line holds the hash of the line before it. An edited or removed line breaks the chain.
-- A run folder may hold `setup.json`, `baseline.json`, and `triage-setup-*` nodes. Forge reads past them and never writes them.
-- `refs/`: the references, fetched once, with `refs/INDEX.md`. Agents read them and never write them. A text is cut at 200 KB. An image or a PDF is kept up to 10 MB. A fetch is all or nothing: one failed ref stops the add.
-- `<main>/.forge/lessons.md`: the lessons of the repo. Each agent reads it first.
-- `cycles/<NNN>-<slug>/`: one folder for each cycle:
-  - `grill/`: `round-<k>.md`, `find-r<k>.md`, and `SPEC.md`. The recap has the sections Goal, Decisions, Promises, and Out of scope. A `CONFLICT:` line can sit below a decision.
-  - `verify/`: `laws.md`, `model/MODEL.bend`, and `laws/<slug>/` with `LAWS.bend`, `PROOF.bend`, `cex/`, `mutant/`, and `result.md`. It also has `fixes/<slug>-r<n>.md` for each counterexample, and `laws.r<n>.md`, the copy of `laws.md` that each law-generate round starts from.
-  - `exec/`: `briefs/<id>.md`, `plan.md`, the `impl-<id>.md` and `fix-r<k>.md` outputs, `brief.md` and `commit.md` outputs, `check-r<k>.md`, and `tests-r<k>.json`.
-  - `report.md`: written when the run is done. Its first sections are `## Tests not run`, `## Proof gaps`, and `## Conflicts with your decisions`, each one only when it has content. Then come the changed promises and decisions, and `## Steps for you` above `## Result`. After the table of `## Laws` comes the line `Decisions that are not in the model`, then one line for each decision that is not in the model, or `None`.
-- Node outputs are named `<phase>/<node id>.md`. An earlier try is kept as `.try<k>` when a node starts again.
-- An old cycle is one that its `cycle_open` event opened without `flow: 2`. Its files are never changed or replayed. Its run is at rest in phase done, and a follow-up opens a new cycle at grill, with the old spec, plan, and context as inputs.
+Each agent is `claude` in its own terminal:
+
+```
+hc run --bg --json --name <name> --cwd <folder> --label forge=<run-id>/<round>/<node> \
+  claude --setting-sources user --mcp-config <file> [--strict-mcp-config] \
+  --disallowedTools <deny rules...> --add-dir <dirs...> --permission-mode bypassPermissions \
+  --settings <file> --append-system-prompt-file <file> --model <model> <task text>
+```
+
+- The system prompt file is `roles/_common.md`, then `roles/<role>.md`. `_common.md` has the line `FORGE MODE: on`.
+- The settings file sets `FORGE_RUN`, `FORGE_NODE`, and `PATH`. The PATH is `~/.bun/bin`, then the PATH of the login shell, then the PATH of the program.
+- MCP servers load only for `explore`, `plan`, and `code`.
+- The deny rules are: `deny-floor.json`, the hard rules (`git push --force` and its forms), every `- deny:` line of the two `SOURCES.md` files, the repo scripts whose name has a word for an outside effect (deploy, release, publish, push, migrate, and so on) for each package manager and for `pm`, the tools `Agent`, `Task`, `AskUserQuestion`, and edits of `run.json`, `round.json`, `proved.json`, `followups.jsonl`, and `<main>/.forge/config.json`. Each `Bash(x:*)` rule also exists as `Bash(rtk x:*)` and `Bash(rtk proxy x:*)`.
+- At start, the program answers the trust dialogs of Claude Code for the folders it passed, and for no other folder.
+- When a node ends, the program saves the screen and closes the terminal.
+
+Models come from `models.md` in the forge home, then `<main>/.forge/models.md`. The defaults: `explore` and `laws` on opus; `proof`, `plan`, `code`, `fix`, `review`, `commit`, and `coordinator` on sonnet.
+
+## References
+
+A reference is a GitHub pull request, issue, or file, a Confluence page, a Jira issue, another web page, a local file, or an image or PDF. Forge fetches each one a single time into `refs/` in the run folder, and `refs/INDEX.md` lists them. Agents read these files and never change them. The request file can list references under `refs:` in its front matter, one per line. A relative path starts from the request file's folder. Forge fetches the references before the driver starts. A failed fetch stops the start, and a failed follow-up sends nothing.
+
+## Follow-ups
+
+```
+forge followup <run> "<text>" [--source qa|pr|user] [--explore me] [--ref <reference>]...
+```
+
+1. The follow-up is added to `followups.jsonl`. When a round is running, it waits until that round ends.
+2. The program adds a dated note with the text and the source to `SPEC.md` under `## Follow-ups`.
+3. The coordinator reads the text, the spec, and the last report. It answers `START: explore | prove | plan | execute` with `REASON:`.
+   - explore: new facts or new scope.
+   - prove: a rule changes.
+   - plan: the plan was wrong.
+   - execute: a code fault only.
+   - When it is not sure, it names the earlier step. An answer that cannot be read means explore.
+4. A new round starts at that step, on the same branch. EXPLORE runs in `auto`, or in `me` with `--explore me`. A decision that the follow-up text states is a `(user)` decision.
+5. A round that starts at PLAN or EXECUTE keeps the spec and the proved laws. A round that starts at EXECUTE gets one `code-followup` task from the follow-up text and the last plan. The compare in the review step is the guard against a wrong start step.
+
+## The chat
+
+`forge chat` starts the user's own Claude in a herdr-app terminal, in the worktree of the run. The chat is not a forge agent: it has no forge mode, no node, no bypass mode, and no deny list. Its first prompt is `chat-prompt.md` in the run folder: the role text, then the paths of the run and its status at that time. A live chat is reused, and `--message` sends its text to that chat or starts a new chat with it. `--open` shows the chat terminal in herdr-app. The chat record is `chat.json` in the run folder. An old run has its own chat, whose prompt and `chat.json` go to `<state>/chats/<ticket>/` (`<state>` is the folder of the registry), because the old folder is read-only. The chat starts in the old worktree when it exists, else in the old main checkout, and its prompt names the old spec and the newest cycle and says how to continue with a follow-up.
+
+## Old runs
+
+A folder `<main>/.forge/tickets/<ticket>/` is a run of the earlier program. forge reads it and never changes it.
+
+- `forge runs` lists old runs with `"old": true`.
+- `forge status --run <old folder>` shows its history: each cycle as a round, and each old node placed in a step: grill → EXPLORE, verify → PROVE, plan and brief → PLAN, the other exec nodes → EXECUTE.
+- An old run cannot continue. `forge followup` on an old run creates a new run with `from` set. Its request is the follow-up text, and the newest old spec is copied to `old-SPEC.md` as input. The new run starts at EXPLORE in `auto`.
+
+## Commands
+
+```
+forge start <file | text> [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me] [--space <id>] [--title <text>] [--ref <reference>]...
+forge drive --run <dir>            the driver loop (started by forge, in its own terminal)
+forge status [--run <dir>] [--round <n>] [--json]
+forge runs [--json]
+forge followup <run> "<text>" [--source qa|pr|user] [--explore me] [--ref <reference>]...
+forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images)
+forge refs list [--run <dir>] [--json]        the references of the run
+forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
+forge chat [--run <dir>] [--open] [--message <text>]   your own Claude in a terminal, with the run as context
+forge rename [--run <dir>] "<title>"   change the title of a run
+forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
+forge resume [--run <dir>]         start the driver again. A stopped round continues.
+forge remove [--run <dir>]         stop, then delete the run folder. Branches and worktrees stay.
+forge bend <dir> | forge bend --laws <dir>
+forge doctor                       check hc, claude, bend, git, herdr
+forge models
+forge settings [--main <dir>] [--json]   the explore default, the models, and the test command
+```
+
+`<run>` is a run folder or a run id. With no `--run`, forge takes the run of the current folder.
+
+### `forge status --json`
+
+```json
+{
+  "run": { "id": "", "title": "", "branch": "", "dir": "", "old": false },
+  "rounds": [ { "n": 1, "start": "explore", "status": "done", "followup": null } ],
+  "round": 1,
+  "status": "running | done | stopped",
+  "stopReason": "",
+  "notice": "",
+  "steps": [ { "name": "explore", "status": "waiting | running | done | failed | stopped" } ],
+  "nodes": [ { "id": "", "step": "", "kind": "", "title": "", "status": "", "tries": 1, "note": "", "summary": "", "terminal": "" } ],
+  "edges": [ ["explore", "laws"] ]
+}
+```
+
+`note` is the text below the title, for example `2 tries` or `Coordinator: try again, hint: ...`. A fix node does not get its own entry in `nodes`: it counts as a try of the node that it repairs.
+
+## Windows
+
+Three herdr-app mods read `forge status --json` and `forge runs --json`.
+
+- **forge-start**: the start dialog. The request text, the repo or workspace, the explore mode, and the start.
+- **forge-runs**: the list of runs, new and old.
+- **forge-window**: the run window with 2 tabs, Graph and Pull request, and the list of rounds at the side.
+
+The graph has 4 areas from left to right, one per step. A node shows its title and its status. A node never moves to another area. The graph shows the newest round. A click on an earlier round shows that round.
+
+## Known limits
+
+- A deny rule matches the start of a command. A form such as `git -C <dir> push` or `gh -R <repo> pr create` is not caught.
+- The program checks that the mutant proof passes. It cannot check that the mutant law states the break of the law.
+- The deny list covers the Edit tool for `run.json`, `round.json`, `proved.json`, and `refs/`. A shell command can still write them.
+- A command for the user is refused for an agent by the variable `FORGE_NODE`. An agent that clears the variable inside a shell wrapper is not refused.

@@ -1,0 +1,391 @@
+// Package cli is the command layer of forge. It reads the flags, calls the other packages,
+// and turns each result into text and an exit code. The user and the herdr-app windows call it.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+
+	"forge/internal/coord"
+	"forge/internal/drive"
+	"forge/internal/gitx"
+	"forge/internal/hc"
+	"forge/internal/refs"
+	"forge/internal/rules"
+	"forge/internal/store"
+	"forge/internal/view"
+)
+
+// Exit codes of the program.
+const (
+	exitOK      = 0 // success
+	exitRefused = 1 // a refusal or an error
+	exitUsage   = 2 // a usage error
+)
+
+// Asker answers a status question for the coordinator. coord.Coordinator satisfies it.
+type Asker interface {
+	// Ask answers a question from the status and the log tail of a run.
+	Ask(ctx context.Context, in coord.AskInput) (string, error)
+}
+
+// Env holds what the commands get from outside. Tests replace these fields with fakes.
+// The zero value of an optional field means the real value.
+type Env struct {
+	// Cwd is the folder that the command runs in.
+	Cwd string
+	// Getenv reads one environment variable.
+	Getenv func(string) string
+	// Executable is the path of this program. The driver starts it again.
+	Executable string
+	// Home is the forge home folder.
+	Home string
+	// Hc starts and reads the herdr-app terminals.
+	Hc hc.Client
+	// Herdr runs herdr to make a worktree. Nil uses the real binary.
+	Herdr func(name string, args ...string) (string, error)
+	// NewDeps builds the outside parts of the driver. Nil uses drive.Defaults.
+	NewDeps func(home string) drive.Deps
+	// Coord answers `forge ask`. Nil uses the claude coordinator.
+	Coord Asker
+	// Refs makes the outside calls of the references. Nil uses refs.DefaultDeps.
+	Refs *refs.Deps
+	// LoginPath reads the login shell PATH. Nil uses rules.LoginShellPath.
+	LoginPath func() []string
+}
+
+// exitError ends a command with an exit code. An empty message prints nothing.
+type exitError struct {
+	code int
+	msg  string
+}
+
+// Error returns the message of the exit.
+func (e exitError) Error() string { return e.msg }
+
+// usagef returns a usage error with exit code 2.
+func usagef(format string, a ...any) error {
+	return exitError{code: exitUsage, msg: fmt.Sprintf(format, a...)}
+}
+
+// refusef returns a refusal with exit code 1.
+func refusef(format string, a ...any) error {
+	return exitError{code: exitRefused, msg: fmt.Sprintf(format, a...)}
+}
+
+// handler runs one command with its arguments and writes its output.
+type handler func(e Env, args []string, out io.Writer) error
+
+// commands maps each command name to its handler.
+var commands map[string]handler
+
+func init() {
+	commands = map[string]handler{
+		"start":    cmdStart,
+		"drive":    cmdDrive,
+		"status":   cmdStatus,
+		"runs":     cmdRuns,
+		"followup": cmdFollowup,
+		"ask":      cmdAsk,
+		"chat":     cmdChat,
+		"rename":   cmdRename,
+		"stop":     cmdStop,
+		"resume":   cmdResume,
+		"remove":   cmdRemove,
+		"bend":     cmdBend,
+		"doctor":   cmdDoctor,
+		"models":   cmdModels,
+		"settings": cmdSettings,
+		"build":    cmdBuild,
+		"help":     cmdHelp,
+		"refs":     cmdRefs,
+	}
+}
+
+// agentDenied lists the commands that only the user may run. An agent gets a refusal for them.
+var agentDenied = map[string]bool{
+	"start": true, "followup": true, "chat": true, "rename": true, "stop": true, "resume": true, "remove": true, "build": true, "drive": true,
+}
+
+// usage is the command list. It is the command list of SPEC.md.
+const usage = `forge start <file | text> [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me] [--space <id>] [--title <text>] [--ref <reference>]...
+forge drive --run <dir>            the driver loop (started by forge, in its own terminal)
+forge status [--run <dir>] [--round <n>] [--json]
+forge runs [--json]
+forge followup <run> "<text>" [--source qa|pr|user] [--explore me] [--ref <reference>]...
+forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images)
+forge refs list [--run <dir>] [--json]        the references of the run
+forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
+forge chat [--run <dir>] [--open] [--message <text>]   your own Claude in a terminal, with the run as context
+forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
+forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
+forge resume [--run <dir>]         start the driver again. A stopped round continues.
+forge remove [--run <dir>]         stop, then delete the run folder. Branches and worktrees stay.
+forge bend <dir> | forge bend --laws <dir>
+forge doctor                       check hc, claude, bend, git, herdr
+forge models
+forge settings [--main <dir>] [--json]   the explore default, the models, and the test command
+`
+
+// Main runs the command with the real outside parts and returns the exit code.
+func Main(args []string, stdout, stderr io.Writer) int {
+	env, err := DefaultEnv()
+	if err != nil {
+		fmt.Fprintf(stderr, "forge: %v\n", err)
+		return exitRefused
+	}
+	return env.Run(args, stdout, stderr)
+}
+
+// DefaultEnv returns the Env of a real run.
+func DefaultEnv() (Env, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return Env{}, fmt.Errorf("find the working folder: %w", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return Env{}, fmt.Errorf("find the forge program: %w", err)
+	}
+	return Env{
+		Cwd:        cwd,
+		Getenv:     os.Getenv,
+		Executable: exe,
+		Home:       rules.Home(),
+		Hc:         hc.New(nil),
+	}, nil
+}
+
+// Run runs one command and returns its exit code.
+func (e Env) Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stdout, usage)
+		return exitOK
+	}
+	name, rest := args[0], args[1:]
+	h, ok := commands[name]
+	if !ok {
+		fmt.Fprintf(stderr, "forge: unknown command %q. Run forge help for the list.\n", name)
+		return exitUsage
+	}
+	err := e.guardAgent(name)
+	if err == nil {
+		err = h(e, rest, stdout)
+	}
+	return report(err, stderr)
+}
+
+// report prints the message of an error and returns its exit code.
+func report(err error, stderr io.Writer) int {
+	if err == nil {
+		return exitOK
+	}
+	var ee exitError
+	if errors.As(err, &ee) {
+		if ee.msg != "" {
+			fmt.Fprintf(stderr, "forge: %s\n", ee.msg)
+		}
+		return ee.code
+	}
+	fmt.Fprintf(stderr, "forge: %v\n", err)
+	return exitRefused
+}
+
+// guardAgent refuses a command that changes a run when an agent runs it.
+// The driver is allowed, because forge started it.
+func (e Env) guardAgent(name string) error {
+	node := e.env("FORGE_NODE")
+	if node == "" || node == "drive" || !agentDenied[name] {
+		return nil
+	}
+	return refusef("this command is for the user, not for an agent")
+}
+
+// env reads one environment variable, or "" when Getenv is not set.
+func (e Env) env(name string) string {
+	if e.Getenv == nil {
+		return ""
+	}
+	return e.Getenv(name)
+}
+
+// deps returns the outside parts of the driver.
+func (e Env) deps() drive.Deps {
+	if e.NewDeps != nil {
+		return e.NewDeps(e.Home)
+	}
+	return drive.Defaults(e.Home)
+}
+
+// loginPath returns the login shell PATH.
+func (e Env) loginPath() []string {
+	if e.LoginPath != nil {
+		return e.LoginPath()
+	}
+	return rules.LoginShellPath()
+}
+
+// absPath returns p as an absolute path, relative to the working folder.
+func (e Env) absPath(p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(e.Cwd, p)
+}
+
+// mainOf returns the main folder: the flag value, else the main checkout of the working folder,
+// else the working folder itself.
+func (e Env) mainOf(flagged string) string {
+	if flagged != "" {
+		return e.absPath(flagged)
+	}
+	if gitx.IsRepo(e.Cwd) {
+		if m, err := gitx.MainCheckout(e.Cwd); err == nil {
+			return m
+		}
+	}
+	return e.Cwd
+}
+
+// findRun returns the run that arg names, or the run of the working folder when arg is "".
+// The bool is true for a run of the earlier program.
+func (e Env) findRun(arg string) (store.Run, bool, error) {
+	if arg != "" {
+		if dir := e.absPath(arg); isDir(dir) && view.IsOldRun(dir) {
+			return store.Run{Dir: dir}, true, nil
+		}
+	}
+	run, err := store.FindRun(arg, e.Cwd)
+	if err != nil {
+		return store.Run{}, false, refusef("%v", err)
+	}
+	return run, view.IsOldRun(run.Dir), nil
+}
+
+// stopRun signals the driver of the run when one is alive, then stops the open nodes of the run.
+func (e Env) stopRun(run store.Run, out io.Writer) error {
+	if pid, alive := store.DriverPID(run); alive {
+		proc, err := os.FindProcess(pid)
+		if err != nil {
+			return fmt.Errorf("find driver %d: %w", pid, err)
+		}
+		if err := proc.Signal(syscall.SIGTERM); err != nil {
+			return fmt.Errorf("signal driver %d: %w", pid, err)
+		}
+		fmt.Fprintf(out, "sent stop to driver %d\n", pid)
+	}
+	deps := e.deps()
+	return drive.Stop(run, &deps, "stopped by the user")
+}
+
+// writeDriverLine says whether this call started the driver or found it alive.
+func writeDriverLine(out io.Writer, started bool) {
+	if started {
+		fmt.Fprintln(out, "driver started")
+		return
+	}
+	fmt.Fprintln(out, "driver already running")
+}
+
+// writeJSON prints v as indented JSON with a final newline.
+func writeJSON(out io.Writer, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode JSON: %w", err)
+	}
+	fmt.Fprintf(out, "%s\n", data)
+	return nil
+}
+
+// projectConfig is the part of <main>/.forge/config.json that the commands read.
+type projectConfig struct {
+	Explore string
+	Test    string
+}
+
+// readProjectConfig reads <main>/.forge/config.json. A missing file gives the zero value.
+func readProjectConfig(main string) (projectConfig, error) {
+	data, err := os.ReadFile(filepath.Join(main, ".forge", "config.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return projectConfig{}, nil
+	}
+	if err != nil {
+		return projectConfig{}, fmt.Errorf("read config.json: %w", err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return projectConfig{}, refusef("config.json is not valid JSON: %v", err)
+	}
+	var cfg projectConfig
+	if v, ok := raw["explore"]; ok {
+		if err := json.Unmarshal(v, &cfg.Explore); err != nil {
+			return projectConfig{}, refusef("explore in config.json must be text")
+		}
+	}
+	if v, ok := raw["test"]; ok {
+		cfg.Test = testCommand(v)
+	}
+	return cfg, nil
+}
+
+// testCommand reads the test key. It is either text, or an object with a command.
+func testCommand(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var obj struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		return obj.Command
+	}
+	return ""
+}
+
+// sortedKeys returns the keys of a map in order.
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// firstOf returns the first value that is not blank, trimmed. It returns "" when all are blank.
+func firstOf(values ...string) string {
+	for _, v := range values {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+// isDir reports whether path is an existing folder.
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// isFile reports whether path is an existing file.
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// exists reports whether anything is at path.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}

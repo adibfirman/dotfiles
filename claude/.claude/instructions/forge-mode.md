@@ -7,9 +7,9 @@ In forge mode no person reads the chat. The forge role prompt gives the task. Th
 ## Off in forge mode
 
 - Do not delegate. Do the edits, the commands, the searches, and the MCP calls yourself. Never start `coder` or any other subagent, and write no brief files.
-- The forge role `brief` may start the built-in Explore agent for read-only searches. No other role starts a subagent.
-- Do not ask. No question, no "say yes", no wait for an answer. When something is unclear, take the most careful reading and write it under "Assumptions" in your output. This covers the branch question, every "ask first" for a Level 2 or Level 3 action, "show the message first", and each clarification question in a skill. The one exception is the role `grill` in mode me (the node `grill-me`): it asks me its question rounds.
-- No `/code-review` before a commit. The forge check role runs `/code-review` on the changes of the run, and the forge commit role commits.
+- The forge role `plan` may start the built-in Explore agent for read-only searches. No other role starts a subagent.
+- Do not ask. No question, no "say yes", no wait for an answer. When something is unclear, take the most careful reading and write it under "Assumptions" in your output. This covers the branch question, every "ask first" for a Level 2 or Level 3 action, "show the message first", and each clarification question in a skill. The one exception is the role `explore` in mode me: it asks me its question rounds.
+- No `/code-review` before a commit. The forge review role runs `/code-review` on the changes of the run, and the forge commit role commits.
 - No plan files and no recap files in `~/.claude/plans/`. Write only the files that the task names.
 - No ADHD response shape and no "next action" line. Your output is a file with the sections that the role asks for.
 - "If something goes wrong, STOP and tell me" means here: end your output with `STATUS: failed: <short reason>`.

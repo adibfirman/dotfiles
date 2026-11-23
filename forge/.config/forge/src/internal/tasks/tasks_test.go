@@ -1,0 +1,441 @@
+package tasks
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// assertContains fails the test for each wanted text that the got text lacks.
+func assertContains(t *testing.T, got string, wants []string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(got, w) {
+			t.Errorf("text lacks %q\n--- text ---\n%s", w, got)
+		}
+	}
+}
+
+// assertNotContains fails the test for each text that must be absent from got.
+func assertNotContains(t *testing.T, got string, banned []string) {
+	t.Helper()
+	for _, b := range banned {
+		if strings.Contains(got, b) {
+			t.Errorf("text has %q but must not", b)
+		}
+	}
+}
+
+func TestWithRetry(t *testing.T) {
+	const task = "# Task: code T1\n\nDo the change."
+	tests := []struct {
+		name  string
+		retry *Retry
+		want  []string
+	}{
+		{
+			name:  "no retry gives the task as given",
+			retry: nil,
+			want:  []string{task},
+		},
+		{
+			name: "two earlier tries show both lines, the last error, and the hint",
+			retry: &Retry{
+				Try:   3,
+				Error: "tests failed",
+				Hint:  "run the test file alone",
+				Earlier: []Earlier{
+					{Try: 1, Error: "build failed", Hint: "add the import"},
+					{Try: 2, Error: "lint failed", Hint: "remove the unused var"},
+				},
+			},
+			want: []string{
+				task,
+				"## Earlier tries",
+				"This is try 3. Read this section first. Do not repeat what failed.",
+				"- Try 1 failed with: build failed. Hint then: add the import.",
+				"- Try 2 failed with: lint failed. Hint then: remove the unused var.",
+				"## The last error\ntests failed",
+				"## Hint for this try\nrun the test file alone",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := WithRetry(task, tt.retry)
+			assertContains(t, got, tt.want)
+			if tt.retry == nil && got != task {
+				t.Errorf("nil retry changed the task: %q", got)
+			}
+		})
+	}
+}
+
+func TestExplore(t *testing.T) {
+	repos := []RepoRef{{Name: "app", Path: "/ws/app", Worktree: "/ws/wt/app"}}
+	tests := []struct {
+		name   string
+		in     ExploreInput
+		want   []string
+		unwant []string
+	}{
+		{
+			name: "auto mode names every path and the mode",
+			in: ExploreInput{
+				Mode: "auto", RequestPath: "/run/request.md", SpecPath: "/run/SPEC.md",
+				OutputPath: "/run/rounds/001/out/explore.md", Worktree: "/ws/wt/app", Repos: repos,
+			},
+			want: []string{
+				"Mode: auto", "Never ask.", "/run/request.md", "/run/SPEC.md",
+				"/run/rounds/001/out/explore.md", "/ws/wt/app", "- app: worktree /ws/wt/app (main checkout /ws/app)",
+			},
+			unwant: []string{"## Follow-up", "Mode: me"},
+		},
+		{
+			name: "me mode asks in the terminal",
+			in: ExploreInput{
+				Mode: "me", RequestPath: "/run/request.md", SpecPath: "/run/SPEC.md",
+				OutputPath: "/run/out.md", Worktree: "/ws/wt/app", Repos: repos,
+			},
+			want:   []string{"Mode: me", "Ask the user your questions in your terminal"},
+			unwant: []string{"Never ask."},
+		},
+		{
+			name: "follow-up gives the text, the source, and the note location",
+			in: ExploreInput{
+				Mode: "auto", RequestPath: "/run/request.md", SpecPath: "/run/SPEC.md",
+				OutputPath: "/run/out.md", Worktree: "/ws/wt/app", Repos: repos,
+				Followup: &FollowupText{Text: "refunds go to the card", Source: "qa"},
+			},
+			want: []string{
+				"Source: qa", "Text: refunds go to the card",
+				"already added this note under `## Follow-ups`",
+			},
+		},
+		{
+			name: "workspace names the root, the repo folders, and the scope rule",
+			in: ExploreInput{
+				Mode: "auto", RequestPath: "/run/request.md", SpecPath: "/run/SPEC.md",
+				OutputPath: "/run/out.md", Worktree: "/ws/wt/app", Repos: repos,
+				Workspace: true, Root: "/ws", RepoFolders: []string{"app", "api"},
+			},
+			want: []string{
+				"This run is in a workspace. Root: /ws",
+				"Repo folders of the workspace: app (/ws/app), api (/ws/api)",
+				"A repo with no worktree yet is still in scope",
+				"the program makes its worktree after the plan",
+			},
+			unwant: []string{"## Follow-up"},
+		},
+		{
+			name: "old spec of an earlier run is named",
+			in: ExploreInput{
+				Mode: "auto", RequestPath: "/run/request.md", SpecPath: "/run/SPEC.md",
+				OutputPath: "/run/out.md", Worktree: "/ws/wt/app", Repos: repos,
+				OldSpecPath: "/old/.forge/tickets/int-1/SPEC.md",
+			},
+			want: []string{"/old/.forge/tickets/int-1/SPEC.md", "Do not copy it blind"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Explore(tt.in)
+			assertContains(t, got, tt.want)
+			assertNotContains(t, got, tt.unwant)
+		})
+	}
+}
+
+func TestLaws(t *testing.T) {
+	files := []string{"/run/laws/laws.md", "/run/laws/MODEL.bend", "/run/laws/one-window/LAWS.bend"}
+	base := LawsInput{
+		SpecPath: "/run/SPEC.md", LawsDir: "/run/laws", Files: files,
+		OutputPath: "/run/rounds/001/out/laws.md", ExistingSlugs: []string{"one-window", "no-double-refund"},
+	}
+	tests := []struct {
+		name   string
+		mutate func(in *LawsInput)
+		want   []string
+	}{
+		{
+			name:   "first round names the files and the existing slugs",
+			mutate: func(in *LawsInput) {},
+			want: append([]string{
+				"/run/SPEC.md", "/run/laws", "/run/rounds/001/out/laws.md",
+				"Existing law slugs (never delete one of these): one-window, no-double-refund",
+			}, files...),
+		},
+		{
+			name: "mismatch case tells the agent the CODE: wrong line",
+			mutate: func(in *LawsInput) {
+				in.Mismatch = "R2, /ws/wt/app/x.go:10: the code refunds twice"
+			},
+			want: []string{
+				"## Mismatch from the review", "the code refunds twice",
+				"When the code is wrong and the rule is right, change nothing and add the line `CODE: wrong` to your output.",
+			},
+		},
+		{
+			name: "fix case gives the law, the result kind, and the use case",
+			mutate: func(in *LawsInput) {
+				in.Fix = &LawFix{Slug: "one-window", Kind: "counterexample", UseCase: "a customer opens two windows"}
+			},
+			want: []string{
+				"Law: one-window", "Result: counterexample", "Use case: a customer opens two windows",
+				"Never change a (user) decision",
+			},
+		},
+		{
+			name: "follow-up at PROVE changes SPEC.md first and marks user decisions",
+			mutate: func(in *LawsInput) {
+				in.Followup = &FollowupText{Text: "orders close after 5 minutes", Source: "user"}
+			},
+			want: []string{
+				"Source: user", "Text: orders close after 5 minutes",
+				"Change the touched rules in SPEC.md first.", "with the mark (user).",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := base
+			tt.mutate(&in)
+			assertContains(t, Laws(in), tt.want)
+		})
+	}
+}
+
+func TestProof(t *testing.T) {
+	in := ProofInput{
+		Slug: "one-window", LawTitle: "At most one window is open", LawDir: "/run/laws/one-window",
+		ModelPath: "/run/laws/MODEL.bend", CheckCommand: "bend PROOF.bend --verdict",
+		Files: []string{"/run/laws/one-window/PROOF.bend", "/run/laws/one-window/result.md"},
+	}
+	got := Proof(in)
+	assertContains(t, got, []string{
+		"prove the law one-window: At most one window is open",
+		"Law folder: /run/laws/one-window",
+		"/run/laws/one-window/LAWS.bend",
+		"/run/laws/MODEL.bend",
+		"/run/laws/one-window/PROOF.bend",
+		"/run/laws/one-window/result.md",
+		"bend PROOF.bend --verdict",
+	})
+}
+
+func TestPlan(t *testing.T) {
+	t.Run("workspace names the root, the repo folders, and each package line", func(t *testing.T) {
+		got := Plan(PlanInput{
+			SpecPath: "/run/SPEC.md", LawsPath: "/run/laws/laws.md", PlanPath: "/run/rounds/001/plan.impl.md",
+			OutputPath: "/run/rounds/001/out/plan.md", Workspace: true, Root: "/ws",
+			RepoFolders: []string{"app", "api"},
+			Repos: []RepoCmd{
+				{RepoRef: RepoRef{Name: "app", Path: "/ws/app", Worktree: "/ws/wt/app"}, PackageManager: "pnpm test"},
+				{RepoRef: RepoRef{Name: "api", Path: "/ws/api", Worktree: "/ws/wt/api"}},
+			},
+		})
+		assertContains(t, got, []string{
+			"Mode: workspace. Workspace root: /ws",
+			"Repo folders that a task can name: app, api",
+			"Package manager command: pnpm test (worktree /ws/wt/app)",
+			"Package manager command: no package.json (worktree /ws/wt/api)",
+			"/run/rounds/001/plan.impl.md",
+			"A task can name any repo folder above.",
+			"A repo with no worktree yet is still allowed",
+			"the program makes its worktree after the plan",
+		})
+	})
+	t.Run("repo mode and a follow-up give the text and the last plan", func(t *testing.T) {
+		got := Plan(PlanInput{
+			SpecPath: "/run/SPEC.md", LawsPath: "/run/laws/laws.md", PlanPath: "/run/rounds/002/plan.impl.md",
+			OutputPath:   "/run/rounds/002/out/plan.md",
+			Repos:        []RepoCmd{{RepoRef: RepoRef{Name: "app", Path: "/ws/app", Worktree: "/ws/wt/app"}, PackageManager: "npm test"}},
+			Followup:     &FollowupText{Text: "add the button", Source: "pr"},
+			LastPlanPath: "/run/rounds/001/plan.impl.md",
+		})
+		assertContains(t, got, []string{
+			"Mode: repo.", "Package manager command: npm test (worktree /ws/wt/app)",
+			"Text: add the button", "Last plan: /run/rounds/001/plan.impl.md",
+		})
+		assertNotContains(t, got, []string{"Mode: workspace"})
+	})
+}
+
+func TestCode(t *testing.T) {
+	got := Code(CodeInput{
+		TaskID: "T1", TaskTitle: "Add the notice", TaskBody: "### T1: Add the notice\nRepo: app",
+		Repo:           RepoRef{Name: "app", Path: "/ws/app", Worktree: "/ws/wt/app"},
+		PackageManager: "bun test", SpecPath: "/run/SPEC.md", LawsPath: "/run/laws/laws.md",
+		PlanPath: "/run/rounds/001/plan.impl.md", OutputPath: "/run/rounds/001/out/code-T1.md",
+	})
+	assertContains(t, got, []string{
+		"code T1: Add the notice", "### T1: Add the notice\nRepo: app",
+		"Worktree (working folder): /ws/wt/app", "/run/SPEC.md", "/run/laws/laws.md",
+		"/run/rounds/001/plan.impl.md", "/run/rounds/001/out/code-T1.md",
+		"Package manager command: bun test (worktree /ws/wt/app)",
+	})
+}
+
+func TestFix(t *testing.T) {
+	repos := []RepoCmd{{RepoRef: RepoRef{Name: "app", Path: "/ws/app", Worktree: "/ws/wt/app"}, PackageManager: "npm test"}}
+	base := FixInput{
+		SpecPath: "/run/SPEC.md", PlanPath: "/run/rounds/001/plan.impl.md",
+		OutputPath: "/run/rounds/001/out/fix.md", Repos: repos,
+	}
+
+	var numbered []string
+	for i := 1; i <= 100; i++ {
+		numbered = append(numbered, fmt.Sprintf("L%03d", i))
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(in *FixInput)
+		want   []string
+		unwant []string
+	}{
+		{
+			name: "tests kind gives the output path and only the last 60 lines",
+			mutate: func(in *FixInput) {
+				in.Kind = "tests"
+				in.TestOutputPath = "/run/rounds/001/tests/app.txt"
+				in.TestOutput = strings.Join(numbered, "\n")
+			},
+			want:   []string{"failing tests", "/run/rounds/001/tests/app.txt", "L041", "L100"},
+			unwant: []string{"L040"},
+		},
+		{
+			name: "review kind gives the must-fix text",
+			mutate: func(in *FixInput) {
+				in.Kind = "review"
+				in.MustFix = "- /ws/wt/app/x.ts:12: the check is inverted"
+			},
+			want:   []string{"review findings", "- /ws/wt/app/x.ts:12: the check is inverted"},
+			unwant: []string{"failing tests"},
+		},
+		{
+			name: "counterexample kind gives the law and the use case",
+			mutate: func(in *FixInput) {
+				in.Kind = "counterexample"
+				in.Law = "one-window"
+				in.UseCase = "a customer opens two windows"
+			},
+			want: []string{"counterexample", "Law: one-window", "Use case: a customer opens two windows"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := base
+			tt.mutate(&in)
+			got := Fix(in)
+			assertContains(t, got, append(tt.want,
+				"/run/SPEC.md", "/run/rounds/001/plan.impl.md", "/ws/wt/app", "Package manager command: npm test (worktree /ws/wt/app)"))
+			assertNotContains(t, got, tt.unwant)
+		})
+	}
+}
+
+func TestReview(t *testing.T) {
+	repos := []ReviewRepo{{RepoRef: RepoRef{Name: "app", Worktree: "/ws/wt/app"}, BaseCommit: "abc123"}}
+	tests := []struct {
+		name  string
+		tests TestResult
+		want  []string
+	}{
+		{
+			name:  "passed tests",
+			tests: TestResult{Status: "passed", OutputPaths: []string{"/run/rounds/001/tests/app.txt"}},
+			want:  []string{"Test result: passed", "Test output: /run/rounds/001/tests/app.txt"},
+		},
+		{
+			name:  "failed tests",
+			tests: TestResult{Status: "failed", OutputPaths: []string{"/run/rounds/001/tests/app.txt"}},
+			want:  []string{"Test result: failed"},
+		},
+		{
+			name:  "tests not run give the reason",
+			tests: TestResult{Status: "not run", Reason: "node_modules is missing"},
+			want:  []string{"Test result: not run", "Reason: node_modules is missing"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Review(ReviewInput{
+				Repos: repos, SpecPath: "/run/SPEC.md", LawsPath: "/run/laws/laws.md",
+				OutputPath: "/run/rounds/001/out/review.md", Tests: tt.tests,
+			})
+			assertContains(t, got, append(tt.want,
+				"/ws/wt/app", "abc123", "`git diff abc123`", "/run/SPEC.md", "/run/laws/laws.md", "/run/rounds/001/out/review.md"))
+		})
+	}
+}
+
+func TestReviewListsChangedFiles(t *testing.T) {
+	repos := []ReviewRepo{{
+		RepoRef:      RepoRef{Name: "app", Worktree: "/ws/wt/app"},
+		BaseCommit:   "abc123",
+		ChangedFiles: []string{"src/new_rule.go", "src/existing.go"},
+	}}
+	got := Review(ReviewInput{
+		Repos: repos, SpecPath: "/run/SPEC.md", LawsPath: "/run/laws/laws.md",
+		OutputPath: "/run/rounds/001/out/review.md", Tests: TestResult{Status: "passed"},
+	})
+	assertContains(t, got, []string{
+		"Changed files of the round (some can be new and not tracked by git, so `git diff` does not show them: read those files in full):",
+		"  src/new_rule.go\n",
+		"  src/existing.go\n",
+	})
+}
+
+func TestCommit(t *testing.T) {
+	var subjects []string
+	for i := 1; i <= 12; i++ {
+		subjects = append(subjects, fmt.Sprintf("commit-%02d", i))
+	}
+	got := Commit(CommitInput{
+		Repo:           RepoRef{Name: "app", Worktree: "/ws/wt/app"},
+		Branch:         "fix/INT-639",
+		BaseCommit:     "abc123",
+		ChangedFiles:   []string{"src/notice.ts", "src/notice.test.ts"},
+		RecentSubjects: subjects,
+		TestLine:       "npm test passed",
+		PRPath:         "/run/rounds/001/PR.md",
+		OutputPath:     "/run/rounds/001/out/commit-app.md",
+	})
+	assertContains(t, got, []string{
+		"- src/notice.ts", "- src/notice.test.ts",
+		"Commit every file of this list.",
+		"commit-10", "Test result for PR.md: npm test passed",
+		"/run/rounds/001/PR.md", "/run/rounds/001/out/commit-app.md", "/ws/wt/app", "fix/INT-639", "abc123",
+	})
+	assertNotContains(t, got, []string{"commit-11"})
+}
+
+func TestTitle(t *testing.T) {
+	tests := []struct {
+		name                                         string
+		kind, law, lawTitle, taskID, taskTitle, repo string
+		want                                         string
+	}{
+		{name: "explore", kind: "explore", want: "Explore the request"},
+		{name: "laws", kind: "laws", want: "Write the laws"},
+		{name: "proof with a law title", kind: "proof", law: "one-window", lawTitle: "At most one window is open", want: "Prove: At most one window is open"},
+		{name: "proof without a law title uses the slug", kind: "proof", law: "draft-file-keeps-row", want: "Prove: draft file keeps row"},
+		{name: "plan", kind: "plan", want: "Plan the work"},
+		{name: "code with a task title", kind: "code", taskID: "T1", taskTitle: "Add the notice", want: "Code: Add the notice"},
+		{name: "code without a task title uses the id", kind: "code", taskID: "T2", want: "Code: T2"},
+		{name: "tests", kind: "tests", want: "Run the tests"},
+		{name: "review", kind: "review", want: "Review the changes"},
+		{name: "commit with a repo", kind: "commit", repo: "api", want: "Commit api"},
+		{name: "commit with one repo", kind: "commit", want: "Commit the changes"},
+		{name: "report", kind: "report", want: "Write the report"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Title(tt.kind, tt.law, tt.lawTitle, tt.taskID, tt.taskTitle, tt.repo)
+			if got != tt.want {
+				t.Errorf("Title = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

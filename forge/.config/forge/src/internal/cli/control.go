@@ -1,0 +1,541 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"forge/internal/bendx"
+	"forge/internal/coord"
+	"forge/internal/drive"
+	"forge/internal/rules"
+	"forge/internal/store"
+	"forge/internal/view"
+)
+
+// followupSources are the values that --source accepts.
+var followupSources = []string{"qa", "pr", "user"}
+
+// askLogLines is how many log lines the coordinator reads for `forge ask`.
+const askLogLines = 80
+
+// cmdFollowup saves a follow-up in a run and starts its driver. An old run gets a new run instead.
+func cmdFollowup(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"source", "explore", "ref"}, nil)
+	if err != nil {
+		return err
+	}
+	if len(f.pos) < 2 {
+		return usagef(`forge followup needs a run and a text: forge followup <run> "<text>"`)
+	}
+	text := strings.TrimSpace(strings.Join(f.pos[1:], " "))
+	if text == "" {
+		return refusef("the follow-up text is empty")
+	}
+	source := firstOf(f.get("source"), "user")
+	if !contains(followupSources, source) {
+		return refusef("--source must be qa, pr, or user, not %q", source)
+	}
+	explore := f.get("explore")
+	if explore != "" && explore != "me" {
+		return refusef("--explore must be me, not %q", explore)
+	}
+	run, old, err := e.findRun(f.pos[0])
+	if err != nil {
+		return err
+	}
+	// The references are fetched first: a failed one sends no follow-up.
+	refList := f.all("ref")
+	if old {
+		return e.followupOld(run.Dir, text, source, explore, refList, out)
+	}
+	text, err = e.addRefsTo(run.Dir, text, refList)
+	if err != nil {
+		return err
+	}
+	return e.addFollowup(run, text, source, explore, out)
+}
+
+// addFollowup saves a follow-up in a new-format run and starts the driver of that run.
+func (e Env) addFollowup(run store.Run, text, source, explore string, out io.Writer) error {
+	saved, err := store.AppendFollowup(run, store.Followup{Text: text, Source: source, Explore: explore})
+	if err != nil {
+		return err
+	}
+	started, err := e.startDriver(run)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "follow-up %d saved\n", saved.ID)
+	writeDriverLine(out, started)
+	return nil
+}
+
+// followupOld makes a new run from an old run folder, with the follow-up as its request.
+// When a new-format run with the same id exists, the follow-up goes to that run instead.
+func (e Env) followupOld(oldDir, text, source, explore string, refList []string, out io.Writer) error {
+	old, err := readOldRun(oldDir)
+	if err != nil {
+		return err
+	}
+	if old.Main == "" {
+		return refusef("the old run %s has no main folder", oldDir)
+	}
+	if old.Branch != "" && !validRef(old.Branch) {
+		return refusef("branch %q of the old run is not a valid git branch name", old.Branch)
+	}
+	title := strings.Join(firstWords(text, 8), " ")
+	id := store.RunID(old.Branch, title)
+	dir := filepath.Join(store.RunsDir(old.Main), id)
+	if exists(dir) {
+		existing, err := store.LoadRun(dir)
+		if err != nil {
+			return refusef("the run folder %s exists but is not a forge run: %v", dir, err)
+		}
+		text, err := e.addRefsTo(existing.Dir, text, refList)
+		if err != nil {
+			return err
+		}
+		return e.addFollowup(existing, text, source, explore, out)
+	}
+	mode := old.Mode
+	if mode == "" {
+		mode = "repo"
+	}
+	runExplore := "auto"
+	if explore == "me" {
+		runExplore = "me"
+	}
+	run := store.Run{
+		ID: id, Title: title, Branch: old.Branch, Main: old.Main, Mode: mode,
+		Worktree: old.Worktree, Repos: oldRepos(old), Explore: runExplore,
+		Space: old.Space, From: oldDir,
+	}
+	if mode == "workspace" {
+		run.Worktree = old.Main
+	}
+	files := map[string][]byte{}
+	if spec := view.OldSpecPath(oldDir); spec != "" {
+		data, err := os.ReadFile(spec)
+		if err != nil {
+			return fmt.Errorf("read the old spec: %w", err)
+		}
+		files["old-SPEC.md"] = data
+	}
+	st, err := e.stageRefs(old.Main, id, []refReq{{refs: refList, cwd: e.Cwd}})
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(st.dir)
+	made, started, err := e.launch(run, text, files, false, st, true, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "new run %s made from the old run\n", made.ID)
+	writeDriverLine(out, started)
+	fmt.Fprintln(out, made.Dir)
+	return nil
+}
+
+// firstWords returns up to n words of text.
+func firstWords(text string, n int) []string {
+	words := strings.Fields(text)
+	if len(words) > n {
+		words = words[:n]
+	}
+	return words
+}
+
+// contains reports whether list has value.
+func contains(list []string, value string) bool {
+	for _, v := range list {
+		if v == value {
+			return true
+		}
+	}
+	return false
+}
+
+// cmdAsk answers a question from the status and the log of a run.
+func cmdAsk(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"run"}, nil)
+	if err != nil {
+		return err
+	}
+	question := strings.TrimSpace(strings.Join(f.pos, " "))
+	if question == "" {
+		return usagef(`forge ask needs a question: forge ask [--run <dir>] "<question>"`)
+	}
+	run, old, err := e.findRun(f.get("run"))
+	if err != nil {
+		return err
+	}
+	statusJSON, tail, err := askContext(run, old)
+	if err != nil {
+		return err
+	}
+	asker := e.Coord
+	if asker == nil {
+		asker = newCoordinator(e.Home)
+	}
+	answer, err := asker.Ask(context.Background(), coord.AskInput{
+		RunDir: run.Dir, Question: question, StatusJSON: statusJSON, LogTail: tail,
+	})
+	if err != nil {
+		return fmt.Errorf("ask the coordinator: %w", err)
+	}
+	fmt.Fprintln(out, answer)
+	return nil
+}
+
+// askContext returns the status JSON and the last log lines of the newest round of a run.
+func askContext(run store.Run, old bool) (string, string, error) {
+	st, err := statusOf(run, old, 0)
+	if err != nil {
+		return "", "", err
+	}
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return "", "", fmt.Errorf("encode status: %w", err)
+	}
+	if old {
+		return string(data), "", nil
+	}
+	return string(data), logTail(run, st.Round), nil
+}
+
+// logTail returns the last askLogLines lines of the log of round n, one line each.
+func logTail(run store.Run, n int) string {
+	if n == 0 {
+		return ""
+	}
+	lines, err := store.ReadLog(run, n)
+	if err != nil {
+		return ""
+	}
+	if len(lines) > askLogLines {
+		lines = lines[len(lines)-askLogLines:]
+	}
+	var b strings.Builder
+	for _, l := range lines {
+		fmt.Fprintf(&b, "%s %s %s %s\n", l.TS, l.Kind, l.Node, l.Text)
+	}
+	return b.String()
+}
+
+// newCoordinator returns the claude coordinator. Its model comes from the home models.md.
+func newCoordinator(home string) coord.Coordinator {
+	model := ""
+	if text, err := os.ReadFile(filepath.Join(home, "models.md")); err == nil {
+		if m, err := rules.ModelFor("coordinator", string(text)); err == nil {
+			model = m
+		}
+	}
+	return coord.Coordinator{
+		Model:    model,
+		RoleFile: filepath.Join(home, "roles", "coordinator.md"),
+		Path:     rules.AgentPath(rules.LoginShellPath),
+	}
+}
+
+// cmdStop stops the driver and the open nodes of a run. The state stays.
+func cmdStop(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"run"}, nil)
+	if err != nil {
+		return err
+	}
+	run, old, err := e.findRun(f.get("run"))
+	if err != nil {
+		return err
+	}
+	if old {
+		return refusef("an old run has no driver to stop")
+	}
+	if err := e.stopRun(run, out); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "run stopped")
+	return nil
+}
+
+// cmdResume continues a stopped round and starts its driver.
+func cmdResume(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"run"}, nil)
+	if err != nil {
+		return err
+	}
+	run, old, err := e.findRun(f.get("run"))
+	if err != nil {
+		return err
+	}
+	if old {
+		return refusef("an old run cannot continue. Use forge followup to make a new run from it")
+	}
+	if err := drive.Resume(run); err != nil {
+		return err
+	}
+	started, err := e.startDriver(run)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "round resumed")
+	writeDriverLine(out, started)
+	return nil
+}
+
+// cmdRemove stops a run and deletes its folder. Branches and worktrees stay.
+func cmdRemove(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"run"}, nil)
+	if err != nil {
+		return err
+	}
+	run, old, err := e.findRun(f.get("run"))
+	if err != nil {
+		return err
+	}
+	if old {
+		return refusef("an old run is read-only: delete its folder by hand")
+	}
+	if err := e.stopRun(run, out); err != nil {
+		return err
+	}
+	if err := store.Unregister(run.Dir); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(run.Dir); err != nil {
+		return fmt.Errorf("delete the run folder: %w", err)
+	}
+	fmt.Fprintf(out, "removed run %s\n", run.ID)
+	return nil
+}
+
+// cmdDrive runs the driver loop of a run. forge starts it in its own terminal.
+func cmdDrive(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"run"}, nil)
+	if err != nil {
+		return err
+	}
+	if f.get("run") == "" {
+		return usagef("forge drive needs --run <dir>")
+	}
+	run, old, err := e.findRun(f.get("run"))
+	if err != nil {
+		return err
+	}
+	if old {
+		return refusef("an old run has no driver")
+	}
+	deps := e.deps()
+	return drive.Loop(run, &deps)
+}
+
+// cmdBend checks a proof folder, or with --laws the LAWS.bend of a folder.
+func cmdBend(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, nil, []string{"laws"})
+	if err != nil {
+		return err
+	}
+	if len(f.pos) != 1 {
+		return usagef("forge bend needs one folder: forge bend <dir> | forge bend --laws <dir>")
+	}
+	dir := e.absPath(f.pos[0])
+	var c bendx.Checker
+	if f.flag("laws") {
+		ok, tail := c.LawsAccepted(dir)
+		writeTail(out, tail)
+		if !ok {
+			fmt.Fprintln(out, "rejected")
+			return exitError{code: exitRefused}
+		}
+		fmt.Fprintln(out, "accepted")
+		return nil
+	}
+	verdict, tail, err := c.Verdict(dir)
+	if err != nil {
+		return fmt.Errorf("bend: %w", err)
+	}
+	writeTail(out, tail)
+	fmt.Fprintf(out, "verdict: %s\n", verdict)
+	if verdict == "ERROR" {
+		return exitError{code: exitRefused}
+	}
+	return nil
+}
+
+// writeTail prints the tail of a Bend output, with a final newline when it has text.
+func writeTail(out io.Writer, tail string) {
+	if tail == "" {
+		return
+	}
+	fmt.Fprintln(out, strings.TrimRight(tail, "\n"))
+}
+
+// cmdDoctor checks that the tools that agents need are on the agent PATH.
+func cmdDoctor(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, nil, nil)
+	if err != nil {
+		return err
+	}
+	if len(f.pos) > 0 {
+		return usagef("forge doctor takes no arguments")
+	}
+	pathEnv := rules.AgentPath(e.loginPath)
+	tools := []struct {
+		name, bin string
+		required  bool
+	}{
+		{"hc", e.overrideOr("FORGE_HC", "hc"), true},
+		{"claude", "claude", true},
+		{"git", "git", true},
+		{"herdr", e.overrideOr("FORGE_HERDR", "herdr"), false},
+		{"bend", e.overrideOr("FORGE_BEND", "bend"), false},
+	}
+	var missing []string
+	for _, t := range tools {
+		if p, ok := findBin(t.bin, pathEnv); ok {
+			fmt.Fprintf(out, "%-7s found    %s\n", t.name, p)
+			continue
+		}
+		if p, ok := installerBin(t.name); ok {
+			fmt.Fprintf(out, "%-7s found    %s\n", t.name, p)
+			continue
+		}
+		fmt.Fprintf(out, "%-7s missing\n", t.name)
+		if t.required {
+			missing = append(missing, t.name)
+		}
+	}
+	if len(missing) > 0 {
+		return exitError{code: exitRefused, msg: "missing: " + strings.Join(missing, ", ")}
+	}
+	return nil
+}
+
+// overrideOr returns the value of an environment variable, or def when it is not set.
+func (e Env) overrideOr(name, def string) string {
+	if v := e.env(name); v != "" {
+		return v
+	}
+	return def
+}
+
+// findBin returns the path of a program. A name with a slash is checked as it is.
+// Otherwise the PATH is searched. It returns false when no executable file is found.
+func findBin(name, pathEnv string) (string, bool) {
+	if strings.Contains(name, "/") {
+		return name, isExecutable(name)
+	}
+	for _, dir := range strings.Split(pathEnv, ":") {
+		if dir == "" {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		if isExecutable(p) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// installerBin returns the place where the Bend installer puts bend, when that place has it.
+// It is checked after the PATH, the same order that the bendx package uses.
+func installerBin(name string) (string, bool) {
+	if name != "bend" {
+		return "", false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", false
+	}
+	p := filepath.Join(home, ".bend", "bin", "bend")
+	return p, isExecutable(p)
+}
+
+// isExecutable reports whether path is a regular file with an execute bit.
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+}
+
+// cmdModels prints the model of each agent role.
+func cmdModels(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"main"}, nil)
+	if err != nil {
+		return err
+	}
+	models, err := rules.Models(e.Home, e.mainOf(f.get("main")))
+	if err != nil {
+		return err
+	}
+	for _, role := range sortedKeys(models) {
+		fmt.Fprintf(out, "%s: %s\n", role, models[role])
+	}
+	return nil
+}
+
+// settingsView is the JSON of `forge settings --json`. The start dialog reads these names.
+type settingsView struct {
+	Explore string            `json:"explore"`
+	Models  map[string]string `json:"models"`
+	Test    string            `json:"test"`
+	Files   settingsFiles     `json:"files"`
+}
+
+// settingsFiles are the paths of the project config files.
+type settingsFiles struct {
+	Config string `json:"config"`
+	Models string `json:"models"`
+}
+
+// cmdSettings prints the explore default, the models, and the test command of a project.
+func cmdSettings(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"main"}, []string{"json"})
+	if err != nil {
+		return err
+	}
+	main := e.mainOf(f.get("main"))
+	cfg, err := readProjectConfig(main)
+	if err != nil {
+		return err
+	}
+	models, err := rules.Models(e.Home, main)
+	if err != nil {
+		return err
+	}
+	v := settingsView{
+		Explore: firstOf(cfg.Explore, "auto"),
+		Models:  models,
+		Test:    cfg.Test,
+		Files: settingsFiles{
+			Config: filepath.Join(main, ".forge", "config.json"),
+			Models: filepath.Join(main, ".forge", "models.md"),
+		},
+	}
+	if f.flag("json") {
+		return writeJSON(out, v)
+	}
+	fmt.Fprintf(out, "explore: %s\n", v.Explore)
+	fmt.Fprintf(out, "test: %s\n", firstOf(v.Test, "none"))
+	fmt.Fprintf(out, "config: %s\n", v.Files.Config)
+	fmt.Fprintf(out, "models file: %s\n", v.Files.Models)
+	for _, role := range sortedKeys(models) {
+		fmt.Fprintf(out, "%s: %s\n", role, models[role])
+	}
+	return nil
+}
+
+// cmdBuild refuses here: the launcher builds the program.
+func cmdBuild(_ Env, _ []string, out io.Writer) error {
+	fmt.Fprintln(out, "run the launcher: ~/.local/bin/forge build")
+	return exitError{code: exitUsage}
+}
+
+// cmdHelp prints the command list.
+func cmdHelp(_ Env, _ []string, out io.Writer) error {
+	fmt.Fprint(out, usage)
+	return nil
+}

@@ -1,0 +1,482 @@
+// Package tasks writes the task text of each node of a forge run.
+// Every function here is pure: it builds text from its input and touches no file.
+// Each task names its paths in full, because an agent has no other context.
+package tasks
+
+import (
+	"fmt"
+	"strings"
+
+	"forge/internal/judge"
+)
+
+// testTailLines is how many lines of a failed test run a fix task shows.
+const testTailLines = 60
+
+// commitSubjectLimit is how many recent commit subjects a commit task shows.
+const commitSubjectLimit = 10
+
+// endRule tells an agent how the last lines of its output file must look.
+const endRule = "End your output file with the line `SUMMARY: <one sentence>`, then the line `STATUS: done`, or `STATUS: failed: <short reason>`."
+
+// Earlier is one failed try of a node, with its error and the hint that followed it.
+type Earlier struct {
+	Try   int
+	Error string
+	Hint  string
+}
+
+// Retry is the context of a new try: the error of the last try, the hint, and the earlier tries.
+type Retry struct {
+	Try     int
+	Error   string
+	Hint    string
+	Earlier []Earlier
+}
+
+// FollowupText is the text of a follow-up and the source that sent it.
+type FollowupText struct {
+	Text   string
+	Source string
+}
+
+// RepoRef names one repo of a run with its main checkout and its worktree.
+type RepoRef struct {
+	Name     string
+	Path     string
+	Worktree string
+}
+
+// RepoCmd is a repo with the package manager command of its worktree.
+// An empty PackageManager means the repo has no package.json.
+type RepoCmd struct {
+	RepoRef
+	PackageManager string
+}
+
+// ReviewRepo is a repo under review, with the commit that the diff starts from.
+type ReviewRepo struct {
+	RepoRef
+	BaseCommit   string
+	ChangedFiles []string
+}
+
+// TestResult is the outcome of the test run of a round.
+// Status is "passed", "failed", or "not run". Reason explains a run that did not happen.
+type TestResult struct {
+	Status      string
+	Reason      string
+	OutputPaths []string
+}
+
+// ExploreInput holds what the explore task needs.
+type ExploreInput struct {
+	Mode        string // "auto" or "me"
+	RequestPath string
+	SpecPath    string
+	OutputPath  string
+	Worktree    string
+	Repos       []RepoRef
+	OldSpecPath string // empty when the run has no earlier spec
+	Followup    *FollowupText
+	Workspace   bool
+	Root        string   // the workspace root, used in a workspace
+	RepoFolders []string // repo folder names of the workspace, used in a workspace
+}
+
+// LawFix is a counterexample or an untestable law. It starts the laws node again.
+type LawFix struct {
+	Slug    string
+	Kind    string // "counterexample" or "untestable"
+	UseCase string
+}
+
+// LawsInput holds what the laws task needs.
+type LawsInput struct {
+	SpecPath      string
+	LawsDir       string
+	Files         []string
+	OutputPath    string
+	ExistingSlugs []string
+	Mismatch      string // the mismatch text of the review, when the laws node starts from a review
+	Fix           *LawFix
+	Followup      *FollowupText
+}
+
+// ProofInput holds what the proof task of one law needs.
+type ProofInput struct {
+	Slug         string
+	LawTitle     string
+	LawDir       string
+	ModelPath    string
+	Files        []string
+	CheckCommand string
+}
+
+// PlanInput holds what the plan task needs.
+type PlanInput struct {
+	SpecPath     string
+	LawsPath     string
+	PlanPath     string
+	OutputPath   string
+	Workspace    bool
+	Root         string   // the workspace root, used in a workspace
+	RepoFolders  []string // repo folder names that a task can name, used in a workspace
+	Repos        []RepoCmd
+	Followup     *FollowupText
+	LastPlanPath string // the plan of the earlier round, used in a follow-up round
+}
+
+// CodeInput holds what the code task of one plan task needs.
+type CodeInput struct {
+	TaskID         string
+	TaskTitle      string
+	TaskBody       string
+	Repo           RepoRef
+	PackageManager string
+	SpecPath       string
+	LawsPath       string
+	PlanPath       string
+	OutputPath     string
+}
+
+// FixInput holds what a fix task needs. Kind is "tests", "review", or "counterexample".
+type FixInput struct {
+	Kind           string
+	TestOutputPath string
+	TestOutput     string // the full test output; the task shows its last lines
+	MustFix        string // the ## Must fix text of the review
+	Law            string
+	UseCase        string
+	Repos          []RepoCmd
+	SpecPath       string
+	PlanPath       string
+	OutputPath     string
+}
+
+// ReviewInput holds what the review task needs.
+type ReviewInput struct {
+	Repos      []ReviewRepo
+	SpecPath   string
+	LawsPath   string
+	OutputPath string
+	Tests      TestResult
+}
+
+// CommitInput holds what the commit task of one repo needs.
+type CommitInput struct {
+	Repo           RepoRef
+	Branch         string
+	BaseCommit     string
+	ChangedFiles   []string
+	RecentSubjects []string // newest first, as git log prints them
+	TestLine       string
+	PRPath         string
+	OutputPath     string
+}
+
+// WithRetry adds the section about earlier tries to a task text.
+// A nil Retry gives the task as it is, which is the first try.
+func WithRetry(task string, r *Retry) string {
+	if r == nil {
+		return task
+	}
+	var b strings.Builder
+	b.WriteString(strings.TrimRight(task, "\n"))
+	b.WriteString("\n\n## Earlier tries\n")
+	fmt.Fprintf(&b, "This is try %d. Read this section first. Do not repeat what failed.\n", r.Try)
+	for _, e := range r.Earlier {
+		fmt.Fprintf(&b, "- Try %d failed with: %s. Hint then: %s.\n", e.Try, e.Error, e.Hint)
+	}
+	fmt.Fprintf(&b, "## The last error\n%s\n## Hint for this try\n%s\n", r.Error, r.Hint)
+	return b.String()
+}
+
+// Explore writes the task text of the explore node.
+func Explore(in ExploreInput) string {
+	var b strings.Builder
+	b.WriteString("# Task: explore the request\n\n")
+	fmt.Fprintf(&b, "Mode: %s\n", in.Mode)
+	b.WriteString(exploreMode(in.Mode))
+	fmt.Fprintf(&b, "\nRequest file: %s\n", in.RequestPath)
+	fmt.Fprintf(&b, "Working folder (the worktree): %s\n", in.Worktree)
+	fmt.Fprintf(&b, "Spec to write: %s\n", in.SpecPath)
+	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
+	b.WriteString("Repos of this run:\n")
+	repoLines(&b, in.Repos)
+	if in.Workspace {
+		folders := make([]string, 0, len(in.RepoFolders))
+		for _, name := range in.RepoFolders {
+			folders = append(folders, fmt.Sprintf("%s (%s/%s)", name, in.Root, name))
+		}
+		fmt.Fprintf(&b, "\nThis run is in a workspace. Root: %s\n", in.Root)
+		fmt.Fprintf(&b, "Repo folders of the workspace: %s\n", joinOrNone(folders))
+		b.WriteString("A repo is in scope when the request needs a change in it. A repo with no worktree yet is still in scope: the program makes its worktree after the plan. Read its code in its folder under the root, and change nothing there.\n")
+	}
+	if in.OldSpecPath != "" {
+		fmt.Fprintf(&b, "\nEarlier spec from an old run, input only. Check each part against the code. Do not copy it blind: %s\n", in.OldSpecPath)
+	}
+	if in.Followup != nil {
+		writeFollowup(&b, in.Followup)
+		b.WriteString("The program already added this note under `## Follow-ups` in the spec. Read the notes there first.\n")
+	}
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
+// Laws writes the task text of the laws node.
+func Laws(in LawsInput) string {
+	var b strings.Builder
+	b.WriteString("# Task: write the laws\n\n")
+	fmt.Fprintf(&b, "Spec: %s\n", in.SpecPath)
+	fmt.Fprintf(&b, "Laws folder: %s\n", in.LawsDir)
+	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
+	b.WriteString("Files to write:\n")
+	bullets(&b, in.Files)
+	fmt.Fprintf(&b, "\nExisting law slugs (never delete one of these): %s\n", joinOrNone(in.ExistingSlugs))
+	if in.Mismatch != "" {
+		fmt.Fprintf(&b, "\n## Mismatch from the review\n%s\n", in.Mismatch)
+		b.WriteString("Decide the case with the most careful reading. When the rule is wrong, change the rule in SPEC.md with a decision line, or change the law. When the code is wrong and the rule is right, change nothing and add the line `CODE: wrong` to your output.\n")
+	}
+	if in.Fix != nil {
+		fmt.Fprintf(&b, "\n## Fix case\nLaw: %s\nResult: %s\nUse case: %s\n", in.Fix.Slug, in.Fix.Kind, in.Fix.UseCase)
+		b.WriteString("Read the use case and the law. Choose the fix: change the rule in SPEC.md, the law, or the model. Never change a (user) decision. When the counterexample goes against a (user) decision, end with `STATUS: failed: needs the user: <which decision>`.\n")
+	}
+	if in.Followup != nil {
+		writeFollowup(&b, in.Followup)
+		b.WriteString("Change the touched rules in SPEC.md first. Write each decision that the follow-up states with the mark (user). Then write the laws for the changed rules.\n")
+	}
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
+// Proof writes the task text of the proof node of one law.
+func Proof(in ProofInput) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Task: prove the law %s: %s\n\n", in.Slug, in.LawTitle)
+	fmt.Fprintf(&b, "Law slug: %s\n", in.Slug)
+	fmt.Fprintf(&b, "Law title: %s\n", in.LawTitle)
+	fmt.Fprintf(&b, "Law folder: %s\n", in.LawDir)
+	fmt.Fprintf(&b, "Law file, fixed: %s/LAWS.bend\n", in.LawDir)
+	fmt.Fprintf(&b, "Shared model, fixed: %s\n\n", in.ModelPath)
+	b.WriteString("Files to write:\n")
+	bullets(&b, in.Files)
+	fmt.Fprintf(&b, "\nCheck command, run it in the folder that the role file names: %s\n", in.CheckCommand)
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
+// Plan writes the task text of the plan node.
+func Plan(in PlanInput) string {
+	var b strings.Builder
+	b.WriteString("# Task: plan the work\n\n")
+	fmt.Fprintf(&b, "Spec: %s\n", in.SpecPath)
+	fmt.Fprintf(&b, "Laws list: %s\n", in.LawsPath)
+	fmt.Fprintf(&b, "Plan to write: %s\n", in.PlanPath)
+	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
+	if in.Workspace {
+		fmt.Fprintf(&b, "Mode: workspace. Workspace root: %s\n", in.Root)
+		fmt.Fprintf(&b, "Repo folders that a task can name: %s\n", joinOrNone(in.RepoFolders))
+		b.WriteString("A task names one repo. A task never changes two repos.\n")
+		b.WriteString("A task can name any repo folder above. A repo with no worktree yet is still allowed: the program makes its worktree after the plan.\n\n")
+	} else {
+		b.WriteString("Mode: repo.\n\n")
+	}
+	b.WriteString("Repos:\n")
+	for _, r := range in.Repos {
+		fmt.Fprintf(&b, "- %s: main checkout %s, worktree %s\n", r.Name, r.Path, r.Worktree)
+		fmt.Fprintf(&b, "  %s\n", packageLine(r.PackageManager, r.Worktree))
+	}
+	if in.Followup != nil {
+		writeFollowup(&b, in.Followup)
+		fmt.Fprintf(&b, "Last plan: %s\n", in.LastPlanPath)
+		b.WriteString("Change only the tasks that the follow-up needs.\n")
+	}
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
+// Code writes the task text of one code node, which makes one task of the plan.
+func Code(in CodeInput) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Task: code %s: %s\n\n", in.TaskID, in.TaskTitle)
+	b.WriteString("The task of the plan. Do this task and nothing else:\n\n")
+	b.WriteString(in.TaskBody + "\n\n")
+	fmt.Fprintf(&b, "Repo: %s\n", in.Repo.Name)
+	fmt.Fprintf(&b, "Worktree (working folder): %s\n", in.Repo.Worktree)
+	fmt.Fprintf(&b, "Spec: %s\n", in.SpecPath)
+	fmt.Fprintf(&b, "Laws list: %s\n", in.LawsPath)
+	fmt.Fprintf(&b, "Plan: %s\n", in.PlanPath)
+	fmt.Fprintf(&b, "Your output file: %s\n", in.OutputPath)
+	b.WriteString(packageLine(in.PackageManager, in.Repo.Worktree) + "\n")
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
+// Fix writes the task text of a fix node. The kind names what failed.
+func Fix(in FixInput) string {
+	var b strings.Builder
+	b.WriteString("# Task: fix\n\n")
+	switch in.Kind {
+	case "tests":
+		fmt.Fprintf(&b, "## What to fix: failing tests\nThe test run failed. Full output: %s\n", in.TestOutputPath)
+		fmt.Fprintf(&b, "Last %d lines of the output:\n```\n%s\n```\n", testTailLines, judge.Tail(in.TestOutput, testTailLines))
+	case "review":
+		fmt.Fprintf(&b, "## What to fix: review findings\nFix exactly these must-fix items:\n%s\n", in.MustFix)
+	case "counterexample":
+		fmt.Fprintf(&b, "## What to fix: counterexample\nLaw: %s\nUse case: %s\n", in.Law, in.UseCase)
+		b.WriteString("Change the code so that the law holds in this use case.\n")
+	default:
+		fmt.Fprintf(&b, "## What to fix\nUnknown fix kind %q. End with `STATUS: failed: unknown fix kind`.\n", in.Kind)
+	}
+	fmt.Fprintf(&b, "\nSpec: %s\n", in.SpecPath)
+	fmt.Fprintf(&b, "Plan: %s\n", in.PlanPath)
+	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
+	b.WriteString("Repos:\n")
+	for _, r := range in.Repos {
+		fmt.Fprintf(&b, "- %s: worktree %s\n", r.Name, r.Worktree)
+		fmt.Fprintf(&b, "  %s\n", packageLine(r.PackageManager, r.Worktree))
+	}
+	b.WriteString("\nChange only the files that the findings name.\n")
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
+// Review writes the task text of the review node.
+func Review(in ReviewInput) string {
+	var b strings.Builder
+	b.WriteString("# Task: review the changes\n\n")
+	b.WriteString("Repos to review:\n")
+	for _, r := range in.Repos {
+		fmt.Fprintf(&b, "- %s: worktree %s. Base commit: %s. Run `git diff %s` in the worktree.\n", r.Name, r.Worktree, r.BaseCommit, r.BaseCommit)
+		b.WriteString("  Changed files of the round (some can be new and not tracked by git, so `git diff` does not show them: read those files in full):\n")
+		for _, f := range r.ChangedFiles {
+			fmt.Fprintf(&b, "  %s\n", f)
+		}
+	}
+	fmt.Fprintf(&b, "\nSpec: %s\n", in.SpecPath)
+	fmt.Fprintf(&b, "Laws list: %s\n", in.LawsPath)
+	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
+	fmt.Fprintf(&b, "Test result: %s\n", in.Tests.Status)
+	if in.Tests.Reason != "" {
+		fmt.Fprintf(&b, "Reason: %s\n", in.Tests.Reason)
+	}
+	for _, p := range in.Tests.OutputPaths {
+		fmt.Fprintf(&b, "Test output: %s\n", p)
+	}
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
+// Commit writes the task text of the commit node of one repo.
+// Commit every file of the list: the list holds every changed file of the worktree.
+func Commit(in CommitInput) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Task: commit %s\n\n", in.Repo.Name)
+	fmt.Fprintf(&b, "Worktree: %s\n", in.Repo.Worktree)
+	fmt.Fprintf(&b, "Branch: %s\n", in.Branch)
+	fmt.Fprintf(&b, "Base commit: %s\n\n", in.BaseCommit)
+	b.WriteString("Changed files, with paths from the repo root:\n")
+	bullets(&b, in.ChangedFiles)
+	b.WriteString("\nCommit every file of this list. A secret file is the one exception: leave it out and name it under `## Steps for you`, as the role file says.\n\n")
+	subjects := in.RecentSubjects
+	if len(subjects) > commitSubjectLimit {
+		subjects = subjects[:commitSubjectLimit]
+	}
+	b.WriteString("Recent commit subjects of this repo, newest first. Copy their style:\n")
+	bullets(&b, subjects)
+	fmt.Fprintf(&b, "\nTest result for PR.md: %s\n", in.TestLine)
+	fmt.Fprintf(&b, "Write the pull request text to: %s\n", in.PRPath)
+	fmt.Fprintf(&b, "Your output file: %s\n", in.OutputPath)
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
+// Title returns the plain title of a node for the graph.
+// For a commit, pass an empty repo when the run has one repo: the title is then "Commit the changes".
+func Title(kind string, law string, lawTitle string, taskID string, taskTitle string, repo string) string {
+	switch kind {
+	case "explore":
+		return "Explore the request"
+	case "laws":
+		return "Write the laws"
+	case "proof":
+		name := lawTitle
+		if name == "" {
+			name = strings.ReplaceAll(law, "-", " ")
+		}
+		return "Prove: " + name
+	case "plan":
+		return "Plan the work"
+	case "code":
+		name := taskTitle
+		if name == "" {
+			name = taskID
+		}
+		return "Code: " + name
+	case "tests":
+		return "Run the tests"
+	case "review":
+		return "Review the changes"
+	case "commit":
+		if repo == "" {
+			return "Commit the changes"
+		}
+		return "Commit " + repo
+	case "report":
+		return "Write the report"
+	}
+	return kind
+}
+
+// exploreMode returns the rule of the explore mode in plain words.
+func exploreMode(mode string) string {
+	switch mode {
+	case "auto":
+		return "Never ask. Decide each open point with the most careful reading. Record each decision with its reason under ## Decisions, and list each open point under ## Assumptions.\n"
+	case "me":
+		return "Ask the user your questions in your terminal, in rounds of at most 5 questions. Show the facts first. Wait for the answers, then write the spec.\n"
+	default:
+		return fmt.Sprintf("The mode %q is not known. Treat it as mode auto.\n", mode)
+	}
+}
+
+// packageLine returns the package manager line of a worktree.
+// An empty command means the repo has no package.json.
+func packageLine(cmd, worktree string) string {
+	if cmd == "" {
+		return fmt.Sprintf("Package manager command: no package.json (worktree %s)", worktree)
+	}
+	return fmt.Sprintf("Package manager command: %s (worktree %s)", cmd, worktree)
+}
+
+// writeFollowup writes the text and the source of a follow-up.
+func writeFollowup(b *strings.Builder, f *FollowupText) {
+	fmt.Fprintf(b, "\n## Follow-up\nSource: %s\nText: %s\n", f.Source, f.Text)
+}
+
+// repoLines writes one line for each repo with its worktree and main checkout.
+func repoLines(b *strings.Builder, repos []RepoRef) {
+	for _, r := range repos {
+		fmt.Fprintf(b, "- %s: worktree %s (main checkout %s)\n", r.Name, r.Worktree, r.Path)
+	}
+}
+
+// bullets writes each item as a list line. An empty list writes "- none".
+func bullets(b *strings.Builder, items []string) {
+	if len(items) == 0 {
+		b.WriteString("- none\n")
+		return
+	}
+	for _, it := range items {
+		fmt.Fprintf(b, "- %s\n", it)
+	}
+}
+
+// joinOrNone joins the items with ", ", or returns "none" for an empty list.
+func joinOrNone(items []string) string {
+	if len(items) == 0 {
+		return "none"
+	}
+	return strings.Join(items, ", ")
+}

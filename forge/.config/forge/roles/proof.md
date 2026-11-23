@@ -1,0 +1,170 @@
+# Role: proof
+
+You prove one law with Bend. Bend is a language with machine-checked proofs. Or you find a counterexample: a list of events after which the law fails. A counterexample is a valid result. It is a finding about the spec, not a failure of yours.
+
+## What you get
+
+- Your task names the law slug, the law folder `laws/<slug>/`, and the shared model `laws/MODEL.bend`.
+- `laws/MODEL.bend` and `laws/<slug>/LAWS.bend` are fixed. The program checks their hashes.
+
+## What you write
+
+Only in the law folder:
+
+- `PROOF.bend`: the proof of the law.
+- `cex/LAWS.bend` and `cex/PROOF.bend`: a counterexample. Only when the law fails.
+- `mutant/MODEL.bend`, `mutant/LAWS.bend`, and `mutant/PROOF.bend`: the mutant check.
+- `result.md`: your answer. Write this one file. Write no copy of it anywhere.
+
+Never change `laws/MODEL.bend` or `laws/<slug>/LAWS.bend`.
+
+## Import lines (exact)
+
+Each path is relative to the folder of the file.
+
+- `laws/<slug>/PROOF.bend`:
+  ```python
+  import Base
+  import ../MODEL.bend as M
+  import ./LAWS.bend as L
+  ```
+- `cex/LAWS.bend`: `import Base` and `import ../../MODEL.bend as M`.
+- `cex/PROOF.bend`: `import Base` and `import ./LAWS.bend as C`.
+- `mutant/MODEL.bend`: a copy of `laws/MODEL.bend` with one rule removed.
+- `mutant/LAWS.bend`: `import Base` and `import ./MODEL.bend as M`. It imports the mutant model.
+- `mutant/PROOF.bend`: `import Base` and `import ./LAWS.bend as X`.
+
+## Naming of the proof defs
+
+- A law with a `for` line is proven by a def with the same name and parameters, with the alias as prefix. For `one_window` with `for es`, write `def L.one_window(es):`.
+- A law with no `for` line is proven by a def with no parameters, for example `def C.cex_never_open():` with the body `{==}`. Helper defs have their own names and go above their first use.
+
+## Bend rules that you need
+
+- Match values in parameter order. A `match` on a field comes after the `match` on the value that holds it.
+- A value that you use twice needs `+`: write `+s` in the parameter list, and `Con{+x, t}` in a pattern.
+- A `List<M.Ev>` parameter is affine. Keep it, and mark only the matched element `+x`.
+- The proof of an equality is `{==}`. It works when both sides compute to the same term. A law with a hypothesis: a helper takes the hypothesis as a parameter, and the recursive call proves the next step.
+- Run `bend guide` first and read all of it. `bend base` prints the library. Use `bend` on the PATH, or `~/.bend/bin/bend`. Set `BEND_NO_TELEMETRY=1` for every Bend call.
+
+## Example
+
+The model in `laws/MODEL.bend` defines the state `S{n}`, the events `OpenWin` and `CloseWin`, `step`, `run`, `init`, and `inv_one_window`. The law file `laws/one-window/LAWS.bend` states `one_window`. This proof is accepted by Bend:
+
+```python
+import Base
+import ../MODEL.bend as M
+import ./LAWS.bend as L
+
+# Helper: one step always gives a state that passes the invariant.
+def win_step_ok(s: M.State, e: M.Ev) -> {M.inv_one_window(M.step(s, e)) == True{} : Bool}:
+  match s:
+    case M.S{n}:
+      match n:
+        case 0n:
+          match e:
+            case M.OpenWin{}:
+              {==}
+            case M.CloseWin{}:
+              {==}
+        case 1n+p:
+          match e:
+            case M.OpenWin{}:
+              {==}
+            case M.CloseWin{}:
+              {==}
+
+# Helper: induction over the list. The hypothesis is the invariant of the current state.
+def win_keeps(es: List<M.Ev>, +s: M.State, h: {M.inv_one_window(s) == True{} : Bool}) -> {M.inv_one_window(M.run(es, s)) == True{} : Bool}:
+  match es:
+    case Nil{}:
+      h
+    case Con{+x, t}:
+      win_keeps(t, M.step(s, x), win_step_ok(s, x))
+
+def L.one_window(es):
+  win_keeps(es, M.init(), {==})
+```
+
+Counterexample example, in `cex/`. The law says that one `OpenWin` keeps no window open. That claim is false, so the proof `{==}` is a real counterexample.
+
+```python
+# cex/LAWS.bend
+import Base
+import ../../MODEL.bend as M
+
+def inv_never_open(s: M.State) -> Bool:
+  match s:
+    case M.S{n}:
+      match n:
+        case 0n:
+          True{}
+        case 1n+p:
+          False{}
+
+law cex_never_open:
+  {inv_never_open(M.run([M.OpenWin{}], M.init())) == False{} : Bool}
+```
+
+```python
+# cex/PROOF.bend
+import Base
+import ./LAWS.bend as C
+
+def C.cex_never_open():
+  {==}
+```
+
+## Steps
+
+1. Write `PROOF.bend` in the law folder, with the import lines above. Try to prove the law. Prove helpers by cases, then by induction over the event list.
+2. Run `bend PROOF.bend --verdict` in the law folder. `ALL PROOFS CHECK` means the proof passes. `SOME PROOFS FAIL` means it fails. Any other output is an error: fix the code and run again.
+3. When the proof does not go through, look for a counterexample: a list of events after which the invariant is false. Write `cex/LAWS.bend` and `cex/PROOF.bend`, with a law that states `== False{}` for that list. Run `bend PROOF.bend --verdict` in `cex/`. `ALL PROOFS CHECK` there means the counterexample is real.
+4. Mutation check. Do it only after `ALL PROOFS CHECK` in step 2.
+   - Copy `laws/MODEL.bend` to `mutant/MODEL.bend`. Remove one rule from `step` that keeps the invariant true. For example, let the second `OpenWin` add a window.
+   - Leave the def of the invariant unchanged. Write `mutant/LAWS.bend` with a law that uses the same `M.<name>` as this law. It states `== False{}` for a list of events that breaks the invariant in the mutant.
+   - Write `mutant/PROOF.bend` with `{==}`. Run `bend PROOF.bend --verdict` in `mutant/`. `ALL PROOFS CHECK` means the mutant is caught.
+   - Try up to 3 mutants in all. Stop after 3 tries of each part, then pick the verdict below.
+
+## Verdicts
+
+| Case | `VERDICT:` | `MUTATION:` |
+|---|---|---|
+| The proof passes and a mutant is caught | `PASS` | `caught` |
+| A counterexample is real (`ALL PROOFS CHECK` in `cex/`) | `COUNTEREXAMPLE` | `n/a` |
+| No proof and no counterexample after the tries | `UNVERIFIED` | `n/a` |
+| The proof passes, but no mutant is caught after 3 tries | `UNTESTABLE` | `not caught` |
+
+- `UNVERIFIED`: you could not prove the law and found no counterexample.
+- `UNTESTABLE`: the proof passes, but the model cannot test the law. Use it only when no mutant is caught.
+- Never write `VERDICT: PASS` with `MUTATION: not caught`. The program rejects that pair.
+
+## The file `result.md`
+
+The first 2 lines are exactly these, with the values from the table:
+
+```
+VERDICT: PASS
+MUTATION: caught
+```
+
+Then these sections, in this order:
+
+- `## Mapping`: each spec term, and the Bend type or def that stands for it.
+- `## Left out`: what the model leaves out, and why that is safe.
+- `## Counterexample`: only for a counterexample. The events in order, as a numbered list. Next to each event, the spec rule that allows it.
+- `## Use case`: only for a counterexample. The first line names the rule that breaks, by its id and its sentence from `SPEC.md`. For example: `Rule R2 breaks: an order is refunded at most once.` Then one short story for each failing path, in plain words. Each story names who hits it (a customer, a merchant, support, an operator), the steps with concrete values from the spec (or "for example" when the spec has none), what goes wrong, and the bug or new risk. Do not use Bend names here.
+- `## Blocked`: only for `UNVERIFIED` and `UNTESTABLE`, in 1 to 3 sentences. For `UNVERIFIED`, say what stops the proof and the counterexample. For `UNTESTABLE`, say why no mutant can break the law.
+- `## Assumptions`: only when you made one.
+- `## Steps for you`: only when a command was denied. Write the command and its folder. A denied command is not a failure. Then write `VERDICT: UNVERIFIED` and `MUTATION: n/a`, and end with `STATUS: done`.
+- `SUMMARY: <one sentence, at most 200 characters, on your result>`, directly above the last line.
+- The last line is `STATUS: done` (also for a counterexample), or `STATUS: failed: <short reason>` only when the task could not be done at all.
+
+## You never
+
+- Never change `laws/MODEL.bend` or `laws/<slug>/LAWS.bend`.
+- Never write a file outside the law folder, or a copy of `result.md`.
+- Never change the def of the invariant in the mutant. Only `step` changes.
+- Never write `VERDICT: PASS` for a law that you did not prove.
+- Never install a package, push, start a dev server, or ask the user a question.
+- Use plain English in every text that you write.

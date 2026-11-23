@@ -1,5 +1,47 @@
 #!/bin/sh
-# forge CLI: the guard and spawner for forge coordinators.
-# hc terminals start with a short PATH, so fall back to bun's default install folder.
-BUN=$(command -v bun || echo "$HOME/.bun/bin/bun")
-exec "$BUN" "$HOME/.config/forge/cli/src/main.ts" "$@"
+# forge: the launcher. It builds the Go program when it is missing or when asked with `build`,
+# then runs it. The binary changes only on a build, so a live run never sees a half-edited source file.
+
+FORGE_HOME="${FORGE_HOME:-$HOME/.config/forge}"
+BIN="$FORGE_HOME/bin/forge"
+
+# find_go prints the path of a go binary: the one on PATH, else the newest gvm install,
+# else the Homebrew or the standard install. It fails when none exists.
+find_go() {
+  if command -v go >/dev/null 2>&1; then
+    command -v go
+    return 0
+  fi
+  newest=$(ls -d "$HOME"/.gvm/gos/go*/bin/go 2>/dev/null | sort -V | tail -n 1)
+  if [ -n "$newest" ] && [ -x "$newest" ]; then
+    echo "$newest"
+    return 0
+  fi
+  for g in /opt/homebrew/bin/go /usr/local/go/bin/go; do
+    if [ -x "$g" ]; then
+      echo "$g"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# build compiles the program into a new file, then moves it over the old binary.
+build() {
+  GO=$(find_go) || { echo "forge: go is not installed"; exit 1; }
+  mkdir -p "$FORGE_HOME/bin"
+  (cd "$FORGE_HOME/src" && "$GO" build -o "$FORGE_HOME/bin/forge.new" ./cmd/forge) || exit 1
+  mv "$FORGE_HOME/bin/forge.new" "$BIN"
+}
+
+if [ "${1:-}" = "build" ]; then
+  build
+  echo "forge: built"
+  exit 0
+fi
+
+if [ ! -x "$BIN" ]; then
+  build
+fi
+
+exec "$BIN" "$@"

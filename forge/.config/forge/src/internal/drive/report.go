@@ -1,0 +1,293 @@
+package drive
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"forge/internal/gitx"
+	"forge/internal/judge"
+	"forge/internal/rules"
+	"forge/internal/store"
+)
+
+// testRecord is the result of the test run of one repo. The records of a round are saved in tests.json.
+type testRecord struct {
+	Command string `json:"command"`
+	Ran     bool   `json:"ran"`
+	OK      bool   `json:"ok"`
+	Reason  string `json:"reason"`
+}
+
+// testsPath returns tests.json of round n.
+func testsPath(run store.Run, n int) string {
+	return filepath.Join(run.RoundDir(n), "tests.json")
+}
+
+// runTests runs the test command of each repo with changes and saves tests.json.
+// A failed run adds the fix-tests node, and the tests wait for that fix.
+func runTests(run *store.Run, d *Deps, r *store.Round) error {
+	planText, err := readOptional(newestPlan(*run, r.N))
+	if err != nil {
+		return err
+	}
+	plan, _ := judge.ParsePlan(planText)
+	names, err := changedNames(*run, *r)
+	if err != nil {
+		return err
+	}
+	recs := map[string]testRecord{}
+	for _, name := range names {
+		rp := repoByName(*run, name)
+		configCmd := gitx.ConfigTestCommand(run.Main, name)
+		planCmd := strings.TrimSpace(plan.TestCommands[name])
+		cmd, reason := gitx.TestCommand(gitx.TestInput{
+			Worktree:      rp.Worktree,
+			ConfigCommand: configCmd,
+			PlanCommand:   planCmd,
+			PmOnPath:      d.PmOnPath,
+		})
+		if cmd == "" {
+			recs[name] = testRecord{Reason: reason}
+			continue
+		}
+		// A command that the plan wrote is checked first. The config command is the user's own and runs as written.
+		if configCmd == "" && planCmd != "" && !strings.HasPrefix(planCmd, "none") {
+			allowed, err := planCommandAllowed(*run, d, *rp, cmd)
+			if err != nil {
+				if err := logLine(run, d, r.N, "tests", "notice", "could not build the deny list: "+err.Error()); err != nil {
+					return err
+				}
+			}
+			if !allowed {
+				recs[name] = testRecord{Reason: "the plan's test command is not allowed: " + cmd}
+				continue
+			}
+		}
+		ok, err := gitx.RunTests(rp.Worktree, cmd, d.AgentPath, run.TestsPath(r.N, name), d.timeout())
+		if err != nil {
+			return err
+		}
+		recs[name] = testRecord{Command: cmd, Ran: true, OK: ok}
+	}
+	if err := writeJSON(testsPath(*run, r.N), recs); err != nil {
+		return err
+	}
+	var failing []string
+	for _, name := range sortedKeys(recs) {
+		if recs[name].Ran && !recs[name].OK {
+			failing = append(failing, name)
+		}
+	}
+	if len(failing) > 0 {
+		if err := logLine(run, d, r.N, "tests", "failed", "the tests failed in "+strings.Join(failing, ", ")); err != nil {
+			return err
+		}
+		if err := addFix(run, d, r, "fix-tests", "tests", ""); err != nil {
+			return err
+		}
+		node := r.Node("tests")
+		node.Status = store.NodeWaiting
+		addDep(node, "fix-tests")
+		return nil
+	}
+	node := r.Node("tests")
+	node.Status = store.NodeDone
+	node.Summary = "the tests passed or did not run"
+	node.Ended = d.stamp()
+	return logLine(run, d, r.N, "tests", "done", node.Title)
+}
+
+// planBlockedWords are the first words that a plan test command may not have. Each one reaches outside the repo.
+var planBlockedWords = map[string]bool{
+	"forge": true, "hc": true, "herdr": true, "git": true, "gh": true,
+	"curl": true, "wget": true, "sudo": true, "rm": true, "env": true,
+}
+
+// planCommandAllowed reports whether a test command written by the plan may run. A command with a shell
+// operator, a blocked first word, or a deny rule of the code role does not run. An error means the deny list
+// could not be built, and the command does not run then.
+func planCommandAllowed(run store.Run, d *Deps, rp store.Repo, cmd string) (bool, error) {
+	if rules.ShellUnsafe(cmd) {
+		return false, nil
+	}
+	if fields := strings.Fields(cmd); len(fields) > 0 && planBlockedWords[fields[0]] {
+		return false, nil
+	}
+	deny, err := rules.Deny(rules.DenyInput{
+		Home:        d.Home,
+		Main:        run.Main,
+		RunDir:      run.Dir,
+		RunWorktree: run.Worktree,
+		Cwd:         rp.Worktree,
+		Role:        "code",
+	})
+	if err != nil {
+		return false, err
+	}
+	_, denied := rules.CommandDenied(cmd, deny)
+	return !denied, nil
+}
+
+// runReport writes report.md, marks the report done, and ends the round.
+func runReport(run *store.Run, d *Deps, r *store.Round) error {
+	if err := writeText(run.ReportPath(r.N), buildReport(*run, *r)); err != nil {
+		return err
+	}
+	node := r.Node("report")
+	node.Status = store.NodeDone
+	node.Summary = "the report is written"
+	node.Ended = d.stamp()
+	if err := logLine(run, d, r.N, "report", "done", node.Title); err != nil {
+		return err
+	}
+	r.Status = store.RoundDone
+	r.Step = store.StepDone
+	return logLine(run, d, r.N, "", "round", fmt.Sprintf("round %d is done", r.N))
+}
+
+// WriteStopReport writes report.md for a round. A stopped round puts its reason first.
+func WriteStopReport(run store.Run, r store.Round) error {
+	return writeText(run.ReportPath(r.N), buildReport(run, r))
+}
+
+// buildReport returns the text of report.md. The sections are in the order of SPEC.md, with the
+// stop reason first when the round stopped. A git error is written into its section, so the report is always written.
+func buildReport(run store.Run, r store.Round) string {
+	var b strings.Builder
+	if r.Status == store.RoundStopped {
+		fmt.Fprintf(&b, "## Stopped\n%s\n\n", r.StopReason)
+	}
+	// The tests section appears only when a repo was not run.
+	if notRun := testsNotRun(run, r.N); len(notRun) > 0 {
+		writeSection(&b, "Tests not run", notRun)
+	}
+	writeSection(&b, "What changed", whatChanged(run, r))
+	writeSection(&b, "Proofs", proofLines(run))
+	writeSection(&b, "Coordinator decisions", decisionLines(r))
+	// The Steps for you section is left out when no step is left for the user.
+	if steps := stepsForYou(run, r); len(steps) > 0 {
+		writeSection(&b, "Steps for you", steps)
+	}
+	return b.String()
+}
+
+// writeSection writes one section with its items. An empty section says none.
+func writeSection(b *strings.Builder, title string, items []string) {
+	fmt.Fprintf(b, "## %s\n", title)
+	if len(items) == 0 {
+		b.WriteString("- none\n")
+	}
+	for _, it := range items {
+		fmt.Fprintf(b, "- %s\n", it)
+	}
+	b.WriteString("\n")
+}
+
+// testsNotRun lists the repos whose tests did not run, with the reason.
+func testsNotRun(run store.Run, n int) []string {
+	recs, err := readTests(run, n)
+	if err != nil {
+		return []string{"could not read tests.json: " + err.Error()}
+	}
+	var out []string
+	for _, name := range sortedKeys(recs) {
+		if !recs[name].Ran {
+			out = append(out, name+": "+recs[name].Reason)
+		}
+	}
+	return out
+}
+
+// whatChanged lists the commits and the changed files of each repo since the round's base commit.
+func whatChanged(run store.Run, r store.Round) []string {
+	var out []string
+	for _, rp := range run.Repos {
+		base := r.BaseCommits[rp.Name]
+		if base == "" {
+			out = append(out, rp.Name+": no base commit")
+			continue
+		}
+		commits, err := gitx.Git(rp.Worktree, "log", "--oneline", base+"..HEAD")
+		if err != nil {
+			out = append(out, fmt.Sprintf("%s: could not read the commits: %v", rp.Name, err))
+			continue
+		}
+		files, err := gitx.ChangedSince(rp.Worktree, base)
+		if err != nil {
+			out = append(out, fmt.Sprintf("%s: could not read the files: %v", rp.Name, err))
+			continue
+		}
+		out = append(out, rp.Name+" commits: "+orNone(strings.ReplaceAll(commits, "\n", "; ")))
+		out = append(out, rp.Name+" files: "+orNone(strings.Join(files, ", ")))
+	}
+	return out
+}
+
+// proofLines lists each law of the list with its proof result and the round that proved it.
+func proofLines(run store.Run) []string {
+	laws, _, err := lawsList(run)
+	if err != nil {
+		return []string{"could not read laws.md: " + err.Error()}
+	}
+	proved, err := store.LoadProved(run)
+	if err != nil {
+		return []string{"could not read proved.json: " + err.Error()}
+	}
+	var out []string
+	for _, l := range laws {
+		if p, ok := proved[l.Slug]; ok {
+			out = append(out, fmt.Sprintf("%s (%s): proved in round %d", l.Slug, l.Title, p.Round))
+		} else {
+			out = append(out, fmt.Sprintf("%s (%s): not proved", l.Slug, l.Title))
+		}
+	}
+	return out
+}
+
+// decisionLines lists each coordinator decision of each node of the round.
+func decisionLines(r store.Round) []string {
+	var out []string
+	for _, n := range r.Nodes {
+		for _, d := range n.Decisions {
+			out = append(out, fmt.Sprintf("%s, try %d: %s: %s", n.Title, d.Try, d.Kind, d.Reason))
+		}
+	}
+	return out
+}
+
+// stepsForYou collects the Steps for you items of the newest output of each node, without duplicates.
+func stepsForYou(run store.Run, r store.Round) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, n := range r.Nodes {
+		text, err := readOptional(outputOf(run, r.N, n))
+		if err != nil {
+			out = append(out, fmt.Sprintf("%s: could not read the output: %v", n.Title, err))
+			continue
+		}
+		for _, item := range judge.StepsForYou(text) {
+			if isNoneItem(item) {
+				continue
+			}
+			if !seen[item] {
+				seen[item] = true
+				out = append(out, item)
+			}
+		}
+	}
+	return out
+}
+
+// isNoneItem reports whether a Steps for you item only says none, in any case, with or without a final period.
+func isNoneItem(item string) bool {
+	return strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(item), "."), "none")
+}
+
+// orNone returns s, or "none" when s is empty.
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
+}

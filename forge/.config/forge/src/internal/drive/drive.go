@@ -1,0 +1,593 @@
+// Package drive moves a forge run through its steps. It is the only writer of round.json.
+// The rules of SPEC.md about order, tries, the coordinator, the fix paths, and follow-ups live here.
+// A tick always leaves a next action: a node to start, a node to watch, or a stop for the user.
+package drive
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"forge/internal/agent"
+	"forge/internal/bendx"
+	"forge/internal/coord"
+	"forge/internal/gitx"
+	"forge/internal/hc"
+	"forge/internal/judge"
+	"forge/internal/rules"
+	"forge/internal/store"
+)
+
+const (
+	// defaultTestTimeout bounds one test run when Deps.TestTimeout is zero.
+	defaultTestTimeout = 30 * time.Minute
+	// defaultMaxParallel bounds the proof nodes that run at once when Deps.MaxParallel is zero.
+	defaultMaxParallel = 4
+	// idleSleep is the pause after a tick that changed nothing.
+	idleSleep = 3 * time.Second
+	// errorSleep is the pause after a tick that failed.
+	errorSleep = 5 * time.Second
+	// sameErrorLimit stops the round when one tick error comes this many times in a row.
+	sameErrorLimit = 20
+	// nudgeWait is how long an idle agent has to write its output after the reminder.
+	nudgeWait = 2 * time.Minute
+	// tailLines is how many lines of the output the coordinator reads.
+	tailLines = 60
+)
+
+// Agents is the part of the agent package that the driver uses. Tests replace it with a fake.
+type Agents interface {
+	// Start runs one try of a node in a terminal.
+	Start(sp agent.Spec) (agent.Started, error)
+	// State returns the state of an agent terminal.
+	State(terminal string) hc.State
+	// Nudge sends the reminder to an idle agent.
+	Nudge(terminal, outPath string, proof bool) error
+	// Close saves the screen of a terminal and ends it.
+	Close(run store.Run, round int, node string, try int, terminal string) error
+	// Archive moves the output of an earlier try out of the way.
+	Archive(run store.Run, round int, node string, try int) error
+}
+
+// Coordinator asks the coordinator for a decision. coord.Coordinator satisfies it.
+type Coordinator interface {
+	// Decide answers what to do after a failed try.
+	Decide(ctx context.Context, in coord.FailureInput) coord.Decision
+	// Start answers which step a follow-up starts from.
+	Start(ctx context.Context, in coord.FollowupInput) coord.StartPick
+}
+
+// Deps holds everything that the driver gets from outside. Defaults builds the real values.
+type Deps struct {
+	// Agent starts and watches the agents.
+	Agent Agents
+	// Bend checks the laws and the proofs.
+	Bend bendx.Checker
+	// Coord decides after a failed try and picks the start of a follow-up.
+	Coord Coordinator
+	// Now returns the current time. Tests use a fake clock.
+	Now func() time.Time
+	// Sleep waits for the given time. Tests use a fake.
+	Sleep func(time.Duration)
+	// Home is the forge home folder.
+	Home string
+	// AgentPath is the PATH that tests and agents get.
+	AgentPath string
+	// PmOnPath is true when pm is on the agent PATH.
+	PmOnPath bool
+	// TestTimeout bounds one test run.
+	TestTimeout time.Duration
+	// MaxParallel bounds the proof nodes that run at once.
+	MaxParallel int
+	// Fetch makes the driver run git fetch when it adds a repo worktree.
+	Fetch bool
+	// RunCommand runs a program such as herdr. The driver does not call it in this brief.
+	RunCommand func(name string, args ...string) (string, error)
+
+	// idle holds when the current idle wait of each agent started. The key is the node try.
+	// A wait starts at the reminder, or at the first idle state after the agent worked again.
+	idle map[string]time.Time
+}
+
+// TickResult says what one tick did.
+type TickResult struct {
+	// Changed is true when the tick changed a round, a node, or a file.
+	Changed bool
+	// Idle is true when nothing changed and at least one agent still works.
+	Idle bool
+	// Finished is true when the driver can exit: the round stopped, or no round runs and no follow-up waits.
+	Finished bool
+}
+
+// liveAgents is the real Agents: the agent package, plus its archive function.
+type liveAgents struct{ agent.Starter }
+
+// Archive moves the output of an earlier try to its try name.
+func (liveAgents) Archive(run store.Run, round int, node string, try int) error {
+	return agent.ArchiveOutput(run, round, node, try)
+}
+
+// Defaults returns the Deps that run in production: the hc terminals, the claude coordinator, and the real clock.
+// The coordinator model comes from the home models.md. When that file has no line, claude picks its own model.
+func Defaults(home string) Deps {
+	starter := agent.New(hc.New(nil))
+	starter.Home = home
+	agentPath := rules.AgentPath(rules.LoginShellPath)
+	return Deps{
+		Agent: liveAgents{starter},
+		Coord: coord.Coordinator{
+			Model:    coordinatorModel(home),
+			RoleFile: filepath.Join(home, "roles", "coordinator.md"),
+			Path:     agentPath,
+		},
+		Now:         time.Now,
+		Sleep:       time.Sleep,
+		Home:        home,
+		AgentPath:   agentPath,
+		PmOnPath:    rules.OnPath("pm", agentPath),
+		TestTimeout: defaultTestTimeout,
+		MaxParallel: defaultMaxParallel,
+		Fetch:       true,
+	}
+}
+
+// coordinatorModel reads the coordinator model from the home models.md. It returns "" when there is none.
+func coordinatorModel(home string) string {
+	text, err := readOptional(filepath.Join(home, "models.md"))
+	if err != nil {
+		return ""
+	}
+	model, err := rules.ModelFor("coordinator", text)
+	if err != nil {
+		return ""
+	}
+	return model
+}
+
+// now returns the current time from Deps.Now, or the real clock when Now is nil.
+func (d *Deps) now() time.Time {
+	if d.Now != nil {
+		return d.Now()
+	}
+	return time.Now()
+}
+
+// stamp returns the current time in RFC 3339, the time format of every file.
+func (d *Deps) stamp() string {
+	return d.now().Format(time.RFC3339)
+}
+
+// sleep waits with Deps.Sleep, or with the real clock when Sleep is nil.
+func (d *Deps) sleep(t time.Duration) {
+	if d.Sleep != nil {
+		d.Sleep(t)
+		return
+	}
+	time.Sleep(t)
+}
+
+// parallel returns the proof limit, with the default for zero.
+func (d *Deps) parallel() int {
+	if d.MaxParallel > 0 {
+		return d.MaxParallel
+	}
+	return defaultMaxParallel
+}
+
+// timeout returns the test limit, with the default for zero.
+func (d *Deps) timeout() time.Duration {
+	if d.TestTimeout > 0 {
+		return d.TestTimeout
+	}
+	return defaultTestTimeout
+}
+
+// Tick does one round of work. It finds the round, checks the running nodes, adds the next nodes,
+// starts the waiting nodes, and saves round.json when something changed.
+func Tick(run store.Run, d *Deps) (TickResult, error) {
+	latest, ok, err := store.LatestRound(run)
+	if err != nil {
+		return TickResult{}, fmt.Errorf("load the latest round: %w", err)
+	}
+	if !ok {
+		if err := openRound(&run, d, 1, store.StepExplore, nil, "the request starts round 1"); err != nil {
+			return TickResult{}, err
+		}
+		return TickResult{Changed: true}, nil
+	}
+	switch latest.Status {
+	case store.RoundStopped:
+		return TickResult{Finished: true}, nil
+	case store.RoundDone:
+		return openNextRound(&run, d, latest.N+1)
+	}
+	return tickRound(&run, d, &latest)
+}
+
+// openNextRound opens round n for the oldest pending follow-up. With none pending, the run is finished.
+func openNextRound(run *store.Run, d *Deps, n int) (TickResult, error) {
+	pending, err := store.PendingFollowups(*run)
+	if err != nil {
+		return TickResult{}, fmt.Errorf("list pending follow-ups: %w", err)
+	}
+	if len(pending) == 0 {
+		return TickResult{Finished: true}, nil
+	}
+	if err := openFollowup(run, d, n, pending[0]); err != nil {
+		return TickResult{}, err
+	}
+	return TickResult{Changed: true}, nil
+}
+
+// tickRound does the work of one tick on a running round.
+func tickRound(run *store.Run, d *Deps, r *store.Round) (TickResult, error) {
+	changed := false
+	for _, id := range runningIDs(*r) {
+		if r.Status != store.RoundRunning {
+			break
+		}
+		c, err := checkNode(run, d, r, id)
+		if err != nil {
+			return TickResult{}, err
+		}
+		if c {
+			changed = true
+			if err := persist(run, r); err != nil {
+				return TickResult{}, err
+			}
+		}
+	}
+	if r.Status == store.RoundStopped {
+		return TickResult{Changed: changed, Finished: true}, nil
+	}
+	advanced, err := advance(run, d, r)
+	if err != nil {
+		return TickResult{}, err
+	}
+	started, err := startWaiting(run, d, r)
+	if err != nil {
+		return TickResult{}, err
+	}
+	stepped, err := updateStep(run, d, r)
+	if err != nil {
+		return TickResult{}, err
+	}
+	changed = changed || advanced || started || stepped
+	if changed {
+		if err := persist(run, r); err != nil {
+			return TickResult{}, err
+		}
+	}
+	if r.Status == store.RoundStopped {
+		return TickResult{Changed: changed, Finished: true}, nil
+	}
+	return TickResult{Changed: changed, Idle: !changed && hasRunning(*r)}, nil
+}
+
+// Loop runs ticks until the driver can exit. It holds the driver lock, reloads run.json each tick,
+// sleeps when a tick changed nothing, and stops the round when one error repeats too often.
+func Loop(run store.Run, d *Deps) error {
+	unlock, err := store.Lock(run)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	lastErr, count := "", 0
+	for {
+		cur, err := store.LoadRun(run.Dir)
+		if err != nil {
+			return err
+		}
+		res, err := Tick(cur, d)
+		if err != nil {
+			msg := err.Error()
+			if msg == lastErr {
+				count++
+			} else {
+				lastErr, count = msg, 1
+			}
+			logTickError(cur, d, msg)
+			if count >= sameErrorLimit {
+				return Stop(cur, d, fmt.Sprintf("the same error came %d times in a row: %s", count, msg))
+			}
+			d.sleep(errorSleep)
+			continue
+		}
+		lastErr, count = "", 0
+		if res.Finished {
+			return nil
+		}
+		if !res.Changed {
+			d.sleep(idleSleep)
+		}
+	}
+}
+
+// logTickError writes a tick error to the log of the latest round. A failed log write is ignored,
+// because the loop must go on.
+func logTickError(run store.Run, d *Deps, msg string) {
+	r, ok, err := store.LatestRound(run)
+	if err != nil || !ok {
+		return
+	}
+	_ = logLine(&run, d, r.N, "", "notice", "tick error: "+msg)
+}
+
+// Resume continues a stopped round. Each stopped node waits again, with its hint and its tries kept.
+// It does not start a driver.
+func Resume(run store.Run) error {
+	r, ok, err := store.LatestRound(run)
+	if err != nil {
+		return err
+	}
+	if !ok || r.Status != store.RoundStopped {
+		return fmt.Errorf("the run has no stopped round to resume")
+	}
+	r.Status = store.RoundRunning
+	r.StopReason = ""
+	for i := range r.Nodes {
+		if r.Nodes[i].Status == store.NodeStopped {
+			r.Nodes[i].Status = store.NodeWaiting
+		}
+	}
+	if err := store.AppendLog(run, r.N, store.LogLine{Kind: "notice", Text: "the round resumes"}); err != nil {
+		return err
+	}
+	return store.SaveRound(run, r)
+}
+
+// Stop closes the terminal of every running node, and sets those nodes and the round to stopped.
+// A round that is not running is left as it is.
+func Stop(run store.Run, d *Deps, reason string) error {
+	r, ok, err := store.LatestRound(run)
+	if err != nil {
+		return err
+	}
+	if !ok || r.Status != store.RoundRunning {
+		return nil
+	}
+	return stopRound(&run, d, &r, reason)
+}
+
+// stopRound stops the open nodes and the round, saves round.json, and writes the report.
+func stopRound(run *store.Run, d *Deps, r *store.Round, reason string) error {
+	for i := range r.Nodes {
+		n := &r.Nodes[i]
+		if n.Status != store.NodeRunning {
+			continue
+		}
+		if err := d.Agent.Close(*run, r.N, n.ID, n.Tries+1, n.Terminal); err != nil {
+			return fmt.Errorf("close %s when the round stops: %w", n.ID, err)
+		}
+		n.Terminal = ""
+		n.Status = store.NodeStopped
+		if err := logLine(run, d, r.N, n.ID, "stop", "the round stopped"); err != nil {
+			return err
+		}
+	}
+	r.Status = store.RoundStopped
+	r.StopReason = reason
+	if err := logLine(run, d, r.N, "", "stop", reason); err != nil {
+		return err
+	}
+	if err := store.SaveRound(*run, *r); err != nil {
+		return err
+	}
+	return WriteStopReport(*run, *r)
+}
+
+// failTry records a failed try of a node, then asks the coordinator what to do next.
+// There is no try limit, so every failed try ends with a decision or a stop.
+func failTry(run *store.Run, d *Deps, r *store.Round, id, reason string) error {
+	node := r.Node(id)
+	try := node.Tries + 1
+	if err := d.Agent.Close(*run, r.N, id, try, node.Terminal); err != nil {
+		return fmt.Errorf("close %s after a failed try: %w", id, err)
+	}
+	node.Terminal = ""
+	node.Tries++
+	node.LastError = reason
+	node.Ended = d.stamp()
+	title, tries := node.Title, node.Tries
+	if err := logLine(run, d, r.N, id, "failed", fmt.Sprintf("try %d: %s", try, reason)); err != nil {
+		return err
+	}
+	if isNotice(tries) {
+		if err := logLine(run, d, r.N, id, "notice", fmt.Sprintf("%s failed %d times", title, tries)); err != nil {
+			return err
+		}
+	}
+	return askCoordinator(run, d, r, id)
+}
+
+// askCoordinator asks the coordinator after a failed try and applies its answer: retry, change, or stop.
+func askCoordinator(run *store.Run, d *Deps, r *store.Round, id string) error {
+	node := r.Node(id)
+	taskText, err := readOptional(run.TaskPath(r.N, id, node.Tries))
+	if err != nil {
+		return err
+	}
+	outText, err := readOptional(outputOf(*run, r.N, *node))
+	if err != nil {
+		return err
+	}
+	errs, err := errorsByTry(*run, r.N, id)
+	if err != nil {
+		return err
+	}
+	in := coord.FailureInput{
+		RunDir:     run.Dir,
+		Node:       id,
+		Kind:       string(node.Kind),
+		Title:      node.Title,
+		Task:       taskText,
+		OutputTail: judge.Tail(outText, tailLines),
+		Error:      node.LastError,
+		Tries:      node.Tries,
+		Earlier:    earlierCoord(node.Decisions, errs),
+		SpecPath:   run.SpecPath(),
+	}
+	dec := d.Coord.Decide(context.Background(), in)
+	node.Decisions = append(node.Decisions, store.Decision{
+		At:     d.stamp(),
+		Try:    node.Tries,
+		Kind:   store.DecisionKind(dec.Kind),
+		Reason: dec.Reason,
+		Hint:   dec.Hint,
+	})
+	title, tries := node.Title, node.Tries
+	if err := logLine(run, d, r.N, id, "decision", fmt.Sprintf("%s, try %d: %s: %s", title, tries, dec.Kind, dec.Reason)); err != nil {
+		return err
+	}
+	switch dec.Kind {
+	case "retry":
+		node = r.Node(id)
+		node.Hint = dec.Hint
+		node.Status = store.NodeWaiting
+		return nil
+	case "change":
+		if err := writeText(overridePath(*run, r.N, id), dec.Task); err != nil {
+			return err
+		}
+		node = r.Node(id)
+		node.Hint = ""
+		node.Status = store.NodeWaiting
+		return nil
+	case "stop":
+		return stopRound(run, d, r, title+": "+dec.Reason)
+	}
+	return fmt.Errorf("coordinator answered an unknown decision %q", dec.Kind)
+}
+
+// earlierCoord turns the decisions of a node into the earlier tries of a coordinator question.
+func earlierCoord(decisions []store.Decision, errs map[int]string) []coord.Try {
+	out := make([]coord.Try, 0, len(decisions))
+	for _, d := range decisions {
+		out = append(out, coord.Try{N: d.Try, Error: errs[d.Try], Hint: d.Hint, Decision: string(d.Kind)})
+	}
+	return out
+}
+
+// openRound starts round n at a step. It records the base commit of every repo and the first nodes.
+func openRound(run *store.Run, d *Deps, n int, start store.Step, f *store.Followup, reason string) error {
+	r := store.Round{
+		N:           n,
+		Start:       start,
+		Step:        start,
+		Status:      store.RoundRunning,
+		Followup:    f,
+		BaseCommits: map[string]string{},
+	}
+	for _, repo := range run.Repos {
+		head, err := gitx.Head(repo.Worktree)
+		if err != nil {
+			return fmt.Errorf("read the base commit of %s: %w", repo.Name, err)
+		}
+		r.BaseCommits[repo.Name] = head
+	}
+	r.Nodes = firstNodes(start, *run)
+	if err := store.SaveRound(*run, r); err != nil {
+		return err
+	}
+	return logLine(run, d, n, "", "round", fmt.Sprintf("round %d starts at %s: %s", n, start, reason))
+}
+
+// firstNodes returns the nodes that a round starts with.
+func firstNodes(start store.Step, run store.Run) []store.Node {
+	switch start {
+	case store.StepProve:
+		return []store.Node{newNode("laws", store.StepProve, store.KindLaws, nil)}
+	case store.StepPlan:
+		return []store.Node{newNode("plan", store.StepPlan, store.KindPlan, nil)}
+	case store.StepExecute:
+		n := newNode("code-followup", store.StepExecute, store.KindCode, nil)
+		if len(run.Repos) == 1 {
+			n.Repo = run.Repos[0].Name
+		}
+		n.Title = "Code: follow-up"
+		return []store.Node{n}
+	}
+	return []store.Node{newNode("explore", store.StepExplore, store.KindExplore, nil)}
+}
+
+// openFollowup opens round n for a follow-up. It adds the note to SPEC.md, then asks the coordinator
+// which step starts. A run with no spec starts at EXPLORE, and no question goes to the coordinator.
+func openFollowup(run *store.Run, d *Deps, n int, f store.Followup) error {
+	start := store.StepExplore
+	reason := "the run has no spec yet, so it starts at explore"
+	if exists(run.SpecPath()) {
+		spec, err := readOptional(run.SpecPath())
+		if err != nil {
+			return err
+		}
+		date := d.now().Format("2006-01-02")
+		if err := writeText(run.SpecPath(), judge.AddFollowupNote(spec, date, f.Source, f.Text)); err != nil {
+			return err
+		}
+		pick := d.Coord.Start(context.Background(), coord.FollowupInput{
+			RunDir:         run.Dir,
+			Text:           f.Text,
+			Source:         f.Source,
+			SpecPath:       run.SpecPath(),
+			LastReportPath: newestFile(*run, n-1, run.ReportPath),
+			LastPlanPath:   newestPlan(*run, n-1),
+		})
+		start = stepOf(pick.Step)
+		reason = pick.Reason
+		if pick.Fallback {
+			reason += " (the answer could not be read, so the round starts at explore)"
+		}
+	}
+	followup := f
+	return openRound(run, d, n, start, &followup, reason)
+}
+
+// stepOf turns the step name of a coordinator answer into a step. An unknown name is explore.
+func stepOf(name string) store.Step {
+	switch name {
+	case "prove":
+		return store.StepProve
+	case "plan":
+		return store.StepPlan
+	case "execute":
+		return store.StepExecute
+	}
+	return store.StepExplore
+}
+
+// logLine appends one line to the log of round n. The time comes from Deps.
+func logLine(run *store.Run, d *Deps, n int, node, kind, text string) error {
+	return store.AppendLog(*run, n, store.LogLine{TS: d.stamp(), Node: node, Kind: kind, Text: text})
+}
+
+// persist saves round.json.
+func persist(run *store.Run, r *store.Round) error {
+	return store.SaveRound(*run, *r)
+}
+
+// isNotice reports whether a count of failed tries gets a notice: 4, 8, and 12.
+func isNotice(tries int) bool {
+	return tries == 4 || tries == 8 || tries == 12
+}
+
+// runningIDs returns the ids of the running nodes, in node order.
+func runningIDs(r store.Round) []string {
+	var ids []string
+	for _, n := range r.Nodes {
+		if n.Status == store.NodeRunning {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids
+}
+
+// hasRunning reports whether any node runs.
+func hasRunning(r store.Round) bool {
+	return len(runningIDs(r)) > 0
+}
+
+// overridePath returns the file that replaces the task text of a node after a change decision.
+func overridePath(run store.Run, n int, id string) string {
+	return filepath.Join(run.RoundDir(n), "tasks", id+"-override.md")
+}
