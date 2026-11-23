@@ -1,37 +1,4 @@
-// forge-start: pure helpers for pasting a clipboard image into a forge run. These three helpers are copies of forge-refs:
-// PASTE_SCRIPT from forge-refs/main.js:16-28, pasteName from forge-refs/model.js:184-193 (with pad2), and pasteLine from
-// forge-refs/model.js:226-229. forge-start does not import from ../forge-refs/.
-
-// Writes the clipboard PNG to the file path in argv. The file is closed and removed again when the write fails.
-export const PASTE_SCRIPT = `on run argv
-set f to open for access (POSIX file (item 1 of argv)) with write permission
-try
-set eof f to 0
-write (the clipboard as «class PNGf») to f
-close access f
-on error errMsg number errNum
-try
-close access f
-end try
-error errMsg number errNum
-end try
-end run`;
-
-function pad2(n) {
-  return String(n).padStart(2, "0");
-}
-
-/** The file name for a pasted image: pasted-YYYYMMDD-HHMMSS.png, from the local time of `date`. */
-export function pasteName(date) {
-  const day = `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}`;
-  const time = `${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`;
-  return `pasted-${day}-${time}.png`;
-}
-
-/** The path when the copy command exited with code 0, else null. The panel adds a form line only for a path. */
-export function pasteLine(code, path) {
-  return code === 0 ? path : null;
-}
+// forge-start: pure helpers for the start dialog. No herdr import, so the tests run in plain node.
 
 /** The slug of a goal: its first four words, lower case, joined by "-". "run" when no word is left. */
 export function slugOf(goal) {
@@ -119,4 +86,33 @@ export async function removeDraftAfterStart(io, bound, ok) {
   const file = draftToRemove(bound, ok);
   if (!file) return;
   await io.rm(file).catch(() => {});
+}
+
+/** The references in the field text: one per line, each trimmed, blank lines and repeats dropped, in order. */
+export function parseRefs(text) {
+  const refs = [];
+  for (const line of text.split("\n")) {
+    const ref = line.trim();
+    if (ref && !refs.includes(ref)) refs.push(ref);
+  }
+  return refs;
+}
+
+/**
+ * The argument list of `forge start`. A repo run with no branch starts --here; a repo run with a branch uses --branch;
+ * a workspace run always has a branch (see startBlocked), so it gets no --here. Each repo is one --repo.
+ * explore is "auto" or "me". space is added only when set. Each reference is one --ref, after the other flags.
+ */
+export function startArgs({ file, workspace = false, branch = "", repos = [], explore = "auto", space = "", refs = [] }) {
+  const name = branch.trim();
+  const where = name ? ["--branch", name] : workspace ? [] : ["--here"];
+  const repoArgs = repos.flatMap((r) => ["--repo", r]);
+  const spaceArgs = space ? ["--space", space] : [];
+  const refArgs = refs.flatMap((r) => ["--ref", r]);
+  return ["start", file, ...where, ...repoArgs, "--explore", explore, ...spaceArgs, ...refArgs];
+}
+
+/** The reason Start is off, or null when Start can run. A workspace run needs a branch name. */
+export function startBlocked({ workspace = false, branch = "" }) {
+  return workspace && !branch.trim() ? "A workspace run needs a branch name. Type one above." : null;
 }

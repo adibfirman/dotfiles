@@ -6,13 +6,14 @@ import {
   draftFile,
   draftRows,
   draftToRemove,
+  parseRefs,
   parseRequest,
-  pasteLine,
-  pasteName,
   removeDraftAfterStart,
   requestText,
   saveDraftFile,
   slugOf,
+  startArgs,
+  startBlocked,
 } from "../model.js";
 
 /** An in-memory io. Options: failMkdir, failRm (rm rejects), keepOnRm (rm resolves but the file stays), dropWrite (write resolves but stores nothing). */
@@ -40,15 +41,73 @@ function fakeIo({ failMkdir = false, failRm = false, keepOnRm = false, dropWrite
   };
 }
 
-test("pasteName uses the local date and time, zero padded", () => {
-  assert.equal(pasteName(new Date(2026, 10, 23, 9, 5, 7)), "pasted-20261123-090507.png");
+test("startArgs for a repo with no branch uses --here", () => {
+  assert.deepEqual(startArgs({ file: "/i/a.md" }), ["start", "/i/a.md", "--here", "--explore", "auto"]);
 });
 
-test("pasteLine gives the path only for exit code 0", () => {
-  assert.equal(pasteLine(0, "/p/a.png"), "/p/a.png");
-  assert.equal(pasteLine(1, "/p/a.png"), null);
-  assert.equal(pasteLine(2, "/p/a.png"), null);
-  assert.equal(pasteLine(null, "/p/a.png"), null);
+test("startArgs for a repo with a branch uses --branch and no --here", () => {
+  assert.deepEqual(
+    startArgs({ file: "/i/a.md", branch: "feat/ABC-123" }),
+    ["start", "/i/a.md", "--branch", "feat/ABC-123", "--explore", "auto"],
+  );
+});
+
+test("startArgs for a workspace with 2 repos adds one --repo each and no --here", () => {
+  assert.deepEqual(
+    startArgs({ file: "/i/a.md", workspace: true, branch: "feat/x", repos: ["api", "web-app"] }),
+    ["start", "/i/a.md", "--branch", "feat/x", "--repo", "api", "--repo", "web-app", "--explore", "auto"],
+  );
+});
+
+test("startArgs passes explore me", () => {
+  assert.deepEqual(startArgs({ file: "/i/a.md", explore: "me" }), ["start", "/i/a.md", "--here", "--explore", "me"]);
+});
+
+test("startArgs adds --space when a space is set", () => {
+  assert.deepEqual(
+    startArgs({ file: "/i/a.md", explore: "me", space: "sp-1" }),
+    ["start", "/i/a.md", "--here", "--explore", "me", "--space", "sp-1"],
+  );
+});
+
+test("startArgs adds one --ref per reference, in order, after the other flags", () => {
+  assert.deepEqual(
+    startArgs({ file: "/i/a.md", explore: "me", space: "sp-1", refs: ["INT-639", "https://x.atlassian.net/wiki/p/1"] }),
+    ["start", "/i/a.md", "--here", "--explore", "me", "--space", "sp-1", "--ref", "INT-639", "--ref", "https://x.atlassian.net/wiki/p/1"],
+  );
+});
+
+test("startArgs adds no --ref when there are no references", () => {
+  assert.equal(startArgs({ file: "/i/a.md", refs: [] }).includes("--ref"), false);
+  assert.deepEqual(startArgs({ file: "/i/a.md" }), ["start", "/i/a.md", "--here", "--explore", "auto"]);
+});
+
+test("parseRefs trims each line, drops blank lines and repeats, and keeps the order", () => {
+  assert.deepEqual(parseRefs("  INT-639  \n\n   \nhttps://example.com/a\nINT-639\n  ./notes/spec.md  \n"), [
+    "INT-639",
+    "https://example.com/a",
+    "./notes/spec.md",
+  ]);
+  assert.deepEqual(parseRefs(""), []);
+  assert.deepEqual(parseRefs("\n  \n"), []);
+});
+
+test("a draft keeps the references text through save and load", () => {
+  const refs = parseRefs("INT-639\n\nhttps://example.com/a\nINT-639");
+  const text = requestText({ branch: "", repos: [], refs, goal: "g" });
+  const back = parseRequest(text);
+  assert.deepEqual(back.refs, ["INT-639", "https://example.com/a"]);
+  assert.equal(back.refs.join("\n"), "INT-639\nhttps://example.com/a");
+});
+
+test("startBlocked stops a workspace run with no branch, and allows one with a branch", () => {
+  assert.match(startBlocked({ workspace: true, branch: "" }), /needs a branch name/);
+  assert.match(startBlocked({ workspace: true, branch: "   " }), /needs a branch name/);
+  assert.equal(startBlocked({ workspace: true, branch: "feat/x" }), null);
+});
+
+test("startBlocked allows a repo run with no branch", () => {
+  assert.equal(startBlocked({ workspace: false, branch: "" }), null);
 });
 
 test("requestText and parseRequest round trip a full request", () => {

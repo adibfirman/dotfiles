@@ -10,12 +10,16 @@ export default class ForgeClose extends View {
   init() {
     const win = shared("forge.window");
     if (win?.id) {
-      closeOverlay(win.id);
-      setShared("forge.lastWindow", { run: win.run, view: win.view ?? "coord" });
+      try {
+        closeOverlay(win.id);
+      } catch {
+        // already closed
+      }
+      setShared("forge.lastWindow", { run: win.run, tab: win.tab ?? "graph" });
       setShared("forge.window", null);
     } else {
       const last = shared("forge.lastWindow");
-      if (last?.run) setShared("forge.open", { dir: last.run, view: last.view ?? "coord", at: Date.now() });
+      if (last?.run) setShared("forge.open", { dir: last.run, tab: last.tab ?? "graph", at: Date.now() });
     }
     const me = props()?.overlay;
     if (me) closeOverlay(me);

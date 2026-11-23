@@ -9,7 +9,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host } from "herdr";
-import { activity, ago, bodyParts, checkLine, overview, prState, reviewWord, sortChecks, sortPrs, stateIcon, timeline } from "./model.js";
+import { activity, ago, bodyParts, checkLine, overview, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, timeline } from "./model.js";
 import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -116,7 +116,7 @@ export default class Prs extends View {
   // This run's rows, each with its newest PR (open, merged, or closed). A workspace run gives one row per repo in
   // it; a repo run (or a workspace run with no repo yet) one row. PRs first, most urgent first.
   async runItems() {
-    const r = await exec(forgeBin(), ["runs"], { timeout: 30_000 });
+    const r = await exec(forgeBin(), ["runs", "--json"], { timeout: 30_000 });
     if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "forge runs failed");
     const fr = JSON.parse(r.stdout).find((x) => x.dir === this.run);
     if (!fr) throw new Error("This run is not in `forge runs`.");
@@ -146,7 +146,7 @@ export default class Prs extends View {
       const def = await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
       local.set(item.key, {
         cwd, ahead: ahead === null ? null : Number(ahead), branch, base: def ? def.replace(/^origin\//, "") : "main",
-        forge: { dir: item.fr.runDir ?? item.fr.dir, main: item.fr.main, ticket: item.fr.ticket, ...(item.fr.head ?? {}) },
+        forge: { dir: item.fr.runDir ?? item.fr.dir, main: item.fr.main, ticket: item.fr.ticket, status: item.fr.status ?? null },
       });
     }
     return local;
@@ -187,7 +187,7 @@ export default class Prs extends View {
     await fs.mkdir(`${appHome()}/data/prs`, { recursive: true }).catch(() => {});
     await fs.writeFile(`${appHome()}/data/prs/last-state.json`, JSON.stringify({
       at: new Date().toISOString(), run: this.run, error: this.error,
-      items: this.items.map((i) => ({ run: i.fr?.ticket ?? null, pr: i.pr ? `${i.pr.repo}#${i.pr.number} ${prState(i.pr).label}` : null, forge: this.local.get(i.key)?.forge?.phase ?? null })),
+      items: this.items.map((i) => ({ run: i.fr?.ticket ?? null, pr: i.pr ? `${i.pr.repo}#${i.pr.number} ${prState(i.pr).label}` : null, forge: this.local.get(i.key)?.forge?.status ?? null })),
     }, null, 2)).catch(() => {});
   }
 
@@ -246,15 +246,15 @@ export default class Prs extends View {
   createPr(cx, item, l) {
     this.act(cx, item, "create", "git push -u origin HEAD, then gh pr create --draft", "create PR", async () => {
       const runDir = item.fr.runDir ?? item.fr.dir;
-      const cycleDir = `${runDir}/cycles/${item.fr.head.dir}`;
-      const own = item.fr.repoName ? await readTextFile(`${cycleDir}/exec/PR-${item.fr.repoName}.md`) : null;
-      const text = own ?? (await readTextFile(`${cycleDir}/exec/PR.md`));
-      if (!text) return { ok: false, body: "No exec/PR.md in the current cycle yet." };
+      const cycleDir = `${runDir}/rounds/${String(item.fr.round ?? 1).padStart(3, "0")}`;
+      const own = item.fr.repoName ? await readTextFile(`${cycleDir}/PR-${item.fr.repoName}.md`) : null;
+      const text = own ?? (await readTextFile(`${cycleDir}/PR.md`));
+      if (item.fr.old === true || !text) return { ok: false, body: "This run has no PR text yet" };
       const [first, ...rest] = text.split("\n");
-      const bodyFile = `${cycleDir}/exec/PR.body-${item.fr.repoName ?? "run"}.md`;
+      const bodyFile = `${cycleDir}/PR.body-${item.fr.repoName ?? "run"}.md`;
       await writeTextFile(bodyFile, rest.join("\n").trim() + "\n", await readTextFile(bodyFile));
       const meta = JSON.parse((await readTextFile(`${runDir}/run.json`)) ?? "{}");
-      const base = item.fr.repoName ? meta.repos?.find((x) => x.name === item.fr.repoName)?.base ?? "main" : meta.base ?? "main";
+      const base = prBase(item.fr.repoName ? meta.repos?.find((x) => x.name === item.fr.repoName)?.base : meta.base, l?.base);
       // gh needs the branch on GitHub first: push it (a no-op when it is up to date), then name it as the head.
       const pushed = await pushHead(l.cwd);
       if (pushed.code !== 0) return { ok: false, body: `push failed: ${(pushed.stderr || pushed.stdout).trim()}` };
@@ -289,12 +289,10 @@ export default class Prs extends View {
       const file = `${inbox}/pr-${pr.number}-${Date.now()}.md`;
       await exec("mkdir", ["-p", inbox]);
       await writeTextFile(file, parts.join("\n") + "\n", null);
-      const message = `PR #${pr.number} has ${what.join(" and ") || "review feedback"}, collected in ${file}. Read it, summarize each item, and ask me which ones to fix. Send the follow-up with --source pr only after I say yes.`;
-      const r = await exec(forgeBin(), ["chat", "--open", "--run", l.forge.dir, "--message", message], { cwd: l.forge.main, timeout: 120_000 });
-      if (r.code !== 0) return { ok: false, body: (r.stderr || r.stdout).trim() };
-      // The sidebar's projects list opens the run window with the chat on the left.
-      setShared("forge.open", { dir: l.forge.dir, view: "chat", at: Date.now() });
-      return { ok: true, body: "The run chat has the PR findings. Answer it there." };
+      notify({ title: "PR findings saved", body: `Send them to forge: forge followup ${l.forge.dir} --source pr "$(cat ${file})"`, level: "success" });
+      // The sidebar's projects list opens the run window.
+      setShared("forge.open", { dir: l.forge.dir, at: Date.now() });
+      return { ok: true, body: file };
     });
   }
 
@@ -397,7 +395,7 @@ export default class Prs extends View {
     const ticketUrl = ticket && this.config.ticketUrl ? this.config.ticketUrl.replace("{key}", ticket) : null;
     const canSend = Boolean(pr && l?.forge) && pr.state === "OPEN" && (pr.ci.status === "failed" || pr.unresolved > 0 || pr.reviewDecision === "CHANGES_REQUESTED");
     const onBase = Boolean(l?.branch) && l.branch === l.base;
-    const canCreate = !pr && Boolean(fr?.repo) && l?.forge?.phase === "done" && !onBase;
+    const canCreate = !pr && Boolean(fr?.repo) && l?.forge?.status === "done" && !onBase;
     const canPush = Boolean(l) && (pr ? pr.state === "OPEN" : Boolean(fr?.repo)) && l.ahead !== 0;
     const icon = pr ? stateIcon(pr) : null;
     const head = v_flex().flex_none().gap(4).px(14).pt(12).pb(8)

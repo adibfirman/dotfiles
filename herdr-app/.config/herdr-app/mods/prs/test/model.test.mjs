@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actionStep, activity, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prState, reviewWord, sortChecks, sortPrs, stateIcon, ticketOf, timeline } from "../model.js";
+import { actionStep, activity, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, ticketOf, timeline } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -207,4 +207,18 @@ test("bodyParts: details blocks fold, nested ones too, the text around them stay
   assert.equal(p[2].text, "Outro");
   assert.deepEqual(bodyParts("plain"), [{ kind: "md", text: "plain" }]);
   assert.deepEqual(bodyParts("<details><summary>Cut</summary>half"), [{ kind: "details", summary: "Cut", open: false, parts: [{ kind: "md", text: "half" }] }]);
+});
+
+test("prBase: the repo's base wins when it is set", () => {
+  assert.equal(prBase("develop", "release"), "develop");
+});
+
+test("prBase: an empty base is skipped, then the row's base is used", () => {
+  assert.equal(prBase("", "release"), "release");
+  assert.equal(prBase(undefined, "trunk"), "trunk");
+});
+
+test("prBase: main when no candidate is a non-empty string", () => {
+  assert.equal(prBase("", undefined, null), "main");
+  assert.equal(prBase(), "main");
 });

@@ -375,3 +375,8 @@ export function activity(pr, detail) {
   out.push({ kind: "opened", at: pr.createdAt, author: pr.author ?? "someone" });
   return out;
 }
+
+/** The base branch for a new PR: the first non-empty string among the candidates, else "main". */
+export function prBase(...candidates) {
+  return candidates.find((c) => typeof c === "string" && c !== "") ?? "main";
+}

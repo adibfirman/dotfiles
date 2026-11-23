@@ -34,7 +34,7 @@ async function changes(path) {
 // Why the worktree cannot go now, or null: a pane open in it, or a forge run working in it.
 async function blocker(path) {
   if (panes().some((p) => inside(p.cwd, path))) return "A space or pane is open in it. Close it first.";
-  const fr = await exec(`${home()}/.local/bin/forge`, ["runs"], { cwd: path }).catch(() => null);
+  const fr = await exec(`${home()}/.local/bin/forge`, ["runs", "--json"], { cwd: path }).catch(() => null);
   const runs = fr?.code === 0 ? JSON.parse(fr.stdout || "[]") : [];
   const used = runs.find((f) => f.worktree === path || (f.repos ?? []).some((x) => x.worktree === path));
   return used ? `Forge run ${used.ticket} works in it. Remove the run in projects first.` : null;
