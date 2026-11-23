@@ -7,7 +7,7 @@ import { oldInputs } from "./agents";
 import { commandLike, projectSetup, projectSetupTries, rawSetup, setSetup } from "./config";
 import type { Act, FixKind, SnapNode } from "./core";
 import type { Data, Event } from "./events";
-import { checkLaws, collectSteps, decisionLines, invariantSlugs, labelled, lawMarks, outcomeOf, proofSummary, roundQuestions, sigText, specDecisions, specInvariants, statusOf, summaryOf, type Checks, type PlanLine, unreadableStepsOf } from "./facts";
+import { changedLines, checkLaws, collectSteps, decisionLines, hasSection, invariantSlugs, labelled, lawMarks, mergedChanges, outcomeOf, promiseLines, proofSummary, roundQuestions, sigText, specDecisions, specInvariants, specPromises, statusOf, summaryOf, type Checks, type PlanLine, unreadableStepsOf } from "./facts";
 import { codeWorktrees, runMeta, runOptions, updateMeta } from "./repos";
 import { refsIndexPath } from "./refs";
 import { defaultExec, readSetup, runInstall, runTests, writeSetup, type SetupState } from "./setup";
@@ -391,7 +391,7 @@ function addImpls(c: Ctx): void {
     const id = `impl-${p.id}`;
     if (existing.has(id)) continue; // a crash after this node was added: its node is kept
     addNode(c, id, "implement", { wave: p.wave, files: p.files });
-    newTask(c, id, implTask({ briefPath: join(c.phaseDir, "briefs", `${p.id}.md`), laws: p.laws }));
+    newTask(c, id, implTask({ briefPath: join(c.phaseDir, "briefs", `${p.id}.md`), laws: p.laws, lawsPath: join(c.cycleDir, "verify", "laws.md") }));
   }
   appendEvent(c.run, { kind: "comment", data: { text: `plan: ${c.plan.length} implement nodes added`, planned: true } });
   note(c, "add-impls", undefined, `${c.plan.length} nodes`);
@@ -456,6 +456,14 @@ function judgeDone(c: Ctx, n: number): void {
     data.hashes = {
       model: sha(join(c.phaseDir, "model", "MODEL.bend")) ?? "",
       laws: Object.fromEntries(invariantSlugs(readOpt(join(c.phaseDir, "laws.md")) ?? "").map((slug) => [slug, sha(join(c.phaseDir, "laws", slug, "LAWS.bend")) ?? ""])),
+    };
+  }
+  // A proof is checked against the model and the law of its slug as they are now: the hashes go with its done event.
+  if (v.role === "law-proof" && v.slug !== undefined) {
+    const sha = c.deps.sha ?? sha256;
+    data.proved = {
+      model: sha(join(c.phaseDir, "model", "MODEL.bend")) ?? "",
+      law: sha(join(c.phaseDir, "laws", v.slug, "LAWS.bend")) ?? "",
     };
   }
   appendEvent(c.run, { kind: "node_done", node: v.id, data });
@@ -598,15 +606,6 @@ function storyLine(text: string): string {
   return line.length > 200 ? `${line.slice(0, 197)}...` : line;
 }
 
-/** The newest counterexample story of a law, or "(no story)". */
-function newestStory(fixesDir: string, slug: string): string {
-  if (!existsSync(fixesDir)) return "(no story)";
-  const re = new RegExp(`^${slug}-r(\\d+)\\.md$`);
-  const names = readdirSync(fixesDir).filter((f) => re.test(f)).sort((a, b) => Number(re.exec(a)?.[1]) - Number(re.exec(b)?.[1]));
-  const last = names[names.length - 1];
-  return last === undefined ? "(no story)" : storyLine(readOpt(join(fixesDir, last)) ?? "");
-}
-
 /** Builds report.md from the files and events of the cycle, then writes it. `stopReason` is set when the run stopped. */
 export function writeReportFile(cycleDir: string, stopReason: string | null): void {
   const ev = eventsOf(cycleDir);
@@ -616,28 +615,30 @@ export function writeReportFile(cycleDir: string, stopReason: string | null): vo
   const idsOf = (role: string) => [...where].filter(([, w]) => w.role === role).map(([id]) => id);
   const lastOf = (role: string) => idsOf(role).pop();
 
-  const marks = new Map<string, { mark: string; id: string }>();
-  for (const e of ev) {
-    if (e.kind !== "node_done" || !e.node || where.get(e.node)?.role !== "law-generate") continue;
-    const m = e.data?.marks;
-    if (m === null || typeof m !== "object") continue;
-    for (const [slug, mark] of Object.entries(m as Record<string, string>)) marks.set(slug, { mark, id: e.node });
-  }
-  const fixesDir = join(cycleDir, "verify", "fixes");
-  const changedLaws: ReportData["changedLaws"] = [...marks]
-    .filter(([, m]) => m.mark === "changed" || m.mark === "weakened")
-    .map(([slug, m]) => ({
-      slug,
-      mark: m.mark as "changed" | "weakened",
-      reason: lawMarks(readOpt(outputOf(m.id)) ?? "").get(slug)?.reason ?? "",
-      storyFirstLine: newestStory(fixesDir, slug),
-    }));
+  // The changed decisions and promises: the newest laws.md holds the changes of every fix round.
+  const lawsText = readOpt(join(cycleDir, "verify", "laws.md")) ?? "";
+  const specText = readOpt(join(cycleDir, "grill", "SPEC.md")) ?? "";
+  const changes = mergedChanges(changedLines(lawsText));
+  const changedPromises: ReportData["changedPromises"] = changes
+    .filter((c) => c.id.startsWith("P"))
+    .map((c) => ({ id: c.id, sentence: c.sentence, was: c.was, why: c.whys.join("; ") }));
+  const changedRules: ReportData["changedRules"] = changes
+    .filter((c) => c.id.startsWith("D"))
+    .map((c) => ({ id: c.id, sentence: c.sentence, isNew: c.isNew, why: c.whys.join("; ") }));
+  // A laws.md of an earlier form has no ## Promises section: its laws come from an earlier cycle, with no promise or decision lists.
+  const earlierLaws = lawsText !== "" && !hasSection(lawsText, /^Promises$/i);
 
-  const decisions = specDecisions(readOpt(join(cycleDir, "grill", "SPEC.md")) ?? "").map((d) => ({
+  const decisions = specDecisions(specText).map((d) => ({
     id: d.id,
     text: d.sentence,
     reference: d.ref ?? d.agentReason ?? "none",
     agent: d.ref === null,
+  }));
+  const pLines = promiseLines(lawsText);
+  const promises: ReportData["promises"] = specPromises(specText).map((p) => ({
+    id: p.id,
+    sentence: p.sentence,
+    laws: pLines.find((l) => l.id === p.id)?.slugs ?? [],
   }));
 
   const checkId = lastOf("check");
@@ -659,11 +660,11 @@ export function writeReportFile(cycleDir: string, stopReason: string | null): vo
   const hash = /\b([0-9a-f]{7,40})\b/.exec(sectionText(commitText, "## Commit") ?? "")?.[1];
   const commit = hash ?? (commitText.includes("nothing to commit") ? "nothing to commit" : null);
 
-  const lawLines = decisionLines(readOpt(join(cycleDir, "verify", "laws.md")) ?? "");
-  const noLaw: ReportData["noLaw"] = specDecisions(readOpt(join(cycleDir, "grill", "SPEC.md")) ?? "").flatMap((d) => {
+  const lawLines = decisionLines(lawsText);
+  const notModelled: ReportData["notModelled"] = earlierLaws ? [] : specDecisions(specText).flatMap((d) => {
     const line = lawLines.find((l) => l.id === d.id);
-    if (line !== undefined && line.noLaw === null) return [];
-    return [{ id: d.id, reason: line?.noLaw ?? "no line in ## Decisions" }];
+    if (line !== undefined && line.state === "modelled") return [];
+    return [{ id: d.id, reason: line?.reason ?? "no line in ## Decisions" }];
   });
 
   const stepTexts = [...idsOf("brief"), ...idsOf("implement"), ...(checkId === undefined ? [] : [checkId])].map((id) => readOpt(outputOf(id)) ?? "");
@@ -671,10 +672,13 @@ export function writeReportFile(cycleDir: string, stopReason: string | null): vo
   const stepsText = steps.length > 0 ? null : stepTexts.map((t) => unreadableStepsOf(t)).filter((t): t is string => t !== null).join("\n") || null;
 
   const data: ReportData = {
-    changedLaws,
+    changedPromises,
+    changedRules,
     decisions,
+    promises,
     laws,
-    noLaw,
+    notModelled,
+    earlierLaws,
     review: sectionText(checkText, "## Review") ?? "",
     tests: sectionText(checkText, "## Tests") ?? "",
     fixRounds: idsOf("implement").filter((id) => /^fix-r\d+$/.test(id)).length,

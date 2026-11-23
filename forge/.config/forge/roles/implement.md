@@ -9,6 +9,8 @@ Each fault names a file and a law or finding. Fix the faults. Change nothing tha
 
 ## Rules
 
+- Your task names `verify/laws.md`. Its section `## Changed decisions` wins over the same decision or promise in `grill/SPEC.md`.
+
 - Do exactly what the brief or the faults say. No extra refactors.
 - Change only the files in the brief's `Files:` line, or the files that the faults name. Never touch another file. Other agents change other files at the same time.
 - Add or update the tests that the brief names. Each law slug in the brief's `Laws:` line needs its test. A fix adds the test that its fault asks for.

@@ -31,7 +31,7 @@ interface Base {
 export type NodeInput =
   | (Base & { role: "grill"; roundText: string | null; specText: string | null; last: boolean })
   | (Base & { role: "find-proof"; roundText: string | null })
-  | (Base & { role: "law-generate"; lawsMd: string | null; specText: string | null; modelExists: boolean; lawsRoot: string; lawFiles: string[]; slugsBefore: string[] })
+  | (Base & { role: "law-generate"; lawsMd: string | null; specText: string | null; modelExists: boolean; lawsRoot: string; lawFiles: string[]; slugsBefore: string[]; round: number; changedBefore: ChangedLine[]; cexSlugs: string[] })
   | (Base & { role: "law-proof"; dir: string; modelPath: string; lawsPath: string; stored: { model: string; laws: string }; result: string | null })
   | (Base & { role: "brief"; planText: string | null; briefIds: string[] })
   | (Base & { role: "implement" })
@@ -73,9 +73,12 @@ function clean(v: string): string {
   return v.replace(/^[*_`\s]+/, "").replace(/[*_`\s]+$/, "").replace(/\.$/, "").trim();
 }
 
-/** The value of a `LABEL: value` line. A list dash, bold or code marks, and a final period are allowed. Null when the line is not that label. */
-export function labelled(line: string, label: string): string | null {
-  const m = new RegExp(`^(?:[-*+]\\s+)?[*_\`]*${label}:[*_\`]*\\s*(.*)$`).exec(line.trim());
+/**
+ * The value of a `LABEL: value` line. A list dash, bold or code marks, and a final period are allowed. Null when the line is
+ * not that label. `ci` makes the label match in any case.
+ */
+export function labelled(line: string, label: string, ci = false): string | null {
+  const m = new RegExp(`^(?:[-*+]\\s+)?[*_\`]*${label}:[*_\`]*\\s*(.*)$`, ci ? "i" : "").exec(line.trim());
   if (!m) return null;
   return clean(m[1]);
 }
@@ -136,12 +139,12 @@ function section(text: string, title: RegExp): string[] | null {
 export interface Invariant {
   slug: string;
   sentence: string;
-  decision: string | null; // the text of the `decision:` line under the invariant, e.g. "D1", or null
+  promise: string | null; // the text of the `promise:` line under the invariant, e.g. "P1, P2", or null
 }
 
 /**
  * The invariants of laws.md: the numbered lines under `## Invariants`, each `<number>. <slug>: <sentence>`,
- * with an optional `decision: <text>` line after it.
+ * with an optional `promise: <text>` line after it.
  */
 export function specInvariants(laws: string): Invariant[] {
   const out: Invariant[] = [];
@@ -154,13 +157,13 @@ export function specInvariants(laws: string): Invariant[] {
       if (colon < 0) continue;
       const sentence = m[2].slice(colon + 2).trim();
       if (sentence === "") continue;
-      out.push({ slug: m[1], sentence, decision: null });
+      out.push({ slug: m[1], sentence, promise: null });
       continue;
     }
     const last = out[out.length - 1];
-    if (last === undefined || last.decision !== null) continue;
-    const d = labelled(raw, "decision");
-    if (d) last.decision = d;
+    if (last === undefined || last.promise !== null) continue;
+    const p = labelled(raw, "promise", true);
+    if (p) last.promise = p;
   }
   return out;
 }
@@ -273,26 +276,126 @@ export function invariantSlugs(lawsMd: string): string[] {
   return specInvariants(lawsMd).map((i) => i.slug);
 }
 
+/** The promises of a spec: the `P<n>: <sentence>` lines under `## 3.`, read like the decisions (specDecisions). */
+export function specPromises(text: string): { id: string; sentence: string }[] {
+  const out: { id: string; sentence: string }[] = [];
+  for (const raw of section(text, /^3\./) ?? []) {
+    const p = /^(?:[-*+]\s+)?[*_`]*(P\d+)[*_`]*(?::|\s+[-–—]|\.)[*_`]*\s*(.*?)[*_`\s]*$/.exec(raw.trim());
+    if (p && p[2] !== "") out.push({ id: p[1], sentence: p[2] });
+  }
+  return out;
+}
+
 export interface DecisionLine {
   id: string;
-  slugs: string[];      // the laws of the decision, from `D<k>: <slug>[, <slug>]`
-  noLaw: string | null; // the reason, from `D<k>: no law: <reason>`; null when the line names laws
+  state: "modelled" | "not-modelled" | null; // from `D<k>: modelled` or `D<k>: not modelled: <reason>`; null for any other text
+  reason: string | null;                      // the reason of a not-modelled line, else null
 }
 
 /**
- * The lines under `## Decisions` of laws.md: `D<k>: <slug>[, <slug>]` or `D<k>: no law: <reason>`. The words `no law`
- * may be written `no-law`, in any case, and with bold or code marks around them.
+ * The lines under `## Decisions` of laws.md: `D<k>: modelled` or `D<k>: not modelled: <reason>`. The words may carry
+ * bold or code marks, and `not modelled` may be written `not-modelled`, in any case. `modelled` may be followed by a note.
  */
 export function decisionLines(laws: string): DecisionLine[] {
   const out: DecisionLine[] = [];
   for (const raw of section(laws, /^Decisions$/i) ?? []) {
     const m = /^(?:[-*+]\s+)?[*_`]*(D\d+)[*_`]*:[*_`]*\s*(.*?)[*_`\s]*$/.exec(raw.trim());
     if (!m) continue;
-    const nl = /^[*_`]*no[ -]law(?![a-z])[*_`]*:?[*_`]*\s*(.*)$/i.exec(m[2]);
-    if (nl) out.push({ id: m[1], slugs: [], noLaw: nl[1].trim() });
-    else out.push({ id: m[1], slugs: list(m[2]), noLaw: null });
+    const value = clean(m[2].replace(/[*_`]/g, ""));
+    const nm = /^not[ -]modelled(?![a-z])\s*:?\s*(.*)$/i.exec(value);
+    if (nm) out.push({ id: m[1], state: "not-modelled", reason: nm[1].trim() });
+    else if (/^modelled(?![a-z-])/i.test(value)) out.push({ id: m[1], state: "modelled", reason: null });
+    else out.push({ id: m[1], state: null, reason: null });
   }
   return out;
+}
+
+export interface PromiseLine {
+  id: string;
+  slugs: string[]; // the laws of the promise, from `P<k>: <slug>[, <slug>]`
+}
+
+/** The lines under `## Promises` of laws.md: `P<k>: <slug>[, <slug>]`. */
+export function promiseLines(laws: string): PromiseLine[] {
+  const out: PromiseLine[] = [];
+  for (const raw of section(laws, /^Promises$/i) ?? []) {
+    const m = /^(?:[-*+]\s+)?[*_`]*(P\d+)[*_`]*:[*_`]*\s*(.*?)[*_`\s]*$/.exec(raw.trim());
+    if (m) out.push({ id: m[1], slugs: idList(m[2]) });
+  }
+  return out;
+}
+
+/** The ids or slugs of a list such as `**P1**, **P2**.`: marks, spaces and a final period are removed from each item. */
+export function idList(s: string): string[] {
+  return s.split(",").map((x) => clean(x.replace(/[*_`]/g, ""))).filter((x) => x !== "");
+}
+
+/** True when the text has a section whose heading title matches. */
+export function hasSection(text: string, title: RegExp): boolean {
+  return section(text, title) !== null;
+}
+
+export interface ChangedLine {
+  id: string;         // D<k> or P<k>
+  sentence: string;   // the new sentence, the text before the first ` | `
+  isNew: boolean;     // the segment `new` is on the line: a new rule
+  was: string | null; // the text after `was:`, or null
+  why: string | null; // the text after `why:`, or null
+  text: string;       // the whole line, trimmed: a line that equals a line of an earlier round is carried
+}
+
+/**
+ * The lines under `## Changed decisions` of laws.md: `D<k>: <new sentence> | was: <old> | why: <counterexample>`,
+ * `D<k>: <sentence> | new | why: <counterexample>`, or `P<k>: <new sentence> | was: <old> | why: <counterexample>`.
+ * Each part after the sentence is split by ` | `; the parts are read in any order.
+ */
+export function changedLines(laws: string): ChangedLine[] {
+  const out: ChangedLine[] = [];
+  for (const raw of section(laws, /^Changed decisions$/i) ?? []) {
+    const m = /^(?:[-*+]\s+)?[*_`]*([DP]\d+)[*_`]*:[*_`]*\s*(.*)$/.exec(raw.trim());
+    if (!m) continue;
+    const parts = plain(m[2]).split("|").map((p) => p.trim());
+    let was: string | null = null;
+    let why: string | null = null;
+    let isNew = false;
+    for (const part of parts.slice(1)) {
+      if (/^new$/i.test(part)) isNew = true;
+      const w = /^was:\s*(.*)$/i.exec(part);
+      if (w) was = w[1].trim();
+      const y = /^why:\s*(.*)$/i.exec(part);
+      if (y) why = y[1].trim();
+    }
+    out.push({ id: m[1], sentence: parts[0], isNew, was, why, text: raw.trim() });
+  }
+  return out;
+}
+
+/** One change of the report: the id, its newest sentence, the first `was:` text, and every reason, in order. */
+export interface MergedChange {
+  id: string;
+  sentence: string;
+  isNew: boolean; // from the first line of the id
+  was: string | null;
+  whys: string[];
+}
+
+/**
+ * The changes of laws.md with one entry for each id, in the order each id first appears. When 2 rounds changed the same id,
+ * the sentence is the newest one, the `was:` text is the first one, and each different reason is kept.
+ */
+export function mergedChanges(changes: ChangedLine[]): MergedChange[] {
+  const out = new Map<string, MergedChange>();
+  for (const c of changes) {
+    const cur = out.get(c.id);
+    if (cur === undefined) {
+      out.set(c.id, { id: c.id, sentence: c.sentence, isNew: c.isNew, was: c.was, whys: c.why ? [c.why] : [] });
+      continue;
+    }
+    cur.sentence = c.sentence;
+    cur.was = cur.was ?? c.was;
+    if (c.why && !cur.whys.includes(c.why)) cur.whys.push(c.why);
+  }
+  return [...out.values()];
 }
 
 /**
@@ -474,7 +577,7 @@ function doneOutcome(input: NodeInput, text: string, checks: Checks): Outcome {
  * neither a REF nor an AGENT-DECISION line.
  */
 export function recapProblem(spec: string): string | null {
-  const names: [RegExp, string][] = [[/^1\./, "1. Goal"], [/^2\./, "2. Decisions"], [/^3\./, "3. Out of scope"]];
+  const names: [RegExp, string][] = [[/^1\./, "1. Goal"], [/^2\./, "2. Decisions"], [/^3\./, "3. Promises"], [/^4\./, "4. Out of scope"]];
   for (const [re, name] of names) {
     if (section(spec, re) === null) return `SPEC.md has no section "${name}"`;
   }
@@ -483,6 +586,7 @@ export function recapProblem(spec: string): string | null {
   for (const d of decisions) {
     if (d.ref === null && d.agentReason === null) return `decision ${d.id} has no REF or AGENT-DECISION line`;
   }
+  if (specPromises(spec).length === 0) return "the spec has no promise line of the form P<n>: <sentence>";
   return null;
 }
 
@@ -531,47 +635,79 @@ function lawGenOutcome(input: Extract<NodeInput, { role: "law-generate" }>, text
   const lawsMd = input.lawsMd ?? "";
   const slugs = invariantSlugs(lawsMd);
   if (slugs.length < 1) return broken(14, "laws.md has no invariant, it needs at least 1");
-  for (const slug of input.slugsBefore) {
+  // A fix round keeps every slug of its cycle. The first round of a cycle may drop a slug of the copied laws, because the new spec can drop a promise.
+  for (const slug of input.round >= 1 ? input.slugsBefore : []) {
     if (!slugs.includes(slug)) return broken(10, `the law ${slug} from before this round is missing from laws.md`);
   }
   if (input.specText === null) return broken(6, "grill/SPEC.md is missing");
-  const decisionIds = specDecisions(input.specText).map((d) => d.id);
-  for (const inv of specInvariants(lawsMd)) {
-    const ids = list(inv.decision ?? "");
-    if (ids.length === 0) return broken(3, `invariant ${inv.slug} names no decision`);
+  const promiseIds = specPromises(input.specText).map((p) => p.id);
+  const invariants = specInvariants(lawsMd);
+  for (const inv of invariants) {
+    const ids = idList(inv.promise ?? "");
+    if (ids.length === 0) return broken(3, `invariant ${inv.slug} names no promise`);
     for (const id of ids) {
-      if (!decisionIds.includes(id)) return broken(3, `invariant ${inv.slug} names ${id}, which the spec does not have`);
+      if (!promiseIds.includes(id)) return broken(3, `invariant ${inv.slug} names ${id}, which the spec does not have`);
     }
   }
-  const lines = decisionLines(lawsMd);
-  const invariants = specInvariants(lawsMd);
-  for (const line of lines) {
-    if (line.noLaw === "") return broken(6, `decision ${line.id}: the no law line has no reason`);
-  }
-  for (const line of lines) {
-    for (const slug of line.slugs) {
-      if (!slugs.includes(slug)) return broken(6, `## Decisions: ${line.id} names ${slug}, which is no invariant`);
+  // ## Promises: every promise of the spec has a line, and the line and the promise: line of each invariant agree.
+  const pLines = promiseLines(lawsMd);
+  for (const pl of pLines) {
+    if (!promiseIds.includes(pl.id)) return broken(6, `## Promises: ${pl.id} is not a promise of the spec`);
+    for (const slug of pl.slugs) {
+      if (!slugs.includes(slug)) return broken(6, `## Promises: ${pl.id} names ${slug}, which is no invariant`);
       const inv = invariants.find((i) => i.slug === slug);
-      if (inv !== undefined && !list(inv.decision ?? "").includes(line.id)) {
-        return broken(6, `## Decisions: ${line.id} names ${slug}, but the decision: line of ${slug} does not name ${line.id}`);
+      if (inv !== undefined && !idList(inv.promise ?? "").includes(pl.id)) {
+        return broken(6, `## Promises: ${pl.id} names ${slug}, but the promise: line of ${slug} does not name ${pl.id}`);
       }
     }
+  }
+  for (const id of promiseIds) {
+    const pl = pLines.find((l) => l.id === id);
+    if (pl === undefined) return broken(6, `promise ${id} has no line in ## Promises`);
+    if (pl.slugs.length === 0) return broken(6, `promise ${id} has no law`);
   }
   for (const inv of invariants) {
-    for (const id of list(inv.decision ?? "")) {
-      const line = lines.find((l) => l.id === id);
-      if (line !== undefined && !line.slugs.includes(inv.slug)) {
-        return broken(6, `## Decisions: ${id} does not name ${inv.slug}, but the decision: line of ${inv.slug} names ${id}`);
+    for (const id of idList(inv.promise ?? "")) {
+      const pl = pLines.find((l) => l.id === id);
+      if (pl === undefined || !pl.slugs.includes(inv.slug)) {
+        return broken(6, `## Promises: ${id} does not name ${inv.slug}, but the promise: line of ${inv.slug} names ${id}`);
       }
     }
   }
+  // ## Decisions: every decision of the spec has a modelled or not-modelled line.
+  const decisionIds = specDecisions(input.specText).map((d) => d.id);
+  const lines = decisionLines(lawsMd);
   for (const id of decisionIds) {
     const line = lines.find((l) => l.id === id);
     if (line === undefined) return broken(6, `decision ${id} has no line in ## Decisions`);
-    if (line.noLaw !== null) {
-      if (line.noLaw === "") return broken(6, `decision ${id}: the no law line has no reason`);
-    } else if (line.slugs.length === 0) {
-      return broken(6, `decision ${id} names no law and has no no law reason`);
+    if (line.state === null) return broken(6, `decision ${id}: the line must be "modelled" or "not modelled: <reason>"`);
+    if (line.state === "not-modelled" && (line.reason ?? "") === "") return broken(6, `decision ${id}: not modelled has no reason`);
+  }
+  // ## Changed decisions: a fix round has it and keeps the earlier changes. A line that equals a line of the earlier round
+  // is carried: the limit of the round does not judge it. A new line of this round obeys the limit of its round.
+  const changes = changedLines(lawsMd);
+  const carried = (c: ChangedLine): boolean => input.changedBefore.some((b) => b.text === c.text);
+  if (input.round >= 1) {
+    if (changes.length === 0) return broken(6, "## Changed decisions is missing or empty in a fix round");
+    for (const b of input.changedBefore) {
+      if (!changes.some((c) => c.id === b.id)) return broken(6, `## Changed decisions: the change of ${b.id} from the earlier round is missing`);
+    }
+    const specRules = specDecisions(input.specText).map((d) => d.id);
+    const decided = decisionLines(lawsMd);
+    for (const c of changes) {
+      if (carried(c)) continue;
+      if (c.why === null || c.why === "") return broken(6, `## Changed decisions: ${c.id} has no why: part`);
+      if (c.id.startsWith("P") && c.isNew) return broken(6, `## Changed decisions: ${c.id} is a promise, it cannot be new`);
+      if (input.round >= 2 && c.id.startsWith("D") && c.isNew) return broken(3, `fix round ${input.round} adds no new rule, but ${c.id} is new`);
+      if (input.round >= 3 && c.id.startsWith("D")) return broken(3, `fix round ${input.round} only weakens a promise, but ${c.id} changes a rule`);
+      if (c.id.startsWith("D") && c.isNew) {
+        if (specRules.includes(c.id) || input.changedBefore.some((b) => b.id === c.id)) {
+          return broken(6, `## Changed decisions: the new rule ${c.id} is already a rule of the spec or of an earlier round`);
+        }
+        if (decided.find((l) => l.id === c.id)?.state !== "modelled") {
+          return broken(6, `## Decisions: the new rule ${c.id} needs a line "${c.id}: modelled"`);
+        }
+      }
     }
   }
   const marks = lawMarks(text);
@@ -579,6 +715,16 @@ function lawGenOutcome(input: Extract<NodeInput, { role: "law-generate" }>, text
   for (const slug of slugs) {
     if (!marks.has(slug)) return broken(6, `## Invariants has no mark for ${slug}`);
     if (!input.lawFiles.includes(slug)) return broken(6, `laws/${slug}/LAWS.bend is missing`);
+    const mark = marks.get(slug)?.mark;
+    if (mark === "weakened") {
+      const promises = idList(invariants.find((i) => i.slug === slug)?.promise ?? "");
+      if (!changes.some((c) => c.id.startsWith("P") && promises.includes(c.id))) {
+        return broken(6, `${slug} is marked weakened, but no promise of it has a line in ## Changed decisions`);
+      }
+    }
+    if (mark === "changed" && input.cexSlugs.includes(slug) && !changes.some((c) => !carried(c) && /^[DP]/.test(c.id))) {
+      return broken(3, "the fix round changed no rule and no promise");
+    }
   }
   for (const slug of slugs) {
     const r = checks.lawCheck(join(input.lawsRoot, slug));

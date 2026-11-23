@@ -25,7 +25,7 @@ Loop limits:
 - A failed node starts again. A second failure with the same reason, or a failure that needs a tool, goes to `triage`. `triage` answers `RETRY` with a new task, or `BLOCK`.
 - A node that fails `retry-cap` times (default 4) is blocked. A blocked node waits for the user. The user runs `forge retry <node>` or `forge skip <node>`.
 - Exec fix rounds: `fix-rounds` (default 2).
-- Verify fix rounds: round 2 adds no rule. Round 3 and later may only weaken the failed invariant.
+- Verify fix rounds: round 1 can change a rule, add a rule, or weaken a promise. Round 2 adds no new rule. Round 3 and later only weaken a promise.
 - A counterexample limits the rounds of one law through the retry cap. Each counterexample is a `node_fail` of the proof node. After `retry-cap` failures the node is blocked. A blocked proof node is not held, so `verify_next` ends with Stop.
 - Grill rounds: `grill-rounds` (default 3). The last round must write the recap.
 - Cap: at most `cap` agents run at once (default 4).
@@ -37,9 +37,9 @@ The program gives each agent one task. The task names the output file. Every out
 
 | Role | Model | Input | Output | Program checks |
 |---|---|---|---|---|
-| grill | opus | the request, the round and find files | `round-<k>.md` with questions, or `SPEC.md` | a round has questions; the recap has 3 sections; each decision has a `REF:` or `AGENT-DECISION:` line |
+| grill | opus | the request, the round and find files | `round-<k>.md` with questions, or `SPEC.md` | a round has questions; the recap has 4 sections and at least one promise; each decision has a `REF:` or `AGENT-DECISION:` line |
 | find-proof | sonnet | one round file | `find-r<k>.md` | each fact question has `ANSWER:` and `REF:`; each `path:line` exists |
-| law-generate | haiku | the recap, earlier laws, fix stories | `laws.md`, `model/MODEL.bend`, one `LAWS.bend` per invariant | at least 1 invariant, each with a decision of the spec; `## Decisions` has a line for each decision; no earlier slug is lost; Bend accepts each `LAWS.bend` |
+| law-generate | haiku | the recap, earlier laws, fix stories | `laws.md`, `model/MODEL.bend`, one `LAWS.bend` per invariant | at least 1 invariant, each with a promise of the spec; `## Promises` and `## Decisions` have a line for each; a fix round has `## Changed decisions` and keeps its earlier lines; no earlier slug is lost; Bend accepts each `LAWS.bend` |
 | law-proof | sonnet | one slug and the shared model | `result.md`: PASS, COUNTEREXAMPLE, or UNVERIFIED | the model and law files keep their hashes; a counterexample passes Bend; a proof has a mutant that Bend breaks |
 | brief | sonnet | the recap, the laws, the code | `briefs/<id>.md` and `plan.md` | the plan parses; at most 2 files per brief; no file in two briefs of one wave |
 | implement | haiku | one brief, or the faults of a check | `impl-<id>.md` or `fix-r<k>.md` | the last line is `STATUS: done` |
@@ -52,11 +52,16 @@ The roles brief, implement, and check may add a `## Steps for you` section. It l
 
 A law-proof agent writes one file, `result.md`, in its law folder. The program reads its verdict as the answer once the agent is idle or gone. No message goes to a law-proof agent whose `result.md` is fresh and has a `VERDICT:` line. One without it gets the message that names `result.md`. A failed `STATUS:` line in the output file still fails the node.
 
-Laws, as `verify/laws.md` states them:
+Promises and laws:
 
-- No upper limit on invariants. There is at least one.
-- Each invariant names its decision (`decision: D<k>`). Each decision of the spec has one line in `## Decisions`: its law slugs, or `no law` with a reason.
-- The report lists the decisions without a law.
+- The spec has the promises in `## 3. Promises`. A promise is a line `P<n>: <sentence>`. It states what must always be true for the user or for the data, as a result.
+- Two sources feed the verify phase. The promises give the laws: each law states one promise. The decisions give the model: the model has the rules of the decisions marked `modelled`.
+- `verify/laws.md` has no upper limit on invariants. There is at least one.
+- Each invariant names its promise (`promise: P<k>`). Each promise has one line in `## Promises` with its law slugs. Each decision has one line in `## Decisions`: `modelled`, or `not modelled` with a reason.
+- A counterexample means that the rules do not keep the promise. The proof gives the events in user terms. The fix round then changes a rule or weakens the promise.
+- Each change of a fix round is one line in `## Changed decisions` of `verify/laws.md`, with the counterexample as its reason. The changes add up over the rounds.
+- Fix round limits: round 1 can change a rule, add a rule, or weaken a promise. Round 2 adds no new rule. Round 3 and later only weaken a promise.
+- The report lists the changed promises and decisions first, then the decisions that are not in the model.
 
 The model of each role comes from `~/.config/forge/models.md`. A repo can change one role in `<main>/.forge/models.md`. The `default` line covers every other role.
 
@@ -72,7 +77,7 @@ The driver starts one process for each round. A round does these steps:
 4. Run the core function of the phase. It returns actions.
 5. Do the actions: start nodes, judge finished nodes, write tasks, run tests, write the report.
 
-At the first round of a driver in a cycle, the driver closes the route agents and the earlier drivers of the run, in every cycle. It saves each screen first, and records the closed ids in a comment. The route agent runs nothing after `forge coord`, because the driver closes its terminal.
+At the first round of a driver in a cycle, the driver closes an earlier driver of the run. It closes a route agent only when its follow-up is handled. It saves each screen first, and records the closed ids in a comment. The route agent runs nothing after `forge coord`, because the driver closes its terminal.
 
 ### The core
 
@@ -198,9 +203,9 @@ The run folder is `<main>/.forge/tickets/<run id>/`. A workspace run is under it
 - `refs/`: the references, fetched once, with `refs/INDEX.md`. Agents read them and never write them. A text is cut at 200 KB. An image or a PDF is kept up to 10 MB. A fetch is all or nothing: one failed ref stops the add.
 - `<main>/.forge/lessons.md`: the lessons of the repo. Each agent reads it first.
 - `cycles/<NNN>-<slug>/`: one folder for each cycle:
-  - `grill/`: `round-<k>.md`, `find-r<k>.md`, and `SPEC.md`. The recap has the sections Goal, Decisions, and Out of scope.
+  - `grill/`: `round-<k>.md`, `find-r<k>.md`, and `SPEC.md`. The recap has the sections Goal, Decisions, Promises, and Out of scope.
   - `verify/`: `laws.md`, `model/MODEL.bend`, and `laws/<slug>/` with `LAWS.bend`, `PROOF.bend`, `cex/`, `mutant/`, and `result.md`. It also has `fixes/<slug>-r<n>.md` for each counterexample, and `laws.r<n>.md`, the copy of `laws.md` that each law-generate round starts from.
   - `exec/`: `briefs/<id>.md`, `plan.md`, the `impl-<id>.md` and `fix-r<k>.md` outputs, `brief.md` and `commit.md` outputs, `check-r<k>.md`, and `tests-r<k>.json`.
-  - `report.md`: written when the run is done. Its section `## Steps for you` is above `## Result`. After the table of `## Laws` comes the line `Decisions without a law`, then one line for each decision without a law, or `None`.
+  - `report.md`: written when the run is done. Its section `## Steps for you` is above `## Result`. After the table of `## Laws` comes the line `Decisions that are not in the model`, then one line for each decision that is not in the model, or `None`.
 - Node outputs are named `<phase>/<node id>.md`. An earlier try is kept as `.try<k>` when a node starts again.
 - An old cycle is one that its `cycle_open` event opened without `flow: 2`. Its files are never changed or replayed. Its run is at rest in phase done, and a follow-up opens a new cycle at grill, with the old spec, plan, and context as inputs.

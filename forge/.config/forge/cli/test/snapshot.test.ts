@@ -8,10 +8,10 @@ import { nodeSpawnId } from "../src/spawn";
 import { execView, grillView, verifyView, type Deps } from "../src/snapshot";
 import { add, setup, toExec } from "./helpers";
 
-const LAWS = "# Laws\n\n## Invariants\n1. paid-once: an order is paid once\n   decision: D1\n2. refund-once: a refund is given once\n   decision: D2\n## Decisions\nD1: paid-once\nD2: refund-once\n";
+const LAWS = "# Laws\n\n## Invariants\n1. paid-once: an order is paid once\n   promise: P1\n2. refund-once: a refund is given once\n   promise: P2\n## Promises\nP1: paid-once\nP2: refund-once\n## Decisions\nD1: modelled\nD2: modelled\n";
 const PASS_RESULT = "VERDICT: PASS\nMUTATION: caught\n";
 const COUNTER = "VERDICT: COUNTEREXAMPLE\nMUTATION: caught\n\n## Use case\nA sends the order twice.\n";
-const SPEC = "# Spec\n\n## 1. Goal\nBuild it.\n\n## 2. Decisions\nD1: Orders are paid once.\nREF: src/pay.ts:10\nD2: Refunds are capped.\nAGENT-DECISION: the request is silent\n\n## 3. Out of scope\nnone\n";
+const SPEC = "# Spec\n\n## 1. Goal\nBuild it.\n\n## 2. Decisions\nD1: Orders are paid once.\nREF: src/pay.ts:10\nD2: Refunds are capped.\nAGENT-DECISION: the request is silent\n\n## 3. Promises\nP1: an order is paid once\nP2: a refund is given once\n\n## 4. Out of scope\nnone\n";
 
 /** The checks of a test. Every check passes, and every hash matches the one that laws-r0 stores. */
 function fakeDeps(over: Partial<Deps> = {}): Partial<Deps> {
@@ -112,7 +112,7 @@ test("grill: spec is true for a valid recap, false without the 3rd section or wi
   expect(grillView(run, fakeDeps()).snap.spec).toBe(false);
   writeFileSync(join(grill, "SPEC.md"), SPEC.replace("AGENT-DECISION: the request is silent\n", ""));
   expect(grillView(run, fakeDeps()).snap.spec).toBe(false);
-  writeFileSync(join(grill, "SPEC.md"), SPEC.replace("## 3. Out of scope\nnone\n", ""));
+  writeFileSync(join(grill, "SPEC.md"), SPEC.replace("## 4. Out of scope\nnone\n", ""));
   expect(grillView(run, fakeDeps()).snap.spec).toBe(false);
 });
 
@@ -205,7 +205,8 @@ test("verify: a fix round that marks a law with a counterexample same or new is 
   write(join(verify, "model", "MODEL.bend"), "model\n");
   for (const s of ["paid-once", "refund-once"]) write(join(verify, "laws", s, "LAWS.bend"), "laws\n");
   write(join(currentCycleDir(run), "grill", "SPEC.md"), SPEC);
-  write(join(verify, "laws.md"), LAWS + "## Decisions\nD1: paid-once\nD2: refund-once\n");
+  // A fix round needs its ## Changed decisions section; the marks below decide the verdict of the round.
+  write(join(verify, "laws.md"), LAWS + "## Changed decisions\nD1: paid-once rule | was: old | why: a second refund\nD2: refund-once rule | was: old | why: a second refund\n");
 
   write(join(verify, "laws.r1.md"), LAWS);
   write(join(verify, "laws-r1.md"), "## Invariants\n- paid-once: same: kept\n- refund-once: changed: now capped\n## Fixes\nnone\nSTATUS: done\n");

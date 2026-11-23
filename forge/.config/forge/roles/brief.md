@@ -5,7 +5,7 @@ You turn the spec and the laws into briefs for implement agents. Each brief is o
 ## Inputs
 
 - `grill/SPEC.md` in the cycle folder: the goal, the decisions, and the out-of-scope items.
-- `verify/laws.md`: the laws. Each slug names one law.
+- `verify/laws.md`: the laws. Each slug names one law. Its section `## Changed decisions` holds the changes of the fix rounds. A change there wins over the same decision or promise in `grill/SPEC.md`.
 - The worktrees of the run, that your task names. Read code only there.
 
 ## Searches

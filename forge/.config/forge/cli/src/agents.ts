@@ -271,15 +271,19 @@ export function specs(run: Run) {
 }
 
 /**
- * The inputs of the first grill of a cycle that follows an old cycle: the first cycle's context.md, the newest old
- * spec, the newest old plan, and, when no old cycle has a spec, the grill folder of the newest old cycle. Null for
- * any other cycle.
+ * The inputs of a grill of a follow-up cycle (any cycle after the first): the newest earlier laws.md, and, for the
+ * first grill of a cycle that follows an old cycle, the first cycle's context.md, the newest old spec, the newest old
+ * plan, and, when no old cycle has a spec, the grill folder of the newest old cycle. Null for the first cycle.
  */
-export function oldInputs(run: Run, cycleDir: string): { context: string | null; spec: string | null; plan: string | null; findings: string | null } | null {
+export function oldInputs(run: Run, cycleDir: string): { context: string | null; spec: string | null; plan: string | null; findings: string | null; laws: string | null } | null {
   const dirs = cycleDirs(run);
   const i = dirs.indexOf(cycleDir);
-  if (i < 1 || !isLegacyDir(dirs[i - 1])) return null;
-  const old = dirs.slice(0, i).filter(isLegacyDir).reverse();
+  if (i < 1) return null;
+  const earlier = dirs.slice(0, i).reverse();
+  const lawsDir = newest(earlier.filter((d) => !isLegacyDir(d)), "verify/laws.md");
+  const laws = lawsDir ? join(lawsDir, "verify", "laws.md") : null;
+  if (!isLegacyDir(dirs[i - 1])) return { context: null, spec: null, plan: null, findings: null, laws };
+  const old = earlier.filter(isLegacyDir);
   const first = join(dirs[0], "context.md");
   const spec = oldSpec(old);
   const planDir = newest(old, "exec/plan.md");
@@ -289,5 +293,6 @@ export function oldInputs(run: Run, cycleDir: string): { context: string | null;
     spec,
     plan: planDir ? join(planDir, "exec", "plan.md") : null,
     findings,
+    laws,
   };
 }

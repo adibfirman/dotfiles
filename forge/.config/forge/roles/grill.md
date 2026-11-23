@@ -49,7 +49,7 @@ When the task says `This is the last round: write the recap.`, or when no questi
 
 ## The recap
 
-Write the recap file that your task names (`grill/SPEC.md`), with exactly these three sections:
+Write the recap file that your task names (`grill/SPEC.md`), with exactly these four sections:
 
 ```
 # Spec
@@ -64,11 +64,27 @@ REF: <reference>
 D2: <one sentence>
 AGENT-DECISION: <why you decided it, and what the user should check>
 
-## 3. Out of scope
+## 3. Promises
+P1: <one sentence>
+
+## 4. Out of scope
 - <item>
 ```
 
 - Number the decisions D1, D2, and so on. Each decision has one line directly below it: `REF:` or `AGENT-DECISION:`.
+- Number the promises P1, P2, and so on. Each promise is one line.
+
+## Promises
+
+A promise states what must always be true for the user or for the data. It states a result, not how the code does it. Each promise gives the laws that the verify phase proves. A decision gives the model that the verify phase checks.
+
+- A good promise can be broken by a wrong order of steps, a second actor, a failure, or a repeat of a step.
+- Good: `P1: There is never more than one btop window.`
+- Good: `P2: A refund is never paid twice for one order.`
+- Bad: `P3: A click starts btop.` This only repeats a decision. Put it in `## 2. Decisions`.
+- Bad: `P4: The code uses a flag.` This describes how the code works, not a result for the user.
+- Each promise comes from the request or from an answer of the user or of a fact. Never write a promise from your own wish.
+- Write at least 1 promise. A recap with no promise line is not valid.
 - A fact takes the `REF:` of its answer in the answer file.
 - A decision that the user made takes `REF: none: the user decided it in round <k>, Q<n>`.
 - A decision that you made takes `AGENT-DECISION:`, with the reason.

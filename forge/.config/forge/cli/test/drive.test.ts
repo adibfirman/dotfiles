@@ -16,15 +16,20 @@ import { add, hcCalls, setAgent, setup, type Env } from "./helpers";
 // with the `over` map (node id to the whole output text) or with the options below.
 
 const OK = "STATUS: done\n";
-const LAWS_FOR = (slugs: string[]) => `## Invariants\n${slugs.map((s, i) => `${i + 1}. ${s}: the ${s} rule holds\n   decision: D1`).join("\n")}\n## Decisions\nD1: ${slugs.join(", ")}\n`;
+/** The laws file of a round. A fix round (n from 1) has its ## Changed decisions section, with the rule D1 changed. */
+const LAWS_FOR = (slugs: string[], fix = false) =>
+  `## Invariants\n${slugs.map((s, i) => `${i + 1}. ${s}: the ${s} rule holds\n   promise: P1`).join("\n")}\n## Promises\nP1: ${slugs.join(", ")}\n## Decisions\nD1: modelled\n` +
+  (fix ? "## Changed decisions\nD1: the rule is stricter | was: the rule | why: a counterexample\n" : "");
 const PASS = "VERDICT: PASS\nMUTATION: caught\n";
 const COUNTER = "VERDICT: COUNTEREXAMPLE\nMUTATION: caught\n\n## Use case\nA sends the order twice.\n";
-const SPEC = "# Spec\n\n## 1. Goal\nSell tea.\n\n## 2. Decisions\nD1: Sell tea.\nREF: none: the request\n\n## 3. Out of scope\nNone\n";
+const SPEC = "# Spec\n\n## 1. Goal\nSell tea.\n\n## 2. Decisions\nD1: Sell tea.\nREF: none: the request\n\n## 3. Promises\nP1: nothing is lost\n\n## 4. Out of scope\nNone\n";
 
 interface Opts {
   over?: Record<string, string>;
   laws?: string[];          // the law slugs of laws.md
   cex?: string[];           // slugs whose proof finds a counterexample
+  fixMarks?: Record<string, string>; // the mark of a slug in a fix round (laws-r<n>, n from 1), e.g. "same: ..."
+  fixModel?: string;        // the text of MODEL.bend written by a fix round
   checkFaults?: number;     // the first N check nodes report FAULT
   logs?: string[];
   deps?: Partial<DriveDeps>;
@@ -70,12 +75,12 @@ function answer(env: Env, opts: Opts, id: string, slug: string | undefined): str
   }
   if (/^find-r\d+$/.test(id)) return `## Q1\nANSWER: the price list is in the repo\nREF: none: searched the repo\n${OK}`;
   if (/^laws-r\d+$/.test(id)) {
-    write(join(verify, "laws.md"), LAWS_FOR(slugs));
-    write(join(verify, "model", "MODEL.bend"), "model\n");
-    for (const s of slugs) write(join(verify, "laws", s, "LAWS.bend"), `laws ${s}\n`);
     // A fix round (laws-r<n>, n from 1) changes every law that has a counterexample, as the guard requires.
     const fix = /^laws-r([1-9]\d*)$/.test(id);
-    const mark = (s: string) => (fix && opts.cex?.includes(s) ? "changed: the rule is stricter" : "new: first rule");
+    write(join(verify, "laws.md"), LAWS_FOR(slugs, fix));
+    write(join(verify, "model", "MODEL.bend"), fix && opts.fixModel !== undefined ? opts.fixModel : "model\n");
+    for (const s of slugs) write(join(verify, "laws", s, "LAWS.bend"), `laws ${s}\n`);
+    const mark = (s: string) => (fix && opts.fixMarks?.[s]) || (fix && opts.cex?.includes(s) ? "changed: the rule is stricter" : "new: first rule");
     return `## Invariants\n${slugs.map((s) => `- ${s}: ${mark(s)}`).join("\n")}\n## Fixes\nnone\nSUMMARY: ${slugs.length} laws\n${OK}`;
   }
   if (/^prove-/.test(id) && slug !== undefined) {
@@ -146,7 +151,7 @@ test("a full run in auto mode: grill, verify and exec reach the end, and the rep
   expect(loadState(env.run).state.phase).toBe("done");
   const report = readFileSync(join(currentCycleDir(env.run), "report.md"), "utf8");
   expect(report).toContain("Commit: abc1234");
-  expect(report).toContain("## Changed laws");
+  expect(report).toContain("## Changed promises and decisions\n\nNone\n");
   expect(cycleEvents(env.run).some((e) => e.kind === "node_done" && e.node === "commit")).toBe(true);
   expect(cycleEvents(env.run).find((e) => e.kind === "node_done" && e.node === "impl-01-a")?.data?.outcome).toEqual({ kind: "Pass" });
 }, 120000);
@@ -177,6 +182,36 @@ test("a counterexample in verify: its story is kept, and laws-r1 starts from a c
   };
   for (let i = 0; i < 60 && !restartedAfterFix(); i++) step(env, opts);
   expect(restartedAfterFix()).toBe(true);
+}, 120000);
+
+test("a fix round that changes the model starts every proof again, also the proof of a law marked same, before verify ends", () => {
+  const env = setup();
+  add(env.run, "phase_done"); // grill to verify
+  write(join(currentCycleDir(env.run), "grill", "SPEC.md"), SPEC); // law-generate reads the recap of the grill phase
+  const opts: Opts = {
+    laws: ["a", "b"],
+    cex: ["a"],
+    fixMarks: { a: "changed: the rule is stricter", b: "same: the sentence did not change" },
+    fixModel: "model v2\n",
+  };
+  const ev = (): Event[] => cycleEvents(env.run);
+  const indexOf = (kind: string, id: string, after = -1): number => ev().findIndex((e, i) => i > after && e.kind === kind && e.node === id);
+  for (let i = 0; i < 40 && indexOf("node_done", "laws-r1") < 0; i++) step(env, opts);
+  expect(indexOf("node_done", "laws-r1")).toBeGreaterThanOrEqual(0);
+  // The counterexample of a is found once: the proof of a that starts again passes.
+  opts.cex = [];
+  const law1 = indexOf("node_done", "laws-r1");
+  // The proof of a is a failed node, so it starts again under its own id. The proof of b is Stale, so a new node proves it.
+  const proved = (id: string): boolean => indexOf("node_done", id, law1) >= 0;
+  for (let i = 0; i < 80 && !(proved("prove-a") && proved("prove-b-c1")); i++) step(env, opts);
+  expect(indexOf("node_start", "prove-a", law1)).toBeGreaterThanOrEqual(0);
+  expect(indexOf("node_start", "prove-b-c1", law1)).toBeGreaterThanOrEqual(0);
+  expect(proved("prove-a")).toBe(true);
+  expect(proved("prove-b-c1")).toBe(true);
+  // Verify ends after both proofs: exec starts its brief only then.
+  for (let i = 0; i < 60 && indexOf("node_start", "brief") < 0; i++) step(env, opts);
+  const briefAt = indexOf("node_start", "brief");
+  expect(briefAt).toBeGreaterThan(Math.max(indexOf("node_done", "prove-a", law1), indexOf("node_done", "prove-b-c1", law1)));
 }, 120000);
 
 test("a proof that starts again keeps its old PROOF.bend, cex/, and mutant/ as .try1 files", () => {

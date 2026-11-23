@@ -5,13 +5,20 @@
 export type FixKind = "Free" | "NoNewRule" | "WeakenOnly";
 
 /** Files of the run before a follow-up that started from an old cycle. Each is a path, or null when it does not exist. */
-export interface OldInputs { context: string | null; spec: string | null; plan: string | null; findings: string | null }
+export interface OldInputs { context: string | null; spec: string | null; plan: string | null; findings: string | null; laws: string | null }
 
 export interface ReportData {
-  changedLaws: { slug: string; mark: "changed" | "weakened"; reason: string; storyFirstLine: string }[];
+  /** The promises that a fix round weakened, from the `## Changed decisions` lines that start with P. */
+  changedPromises: { id: string; sentence: string; was: string | null; why: string }[];
+  /** The rules that a fix round changed or added, from the `## Changed decisions` lines that start with D. */
+  changedRules: { id: string; sentence: string; isNew: boolean; why: string }[];
   decisions: { id: string; text: string; reference: string; agent: boolean }[];
+  promises: { id: string; sentence: string; laws: string[] }[];
   laws: { slug: string; sentence: string; verdict: string; mutation: string; codeLine: string }[];
-  noLaw: { id: string; reason: string }[];
+  /** The decisions that are not in the model, with the reason from their `not modelled` line. */
+  notModelled: { id: string; reason: string }[];
+  /** True when laws.md has no ## Promises section: the report then prints one line in place of the promise and decision lists. */
+  earlierLaws?: boolean;
   review: string;
   tests: string;
   fixRounds: number;
@@ -40,6 +47,12 @@ export function grillTask(a: { mode: "auto" | "me"; round: number; last: boolean
     if (a.inputs.spec) lines.push(`- Earlier spec: ${a.inputs.spec}`);
     if (a.inputs.plan) lines.push(`- Earlier plan: ${a.inputs.plan}`);
     if (a.inputs.findings) lines.push(`- Findings of an earlier, unfinished grill: ${a.inputs.findings}`);
+    if (a.inputs.laws) {
+      lines.push(
+        `- Laws of the run before this follow-up: ${a.inputs.laws}`,
+        "  Its section ## Changed decisions holds the changes of the earlier fix rounds. Those changes win over the same decision or promise in the earlier spec. Take them into the new recap.",
+      );
+    }
   }
   lines.push("");
   if (a.mode === "auto") {
@@ -83,7 +96,8 @@ export function lawGenTask(a: { specPath: string; round: number; fixKind: FixKin
     `# Task: write the invariants and the laws, round ${a.round}`,
     "",
     `Spec: ${a.specPath}`,
-    `Write laws.md at: ${a.lawsPath}, with the section ## Invariants (one line for each invariant: \`<number>. <slug>: <sentence>\`, each followed by \`   decision: D<k>\`) and the section ## Decisions (one line for each decision of the spec).`,
+    `Write laws.md at: ${a.lawsPath}, with the section ## Invariants (one line for each invariant: \`<number>. <slug>: <sentence>\`, each followed by \`   promise: P<k>\`), the section ## Promises (one line for each promise of the spec: \`P<k>: <slug>[, <slug>]\`), the section ## Decisions (one line for each decision of the spec: \`D<k>: modelled\` or \`D<k>: not modelled: <reason>\`).`,
+    "Each law states one promise, in the words of the promise, and nothing more. The model has only the rules marked modelled. Never add a guard that no decision states.",
     `Write the shared model MODEL.bend at: ${a.modelPath}`,
     `Write one LAWS.bend for each invariant at: ${a.lawsRoot}/<slug>/LAWS.bend`,
     "Your output has the section ## Invariants with one line per slug `- <slug>: <mark>: <reason>`, where mark is new, same, changed, or weakened. Then the section ## Fixes, then a SUMMARY line and a STATUS line.",
@@ -99,6 +113,16 @@ export function lawGenTask(a: { specPath: string; round: number; fixKind: FixKin
   }
   if (a.fixKind === "NoNewRule") lines.push("", `Fix round ${a.round}: no new rule. Remove the cause, or weaken the failed invariant.`);
   if (a.fixKind === "WeakenOnly") lines.push("", `Fix round ${a.round}: weaken only.`);
+  if (a.round >= 1) {
+    lines.push(
+      "",
+      `Fix round ${a.round}: the section ## Changed decisions of laws.md is required. Write one line for each change of a rule or a promise, with the counterexample as the reason:`,
+      "- a changed rule: `D<k>: <new sentence> | was: <old sentence> | why: <the counterexample in one line>`",
+      "- a new rule: `D<k>: <sentence> | new | why: <the counterexample in one line>`",
+      "- a weaker promise: `P<k>: <new sentence> | was: <old sentence> | why: <the counterexample in one line>`",
+      "Keep every line of ## Changed decisions from the laws before this round.",
+    );
+  }
   return lines.join("\n") + "\n";
 }
 
@@ -123,7 +147,11 @@ export function briefTask(a: { specPath: string; lawsPath: string; lawFolders: s
   const lines = ["# Task: write the briefs", "", `Spec: ${a.specPath}`, `Laws: ${a.lawsPath}`, "Law folders:"];
   for (const f of a.lawFolders) lines.push(`- ${f}`);
   if (a.earlierReportPath) lines.push("", `Earlier report: ${a.earlierReportPath}`);
-  lines.push("", `Code worktrees of the run: ${a.worktrees.length ? a.worktrees.join(", ") : "none"}`);
+  lines.push(
+    "",
+    "The section ## Changed decisions of the laws file wins over the same decision or promise in the spec.",
+    `Code worktrees of the run: ${a.worktrees.length ? a.worktrees.join(", ") : "none"}`,
+  );
   lines.push(
     "",
     `Write one brief file for each change in this folder: ${a.briefsDir}, named like 01-name.md.`,
@@ -134,12 +162,13 @@ export function briefTask(a: { specPath: string; lawsPath: string; lawFolders: s
 }
 
 /** The task of an implement node: the brief, and the laws that the brief serves. */
-export function implTask(a: { briefPath: string; laws: string[] }): string {
+export function implTask(a: { briefPath: string; laws: string[]; lawsPath: string }): string {
   return [
     "# Task: implement the brief",
     "",
     `Brief: ${a.briefPath}`,
     `Laws it serves: ${a.laws.length ? a.laws.join(", ") : "none"}`,
+    `Laws file: ${a.lawsPath}. Its section ## Changed decisions wins over the same decision or promise in the spec.`,
     "",
     "Do only the steps in the brief.",
     "The last line of your output is `STATUS: done`, or `STATUS: failed: <reason>`.",
@@ -173,6 +202,7 @@ export function checkTask(a: { specPath: string; lawsPath: string; planPath: str
     `Base commit of the run: ${a.baseCommit}`,
     `Worktrees of the run: ${a.worktrees.join(", ")}`,
     "",
+    "The section ## Changed decisions of the laws file wins over the same decision or promise in the spec.",
     "Review the diff of the run since the base commit in each worktree, with the code-review skill, in default mode, with security included.",
     "The first line of your output is `VERDICT: PASS` or `VERDICT: FAULT`.",
     "Write these sections: ## Laws (one line for each law: `- <slug> | <path>:<line> | holds|broken`), ## Review (groups Must fix and Comments), ## Tests (new failures against the baseline), and ## Faults (only for FAULT: what implement must fix).",
@@ -248,15 +278,17 @@ function cell(s: string): string {
   return s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 }
 
+/** The one line that replaces the promise and decision lists when the laws come from an earlier cycle. */
+const EARLIER_LAWS = "The laws of this cycle come from an earlier cycle; they have no promise and decision lists.";
+
 /** report.md, in this order: changed laws, decisions, laws, review and tests, result. */
 export function reportMd(d: ReportData): string {
   const out: string[] = ["# Run report", ""];
 
-  out.push("## Changed laws", "");
-  const weakened = d.changedLaws.filter((c) => c.mark === "weakened");
-  const changed = d.changedLaws.filter((c) => c.mark === "changed");
-  if (!d.changedLaws.length) out.push("None");
-  for (const c of [...weakened, ...changed]) out.push(`- ${c.slug} (${c.mark}): ${c.reason}. Story: ${c.storyFirstLine}`);
+  out.push("## Changed promises and decisions", "");
+  if (!d.changedPromises.length && !d.changedRules.length) out.push("None");
+  for (const p of d.changedPromises) out.push(`- ${p.id} (weaker): ${p.sentence}. Was: ${p.was ?? "none"}. Reason: ${p.why}`);
+  for (const r of d.changedRules) out.push(`- ${r.id} (${r.isNew ? "new" : "changed"}): ${r.sentence}. Reason: ${r.why}`);
   out.push("");
 
   out.push("## Decisions", "");
@@ -266,15 +298,26 @@ export function reportMd(d: ReportData): string {
   }
   out.push("");
 
+  out.push("## Promises", "");
+  if (d.earlierLaws) out.push(EARLIER_LAWS);
+  else {
+    if (!d.promises.length) out.push("None");
+    for (const p of d.promises) out.push(`- ${p.id}: ${p.sentence} Laws: ${p.laws.length ? p.laws.join(", ") : "none"}`);
+  }
+  out.push("");
+
   out.push("## Laws", "");
   if (!d.laws.length) out.push("None");
   else {
     out.push("| Slug | Sentence | Verdict | Mutation | Code line |", "|---|---|---|---|---|");
     for (const l of d.laws) out.push(`| ${cell(l.slug)} | ${cell(l.sentence)} | ${cell(l.verdict)} | ${cell(l.mutation)} | ${cell(l.codeLine)} |`);
   }
-  out.push("", "Decisions without a law", "");
-  if (!d.noLaw.length) out.push("None");
-  for (const x of d.noLaw) out.push(`- ${x.id}: ${x.reason}`);
+  out.push("", "Decisions that are not in the model", "");
+  if (d.earlierLaws) out.push(EARLIER_LAWS);
+  else {
+    if (!d.notModelled.length) out.push("None");
+    for (const x of d.notModelled) out.push(`- ${x.id}: ${x.reason}`);
+  }
   out.push("");
 
   out.push("## Review and tests", "", `Fix rounds used: ${d.fixRounds}`, "", "### Review", "", d.review.trim() || "None", "", "### Tests", "", d.tests.trim() || "None", "");

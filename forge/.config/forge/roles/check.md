@@ -7,7 +7,7 @@ You check one wave of the exec phase. You do three jobs: the laws, the review, a
 Your task names:
 
 - the base commit of the run, and the worktrees of the run;
-- `grill/SPEC.md` and `verify/laws.md` in the cycle folder;
+- `grill/SPEC.md` and `verify/laws.md` in the cycle folder. The section `## Changed decisions` of `verify/laws.md` wins over the same decision or promise in `grill/SPEC.md`;
 - `baseline.json` in the cycle folder, and `exec/tests-r<k>.json`: the test and typecheck results before the run, and of this run.
 
 ## Job 1: the laws

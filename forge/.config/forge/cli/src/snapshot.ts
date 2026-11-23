@@ -6,7 +6,7 @@ import type { ExecSnap, GrillSnap, Proof, Role, SnapLaw, SnapNode, Status, Verif
 import { loadState, readLines, type Run } from "./append";
 import { bend, bendBin, lawsAccepted } from "./bend";
 import { Refused, type Event, type NodeState } from "./events";
-import { lawMarks, outcomeOf, planLines, recapProblem, roundQuestions, specInvariants, type Checks, type NodeInput, type Outcome, type PlanLine } from "./facts";
+import { changedLines, lawMarks, outcomeOf, planLines, recapProblem, roundQuestions, specInvariants, type Checks, type NodeInput, type Outcome, type PlanLine } from "./facts";
 import { projectFixRounds } from "./config";
 import { codeWorktrees, runOptions } from "./repos";
 import { agentState, isLive, nodeSpawnId, spawnInfo, terminalTurn, type AgentState } from "./spawn";
@@ -334,13 +334,19 @@ function nudgesOf(c: Ctx): Nudge[] {
 function unchangedCounterexample(c: Ctx, e: Entry, output: string | null): boolean {
   if (!/^laws-r[1-9]\d*$/.test(e.id) || output === null) return false;
   const marks = lawMarks(output);
-  const slugs = new Set(c.entries.filter((o) => o.core === "Proof" && o.slug !== undefined).map((o) => o.slug as string));
-  return [...slugs].some((slug) => {
-    const proofs = c.entries.filter((o) => o.core === "Proof" && o.slug === slug);
-    const last = proofs[proofs.length - 1];
-    if (last.node.status !== "failed" || failOutcome(c, last.id).kind !== "Cex") return false;
+  return counterexampleSlugs(c).some((slug) => {
     const mark = marks.get(slug)?.mark;
     return mark === "same" || mark === "new";
+  });
+}
+
+/** The slugs whose newest proof node failed with a counterexample. */
+function counterexampleSlugs(c: Ctx): string[] {
+  const slugs = new Set(c.entries.filter((o) => o.core === "Proof" && o.slug !== undefined).map((o) => o.slug as string));
+  return [...slugs].filter((slug) => {
+    const proofs = c.entries.filter((o) => o.core === "Proof" && o.slug === slug);
+    const last = proofs[proofs.length - 1];
+    return last.node.status === "failed" && failOutcome(c, last.id).kind === "Cex";
   });
 }
 
@@ -361,6 +367,10 @@ function nodeInput(c: Ctx, e: Entry, agent: AgentState | null): NodeInput {
     case "law-generate": {
       const lawsRoot = join(c.cycleDir, "verify", "laws");
       const prev = c.entries.filter((o) => o.core === "LawGen" && o.addAt < e.addAt && o.node.status === "done").pop();
+      const roundOf = /^laws-r(\d+)$/.exec(e.id);
+      const round = roundOf ? Number(roundOf[1]) : 0;
+      // The copy of laws.md that the driver made before this round started: the changes of the earlier rounds.
+      const before = round === 0 ? "" : readOpt(join(c.cycleDir, "verify", `laws.r${round}.md`)) ?? "";
       return {
         ...base,
         role: "law-generate",
@@ -370,6 +380,9 @@ function nodeInput(c: Ctx, e: Entry, agent: AgentState | null): NodeInput {
         lawsRoot,
         lawFiles: dirsIn(lawsRoot).filter((s) => existsSync(join(lawsRoot, s, "LAWS.bend"))),
         slugsBefore: prev ? [...marksOf(c, prev).keys()] : [],
+        round,
+        changedBefore: changedLines(before),
+        cexSlugs: counterexampleSlugs(c),
       };
     }
     case "law-proof": {
@@ -465,7 +478,23 @@ function proofOf(c: Ctx, slug: string): Proof {
     const mark = marksOf(c, o).get(slug);
     return mark === undefined || mark === "changed" || mark === "weakened";
   });
-  return changed ? { kind: "Stale", node: p.n } : { kind: "Valid", node: p.n };
+  if (changed) return { kind: "Stale", node: p.n };
+  // A proof stands on the model and the law it was checked against. When either hash differs from the newest law-generate
+  // node's, the proof is Stale, whatever the marks say. A done proof with no stored hashes keeps the rule above.
+  const proved = p.node.status === "done" ? provedHashesOf(c, p.id) : null;
+  if (proved !== null) {
+    const now = hashesOf(c);
+    if (proved.model !== now.model || proved.law !== (now.laws[slug] ?? "")) return { kind: "Stale", node: p.n };
+  }
+  return { kind: "Valid", node: p.n };
+}
+
+/** The hashes that a done law-proof node stored when it was judged (data.proved), or null when it stored none. */
+function provedHashesOf(c: Ctx, id: string): { model: string; law: string } | null {
+  const h = doneData(c, id)?.proved;
+  if (h === null || typeof h !== "object") return null;
+  const obj = h as Record<string, unknown>;
+  return typeof obj.model === "string" && typeof obj.law === "string" ? { model: obj.model, law: obj.law } : null;
 }
 
 /** A triage node is used when its target started, evolved, or was blocked after the triage ended. */

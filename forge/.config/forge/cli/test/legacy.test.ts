@@ -183,7 +183,7 @@ describe("old flow runs", () => {
   test("a follow-up on an old run copies no laws of an old cycle", () => {
     const { env, c1 } = oldRun();
     mkdirSync(join(c1, "verify"), { recursive: true });
-    writeFileSync(join(c1, "verify", "laws.md"), "## Invariants\n1. paid-once: an order is paid once\n   decision: D1\n");
+    writeFileSync(join(c1, "verify", "laws.md"), "## Invariants\n1. paid-once: an order is paid once\n   promise: P1\n");
     followup(env.run, "Change the title of the page");
     add(env.run, "phase_done"); // grill to verify
     const cycle = currentCycleDir(env.run);
@@ -201,7 +201,7 @@ describe("old flow runs", () => {
     followup(env.run, "Change the title of the page");
     const cur = loadState(env.run).cycleDir;
     expect(oldInputs(env.run, cur)).toEqual({
-      context: join(c1, "context.md"), spec: join(c1, "gate", "SPEC.md"), plan: join(c1, "exec", "plan.md"), findings: null,
+      context: join(c1, "context.md"), spec: join(c1, "gate", "SPEC.md"), plan: join(c1, "exec", "plan.md"), findings: null, laws: null,
     });
     expect(oldInputs(env.run, c1)).toBeNull();
     expect(oldInputs(env.run, c2)).not.toBeNull();

@@ -1,6 +1,35 @@
 import { describe, expect, test } from "bun:test";
 import { briefTask, checkTask, commitTask, findTask, fixTask, grillTask, implTask, lawGenTask, proofTask, reportMd, routeTask, setupTriageTask, triageTask, type ReportData } from "../src/write";
 
+const reportData = (over: Partial<ReportData> = {}): ReportData => ({
+  changedPromises: [],
+  changedRules: [],
+  decisions: [{ id: "D1", text: "sell tea", reference: "src/a.ts:1", agent: false }],
+  promises: [{ id: "P1", sentence: "nothing is lost", laws: [] }],
+  laws: [{ slug: "a", sentence: "s", verdict: "PASS", mutation: "caught", codeLine: "n/a" }],
+  notModelled: [{ id: "D2", reason: "a label" }],
+  review: "",
+  tests: "",
+  fixRounds: 0,
+  steps: [],
+  commit: "abc1234",
+  stopReason: null,
+  ...over,
+});
+
+test("reportMd: laws from an earlier cycle print one line in place of the promise and not-modelled lists; the laws table still prints", () => {
+  const line = "The laws of this cycle come from an earlier cycle; they have no promise and decision lists.";
+  const earlier = reportMd(reportData({ earlierLaws: true }));
+  expect(earlier.split(line).length - 1).toBe(2);
+  expect(earlier).not.toContain("Laws: none");
+  expect(earlier).not.toContain("- D2: a label");
+  expect(earlier).toContain("| a | s | PASS | caught | n/a |");
+  const current = reportMd(reportData({ earlierLaws: false }));
+  expect(current).toContain("- P1: nothing is lost Laws: none");
+  expect(current).toContain("- D2: a label");
+  expect(current).not.toContain(line);
+});
+
 describe("grillTask", () => {
   test("names the request, the earlier rounds, finds, and spec", () => {
     const t = grillTask({ mode: "auto", round: 2, last: false, request: "/c/context.md", earlierRounds: ["/g/round-1.md"], earlierFinds: ["/g/find-r1.md"], earlierSpec: "/c/old/SPEC.md", roundPath: "/g/round-2.md", roundDir: "/g", specPath: "/g/SPEC.md" });
@@ -110,13 +139,42 @@ describe("briefTask", () => {
 
 describe("implTask", () => {
   test("names the brief and the laws it serves", () => {
-    const t = implTask({ briefPath: "/c/exec/briefs/01-bar.md", laws: ["one-btop", "no-orphan"] });
+    const t = implTask({ briefPath: "/c/exec/briefs/01-bar.md", laws: ["one-btop", "no-orphan"], lawsPath: "/c/verify/laws.md" });
     expect(t).toContain("Brief: /c/exec/briefs/01-bar.md");
     expect(t).toContain("Laws it serves: one-btop, no-orphan");
   });
 
   test("says none when the brief serves no law", () => {
-    expect(implTask({ briefPath: "/b.md", laws: [] })).toContain("Laws it serves: none");
+    expect(implTask({ briefPath: "/b.md", laws: [], lawsPath: "/l.md" })).toContain("Laws it serves: none");
+  });
+
+  test("names the laws file, and says its ## Changed decisions wins over the spec", () => {
+    const t = implTask({ briefPath: "/b.md", laws: [], lawsPath: "/c/verify/laws.md" });
+    expect(t).toContain("Laws file: /c/verify/laws.md. Its section ## Changed decisions wins over the same decision or promise in the spec.");
+  });
+});
+
+describe("lawGenTask and the grill input of a follow-up", () => {
+  const gen = { specPath: "/g/SPEC.md", fixKind: "Free" as const, stories: [], earlierResults: [], lawsPath: "/v/laws.md", currentLawsPath: null, modelPath: "/v/model/MODEL.bend", lawsRoot: "/v/laws" };
+
+  test("the first round asks for promise and decision lines, and no ## Changed decisions", () => {
+    const t = lawGenTask({ ...gen, round: 0 });
+    expect(t).toContain("each followed by `   promise: P<k>`");
+    expect(t).toContain("`D<k>: modelled` or `D<k>: not modelled: <reason>`");
+    expect(t).not.toContain("## Changed decisions");
+  });
+
+  test("a fix round asks for the ## Changed decisions lines with the why part, and keeps the earlier lines", () => {
+    const t = lawGenTask({ ...gen, round: 1, fixKind: "Free" });
+    expect(t).toContain("Fix round 1: the section ## Changed decisions of laws.md is required.");
+    expect(t).toContain("`P<k>: <new sentence> | was: <old sentence> | why: <the counterexample in one line>`");
+    expect(t).toContain("Keep every line of ## Changed decisions from the laws before this round.");
+  });
+
+  test("a follow-up grill names the earlier laws and says its changes win", () => {
+    const t = grillTask({ mode: "auto", round: 1, last: false, request: "r", earlierRounds: [], earlierFinds: [], earlierSpec: null, roundPath: "/g/round-1.md", roundDir: "/g", specPath: "/g/SPEC.md", inputs: { context: null, spec: null, plan: null, findings: null, laws: "/old/verify/laws.md" } });
+    expect(t).toContain("- Laws of the run before this follow-up: /old/verify/laws.md");
+    expect(t).toContain("Its section ## Changed decisions holds the changes of the earlier fix rounds.");
   });
 });
 
@@ -186,16 +244,18 @@ describe("routeTask", () => {
 
 describe("reportMd", () => {
   const data: ReportData = {
-    changedLaws: [
-      { slug: "own-kill", mark: "changed", reason: "the kill target changed", storyFirstLine: "a kill hit another terminal" },
-      { slug: "start-token", mark: "weakened", reason: "one exception added", storyFirstLine: "a stale btop stayed live" },
+    changedPromises: [{ id: "P2", sentence: "one exception at most", was: "no exception", why: "a stale btop stayed live" }],
+    changedRules: [
+      { id: "D4", sentence: "the kill targets one terminal", isNew: false, why: "the kill hit another terminal" },
+      { id: "D5", sentence: "a cleanup runs first", isNew: true, why: "a window stayed open" },
     ],
     decisions: [
       { id: "D1", text: "btop opens in a window.", reference: "AGENT-DECISION: a window keeps tabs unchanged", agent: true },
       { id: "D2", text: "The bar reads the core list.", reference: "`mods/bar.js:9`", agent: false },
     ],
+    promises: [{ id: "P1", sentence: "there is never more than one btop window", laws: ["one-btop"] }],
     laws: [{ slug: "one-btop", sentence: "at most one btop", verdict: "PASS", mutation: "caught", codeLine: "/w/main.js:4" }],
-    noLaw: [{ id: "D3", reason: "the badge is red" }],
+    notModelled: [{ id: "D3", reason: "the badge is red" }],
     review: "### Must fix\n- none",
     tests: "0 new failures",
     fixRounds: 1,
@@ -206,19 +266,27 @@ describe("reportMd", () => {
 
   test("prints the sections in order", () => {
     const out = reportMd(data);
-    const order = ["## Changed laws", "## Decisions", "## Laws", "## Review and tests", "## Steps for you", "## Result"].map((h) => out.indexOf(h));
+    const order = ["## Changed promises and decisions", "## Decisions", "## Promises", "## Laws", "## Review and tests", "## Steps for you", "## Result"].map((h) => out.indexOf(h));
     for (const i of order) expect(i).toBeGreaterThan(-1);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
   });
 
-  test("lists weakened laws before changed laws", () => {
+  test("lists weaker promises first, then the changed and new rules, each with its reason", () => {
     const out = reportMd(data);
-    expect(out.indexOf("(weakened)")).toBeLessThan(out.indexOf("(changed)"));
+    expect(out).toContain("- P2 (weaker): one exception at most. Was: no exception. Reason: a stale btop stayed live");
+    expect(out.indexOf("- P2 (weaker)")).toBeLessThan(out.indexOf("- D4 (changed)"));
+    expect(out).toContain("- D5 (new): a cleanup runs first. Reason: a window stayed open");
   });
 
-  test("prints None for an empty changed-laws list", () => {
-    const out = reportMd({ ...data, changedLaws: [] });
-    expect(out.split("## Decisions")[0]).toContain("## Changed laws\n\nNone\n");
+  test("prints None for an empty changed section", () => {
+    const out = reportMd({ ...data, changedPromises: [], changedRules: [] });
+    expect(out.split("## Decisions")[0]).toContain("## Changed promises and decisions\n\nNone\n");
+  });
+
+  test("lists each promise with its laws", () => {
+    const out = reportMd(data);
+    expect(out).toContain("## Promises\n\n- P1: there is never more than one btop window Laws: one-btop\n");
+    expect(reportMd({ ...data, promises: [] })).toContain("## Promises\n\nNone\n");
   });
 
   test("marks agent decisions and gives the commit hash", () => {
@@ -233,12 +301,12 @@ describe("reportMd", () => {
     expect(out).toContain("Stopped: setup failed: bun install");
   });
 
-  test("lists the decisions without a law below the laws table", () => {
+  test("lists the decisions that are not in the model below the laws table", () => {
     const out = reportMd(data);
     const block = out.split("## Laws")[1].split("## Review and tests")[0];
-    expect(block).toContain("Decisions without a law\n\n- D3: the badge is red\n");
-    expect(block.indexOf("| Slug |")).toBeLessThan(block.indexOf("Decisions without a law"));
-    expect(reportMd({ ...data, noLaw: [] })).toContain("Decisions without a law\n\nNone\n");
+    expect(block).toContain("Decisions that are not in the model\n\n- D3: the badge is red\n");
+    expect(block.indexOf("| Slug |")).toBeLessThan(block.indexOf("Decisions that are not in the model"));
+    expect(reportMd({ ...data, notModelled: [] })).toContain("Decisions that are not in the model\n\nNone\n");
   });
 
   test("lists each step, and prints None when there are none", () => {

@@ -153,7 +153,7 @@ Then these sections:
 - `## Mapping`: each spec term, and the Bend type or def that stands for it.
 - `## Left out`: what the model leaves out, and why that is safe.
 - `## Counterexample`: only for a counterexample. The events in order, as a `ts` graph, and the spec rule that allows each event.
-- `## Use case`: only for a counterexample. One short story for each failing path, in user terms, so that the user sees what goes wrong without reading the events. Each story has:
+- `## Use case`: only for a counterexample. The first line names the promise that breaks, by its id and its sentence from `grill/SPEC.md`, for example `Promise P1 breaks: there is never more than one btop window.` Then one short story for each failing path, in user terms, so that the user sees what goes wrong without reading the events. Each story has:
   - who: the person who hits it (a customer, a merchant, support, an operator);
   - the steps they take, with concrete values from the spec (clock times, screen names, store names). When the spec has no values, write "for example";
   - what they see go wrong;
