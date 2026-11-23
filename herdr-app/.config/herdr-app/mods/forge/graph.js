@@ -77,7 +77,7 @@ export const PHASES = ["grill", "verify", "exec", "done"];
 
 // The step of `forge status` (step), in words for the run window.
 const STEP_NAME = {
-  SETUP: "setting up", GRILLING: "grilling", ANSWERS: "finding answers", RECAP: "writing the recap",
+  GRILLING: "grilling", ANSWERS: "finding answers", RECAP: "writing the recap",
   LAWS: "writing laws", PROOFS: "proving laws", BRIEF: "writing briefs", CODE: "coding",
   CHECK: "checking", COMMIT: "committing", DONE: "done", STOPPED: "stopped", OLD: "old flow",
 };

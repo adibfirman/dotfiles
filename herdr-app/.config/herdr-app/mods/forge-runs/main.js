@@ -449,7 +449,7 @@ export default class ForgeRuns extends View {
 
   // Compare this poll with the last one. Never on the first poll, and never for a run seen for the first time.
   announce(next) {
-    const snap = (f) => ({ phase: f.head?.phase ?? null, cycle: f.head?.cycle ?? null, dir: f.head?.dir ?? "", blocked: blockedOf(f), committed: f.progress?.committed ?? [], needs: needsOf(f)?.at ?? null });
+    const snap = (f) => ({ phase: f.head?.phase ?? null, cycle: f.head?.cycle ?? null, dir: f.head?.dir ?? "", blocked: blockedOf(f), committed: f.progress?.committed ?? [], needs: needsOf(f)?.at ?? null, notice: f.notice?.ts ?? null });
     // After a reload this.prev is empty: compare with the poll saved in shared state, so no event is lost.
     const saved = shared("forge.lastPoll");
     const prev = this.prev ?? (saved && typeof saved === "object" ? new Map(Object.entries(saved)) : null);
@@ -468,6 +468,8 @@ export default class ForgeRuns extends View {
         const nd = needsOf(f);
         this.tell(f, `blocked, ${nd.role ?? "an agent"} needs ${nd.tool ?? nd.command ?? "a tool"}`, "error");
       }
+      // A notice (a node failed 4, 8, 12, ... times) is shown once: its time is new since the last poll.
+      if (f.notice && now.notice !== (was.notice ?? null)) this.tell(f, f.notice.text, "warning");
       if (now.phase === "done" && was.phase !== "done") this.tell(f, "done, push and create the PR", "success");
       const waves = f.progress?.waves;
       for (const k of now.committed) if (!was.committed.includes(k)) this.tell(f, `wave ${k} done${waves ? ` of ${waves}` : ""}`, "success");

@@ -13,7 +13,7 @@ export function cycleNote(st) {
 }
 
 const STEP_NAME = {
-  SETUP: "setting up", GRILLING: "grilling", ANSWERS: "finding answers", RECAP: "writing the recap",
+  GRILLING: "grilling", ANSWERS: "finding answers", RECAP: "writing the recap",
   LAWS: "writing laws", PROOFS: "proving laws", BRIEF: "writing briefs", CODE: "coding",
   CHECK: "checking", COMMIT: "committing", DONE: "done", STOPPED: "stopped", OLD: "old flow",
 };

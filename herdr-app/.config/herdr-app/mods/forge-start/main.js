@@ -289,8 +289,7 @@ export default class ForgeStart extends View {
       ["Agents at once", "How many agents run in parallel. Applies from the next cycle.", "cap", "cap", 1, 8],
       ["Grill rounds", "Question rounds before the agents must write the recap.", "grillRounds", "grill-rounds", 1, 10],
       ["Fix rounds", "Tries to fix the code after a failed check.", "fixRounds", "fix-rounds", 0, 5],
-      ["Tries per agent", "Failures before an agent is blocked. Also the counterexample rounds of one law. Applies from the next cycle.", "retryCap", "retry-cap", 1, 8],
-      ["Setup tries", "Tries to repair a failed install.", "setupTries", "setup-tries", 0, 5],
+      ["Tries per agent", "Failures before a proof is blocked. Also the counterexample rounds of one law. Applies from the next cycle.", "retryCap", "retry-cap", 1, 8],
     ];
     const stepper = (id, v, min, max, set) => {
       const down = editable && !this.busy && v !== undefined && v > min;
