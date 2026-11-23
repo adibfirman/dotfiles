@@ -40,7 +40,7 @@ The program gives each agent one task. The task names the output file. Every out
 | grill | opus | the request, the round and find files | `round-<k>.md` with questions, or `SPEC.md` | a round has questions; the recap has 4 sections and at least one promise; each decision has a `REF:` or `AGENT-DECISION:` line |
 | find-proof | sonnet | one round file | `find-r<k>.md` | each fact question has `ANSWER:` and `REF:`; each `path:line` exists |
 | law-generate | haiku | the recap, earlier laws, fix stories | `laws.md`, `model/MODEL.bend`, one `LAWS.bend` per invariant | at least 1 invariant, each with a promise of the spec; `## Promises` and `## Decisions` have a line for each; a fix round has `## Changed decisions` and keeps its earlier lines; no earlier slug is lost; Bend accepts each `LAWS.bend` |
-| law-proof | sonnet | one slug and the shared model | `result.md`: PASS, COUNTEREXAMPLE, or UNVERIFIED | the model and law files keep their hashes; a counterexample passes Bend; a proof has a mutant that Bend breaks |
+| law-proof | sonnet | one slug and the shared model | `result.md`: PASS, COUNTEREXAMPLE, UNVERIFIED, or UNTESTABLE | the model and law files keep their hashes; a counterexample passes Bend; a proof has a mutant that Bend breaks, and the mutant law uses the same invariant without changing its def; an UNTESTABLE result has `MUTATION: not caught` and a proof that passes Bend |
 | brief | sonnet | the recap, the laws, the code | `briefs/<id>.md` and `plan.md` | the plan parses; at most 2 files per brief; no file in two briefs of one wave |
 | implement | haiku | one brief, or the faults of a check | `impl-<id>.md` or `fix-r<k>.md` | the last line is `STATUS: done` |
 | check | sonnet | the run diff, the laws, the test results | `check-r<k>.md` with `VERDICT: PASS` or `VERDICT: FAULT` | every law has a line; each `path:line` exists |
@@ -59,6 +59,8 @@ Promises and laws:
 - `verify/laws.md` has no upper limit on invariants. There is at least one.
 - Each invariant names its promise (`promise: P<k>`). Each promise has one line in `## Promises` with its law slugs. Each decision has one line in `## Decisions`: `modelled`, or `not modelled` with a reason.
 - A counterexample means that the rules do not keep the promise. The proof gives the events in user terms. The fix round then changes a rule or weakens the promise.
+- An UNTESTABLE result means that the proof passes, but no mutant is caught. The model cannot test the law. It counts as a counterexample: the next law-generate round starts, and the retry cap ends a loop. The next round marks the law `remodelled` after it changes the model. A run that stops with such a law gives the stop reason `law <slug> cannot be tested by the model`.
+- An invariant must read the state. The program refuses an invariant that is always `True{}`.
 - Each change of a fix round is one line in `## Changed decisions` of `verify/laws.md`, with the counterexample as its reason. The changes add up over the rounds.
 - Fix round limits: round 1 can change a rule, add a rule, or weaken a promise. Round 2 adds no new rule. Round 3 and later only weaken a promise.
 - The report lists the changed promises and decisions first, then the decisions that are not in the model.

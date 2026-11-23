@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { appendEvent, loadState, readLines, Refused, withLock, type Run } from "./append";
 import { startBlock } from "./events";
 import { refsIndexPath } from "./refs";
-import { isWorkspace, repoWorktree } from "./repos";
+import { codeWorktrees, isWorkspace, repoWorktree } from "./repos";
 import { deniedBy, denyFloor, denyRules, effectiveDeny, expandPath, forgeHome, mergeSources, modelFor, ruleOf, scriptDenies, withWrappers } from "./sources";
 import { projectForced } from "./config";
 import { agentPath } from "./env";
@@ -59,7 +59,7 @@ export interface ClaudeCommand { args: string[]; model: string; mcpConfig: strin
 /**
  * The deny rules an agent of this role and phase gets in this folder (no files written). Agents run in bypass
  * mode: everything not denied runs. Deny = the floor minus what this repo lifted for the phase (never NEVER_LIFT),
- * plus HARD_DENY, the repo's own scripts that reach outside, and the `- deny:` entries of the SOURCES layers.
+ * plus HARD_DENY, the scripts that reach outside in the run's root and in the node's folder, and the `- deny:` entries of the SOURCES layers.
  * Each Bash rule also covers the same command behind rtk (withWrappers).
  */
 export function toolRules(run: Run, phase: string, role: string, cwd = run.worktree) {
@@ -68,8 +68,26 @@ export function toolRules(run: Run, phase: string, role: string, cwd = run.workt
   const src = mergeSources([read(join(home, "SOURCES.md")), read(join(run.main, ".forge", "SOURCES.md"))], sections);
   const forced = projectForced(run.main, phase);
   const floor = effectiveDeny(denyFloor(join(home, "deny-floor.json")), forced.flatMap((f) => f.lifts));
-  const deny = withWrappers([...new Set([...floor, ...scriptDenies(cwd), ...denyRules(src)])]);
+  const deny = withWrappers([...new Set([...floor, ...scriptDenies(run.worktree), ...scriptDenies(cwd), ...denyRules(src)])]);
   return { deny, src };
+}
+
+/** The roles that run git or the repo's checks: in a workspace run they need a repo worktree. */
+const CODE_ROLES: readonly string[] = ["implement", "commit", "check"];
+
+/**
+ * The folder a node works in, and whose deny rules apply: its repo's worktree when it names a repo; else, in a
+ * workspace run, for a code role (implement, commit, check) with exactly one code worktree, that worktree; else the
+ * run's own worktree (the workspace root for the other roles, which need no repo).
+ */
+export function nodeWorktree(run: Run, role: string, repo: string | undefined): string {
+  const named = repoWorktree(run, repo);
+  if (named) return named;
+  if (isWorkspace(run) && CODE_ROLES.includes(role)) {
+    const repos = codeWorktrees(run);
+    if (repos.length === 1) return repos[0];
+  }
+  return run.worktree;
 }
 
 /**
@@ -80,8 +98,9 @@ export function allowedFor(run: Run, nodeId: string, command: string) {
   const { state } = loadState(run);
   const node = state.nodes.get(nodeId);
   if (!node) throw new Refused(`unknown node ${nodeId}`);
-  const cwd = node.repo ? repoWorktree(run, node.repo) ?? run.worktree : run.worktree;
-  const { deny } = toolRules(run, node.phase, node.role ?? "implement", cwd);
+  const role = node.role ?? "implement";
+  const cwd = nodeWorktree(run, role, node.repo);
+  const { deny } = toolRules(run, node.phase, role, cwd);
   const cmd = command.trim().replace(/\s+/g, " ");
   const denied = deny.find((d) => deniedBy(ruleOf(cmd), [d]));
   return { node: nodeId, command: cmd, allowed: !denied, ...(denied ? { deniedBy: denied } : {}) };
@@ -368,16 +387,16 @@ export function spawnNode(run: Run, role: string, nodeId: string, task: string, 
     enqueue(run, cycleDir, { role, node: nodeId, task, reportTo });
     return { status: "queued", node: nodeId, reason: block };
   }
-  // Workspace runs: a node with a repo works in that repo's worktree; one without works at the root.
-  let cwd = run.worktree;
+  // Workspace runs: a node with a repo works in that repo's worktree. A code role without one works in the only repo
+  // of a one-repo run. With more repos the code roles must name their repo: the workspace root has no git.
   if (node.repo) {
-    const wt = repoWorktree(run, node.repo);
-    if (!wt) throw new Refused(`node ${nodeId} names repo ${node.repo}, which is not in this run: forge repo add ${node.repo}`);
-    cwd = wt;
-  } else if (isWorkspace(run) && (role === "implement" || role === "commit" || role === "check")) {
-    // These run git (diff, commit) and the repo's checks; the workspace root has no git.
-    throw new Refused(`in a workspace run, a ${role} node needs data.repo (one repo per node)`);
+    if (!repoWorktree(run, node.repo)) throw new Refused(`node ${nodeId} names repo ${node.repo}, which is not in this run: forge repo add ${node.repo}`);
+  } else if (isWorkspace(run) && CODE_ROLES.includes(role)) {
+    const repos = codeWorktrees(run).length;
+    if (repos === 0) throw new Refused(`in a workspace run, a ${role} node needs a repo worktree: this run has none (forge repo add <name>)`);
+    if (repos !== 1) throw new Refused(`in a workspace run, a ${role} node needs data.repo (one repo per node)`);
   }
+  const cwd = nodeWorktree(run, role, node.repo);
   const id = nodeSpawnId(nodeId, node.gen);
   const name = terminalName(run.ticket, state.cycle, nodeId, node.gen);
   // A retry reuses the name: end the old terminal first.

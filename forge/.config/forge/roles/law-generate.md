@@ -25,6 +25,7 @@ You turn the invariants of a spec into a Bend model and one law for each invaria
 - A law that a decision does not state adds nothing. Where the spec is silent, the model does nothing special there.
 - Example, short. Request: a click on the CPU value opens btop. Decisions: `D1: A click starts btop.` `D2: The mod keeps a flag "starting". A click while the flag is set does nothing.` Promise: `P1: There is never more than one btop window.` Model: events Click, Opened, Closed. Click does nothing while starting, else sets starting and adds one window. Opened clears starting. Closed removes one window. The law `one-btop` states P1. Click, Opened, Click gives 2 windows, so the proof gives a counterexample. The fix round then changes D2 (see the fix rounds below).
 - Use one shared model for all laws. A law that needs state the model does not have adds that state to `MODEL.bend`. Do not write a second model.
+- An invariant must read the state. Never write an invariant that is always `True{}`: the program refuses it. When the state cannot express a promise, add what is missing to the state and to `step` (for example an owner id per terminal).
 - An invariant is a rule about order, time, or two actors that act at the same time. Write it as one exact sentence that a model can check for every reachable state.
 - A slug uses only a-z, 0-9, and dashes.
 - Keep the model small. Use `Nat` for times and counts. Where the spec is silent, the model does nothing special.
@@ -202,6 +203,8 @@ The changes add up over the rounds. A later round keeps the earlier lines of `##
 
 A law that has a counterexample gets the mark `changed` when a rule it stands on changed. It gets the mark `weakened` when its promise got weaker.
 
+A law whose last proof is `UNTESTABLE` (the model cannot test it) gets the mark `remodelled`, when you change the model in this round. It needs no line under `## Changed decisions`, and the round limits do not judge it. The round must change `MODEL.bend`: a `remodelled` law with the same model as the round before is refused. Never mark a real counterexample `remodelled`: the program refuses it.
+
 The changed decisions win over the same decision or promise in `grill/SPEC.md`. The model and the law follow the change.
 
 ## Check each law before you report
@@ -220,11 +223,12 @@ To read the Bend error of a law that is not accepted, run this in the law folder
 
 Your output file has these sections:
 
-- `## Invariants`: one line for each slug, in exactly this form: `- <slug>: <mark>: <reason>`. The mark is one of `new`, `same`, `changed`, or `weakened`.
+- `## Invariants`: one line for each slug, in exactly this form: `- <slug>: <mark>: <reason>`. The mark is one of `new`, `same`, `changed`, `weakened`, or `remodelled`.
   - `new`: a slug that the earlier laws did not have.
   - `same`: the sentence did not change.
   - `changed`: the sentence changed.
   - `weakened`: the sentence now allows a behavior that it forbade before. Name the behavior.
+  - `remodelled`: the law was untestable, and the model changed so that the model can test it. Name the state that you added.
 - `## Fixes`: one line for each fix round that you were given: `- fix <n>: <what changed, and which invariant>`. Write `none` in the first round.
 - `## Assumptions`: only when you made any.
 - `SUMMARY: <one sentence, at most 200 characters, on your result>`, directly above the last line.

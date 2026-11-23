@@ -97,6 +97,22 @@ describe("lawGenTask", () => {
     expect(lawGenTask({ ...base, round: 0, fixKind: "Free" })).not.toContain("Fix round");
   });
 
+  test("an untestable law names the cannot-test line and its ## Blocked text in place of a story", () => {
+    const t = lawGenTask({
+      ...base,
+      stories: [],
+      untestable: [{ slug: "one-btop", promise: "P1", blocked: "No mutant breaks the law." }],
+      round: 2,
+      fixKind: "NoNewRule",
+    });
+    expect(t).toContain(
+      "- Law one-btop (promise P1): the model cannot test it. Its invariant holds for every variant of the model. Make the invariant read the state, and add the missing state to the model.",
+    );
+    expect(t).toContain("  No mutant breaks the law.");
+    expect(t).not.toContain("Counterexample stories");
+    expect(t).toContain("mark is new, same, changed, weakened, or remodelled");
+  });
+
   test("NoNewRule has the exact fix line with its round", () => {
     expect(lawGenTask({ ...base, round: 2, fixKind: "NoNewRule" })).toContain("Fix round 2: no new rule. Remove the cause, or weaken the failed invariant.");
   });

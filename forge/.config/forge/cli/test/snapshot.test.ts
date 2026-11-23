@@ -170,6 +170,7 @@ test("verify: a running proof with a PASS result is Running with outcome Pass, a
   writeFileSync(join(verify, "prove-paid-once.md"), "STATUS: done\n");
   const dir = join(verify, "laws", "paid-once");
   mkdirSync(dir, { recursive: true });
+  writeLaws(dir, "paid-once");
   writeFileSync(join(dir, "result.md"), PASS_RESULT);
 
   const calls: string[] = [];
@@ -203,7 +204,7 @@ test("verify: a fix round that marks a law with a counterexample same or new is 
   addNode(run, "laws-r1", "law-generate");
   start(run, "laws-r1");
   write(join(verify, "model", "MODEL.bend"), "model\n");
-  for (const s of ["paid-once", "refund-once"]) write(join(verify, "laws", s, "LAWS.bend"), "laws\n");
+  for (const s of ["paid-once", "refund-once"]) write(join(verify, "laws", s, "LAWS.bend"), `import ../../model/MODEL.bend as M\n\nlaw ${s.replace(/-/g, "_")}:\n  {M.inv_${s.replace(/-/g, "_")}(M.init()) == True{} : Bool}\n`);
   write(join(currentCycleDir(run), "grill", "SPEC.md"), SPEC);
   // A fix round needs its ## Changed decisions section; the marks below decide the verdict of the round.
   write(join(verify, "laws.md"), LAWS + "## Changed decisions\nD1: paid-once rule | was: old | why: a second refund\nD2: refund-once rule | was: old | why: a second refund\n");
@@ -216,12 +217,25 @@ test("verify: a fix round that marks a law with a counterexample same or new is 
   expect(verifyView(run, fakeDeps()).snap.nodes[2]).toMatchObject({ role: "LawGen", outcome: { kind: "Pass" } });
 });
 
+/** The LAWS.bend of a slug: it uses its invariant as M.<name>, which a PASS proof needs. */
+function lawBend(slug: string): string {
+  const name = slug.replace(/-/g, "_");
+  return `import ../../model/MODEL.bend as M\n\nlaw ${name}:\n  {M.inv_${name}(M.init()) == True{} : Bool}\n`;
+}
+
+/** Writes the law and the mutant law of a proof folder, both using the invariant of the slug. */
+function writeLaws(dir: string, slug: string): void {
+  write(join(dir, "LAWS.bend"), lawBend(slug));
+  write(join(dir, "mutant", "LAWS.bend"), lawBend(slug));
+}
+
 /** A law-proof node started, with its law folder. Returns the folder. */
 function startedProof(run: Run, verify: string): string {
   lawGen(run, "laws-r0", { "paid-once": "new", "refund-once": "new" });
   addNode(run, "prove-paid-once", "law-proof", { slug: "paid-once" });
   start(run, "prove-paid-once");
   const dir = join(verify, "laws", "paid-once");
+  writeLaws(dir, "paid-once");
   write(join(dir, "result.md"), PASS_RESULT);
   return dir;
 }
@@ -296,6 +310,7 @@ test("verify: a Refused thrown by a check is that node's Broken 8 with the messa
   start(run, "prove-refund-once");
   for (const slug of ["paid-once", "refund-once"]) {
     const dir = join(verify, "laws", slug);
+    writeLaws(dir, slug);
     write(join(dir, "result.md"), PASS_RESULT);
     write(join(dir, "PROOF.bend"), "def L.x(): {==}\n");
     write(join(dir, "mutant", "PROOF.bend"), "def L.x(): {==}\n");
@@ -426,6 +441,7 @@ test("verify: a judged proof keeps its Pass; its result overwritten with a count
   writeFileSync(join(verify, "prove-paid-once.md"), "SUMMARY: ok\nSTATUS: done\n");
   const dir = join(verify, "laws", "paid-once");
   mkdirSync(dir, { recursive: true });
+  writeLaws(dir, "paid-once");
   writeFileSync(join(dir, "result.md"), PASS_RESULT);
   finish(run, "prove-paid-once", { kind: "Pass" }, { summary: "ok" });
   writeFileSync(join(dir, "result.md"), COUNTER);

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentPath } from "../src/env";
 import { setCheck } from "../src/config";
 import { defaultExec, installCommand, readSetup, runInstall, runTests, writeSetup, type ExecResult } from "../src/setup";
 import { setup } from "./helpers";
@@ -128,6 +129,19 @@ test("a command the program runs keeps the agent variables: FORGE_NODE and FORGE
     else process.env.FORGE_NODE = saved.node;
     if (saved.run === undefined) delete process.env.FORGE_RUN;
     else process.env.FORGE_RUN = saved.run;
+  }
+});
+
+test("a command of the program runs with the agent PATH, not the PATH the program started with", () => {
+  const before = process.env.PATH;
+  process.env.PATH = "/usr/bin:/bin";
+  try {
+    const r = defaultExec('printf %s "$PATH"', tmpdir());
+    expect(r.code).toBe(0);
+    expect(r.out).toBe(agentPath());
+    expect(r.out).not.toBe("/usr/bin:/bin");
+  } finally {
+    process.env.PATH = before;
   }
 });
 

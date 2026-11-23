@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { findRun } from "../src/append";
 import { init } from "../src/init";
 import { addRepos, branchRepos, childRepos, removeWorktrees } from "../src/repos";
-import { spawnNode } from "../src/spawn";
+import { allowedFor, spawnNode } from "../src/spawn";
 import { status } from "../src/status";
 import { runs } from "../src/registry";
 import { add, hcCalls, setup, toExec } from "./helpers";
@@ -99,19 +99,79 @@ describe("workspace mode", () => {
     expect(spawnSync("git", ["rev-parse", "--abbrev-ref", "@{upstream}"], { cwd: r.worktree }).status).not.toBe(0);
   });
 
-  test("an implement node runs in its repo's worktree; one without a repo is refused", () => {
+  test("an implement node runs in its repo's worktree", () => {
     const { env, root, ctx } = workspace({ api: "develop" });
     const run = init(ctx, root);
     addRepos(run, ["api"]);
     toExec(run);
     add(run, "node_add", "u-api", { wave: 100, files: ["api/src/a.ts"], repo: "api", role: "implement" });
-    add(run, "node_add", "u-bad", { wave: 100, files: ["x"], role: "implement" });
     spawnNode(run, "implement","u-api", "change api");
     const call = hcCalls(env).find((c) => c[0] === "run")!;
     expect(call[call.indexOf("--cwd") + 1]).toBe(join(root, "worktrees", "fix-abc-42", "api"));
-    expect(() => spawnNode(run, "implement","u-bad", "x")).toThrow(/needs data.repo/);
-    add(run, "node_add", "g-bad", { wave: 100, role: "check" });
-    expect(() => spawnNode(run, "check", "g-bad", "x")).toThrow(/needs data.repo/);
+  });
+
+  test("a workspace run with one repo: a node with no repo works in that repo", () => {
+    const { env, root, ctx } = workspace({ api: "develop" });
+    const run = init(ctx, root);
+    addRepos(run, ["api"]);
+    toExec(run);
+    add(run, "node_add", "u-solo", { wave: 100, files: ["api/src/a.ts"], role: "implement" });
+    spawnNode(run, "implement", "u-solo", "change api");
+    const call = hcCalls(env).find((c) => c[0] === "run")!;
+    expect(call[call.indexOf("--cwd") + 1]).toBe(join(root, "worktrees", "fix-abc-42", "api"));
+  });
+
+  test("a workspace run with one repo: the deny rules of a node with no repo come from that repo", () => {
+    const { root, ctx } = workspace({ api: "develop" });
+    const run = init(ctx, root);
+    addRepos(run, ["api"]);
+    toExec(run);
+    // The repo's own script: scriptDenies reads it from the folder the node works in.
+    writeFileSync(join(root, "worktrees", "fix-abc-42", "api", "package.json"), JSON.stringify({ scripts: { deploy: "echo x" } }));
+    add(run, "node_add", "u-solo", { wave: 100, files: ["api/src/a.ts"], role: "implement" });
+    expect(allowedFor(run, "u-solo", "npm run deploy")).toMatchObject({ allowed: false, deniedBy: "Bash(npm run deploy:*)" });
+  });
+
+  test("a workspace run with one repo: a grill node with no repo works at the workspace root", () => {
+    const { env, root, ctx } = workspace({ api: "develop" });
+    const run = init(ctx, root);
+    addRepos(run, ["api"]);
+    toExec(run);
+    add(run, "node_add", "g-solo", { wave: 100, role: "grill" });
+    spawnNode(run, "grill", "g-solo", "ask");
+    const call = hcCalls(env).find((c) => c[0] === "run")!;
+    expect(call[call.indexOf("--cwd") + 1]).toBe(root);
+  });
+
+  test("a workspace run with one repo: the root's scripts and the repo's scripts are denied for a node with no repo", () => {
+    const { root, ctx } = workspace({ api: "develop" });
+    const run = init(ctx, root);
+    addRepos(run, ["api"]);
+    toExec(run);
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { deploy: "echo x" } }));
+    writeFileSync(join(root, "worktrees", "fix-abc-42", "api", "package.json"), JSON.stringify({ scripts: { release: "echo x" } }));
+    add(run, "node_add", "u-both", { wave: 100, files: ["api/src/a.ts"], role: "implement" });
+    expect(allowedFor(run, "u-both", "npm run deploy")).toMatchObject({ allowed: false, deniedBy: "Bash(npm run deploy:*)" });
+    expect(allowedFor(run, "u-both", "npm run release")).toMatchObject({ allowed: false, deniedBy: "Bash(npm run release:*)" });
+  });
+
+  test("a workspace run with two repos: a node with no repo is still refused", () => {
+    const { root, ctx } = workspace({ api: "develop", web: "main" });
+    const run = init(ctx, root);
+    addRepos(run, ["api", "web"]);
+    toExec(run);
+    add(run, "node_add", "u-none", { wave: 100, files: ["x"], role: "implement" });
+    expect(() => spawnNode(run, "implement", "u-none", "x")).toThrow("in a workspace run, a implement node needs data.repo (one repo per node)");
+    add(run, "node_add", "c-none", { wave: 100, role: "check" });
+    expect(() => spawnNode(run, "check", "c-none", "x")).toThrow("in a workspace run, a check node needs data.repo (one repo per node)");
+  });
+
+  test("a workspace run with no repo worktree: an implement node with no repo is refused with a hint", () => {
+    const { root, ctx } = workspace({ api: "develop" });
+    const run = init(ctx, root);
+    toExec(run);
+    add(run, "node_add", "u-empty", { wave: 100, files: ["x"], role: "implement" });
+    expect(() => spawnNode(run, "implement", "u-empty", "x")).toThrow("in a workspace run, a implement node needs a repo worktree: this run has none (forge repo add <name>)");
   });
 
   test("units of two repos may use the same relative path (files carry the repo)", () => {

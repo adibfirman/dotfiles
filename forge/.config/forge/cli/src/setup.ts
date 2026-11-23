@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { Run } from "./append";
 import { runChecks } from "./checks";
+import { agentPath } from "./env";
 import { codeWorktrees } from "./repos";
 
 // Setup: the install and the test baseline. It runs once per worktree before any agent works. No model runs here.
@@ -23,9 +24,12 @@ export interface TestResult { repo: string; kind: "test" | "typecheck"; command:
 const INSTALL_LIMIT_MS = 15 * 60 * 1000;
 const TAIL_LINES = 20;
 
-/** The environment of a command that the program runs itself: a copy of the program's own environment, agent variables included. */
+/**
+ * The environment of a command that the program runs itself: a copy of the program's own environment, agent variables
+ * included. PATH is the agent PATH (env.ts): the driver starts with no user shell, so its own PATH has no nvm, pyenv, or goenv.
+ */
 export function programEnv(): NodeJS.ProcessEnv {
-  return { ...process.env };
+  return { ...process.env, PATH: agentPath() };
 }
 
 /** The default exec: `sh -c` with a 15 minute limit, in programEnv. A run over the limit counts as a failure. */

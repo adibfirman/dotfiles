@@ -79,7 +79,7 @@ function answer(env: Env, opts: Opts, id: string, slug: string | undefined): str
     const fix = /^laws-r([1-9]\d*)$/.test(id);
     write(join(verify, "laws.md"), LAWS_FOR(slugs, fix));
     write(join(verify, "model", "MODEL.bend"), fix && opts.fixModel !== undefined ? opts.fixModel : "model\n");
-    for (const s of slugs) write(join(verify, "laws", s, "LAWS.bend"), `laws ${s}\n`);
+    for (const s of slugs) write(join(verify, "laws", s, "LAWS.bend"), `import ../../model/MODEL.bend as M\n\nlaw ${s.replace(/-/g, "_")}:\n  {M.inv_${s.replace(/-/g, "_")}(M.init()) == True{} : Bool}\n`);
     const mark = (s: string) => (fix && opts.fixMarks?.[s]) || (fix && opts.cex?.includes(s) ? "changed: the rule is stricter" : "new: first rule");
     return `## Invariants\n${slugs.map((s) => `- ${s}: ${mark(s)}`).join("\n")}\n## Fixes\nnone\nSUMMARY: ${slugs.length} laws\n${OK}`;
   }
@@ -92,6 +92,7 @@ function answer(env: Env, opts: Opts, id: string, slug: string | undefined): str
     } else {
       write(join(folder, "PROOF.bend"), "def L.x(): {==}\n");
       write(join(folder, "mutant", "MODEL.bend"), "mutant model\n");
+      write(join(folder, "mutant", "LAWS.bend"), `import ../../model/MODEL.bend as M\n\nlaw ${slug.replace(/-/g, "_")}:\n  {M.inv_${slug.replace(/-/g, "_")}(M.init()) == True{} : Bool}\n`);
       write(join(folder, "mutant", "PROOF.bend"), "def X.x(): {==}\n");
       write(join(folder, "result.md"), PASS);
     }

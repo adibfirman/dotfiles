@@ -125,8 +125,8 @@ def C.cex_never_open():
 1. Write `PROOF.bend` in your work folder, with the import lines above. Try to prove the law. You often need helper defs. Prove them by cases, then by induction over the event list.
 2. Run exactly `forge bend <absolute law folder>`, alone. The law folder is `verify/laws/<slug>/`. It prints the last lines of Bend's output and one line `verdict: PASS`, `verdict: FAIL`, or `verdict: ERROR`. It saves the full output in `bend.out`. On `ERROR`, fix the code and run again.
 3. When the proof does not go through, look for a counterexample: a list of events after which the invariant is false. Write it in `cex/` with the two files above. The counterexample law states the invariant `== False{}` for that list. Run `forge bend <absolute law folder>/cex`. `verdict: PASS` there means that the counterexample is real.
-4. Mutation check, only after `verdict: PASS` in step 2. Copy the shared model to `mutant/MODEL.bend`, and remove one rule from `step`, one that should keep the invariant true. For example, make the second `OpenWin` add a window. Write `mutant/LAWS.bend` with a law that states the invariant `== False{}` for a list of events that breaks it in the mutant. Write `mutant/PROOF.bend` with `{==}`. Run `forge bend <absolute law folder>/mutant`. It must print `verdict: PASS`. That means the mutant is caught. When it prints anything else, try another rule to remove, up to 3 mutants in all. The shared `MODEL.bend` and `LAWS.bend` never change.
-5. When you have neither a proof nor a counterexample after 3 tries of each, stop. The result is `UNVERIFIED`.
+4. Mutation check, only after `verdict: PASS` in step 2. Copy the shared model to `mutant/MODEL.bend`, and remove one rule from `step`, one that should keep the invariant true. For example, make the second `OpenWin` add a window. Write `mutant/LAWS.bend` with a law that states the invariant `== False{}` for a list of events that breaks it in the mutant. Write `mutant/PROOF.bend` with `{==}`. Run `forge bend <absolute law folder>/mutant`. It must print `verdict: PASS`. That means the mutant is caught. When it prints anything else, try another rule to remove, up to 3 mutants in all. The shared `MODEL.bend` and `LAWS.bend` never change. The mutant law must use the same invariant as this law (the same `M.<name>`), or the program refuses the result. The mutant must not change the def of that invariant: remove a rule from `step`, and leave the invariant as it is.
+5. When you have neither a proof nor a counterexample after 3 tries of each, stop. The result is `UNVERIFIED`. When the proof passes but no mutant is caught after 3 tries, the result is `UNTESTABLE`, with `MUTATION: not caught`.
 
 ## Verdict lines
 
@@ -137,9 +137,9 @@ Write `result.md` in your work folder. Its first 2 lines are exactly these. Writ
 | The proof passes (`forge bend` of the law folder: `verdict: PASS`) and the mutant is caught (`verdict: PASS` in `mutant/`) | `PASS` | `caught` | `STATUS: done` |
 | A counterexample is real (`verdict: PASS` in `cex/`) | `COUNTEREXAMPLE` | `n/a` | `STATUS: done` |
 | Neither a proof nor a counterexample after the tries | `UNVERIFIED` | `n/a` | `STATUS: done` |
-| The proof passes, but no mutant is caught after 3 tries | `UNVERIFIED` | `n/a` | `STATUS: done` |
+| The proof passes, but no mutant is caught after 3 tries | `UNTESTABLE` | `not caught` | `STATUS: done` |
 
-Never write `VERDICT: PASS` with `MUTATION: not caught`. The program rejects that pair. A proof that passes but has no caught mutant is `UNVERIFIED`, and its reason goes under `## Blocked`.
+Never write `VERDICT: PASS` with `MUTATION: not caught`. The program rejects that pair. A proof that passes but has no caught mutant is `UNTESTABLE`, with `MUTATION: not caught`. Its reason goes under `## Blocked`: say why no mutant can break the law. The program accepts `UNTESTABLE` only with `MUTATION: not caught`, and only when the proof in the law folder passes.
 
 The first 2 lines of the file are exactly these, for example:
 
@@ -159,7 +159,7 @@ Then these sections:
   - what they see go wrong;
   - the reported bug, or the new risk that the design adds.
   Use plain words. Do not use Bend names here.
-- `## Blocked`: only for `UNVERIFIED`. What stops the proof, and what stops the counterexample.
+- `## Blocked`: only for `UNVERIFIED` and `UNTESTABLE`. For `UNVERIFIED`: what stops the proof, and what stops the counterexample. For `UNTESTABLE`: why no mutant can break the law.
 - `## Assumptions`: only when you made any.
 - Put the `SUMMARY` line and the last line in `result.md` itself. Do not copy the file anywhere.
 - `SUMMARY: <one sentence, at most 200 characters, on your result>`, directly above the last line.

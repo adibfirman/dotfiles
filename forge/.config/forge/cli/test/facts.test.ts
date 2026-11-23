@@ -4,7 +4,9 @@ import {
   changedLines,
   checkLaws,
   collectSteps,
+  constantInvariants,
   decisionLines,
+  defLines,
   findAnswers,
   invariantSlugs,
   lawMarks,
@@ -24,6 +26,7 @@ import {
   stepsOf,
   summaryOf,
   unreadableStepsOf,
+  usedInvariantNames,
   type Checks,
   type NodeInput,
 } from "../src/facts";
@@ -108,6 +111,11 @@ const lawGen = (over: Partial<Extract<NodeInput, { role: "law-generate" }>> = {}
   round: 0,
   changedBefore: [],
   cexSlugs: [],
+  untestableSlugs: [],
+  modelText: null,
+  modelSha: "h1",
+  prevModelSha: null,
+  lawTexts: [],
   ...over,
 });
 
@@ -127,6 +135,7 @@ const lawProof = (result: string | null, over: Partial<Extract<NodeInput, { role
   lawsPath: LAWS,
   stored: { model: "h1", laws: "h2" },
   result,
+  texts: { law: null, model: null, mutantLaw: null, mutantModel: null },
   ...over,
 });
 
@@ -547,7 +556,7 @@ test("law-generate: Bend rejects a LAWS.bend gives Broken 13, and lawCheck gets 
 
 test("law-proof: the hashes match and both checks pass gives Pass, and the checks get the folder and mutant", () => {
   const { checks, calls } = fakeChecks();
-  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), checks)).toEqual({ kind: "Pass" });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { texts: MUTANT_OK }), checks)).toEqual({ kind: "Pass" });
   expect(calls).toEqual([LAW_DIR, join(LAW_DIR, "mutant")]);
 });
 
@@ -597,9 +606,9 @@ test("law-proof: a COUNTEREXAMPLE with no cex/PROOF.bend gives Broken 8 and neve
 });
 
 test("law-proof: a failing folder check or mutant check gives Broken 8", () => {
-  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), fakeChecks({ check: () => "ERROR" }).checks)).toMatchObject({ kind: "Broken", sig: 8 });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { texts: MUTANT_OK }), fakeChecks({ check: () => "ERROR" }).checks)).toMatchObject({ kind: "Broken", sig: 8 });
   const mutantFail = fakeChecks({ check: (d) => (d.endsWith("mutant") ? "FAIL" : "PASS") });
-  expect(outcomeOf(lawProof(proofResult("PASS", "caught")), mutantFail.checks)).toMatchObject({ kind: "Broken", sig: 8 });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { texts: MUTANT_OK }), mutantFail.checks)).toMatchObject({ kind: "Broken", sig: 8 });
 });
 
 test("law-proof: COUNTEREXAMPLE with a Use case section and a passing cex check gives Cex", () => {
@@ -625,8 +634,8 @@ test("law-proof: UNVERIFIED gives Broken 7, no result file gives Broken 6", () =
 
 test("law-proof: a fresh result with a VERDICT, and an idle or gone agent, is judged with no output file", () => {
   const { checks, calls } = fakeChecks();
-  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { output: null, live: true, idle: true }), checks)).toEqual({ kind: "Pass" });
-  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { output: null, live: false }), checks)).toEqual({ kind: "Pass" });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { output: null, live: true, idle: true, texts: MUTANT_OK }), checks)).toEqual({ kind: "Pass" });
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { output: null, live: false, texts: MUTANT_OK }), checks)).toEqual({ kind: "Pass" });
   expect(calls).toEqual([LAW_DIR, join(LAW_DIR, "mutant"), LAW_DIR, join(LAW_DIR, "mutant")]);
 });
 
@@ -1032,4 +1041,182 @@ test("check: a cycle with no law is Broken 6 with its detail", () => {
 test("law-generate: a rejected LAWS.bend gives the last lines of Bend's output in the detail", () => {
   const { checks } = fakeChecks({ lawCheck: () => ({ ok: false, out: "a\nError: bad\n" }) });
   expect(outcomeOf(lawGen(), checks)).toEqual({ kind: "Broken", sig: 13, detail: "Bend rejects laws/no-loss/LAWS.bend: a | Error: bad" });
+});
+
+// A law that reads the state, its shared model, and a mutant whose step changed but whose invariant did not.
+const LAW_NO_LOSS = "import Base\nimport ../../model/MODEL.bend as M\n\nlaw no_loss:\n  for es: List<M.Ev>\n  {M.inv_no_loss(M.run(es, M.init())) == True{} : Bool}\n";
+const MODEL_NO_LOSS = "import Base\n\ndef inv_no_loss(s: State) -> Bool:\n  match s:\n    case S{n}:\n      False{}\n\ndef step(s: State, e: Ev) -> State:\n  s\n";
+const MUTANT_OK = { law: LAW_NO_LOSS, model: MODEL_NO_LOSS, mutantLaw: LAW_NO_LOSS, mutantModel: MODEL_NO_LOSS.replace("  s\n", "  S{0n}\n") };
+
+test("law-proof: a mutant that changes only step, and keeps the invariant, gives Pass", () => {
+  const { checks, calls } = fakeChecks();
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { texts: MUTANT_OK }), checks)).toEqual({ kind: "Pass" });
+  expect(calls).toEqual([LAW_DIR, join(LAW_DIR, "mutant")]);
+});
+
+test("law-proof: PASS with a mutant law that uses another invariant gives Broken 9, and no check runs", () => {
+  const { checks, calls } = fakeChecks();
+  const texts = { ...MUTANT_OK, mutantLaw: LAW_NO_LOSS.replace("inv_no_loss", "inv_other") };
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { texts }), checks)).toEqual({
+    kind: "Broken",
+    sig: 9,
+    detail: "the mutant does not break this law: mutant/LAWS.bend does not use inv_no_loss",
+  });
+  expect(calls).toEqual([]);
+});
+
+test("law-proof: PASS with a mutant that changed the def of the invariant gives Broken 9, and no check runs", () => {
+  const { checks, calls } = fakeChecks();
+  const texts = { ...MUTANT_OK, mutantModel: MODEL_NO_LOSS.replace("      False{}", "      True{}") };
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { texts }), checks)).toEqual({
+    kind: "Broken",
+    sig: 9,
+    detail: "the mutant changed the invariant inv_no_loss: remove a rule from step, do not change the invariant",
+  });
+  expect(calls).toEqual([]);
+});
+
+/** Checks where cex/PROOF.bend is missing, so the law has no real counterexample. */
+const NO_CEX = { sha: (p: string) => (p.includes("/cex/") ? null : shaOf(p)) };
+
+test("law-proof: UNTESTABLE with MUTATION: not caught and a confirmed proof gives Cex with the untestable flag, and no mutant check runs", () => {
+  const { checks, calls } = fakeChecks(NO_CEX);
+  const result = proofResult("UNTESTABLE", "not caught", "## Blocked\nNo mutant breaks the law.\n");
+  expect(outcomeOf(lawProof(result), checks)).toEqual({ kind: "Cex", untestable: true });
+  expect(calls).toEqual([LAW_DIR]);
+});
+
+test("law-proof: UNTESTABLE with an unconfirmed proof gives Broken 8, and UNTESTABLE with MUTATION: caught gives Broken 9", () => {
+  const bad = fakeChecks({ ...NO_CEX, check: () => "FAIL" });
+  expect(outcomeOf(lawProof(proofResult("UNTESTABLE", "not caught", "## Blocked\nx\n")), bad.checks)).toMatchObject({ kind: "Broken", sig: 8 });
+  const caught = fakeChecks(NO_CEX);
+  expect(outcomeOf(lawProof(proofResult("UNTESTABLE", "caught")), caught.checks)).toMatchObject({ kind: "Broken", sig: 9 });
+});
+
+test("law-proof: UNTESTABLE with a real counterexample in cex/ gives a plain Cex, with no untestable flag, and never hides it", () => {
+  const { checks, calls } = fakeChecks();
+  const result = proofResult("UNTESTABLE", "not caught", "## Blocked\nNo mutant breaks the law.\n");
+  expect(outcomeOf(lawProof(result), checks)).toEqual({ kind: "Cex" });
+  expect(calls).toEqual([join(LAW_DIR, "cex")]);
+});
+
+test("law-proof: a law that uses no invariant of the model gives Broken 9 on PASS, and the law-generate judge refuses it with Broken 3", () => {
+  const { checks, calls } = fakeChecks();
+  const comment = "import Base\nimport ../../model/MODEL.bend as M\n\nlaw no_loss:\n  for es: List<M.Ev>\n  # M.inv_no_loss is not used here\n  {True{} == True{} : Bool}\n";
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { texts: { ...MUTANT_OK, law: comment } }), checks)).toEqual({
+    kind: "Broken",
+    sig: 9,
+    detail: "the law uses no invariant of the model",
+  });
+  expect(calls).toEqual([]);
+  expect(outcomeOf(lawGen({ modelText: MODEL_NO_LOSS, lawTexts: [{ slug: "no-loss", text: comment }] }), checks)).toEqual({
+    kind: "Broken",
+    sig: 3,
+    detail: "law no-loss uses no invariant of the model: put the invariant in MODEL.bend and use it as M.<name>",
+  });
+});
+
+test("law-proof: a mutant law that names the invariant only in a comment does not break the law, so PASS gives Broken 9", () => {
+  const { checks, calls } = fakeChecks();
+  const commentOnly = "import Base\nimport ../../model/MODEL.bend as M\n\nlaw no_loss:\n  for es: List<M.Ev>\n  # M.inv_no_loss is named only here\n  {True{} == True{} : Bool}\n";
+  const texts = { ...MUTANT_OK, mutantLaw: commentOnly };
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { texts }), checks)).toEqual({
+    kind: "Broken",
+    sig: 9,
+    detail: "the mutant does not break this law: mutant/LAWS.bend does not use inv_no_loss",
+  });
+  expect(calls).toEqual([]);
+});
+
+/** A model whose invariant has a column-0 comment in the middle of its def: the body after the comment still belongs to the def. */
+const MODEL_COL0 = "import Base\n\ndef inv_no_loss(s: State) -> Bool:\n  match s:\n    case S{n}:\n# note\n      False{}\n\ndef step(s: State, e: Ev) -> State:\n  s\n";
+
+test("law-proof: a column-0 comment inside a def does not end it, so a changed body after it is Broken 9, and a changed comment alone is not", () => {
+  const { checks } = fakeChecks();
+  const changedBody = { ...MUTANT_OK, model: MODEL_COL0, mutantModel: MODEL_COL0.replace("      False{}", "      True{}") };
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { texts: changedBody }), checks)).toEqual({
+    kind: "Broken",
+    sig: 9,
+    detail: "the mutant changed the invariant inv_no_loss: remove a rule from step, do not change the invariant",
+  });
+  const changedComment = { ...MUTANT_OK, model: MODEL_COL0, mutantModel: MODEL_COL0.replace("# note", "# another note") };
+  expect(outcomeOf(lawProof(proofResult("PASS", "caught"), { texts: changedComment }), checks)).toEqual({ kind: "Pass" });
+});
+
+test("law-generate: a column-0 comment inside a def does not hide an always-true body after it: Broken 3", () => {
+  const { checks } = fakeChecks();
+  const modelText = "import Base\n\ndef inv_no_loss(s: State) -> Bool:\n# note\n  True{}\n\ndef step(s: State, e: Ev) -> State:\n  s\n";
+  expect(outcomeOf(lawGen({ modelText, lawTexts: [{ slug: "no-loss", text: LAW_NO_LOSS }] }), checks)).toEqual({
+    kind: "Broken",
+    sig: 3,
+    detail: "the invariant inv_no_loss is always true, so law no-loss tests nothing: make it read the state",
+  });
+});
+
+test("usedInvariantNames: lower-case names used as M.<name>, without run, init, step, or a comment", () => {
+  expect(usedInvariantNames("for es: List<M.Ev>\n  {M.inv_a(M.run(es, M.init())) == True{} : Bool}")).toEqual(["inv_a"]);
+  expect(usedInvariantNames("# M.inv_a is not used\n  {M.inv_b(M.step(s, e)) : Bool} # M.inv_c")).toEqual(["inv_b"]);
+  expect(usedInvariantNames("  {M.inv_a(s) == True{} : Bool}\n  {M.inv_a(s) == True{} : Bool}")).toEqual(["inv_a"]);
+});
+
+test("defLines: the def line and its body, with each comment removed; a column-0 comment is not a line and does not end the def", () => {
+  const text = "def inv_a(s: State) -> Bool: # the invariant\n  match s:\n# note\n    case S{n}:\n      False{} # no\n\ndef step(s: State, e: Ev) -> State:\n  s\n";
+  expect(defLines(text, "inv_a")).toEqual(["def inv_a(s: State) -> Bool: ", "  match s:", "    case S{n}:", "      False{} ", ""]);
+  expect(defLines(text, "missing")).toBeNull();
+});
+
+test("constantInvariants: a name used by two laws is reported once, with the slug of the first law", () => {
+  const laws = [
+    { slug: "one", text: LAW_NO_LOSS },
+    { slug: "two", text: LAW_NO_LOSS },
+  ];
+  const modelText = MODEL_CONST;
+  expect(constantInvariants(modelText, laws)).toEqual([{ name: "inv_no_loss", slug: "one" }]);
+});
+
+// law-generate: a constant invariant, and the remodelled mark
+
+const MODEL_CONST = "import Base\n\ndef inv_no_loss(s: State) -> Bool:\n  # always true\n\n  True{}\n\ndef step(s: State, e: Ev) -> State:\n  s\n";
+
+test("law-generate: an invariant that is always True{} gives Broken 3 with the detail, and one that reads the state passes", () => {
+  const { checks } = fakeChecks();
+  const lawTexts = [{ slug: "no-loss", text: LAW_NO_LOSS }];
+  expect(outcomeOf(lawGen({ modelText: MODEL_CONST, lawTexts }), checks)).toEqual({
+    kind: "Broken",
+    sig: 3,
+    detail: "the invariant inv_no_loss is always true, so law no-loss tests nothing: make it read the state",
+  });
+  expect(outcomeOf(lawGen({ modelText: MODEL_NO_LOSS, lawTexts }), checks)).toEqual({ kind: "Pass" });
+});
+
+const REMODEL_OUT = done("## Invariants\n- no-loss: remodelled: the model cannot test it\n## Fixes\n- fix 2: the state counts the windows");
+
+/** A fix round where no-loss is untestable and remodelled, with no line under ## Changed decisions. */
+const remodelRound = (over: Partial<Extract<NodeInput, { role: "law-generate" }>> = {}): NodeInput =>
+  lawGen({ output: REMODEL_OUT, round: 2, lawsMd: FIX_MD([]), cexSlugs: ["no-loss"], untestableSlugs: ["no-loss"], modelSha: "new", prevModelSha: "old", ...over });
+
+test("law-generate: a remodelled untestable law with a changed model passes in fix rounds 2 and 3, with no Changed decisions line", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(remodelRound(), checks)).toEqual({ kind: "Pass" });
+  expect(outcomeOf(remodelRound({ round: 3 }), checks)).toEqual({ kind: "Pass" });
+});
+
+test("law-generate: remodelled with an unchanged model gives Broken 3, and remodelled on a real counterexample law gives Broken 3", () => {
+  const { checks } = fakeChecks();
+  expect(outcomeOf(remodelRound({ prevModelSha: "new" }), checks)).toEqual({
+    kind: "Broken",
+    sig: 3,
+    detail: "no-loss is marked remodelled, but MODEL.bend has no changed hash in this round",
+  });
+  expect(outcomeOf(remodelRound({ untestableSlugs: [] }), checks)).toEqual({
+    kind: "Broken",
+    sig: 3,
+    detail: "no-loss is marked remodelled, but its last proof is not untestable",
+  });
+});
+
+test("lawMarks reads the remodelled mark", () => {
+  expect(lawMarks("## Invariants\n- no-loss: remodelled: the model cannot test it\n")).toEqual(
+    new Map([["no-loss", { mark: "remodelled", reason: "the model cannot test it" }]]),
+  );
 });

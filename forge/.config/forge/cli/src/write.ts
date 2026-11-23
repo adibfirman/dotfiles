@@ -91,7 +91,7 @@ export function findTask(a: { roundPath: string; questions: string[] }): string 
 }
 
 /** The task of a law-generate node: the spec, the round, the fix kind line, the counterexample stories, the earlier model results. */
-export function lawGenTask(a: { specPath: string; round: number; fixKind: FixKind; stories: string[]; earlierResults: string[]; lawsPath: string; currentLawsPath: string | null; modelPath: string; lawsRoot: string }): string {
+export function lawGenTask(a: { specPath: string; round: number; fixKind: FixKind; stories: string[]; untestable?: { slug: string; promise: string; blocked: string }[]; earlierResults: string[]; lawsPath: string; currentLawsPath: string | null; modelPath: string; lawsRoot: string }): string {
   const lines = [
     `# Task: write the invariants and the laws, round ${a.round}`,
     "",
@@ -100,12 +100,19 @@ export function lawGenTask(a: { specPath: string; round: number; fixKind: FixKin
     "Each law states one promise, in the words of the promise, and nothing more. The model has only the rules marked modelled. Never add a guard that no decision states.",
     `Write the shared model MODEL.bend at: ${a.modelPath}`,
     `Write one LAWS.bend for each invariant at: ${a.lawsRoot}/<slug>/LAWS.bend`,
-    "Your output has the section ## Invariants with one line per slug `- <slug>: <mark>: <reason>`, where mark is new, same, changed, or weakened. Then the section ## Fixes, then a SUMMARY line and a STATUS line.",
+    "Your output has the section ## Invariants with one line per slug `- <slug>: <mark>: <reason>`, where mark is new, same, changed, weakened, or remodelled. Then the section ## Fixes, then a SUMMARY line and a STATUS line.",
   ];
   if (a.currentLawsPath) lines.push(`The laws before this round: read this file first: ${a.currentLawsPath}`);
   if (a.stories.length) {
     lines.push("", "Counterexample stories:");
     for (const s of a.stories) lines.push(`- ${s}`);
+  }
+  if (a.untestable?.length) {
+    lines.push("", "Untestable laws: mark each one remodelled, and change the model in this round.");
+    for (const u of a.untestable) {
+      lines.push(`- Law ${u.slug} (promise ${u.promise}): the model cannot test it. Its invariant holds for every variant of the model. Make the invariant read the state, and add the missing state to the model.`);
+      lines.push("  Its ## Blocked text:", ...u.blocked.split("\n").map((l) => `  ${l}`));
+    }
   }
   if (a.earlierResults.length) {
     lines.push("", "Earlier model results:");

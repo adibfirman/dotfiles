@@ -4,7 +4,7 @@ import { join } from "node:path";
 // passes their text in, and passes the machine checks in as functions. This module reads no file and starts no program.
 
 export type Outcome =
-  | { kind: "Waiting" } | { kind: "Pass" } | { kind: "More" } | { kind: "Cex" } | { kind: "Fault" }
+  | { kind: "Waiting" } | { kind: "Pass" } | { kind: "More" } | { kind: "Cex"; untestable?: boolean } | { kind: "Fault" }
   | { kind: "Retry" } | { kind: "GiveUp" } | { kind: "Broken"; sig: number; detail?: string };
 
 /** The machine checks the caller gives. */
@@ -31,8 +31,8 @@ interface Base {
 export type NodeInput =
   | (Base & { role: "grill"; roundText: string | null; specText: string | null; last: boolean })
   | (Base & { role: "find-proof"; roundText: string | null })
-  | (Base & { role: "law-generate"; lawsMd: string | null; specText: string | null; modelExists: boolean; lawsRoot: string; lawFiles: string[]; slugsBefore: string[]; round: number; changedBefore: ChangedLine[]; cexSlugs: string[] })
-  | (Base & { role: "law-proof"; dir: string; modelPath: string; lawsPath: string; stored: { model: string; laws: string }; result: string | null })
+  | (Base & { role: "law-generate"; lawsMd: string | null; specText: string | null; modelExists: boolean; lawsRoot: string; lawFiles: string[]; slugsBefore: string[]; round: number; changedBefore: ChangedLine[]; cexSlugs: string[]; untestableSlugs: string[]; modelText: string | null; modelSha: string | null; prevModelSha: string | null; lawTexts: { slug: string; text: string }[] })
+  | (Base & { role: "law-proof"; dir: string; modelPath: string; lawsPath: string; stored: { model: string; laws: string }; result: string | null; texts: { law: string | null; model: string | null; mutantLaw: string | null; mutantModel: string | null } })
   | (Base & { role: "brief"; planText: string | null; briefIds: string[] })
   | (Base & { role: "implement" })
   | (Base & { role: "check"; lawSlugs: string[] })
@@ -257,7 +257,7 @@ export function specDecisions(text: string): SpecDecision[] {
 }
 
 export interface LawMark {
-  mark: "new" | "same" | "changed" | "weakened";
+  mark: "new" | "same" | "changed" | "weakened" | "remodelled";
   reason: string;
 }
 
@@ -265,7 +265,7 @@ export interface LawMark {
 export function lawMarks(text: string): Map<string, LawMark> {
   const marks = new Map<string, LawMark>();
   for (const raw of section(text, /^Invariants$/i) ?? []) {
-    const m = /^- ([a-z0-9][a-z0-9-]*):\s*(new|same|changed|weakened)\b:?\s*(.*\S)?\s*$/.exec(plain(raw));
+    const m = /^- ([a-z0-9][a-z0-9-]*):\s*(new|same|changed|weakened|remodelled)\b:?\s*(.*\S)?\s*$/.exec(plain(raw));
     if (m) marks.set(m[1], { mark: m[2] as LawMark["mark"], reason: m[3] ?? "" });
   }
   return marks;
@@ -274,6 +274,68 @@ export function lawMarks(text: string): Map<string, LawMark> {
 /** The slugs of laws.md, in order (see `specInvariants`). */
 export function invariantSlugs(lawsMd: string): string[] {
   return specInvariants(lawsMd).map((i) => i.slug);
+}
+
+/** One line without its `#` comment. The one helper that strips comments for every Bend text read here. */
+export function stripComment(line: string): string {
+  return line.replace(/#.*$/, "");
+}
+
+/** The names of the shared model that a law text uses as `M.<name>`: lower case, without run, init, and step. Comments do not count. */
+export function usedInvariantNames(text: string): string[] {
+  const out = new Set<string>();
+  for (const line of text.split("\n")) {
+    for (const m of stripComment(line).matchAll(/\bM\.([a-z][A-Za-z0-9_]*)\b/g)) {
+      if (!["run", "init", "step"].includes(m[1])) out.add(m[1]);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * The lines of one top-level def, each without its comment: its def line, then the lines up to the next line that is not
+ * indented and not empty. A comment-only line never ends the def, and it is not in the result. Null when the text has no def of that name.
+ */
+export function defLines(text: string, name: string): string[] | null {
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => new RegExp(`^def ${name}\\b`).test(l));
+  if (start < 0) return null;
+  const out = [stripComment(lines[start])];
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\s*#/.test(lines[i])) continue;
+    if (lines[i].trim() !== "" && !/^\s/.test(lines[i])) break;
+    out.push(stripComment(lines[i]));
+  }
+  return out;
+}
+
+/** The text of a def with trailing spaces removed from each line, or null for no def. */
+const defText = (lines: string[] | null): string | null => (lines === null ? null : lines.map((l) => l.trimEnd()).join("\n"));
+
+/**
+ * True when a def returns Bool and its body is only `True{}`, not counting comments and empty lines. The lines come from defLines.
+ * This static check covers only the one-line `True{}` body. Other forms that are always true are not seen here: the mutant
+ * check of the law-proof rules stops them, because no mutant can break such an invariant.
+ */
+function isConstantTrue(lines: string[]): boolean {
+  if (!/->\s*Bool\s*:/.test(lines[0])) return false;
+  const body = lines.slice(1).map((l) => stripComment(l).trim()).filter((l) => l !== "");
+  return body.length === 1 && body[0] === "True{}";
+}
+
+/** The invariants of the model that a law uses and that are always True{}: each name with the slug of the first law that uses it. */
+export function constantInvariants(modelText: string, laws: { slug: string; text: string }[]): { name: string; slug: string }[] {
+  const out: { name: string; slug: string }[] = [];
+  const seen = new Set<string>();
+  for (const law of laws) {
+    for (const name of usedInvariantNames(law.text)) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const d = defLines(modelText, name);
+      if (d !== null && isConstantTrue(d)) out.push({ name, slug: law.slug });
+    }
+  }
+  return out;
 }
 
 /** The promises of a spec: the `P<n>: <sentence>` lines under `## 3.`, read like the decisions (specDecisions). */
@@ -540,7 +602,10 @@ function proofAnswered(input: Extract<NodeInput, { role: "law-proof" }>): boolea
   return !input.live || input.idle === true;
 }
 
-const PROOF_VERDICTS = ["PASS", "COUNTEREXAMPLE", "UNVERIFIED"];
+const PROOF_VERDICTS = ["PASS", "COUNTEREXAMPLE", "UNVERIFIED", "UNTESTABLE"];
+
+/** The text of the law files of a law-proof node: the shared LAWS.bend and the mutant's, and both models. Null for a missing file. */
+type LawTexts = { law: string | null; model: string | null; mutantLaw: string | null; mutantModel: string | null };
 
 /** The summary of a law-proof answer: its SUMMARY line, else one built from the slug, the verdict, and the mutant. */
 export function proofSummary(result: string, slug: string): string {
@@ -688,7 +753,9 @@ function lawGenOutcome(input: Extract<NodeInput, { role: "law-generate" }>, text
   const changes = changedLines(lawsMd);
   const carried = (c: ChangedLine): boolean => input.changedBefore.some((b) => b.text === c.text);
   if (input.round >= 1) {
-    if (changes.length === 0) return broken(6, "## Changed decisions is missing or empty in a fix round");
+    // A remodelled law needs no line under ## Changed decisions, so a round with only remodelled laws may have none.
+    const anyRemodelled = [...lawMarks(text).values()].some((m) => m.mark === "remodelled");
+    if (changes.length === 0 && !anyRemodelled) return broken(6, "## Changed decisions is missing or empty in a fix round");
     for (const b of input.changedBefore) {
       if (!changes.some((c) => c.id === b.id)) return broken(6, `## Changed decisions: the change of ${b.id} from the earlier round is missing`);
     }
@@ -712,10 +779,24 @@ function lawGenOutcome(input: Extract<NodeInput, { role: "law-generate" }>, text
   }
   const marks = lawMarks(text);
   if (!input.modelExists) return broken(6, "verify/model/MODEL.bend is missing");
+  // An invariant that is always True{} tests nothing. The law that uses it is refused here, at the LAWS step.
+  const bad = constantInvariants(input.modelText ?? "", input.lawTexts)[0];
+  if (bad !== undefined) return broken(3, `the invariant ${bad.name} is always true, so law ${bad.slug} tests nothing: make it read the state`);
+  // A law that uses no def of the model tests nothing either: the same code, refused at the LAWS step.
+  for (const law of input.lawTexts) {
+    if (usedInvariantNames(law.text).length === 0) {
+      return broken(3, `law ${law.slug} uses no invariant of the model: put the invariant in MODEL.bend and use it as M.<name>`);
+    }
+  }
   for (const slug of slugs) {
     if (!marks.has(slug)) return broken(6, `## Invariants has no mark for ${slug}`);
     if (!input.lawFiles.includes(slug)) return broken(6, `laws/${slug}/LAWS.bend is missing`);
     const mark = marks.get(slug)?.mark;
+    if (mark === "remodelled") {
+      // Only a law whose last proof is untestable may be remodelled, and the model must change in this round.
+      if (!input.untestableSlugs.includes(slug)) return broken(3, `${slug} is marked remodelled, but its last proof is not untestable`);
+      if (input.modelSha === null || input.modelSha === input.prevModelSha) return broken(3, `${slug} is marked remodelled, but MODEL.bend has no changed hash in this round`);
+    }
     if (mark === "weakened") {
       const promises = idList(invariants.find((i) => i.slug === slug)?.promise ?? "");
       if (!changes.some((c) => c.id.startsWith("P") && promises.includes(c.id))) {
@@ -742,7 +823,7 @@ function tail(out: string): string {
 function lawProofOutcome(input: Extract<NodeInput, { role: "law-proof" }>, checks: Checks): Outcome {
   if (checks.sha(input.modelPath) !== input.stored.model) return broken(11, "MODEL.bend changed after the law-generate round");
   if (checks.sha(input.lawsPath) !== input.stored.laws) return broken(11, "LAWS.bend changed after the law-generate round");
-  return proofOutcome(input.result, input.dir, input.modelPath, checks);
+  return proofOutcome(input.result, input.dir, input.modelPath, checks, input.texts);
 }
 
 /** The first line with the label and one of the values, or null. */
@@ -758,12 +839,21 @@ function verdictOf(text: string, label: string, values: string[]): string | null
  * The proof rules of the law-proof node (signature codes 6, 7, 8, 9, and the Cex and Pass outcomes). A file that is
  * missing is a Broken outcome, never an error: each existence check uses the sha, which is null for a missing file.
  */
-function proofOutcome(result: string | null, dir: string, modelPath: string, checks: Checks): Outcome {
+function proofOutcome(result: string | null, dir: string, modelPath: string, checks: Checks, texts: LawTexts): Outcome {
   if (result === null) return broken(6, "result.md is missing");
-  const verdict = verdictOf(result, "VERDICT", ["PASS", "COUNTEREXAMPLE", "UNVERIFIED"]);
+  const verdict = verdictOf(result, "VERDICT", ["PASS", "COUNTEREXAMPLE", "UNVERIFIED", "UNTESTABLE"]);
   const mutation = verdictOf(result, "MUTATION", ["caught", "not caught", "n/a"]);
   if (!verdict || !mutation) return broken(6, "result.md has no VERDICT or no MUTATION line");
   if (verdict === "UNVERIFIED") return broken(7, "Bend could not verify the law");
+  // UNTESTABLE: the proof passes, and no mutant is caught. The model cannot test the law, so the law goes back to the LAWS step.
+  if (verdict === "UNTESTABLE") {
+    // A real counterexample in cex/ wins: the law is a plain Cex, so the untestable flag never hides it.
+    if (checks.sha(join(dir, "cex", "PROOF.bend")) !== null && checks.check(join(dir, "cex")) === "PASS") return { kind: "Cex" };
+    if (mutation !== "not caught") return broken(9, "an UNTESTABLE result needs MUTATION: not caught");
+    if (checks.sha(join(dir, "PROOF.bend")) === null) return broken(8, "PROOF.bend is missing");
+    if (checks.check(dir) !== "PASS") return broken(8, "Bend does not confirm the proof of the law folder for UNTESTABLE");
+    return { kind: "Cex", untestable: true };
+  }
   if (verdict === "PASS") {
     if (mutation === "not caught") return broken(9, "the mutant was not caught, so the model is vacuous");
     if (mutation !== "caught") return broken(9, "a PASS needs MUTATION: caught");
@@ -771,6 +861,17 @@ function proofOutcome(result: string | null, dir: string, modelPath: string, che
     if (mutantModel !== null && mutantModel === checks.sha(modelPath)) return broken(9, "the mutant model equals the model");
     if (checks.sha(join(dir, "PROOF.bend")) === null) return broken(8, "PROOF.bend is missing");
     if (checks.sha(join(dir, "mutant", "PROOF.bend")) === null) return broken(9, "mutant/ has no PROOF.bend");
+    // The mutant must break an invariant that this law uses, and must not change that invariant's def.
+    const shared = usedInvariantNames(texts.law ?? "");
+    if (shared.length === 0) return broken(9, "the law uses no invariant of the model");
+    const mutantUses = new Set(usedInvariantNames(texts.mutantLaw ?? ""));
+    const used = shared.filter((n) => mutantUses.has(n));
+    if (used.length === 0) return broken(9, `the mutant does not break this law: mutant/LAWS.bend does not use ${shared.join(", ")}`);
+    for (const n of used) {
+      if (defText(defLines(texts.mutantModel ?? "", n)) !== defText(defLines(texts.model ?? "", n))) {
+        return broken(9, `the mutant changed the invariant ${n}: remove a rule from step, do not change the invariant`);
+      }
+    }
     if (checks.check(dir) !== "PASS") return broken(8, "Bend does not confirm the PASS verdict for PROOF.bend");
     if (checks.check(join(dir, "mutant")) !== "PASS") return broken(8, "Bend does not confirm the PASS verdict for mutant/");
     return { kind: "Pass" };

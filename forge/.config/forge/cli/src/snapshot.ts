@@ -268,7 +268,7 @@ function failOutcome(c: Ctx, id: string): Outcome {
   const code = i < 0 ? undefined : c.events[i].data?.code;
   const detail = i < 0 ? undefined : c.events[i].data?.detail;
   const extra = typeof detail === "string" ? { detail } : {};
-  if (code === 1) return { kind: "Cex" };
+  if (code === 1) return i >= 0 && c.events[i].data?.untestable === true ? { kind: "Cex", untestable: true } : { kind: "Cex" };
   if (typeof code === "number") return { kind: "Broken", sig: code, ...extra };
   return { kind: "Broken", sig: 4, ...extra };
 }
@@ -350,6 +350,23 @@ function counterexampleSlugs(c: Ctx): string[] {
   });
 }
 
+/** The slugs whose newest proof node failed as untestable: the model cannot test the law. */
+function untestableSlugs(c: Ctx): string[] {
+  return counterexampleSlugs(c).filter((slug) => {
+    const proofs = c.entries.filter((o) => o.core === "Proof" && o.slug === slug);
+    const o = failOutcome(c, proofs[proofs.length - 1].id);
+    return o.kind === "Cex" && o.untestable === true;
+  });
+}
+
+/** The model hash that a done law-generate node stored when it was judged, or null when it stored none. */
+function storedModelSha(c: Ctx, id: string): string | null {
+  const h = doneData(c, id)?.hashes;
+  if (h === null || typeof h !== "object") return null;
+  const model = (h as Record<string, unknown>).model;
+  return typeof model === "string" && model !== "" ? model : null;
+}
+
 /** The input of the judge for one node: its files, read by the rules of the role. `agent` is the state of its agent, or null. */
 function nodeInput(c: Ctx, e: Entry, agent: AgentState | null): NodeInput {
   const base = { output: readFresh(c, join(c.phaseDir, `${e.id}.md`), e.id), live: agent !== null && agent !== "gone", idle: agent === "idle" };
@@ -371,18 +388,25 @@ function nodeInput(c: Ctx, e: Entry, agent: AgentState | null): NodeInput {
       const round = roundOf ? Number(roundOf[1]) : 0;
       // The copy of laws.md that the driver made before this round started: the changes of the earlier rounds.
       const before = round === 0 ? "" : readOpt(join(c.cycleDir, "verify", `laws.r${round}.md`)) ?? "";
+      const modelPath = join(c.cycleDir, "verify", "model", "MODEL.bend");
+      const lawFiles = dirsIn(lawsRoot).filter((s) => existsSync(join(lawsRoot, s, "LAWS.bend")));
       return {
         ...base,
         role: "law-generate",
         lawsMd: readOpt(join(c.cycleDir, "verify", "laws.md")),
         specText: readOpt(join(c.cycleDir, "grill", "SPEC.md")),
-        modelExists: existsSync(join(c.cycleDir, "verify", "model", "MODEL.bend")),
+        modelExists: existsSync(modelPath),
         lawsRoot,
-        lawFiles: dirsIn(lawsRoot).filter((s) => existsSync(join(lawsRoot, s, "LAWS.bend"))),
+        lawFiles,
         slugsBefore: prev ? [...marksOf(c, prev).keys()] : [],
         round,
         changedBefore: changedLines(before),
         cexSlugs: counterexampleSlugs(c),
+        untestableSlugs: untestableSlugs(c),
+        modelText: readOpt(modelPath),
+        modelSha: c.deps.sha(modelPath),
+        prevModelSha: prev ? storedModelSha(c, prev.id) : null,
+        lawTexts: lawFiles.map((slug) => ({ slug, text: readOpt(join(lawsRoot, slug, "LAWS.bend")) ?? "" })),
       };
     }
     case "law-proof": {
@@ -396,6 +420,12 @@ function nodeInput(c: Ctx, e: Entry, agent: AgentState | null): NodeInput {
         lawsPath: join(dir, "LAWS.bend"),
         stored: { model: h.model, laws: h.laws[e.slug as string] ?? "" },
         result: readFresh(c, join(dir, "result.md"), e.id),
+        texts: {
+          law: readOpt(join(dir, "LAWS.bend")),
+          model: readOpt(join(c.cycleDir, "verify", "model", "MODEL.bend")),
+          mutantLaw: readOpt(join(dir, "mutant", "LAWS.bend")),
+          mutantModel: readOpt(join(dir, "mutant", "MODEL.bend")),
+        },
       };
     }
     case "brief":

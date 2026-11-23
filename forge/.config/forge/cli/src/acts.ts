@@ -7,7 +7,7 @@ import { oldInputs } from "./agents";
 import { commandLike, projectSetup, projectSetupTries, rawSetup, setSetup } from "./config";
 import type { Act, FixKind, SnapNode } from "./core";
 import type { Data, Event } from "./events";
-import { changedLines, checkLaws, collectSteps, decisionLines, hasSection, invariantSlugs, labelled, lawMarks, mergedChanges, outcomeOf, promiseLines, proofSummary, roundQuestions, sigText, specDecisions, specInvariants, specPromises, statusOf, summaryOf, type Checks, type PlanLine, unreadableStepsOf } from "./facts";
+import { changedLines, checkLaws, collectSteps, decisionLines, hasSection, idList, invariantSlugs, labelled, lawMarks, mergedChanges, outcomeOf, promiseLines, proofSummary, roundQuestions, sigText, specDecisions, specInvariants, specPromises, statusOf, summaryOf, type Checks, type PlanLine, unreadableStepsOf } from "./facts";
 import { codeWorktrees, runMeta, runOptions, updateMeta } from "./repos";
 import { refsIndexPath } from "./refs";
 import { defaultExec, readSetup, runInstall, runTests, writeSetup, type SetupState } from "./setup";
@@ -310,7 +310,23 @@ function addLawGen(c: Ctx, fix: FixKind): void {
   // The laws the round starts from: a copy, so a half-written laws.md cannot change the list while the round runs.
   if (existsSync(join(c.phaseDir, "laws.md"))) copyFileSync(join(c.phaseDir, "laws.md"), join(c.phaseDir, `laws.r${n}.md`));
   const fixesDir = join(c.phaseDir, "fixes");
-  const stories = existsSync(fixesDir) ? readdirSync(fixesDir).filter((f) => f.endsWith(`-r${n}.md`)).sort().map((f) => join(fixesDir, f)) : [];
+  // A fix file of an untestable law goes to the untestable list, not to the stories: its text is the ## Blocked section.
+  const invariants = specInvariants(readOpt(join(c.phaseDir, "laws.md")) ?? "");
+  const stories: string[] = [];
+  const untestable: { slug: string; promise: string; blocked: string }[] = [];
+  for (const f of existsSync(fixesDir) ? readdirSync(fixesDir).filter((f) => f.endsWith(`-r${n}.md`)).sort() : []) {
+    const text = readOpt(join(fixesDir, f)) ?? "";
+    if (!/^VERDICT:\s*UNTESTABLE\s*$/m.test(text)) {
+      stories.push(join(fixesDir, f));
+      continue;
+    }
+    const slug = f.slice(0, -`-r${n}.md`.length);
+    untestable.push({
+      slug,
+      promise: idList(invariants.find((i) => i.slug === slug)?.promise ?? "")[0] ?? "(no promise)",
+      blocked: sectionText(text, "## Blocked") ?? "(no Blocked text)",
+    });
+  }
   const earlierResults = c.laws.map((l) => join(c.phaseDir, "laws", l.slug, "result.md")).filter((p) => existsSync(p));
   addNode(c, id, "law-generate");
   const currentLaws = join(c.phaseDir, "laws.md");
@@ -320,6 +336,7 @@ function addLawGen(c: Ctx, fix: FixKind): void {
     round: n,
     fixKind: fix,
     stories,
+    untestable,
     earlierResults,
     lawsPath: currentLaws,
     currentLawsPath: existsSync(priorLaws) ? priorLaws : null,
@@ -489,7 +506,8 @@ function judgeFail(c: Ctx, n: number, code: number): void {
   }
   const outcome = snapNodeOf(c, n).outcome;
   const detail = outcome.kind === "Broken" ? outcome.detail : undefined;
-  appendEvent(c.run, { kind: "node_fail", node: v.id, data: { sig, code, ...(detail !== undefined ? { detail } : {}) } });
+  const untestable = outcome.kind === "Cex" && outcome.untestable === true;
+  appendEvent(c.run, { kind: "node_fail", node: v.id, data: { sig, code, ...(detail !== undefined ? { detail } : {}), ...(untestable ? { untestable: true } : {}) } });
   closeTerminal(c.cycleDir, nodeSpawnId(v.id, v.gen));
   drainQueue(c.run);
   note(c, "fail", v.id, detail ? `${sig}: ${detail}` : sig);
@@ -649,7 +667,7 @@ export function writeReportFile(cycleDir: string, stopReason: string | null): vo
     return {
       slug: inv.slug,
       sentence: inv.sentence,
-      verdict: /^VERDICT:\s*(\S+)\s*$/m.exec(result)?.[1] ?? "NOT VERIFIED",
+      verdict: ((v) => (v === "UNTESTABLE" ? "untestable" : v))(/^VERDICT:\s*(\S+)\s*$/m.exec(result)?.[1] ?? "NOT VERIFIED"),
       mutation: /^MUTATION:\s*(.+?)\s*$/m.exec(result)?.[1] ?? "n/a",
       codeLine: line === undefined ? "n/a" : `${line.path}:${line.line}`,
     };
@@ -715,6 +733,22 @@ export function stopRun(run: Run, cycleDir: string, reason: string): void {
 export function stopCause(run: Run, cycleDir: string, phase: Phase): string {
   const { state } = loadState(run);
   const ev = eventsOf(cycleDir);
+  // A law whose newest proof ended untestable: the model cannot test it, and the run stops for it. It wins only when no other
+  // node of the phase is blocked, since a blocked node is another stop. A real counterexample at its limit is a blocked node
+  // too, so the same check covers it.
+  if (phase === "verify") {
+    const newestProof = new Map<string, string>();
+    for (const e of ev) if (e.kind === "node_add" && e.node && e.data?.role === "law-proof") newestProof.set(String(e.data.slug), e.node);
+    const untestable = [...newestProof].filter(([, id]) => {
+      const fails = ev.filter((e) => e.kind === "node_fail" && e.node === id);
+      return fails.length > 0 && fails[fails.length - 1].data?.untestable === true;
+    });
+    if (untestable.length > 0) {
+      const ids = new Set(untestable.map(([, id]) => id));
+      const otherBlocked = [...state.nodes].some(([id, n]) => n.blocked && n.phase === phase && !ids.has(id));
+      if (!otherBlocked) return `law ${untestable[0][0]} cannot be tested by the model`;
+    }
+  }
   for (const [id, n] of state.nodes) {
     if (!n.blocked || n.phase !== phase) continue;
     return `node ${id} is blocked after ${n.fails} failures: last signature ${withDetail(n.lastSig ?? "(none)", lastDetail(ev, id))}`;

@@ -138,3 +138,28 @@ test("a core stop with a blocked node names the node, its failures, and its last
   add(env.run, "node_block", "impl-01-a");
   expect(stopCause(env.run, cycle, "exec")).toBe("node impl-01-a is blocked after 1 failures: last signature agent reported failure: tests red");
 });
+
+/** A law-proof node of the verify phase that failed once with the given data, and is blocked when `block` is true. */
+function lawProofFailed(run: Run, id: string, slug: string, data: Record<string, unknown>, block: boolean): void {
+  add(run, "node_add", id, { role: "law-proof", slug });
+  add(run, "node_start", id);
+  add(run, "node_fail", id, { sig: "Bend could not verify", code: 1, ...data });
+  if (block) add(run, "node_block", id);
+}
+
+test("stopCause in verify: a law whose last proof is untestable, and no other blocked node, says the model cannot test it", () => {
+  const env: Env = setup();
+  add(env.run, "phase_done");
+  const cycle = currentCycleDir(env.run);
+  lawProofFailed(env.run, "law-proof-no-loss", "no-loss", { untestable: true }, false);
+  expect(stopCause(env.run, cycle, "verify")).toBe("law no-loss cannot be tested by the model");
+});
+
+test("stopCause in verify: an untestable law beside another blocked node keeps the order of the blocked node", () => {
+  const env: Env = setup();
+  add(env.run, "phase_done");
+  const cycle = currentCycleDir(env.run);
+  lawProofFailed(env.run, "law-proof-no-loss", "no-loss", { untestable: true }, false);
+  lawProofFailed(env.run, "law-proof-other", "other", {}, true);
+  expect(stopCause(env.run, cycle, "verify")).toBe("node law-proof-other is blocked after 1 failures: last signature Bend could not verify");
+});
