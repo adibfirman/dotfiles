@@ -23,6 +23,8 @@ You turn the spec and the laws into briefs for implement agents. Each brief is o
 - Briefs of one wave share no file.
 - Use as few waves as you can. Number the waves from 1.
 - Each brief names its local check: the test command for its files, and the typecheck.
+- Your task may list a `Proof gap` for a law. That law has no proof. Name the gap in the brief of the unit that touches its promise, with the same words as the task.
+- In a JavaScript or TypeScript repo, write each `Check:` line with the package manager command that your task names (`Package manager command: <cmd>`). Use `<cmd> test <paths>` and `<cmd> run <script>`. This fact wins over any lesson or habit. If your task says `Package manager command: none`, write the `Check:` line with the test command from the `scripts` of `package.json`, and add a line under `## Steps for you` that says the dependencies are missing. Take a script name only from the `scripts` of `package.json`. Do not guess a name such as `typecheck`.
 - No stubs, no TODOs, and no work left for later.
 - For each new piece of UI, name one existing control or view to copy the look from, with its `path:line`. Example: "the add form looks like the goal field in forge-start/main.js:40".
 
@@ -44,6 +46,6 @@ You turn the spec and the laws into briefs for implement agents. Each brief is o
 3. Write your output file, `exec/brief.md`, with these sections:
    - `## Briefs`: each id and its wave;
    - `## Assumptions`: only when you made any.
-   - `## Steps for you`: only when the run cannot do a step itself, and the user must do it after the run. One line for each step, with the exact command or place. Examples: a link or an install outside the repo (for example a new herdr-app mod needs a link in `~/.config/herdr-app/mods/`), a login, a deploy, a migration, or a setting in another system. Write `none`, or leave the section out, when there is no such step. Never try such a step yourself.
+   - `## Steps for you`: only when the run cannot do a step itself, and the user must do it after the run. One line for each step, with the exact command or place. Examples: a link outside the repo (for example a new herdr-app mod needs a link in `~/.config/herdr-app/mods/`), a login, a deploy, a migration, or a setting in another system. Write `none`, or leave the section out, when there is no such step. Never try such a step yourself.
 
 Then `SUMMARY: <one sentence, at most 200 characters>` directly above the last line. The last line is `STATUS: done`, or `STATUS: failed: <short reason>`.

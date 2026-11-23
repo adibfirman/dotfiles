@@ -589,3 +589,19 @@ test("verify: a kept proof counts only when the files match the hashes the earli
   add(run, "comment", undefined, { text: "kept", keptHashes: { model: "h", laws: { "paid-once": "h", "refund-once": "h" } } });
   expect(verifyView(run, fakeDeps()).snap.laws[0].proof).toEqual({ kind: "Valid", node: 0 });
 });
+
+test("verify: a proof gap counts as proven, and goes Stale when a later law-generate changes the model (D6)", () => {
+  const { run } = inVerify();
+  lawGen(run, "laws-r0", { "paid-once": "new", "refund-once": "new" });
+  addNode(run, "prove-paid-once", "law-proof", { slug: "paid-once" });
+  start(run, "prove-paid-once");
+  add(run, "node_gap", "prove-paid-once", { reason: "no mutant is caught", outcome: { kind: "Pass" }, proved: { model: "h", law: "h" } });
+  const v = verifyView(run, fakeDeps());
+  expect(v.snap.laws[0].proof).toEqual({ kind: "Valid", node: 2 });
+  expect(v.snap.nodes[1]).toMatchObject({ status: "Finished", outcome: { kind: "Pass" } });
+
+  addNode(run, "laws-r1", "law-generate");
+  start(run, "laws-r1");
+  finish(run, "laws-r1", { kind: "Pass" }, { marks: { "paid-once": "same", "refund-once": "same" }, hashes: { model: "h2", laws: { "paid-once": "h", "refund-once": "h" } } });
+  expect(verifyView(run, fakeDeps()).snap.laws[0].proof).toEqual({ kind: "Stale", node: 2 });
+});

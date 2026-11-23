@@ -45,7 +45,7 @@ export function chatBrief(run: Run): string {
     "",
     `- Ticket: ${run.ticket}`,
     `- Run folder: ${run.dir} (cycles/<NNN-slug>/ hold each cycle: context.md, grill/, verify/, exec/)`,
-    `- Mode: ${s.mode}; grill: ${s.grill}; grill rounds: ${s.grillRounds}`,
+    `- Mode: ${s.mode}; grill: ${s.grill} (the first cycle only: a follow-up runs in auto unless it has --grill me); grill rounds: ${s.grillRounds}`,
     `- Now: cycle ${s.cycle} (${s.cycleDir}), phase ${s.phase}, step ${s.step}`,
     `- Code: ${run.worktree}`,
     ...(s.repos ?? []).map((r: any) => `  - ${r.name}: ${r.worktree} (branch ${r.branch ?? "?"}, base ${r.base})`),

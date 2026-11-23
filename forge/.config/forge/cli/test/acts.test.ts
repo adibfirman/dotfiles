@@ -2,11 +2,9 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentCycleDir, loadState, type Run } from "../src/append";
-import { baseOf, ctxOf, runAct, setupStep, stopCause, writeReportFile, type ActDeps, type Ctx } from "../src/acts";
-import { setSetup, setSetupTries } from "../src/config";
+import { baseOf, ctxOf, ensureBaseCommit, noticeText, proofGapsOf, runAct, stopCause, testsNotRunOf, writeReportFile, type ActDeps, type Ctx } from "../src/acts";
 import { planLines } from "../src/facts";
 import { setRunOptions } from "../src/init";
-import { readSetup } from "../src/setup";
 import { add, setup, toExec, type Env } from "./helpers";
 
 const deps: ActDeps = { sleep: () => {}, log: () => {}, live: () => true };
@@ -22,34 +20,11 @@ function ctxFor(run: Run, phase: "grill" | "verify" | "exec", laws: { slug: stri
   });
 }
 
-test("setup: with no install command the step is ready, saves the setup, the baseline, and the base commit", () => {
+test("base commit: ensureBaseCommit stores the commit of HEAD in run.json, and baseOf reads it", () => {
   const env: Env = setup();
-  const cycle = currentCycleDir(env.run);
-  expect(setupStep(env.run, deps, cycle)).toEqual({ status: "ready" });
-  expect(readSetup(env.run)).toMatchObject({ ok: true, command: null, tries: 0 });
-  expect(existsSync(join(cycle, "baseline.json"))).toBe(true);
+  ensureBaseCommit(env.run);
   expect(JSON.parse(readFileSync(join(env.run.dir, "run.json"), "utf8")).baseCommit).toMatch(/^[0-9a-f]{40}$/);
   expect(baseOf(env.run)).toMatch(/^[0-9a-f]{40}$/);
-});
-
-test("setup: a failed install starts a setup triage with the command, and the step waits", () => {
-  const env: Env = setup();
-  setSetup(env.repo, "false");
-  const cycle = currentCycleDir(env.run);
-  expect(setupStep(env.run, deps, cycle)).toEqual({ status: "wait" });
-  const node = loadState(env.run).state.nodes.get("triage-setup-1");
-  expect(node).toMatchObject({ role: "triage", status: "running" });
-  expect(readSetup(env.run)).toMatchObject({ ok: false, command: "false", tries: 1 });
-  expect(readFileSync(join(cycle, "tasks", "triage-setup-1.md"), "utf8")).toContain("Install command: false");
-});
-
-test("setup tries 0: a failed install stops the run at once, with no triage node", () => {
-  const env: Env = setup();
-  setSetup(env.repo, "false");
-  setSetupTries(env.repo, 0);
-  const cycle = currentCycleDir(env.run);
-  expect(setupStep(env.run, deps, cycle)).toEqual({ status: "stopped", reason: "setup failed: false" });
-  expect(loadState(env.run).state.nodes.has("triage-setup-1")).toBe(false);
 });
 
 test("proof ids: two slugs that cut to the same id get different ids, both at most 41 characters", () => {
@@ -162,4 +137,51 @@ test("stopCause in verify: an untestable law beside another blocked node keeps t
   lawProofFailed(env.run, "law-proof-no-loss", "no-loss", { untestable: true }, false);
   lawProofFailed(env.run, "law-proof-other", "other", {}, true);
   expect(stopCause(env.run, cycle, "verify")).toBe("node law-proof-other is blocked after 1 failures: last signature Bend could not verify");
+});
+
+test("notice: a notice comes at the 4th, 8th, and later failures of a node, and not in between (D8)", () => {
+  expect(noticeText("impl-01-a", 3)).toBeNull();
+  expect(noticeText("impl-01-a", 4)).toBe("notice: node impl-01-a failed 4 times");
+  expect(noticeText("impl-01-a", 5)).toBeNull();
+  expect(noticeText("impl-01-a", 8)).toBe("notice: node impl-01-a failed 8 times");
+});
+
+test("proof gaps: a law whose newest proof ended with a gap names its promise and reason; a law with a proof does not", () => {
+  const env: Env = setup();
+  add(env.run, "phase_done");
+  const cycle = currentCycleDir(env.run);
+  mkdirSync(join(cycle, "verify"), { recursive: true });
+  writeFileSync(join(cycle, "verify", "laws.md"), "# Laws\n\n## Invariants\n1. paid-once: an order is paid once\n   promise: P1\n2. refund-once: a refund is given once\n   promise: P2\n");
+  add(env.run, "node_add", "prove-paid-once", { role: "law-proof", slug: "paid-once" });
+  add(env.run, "node_start", "prove-paid-once");
+  add(env.run, "node_gap", "prove-paid-once", { reason: "no mutant is caught", outcome: { kind: "Pass" } });
+  add(env.run, "node_add", "prove-refund-once", { role: "law-proof", slug: "refund-once" });
+  add(env.run, "node_start", "prove-refund-once");
+  add(env.run, "node_done", "prove-refund-once", { outcome: { kind: "Pass" } });
+  expect(proofGapsOf(cycle)).toEqual([{ slug: "paid-once", promise: "P1", reason: "no mutant is caught" }]);
+});
+
+test("proof gaps: a cycle that starts at exec keeps the proof gap of the earlier cycle, since it has no proof of its own", () => {
+  const env: Env = setup();
+  const first = currentCycleDir(env.run);
+  mkdirSync(join(first, "verify"), { recursive: true });
+  writeFileSync(join(first, "verify", "laws.md"), "## Invariants\n1. paid-once: an order is paid once\n   promise: P1\n");
+  add(env.run, "phase_done"); // grill to verify
+  add(env.run, "node_add", "prove-paid-once", { role: "law-proof", slug: "paid-once" });
+  add(env.run, "node_start", "prove-paid-once");
+  add(env.run, "node_gap", "prove-paid-once", { reason: "no mutant is caught", outcome: { kind: "Pass" } });
+  add(env.run, "phase_done"); // verify to exec
+  add(env.run, "phase_done"); // exec to done
+  add(env.run, "cycle_open", undefined, { start: "exec", slug: "fix-tea", reason: "the tea fix" });
+  const second = currentCycleDir(env.run);
+  runAct(ctxFor(env.run, "exec"), { kind: "AddBrief" });
+  expect(proofGapsOf(second)).toEqual([{ slug: "paid-once", promise: "P1", reason: "no mutant is caught" }]);
+  expect(readFileSync(join(second, "tasks", "brief.md"), "utf8")).toContain("Proof gap: paid-once (promise P1): no mutant is caught");
+});
+
+test("tests not run: the TESTS line counts with a list dash, with bold marks, and without them", () => {
+  expect(testsNotRunOf("TESTS: not run: no test script")).toBe("no test script");
+  expect(testsNotRunOf("- TESTS: not run: no test script")).toBe("no test script");
+  expect(testsNotRunOf("**TESTS: not run: no test script**")).toBe("no test script");
+  expect(testsNotRunOf("## Tests\nall pass\n")).toBeNull();
 });

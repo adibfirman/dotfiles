@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { briefTask, checkTask, commitTask, findTask, fixTask, grillTask, implTask, lawGenTask, proofTask, reportMd, routeTask, setupTriageTask, triageTask, type ReportData } from "../src/write";
+import { briefTask, checkTask, commitTask, findTask, fixTask, grillTask, implTask, lawGenTask, proofTask, reportMd, routeTask, triageTask, type ReportData } from "../src/write";
 
 const reportData = (over: Partial<ReportData> = {}): ReportData => ({
   changedPromises: [],
@@ -204,9 +204,16 @@ describe("fixTask", () => {
 
 describe("checkTask", () => {
   test("names every path, the worktrees, and the base commit", () => {
-    const t = checkTask({ specPath: "/s.md", lawsPath: "/l.md", planPath: "/p.md", baselinePath: "/b.json", testsPath: "/t.json", baseCommit: "abc1234", worktrees: ["/w/one"] });
-    for (const v of ["/s.md", "/l.md", "/p.md", "/b.json", "/t.json", "abc1234", "Worktrees of the run: /w/one"]) expect(t).toContain(v);
+    const t = checkTask({ specPath: "/s.md", lawsPath: "/l.md", planPath: "/p.md", testsPath: "/t.json", baseCommit: "abc1234", worktrees: ["/w/one"] });
+    for (const v of ["/s.md", "/l.md", "/p.md", "/t.json", "abc1234", "Worktrees of the run: /w/one"]) expect(t).toContain(v);
     expect(t.startsWith("# Task:")).toBe(true);
+  });
+
+  test("names no baseline, and asks for the TESTS: not run line and the ENV notes", () => {
+    const t = checkTask({ specPath: "/s.md", lawsPath: "/l.md", planPath: "/p.md", testsPath: "/t.json", baseCommit: "abc1234", worktrees: ["/w/one"] });
+    expect(t).not.toContain("aseline");
+    expect(t).toContain("TESTS: not run: <reason>");
+    expect(t).toContain("ENV: <what failed>");
   });
 });
 
@@ -230,15 +237,6 @@ describe("triageTask", () => {
   test("asks a RETRY for the ## Task section", () => {
     const t = triageTask({ node: "prove-one-btop", role: "law-proof", taskPath: "/t.md", outputPath: "/o.md", screenPath: null, sig: "missing output parts", fails: 2 });
     expect(t).toContain("## Task");
-  });
-});
-
-describe("setupTriageTask", () => {
-  test("names the command and the output tail", () => {
-    const t = setupTriageTask({ command: "bun install --frozen-lockfile", outputTail: "error: lockfile out of date\n" });
-    expect(t).toContain("Install command: bun install --frozen-lockfile");
-    expect(t).toContain("error: lockfile out of date");
-    expect(t).toContain("## Command");
   });
 });
 
@@ -313,8 +311,15 @@ describe("reportMd", () => {
   });
 
   test("prints the stop reason when there is no commit", () => {
-    const out = reportMd({ ...data, commit: null, stopReason: "setup failed: bun install" });
-    expect(out).toContain("Stopped: setup failed: bun install");
+    const out = reportMd({ ...data, commit: null, stopReason: "the check still finds faults after the fix rounds" });
+    expect(out).toContain("Stopped: the check still finds faults after the fix rounds");
+  });
+
+  test("starts with the Tests not run section when the check gave the reason, and has none otherwise", () => {
+    const out = reportMd({ ...data, testsNotRun: "no test command is set" });
+    expect(out.startsWith("# Run report\n\n## Tests not run\n\nno test command is set\n")).toBe(true);
+    expect(reportMd({ ...data, testsNotRun: null })).not.toContain("## Tests not run");
+    expect(reportMd(data)).not.toContain("## Tests not run");
   });
 
   test("lists the decisions that are not in the model below the laws table", () => {
@@ -337,4 +342,42 @@ test("grill, mode me: the task states the round file rule and that forge sends t
   const t = grillTask({ mode: "me", round: 1, last: false, request: "r", earlierRounds: [], earlierFinds: [], earlierSpec: null, roundPath: "/g/round-1.md", roundDir: "/g", specPath: "/g/SPEC.md" });
   expect(t).toContain("every round writes /g/round-<k>.md, with k from 1");
   expect(t).toContain("answers file /g/find-r<k>.md");
+});
+
+describe("proof gaps, conflicts, and the package manager line (D4, D5, D6)", () => {
+  test("reportMd: the Tests not run, Proof gaps, and Conflicts sections come first, in this order", () => {
+    const out = reportMd(reportData({
+      testsNotRun: "no test script",
+      proofGaps: [{ slug: "paid-once", promise: "P1", reason: "no mutant is caught" }],
+      conflicts: [{ id: "D1", text: "src/a.ts:9 sorts by id" }],
+    }));
+    const order = ["## Tests not run", "## Proof gaps", "## Conflicts with your decisions", "## Changed promises and decisions"].map((h) => out.indexOf(h));
+    for (const i of order) expect(i).toBeGreaterThan(-1);
+    expect([...order].sort((x, y) => x - y)).toEqual(order);
+    expect(out).toContain("- paid-once (promise P1): no mutant is caught");
+    expect(out).toContain("- D1: src/a.ts:9 sorts by id");
+  });
+
+  test("reportMd: the gap and conflict sections are left out when there is nothing to name", () => {
+    const out = reportMd(reportData());
+    expect(out).not.toContain("## Proof gaps");
+    expect(out).not.toContain("## Conflicts with your decisions");
+  });
+
+  test("briefTask: the package manager line of each worktree, and each proof gap", () => {
+    const t = briefTask({
+      specPath: "/s.md", lawsPath: "/l.md", lawFolders: [], earlierReportPath: null, briefsDir: "/b", planPath: "/p.md", worktrees: ["/w/one", "/w/two"],
+      packageManagers: [{ worktree: "/w/one", command: "pm" }, { worktree: "/w/two", command: null }],
+      gaps: ["Proof gap: paid-once (promise P1): no mutant is caught"],
+    });
+    expect(t).toContain("Package manager command: pm (worktree /w/one)");
+    expect(t).toContain("Package manager command: none (worktree /w/two: no lockfile found)");
+    expect(t).toContain("- Proof gap: paid-once (promise P1): no mutant is caught");
+  });
+
+  test("checkTask: each proof gap is named, and the check line for it is asked for", () => {
+    const t = checkTask({ specPath: "/s.md", lawsPath: "/l.md", planPath: "/p.md", testsPath: "/t.json", baseCommit: "abc1234", worktrees: ["/w/one"], gaps: ["Proof gap: paid-once (promise P1): no mutant is caught"] });
+    expect(t).toContain("- Proof gap: paid-once (promise P1): no mutant is caught");
+    expect(t).toContain("Check its promise in the code by hand");
+  });
 });

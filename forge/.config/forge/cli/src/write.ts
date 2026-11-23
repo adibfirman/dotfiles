@@ -21,6 +21,12 @@ export interface ReportData {
   earlierLaws?: boolean;
   review: string;
   tests: string;
+  /** The reason of the `TESTS: not run: <reason>` line of the newest check output, or null when tests ran. */
+  testsNotRun?: string | null;
+  /** The laws whose proof ended with a gap: the promise of the law, and the reason. */
+  proofGaps?: { slug: string; promise: string; reason: string }[];
+  /** The CONFLICT lines of the spec: the decision and the line that the code shows against it. */
+  conflicts?: { id: string; text: string }[];
   fixRounds: number;
   steps: string[];
   /** The text of the Steps for you sections when no step could be read from it, shown as it is. Null otherwise. */
@@ -150,7 +156,7 @@ export function proofTask(a: { slug: string; lawFolder: string; modelPath: strin
 }
 
 /** The task of a brief node: the spec, the laws, the law folders, and the earlier report when there is one. */
-export function briefTask(a: { specPath: string; lawsPath: string; lawFolders: string[]; earlierReportPath: string | null; briefsDir: string; planPath: string; worktrees: string[] }): string {
+export function briefTask(a: { specPath: string; lawsPath: string; lawFolders: string[]; earlierReportPath: string | null; briefsDir: string; planPath: string; worktrees: string[]; gaps?: string[]; packageManagers?: { worktree: string; command: string | null }[] }): string {
   const lines = ["# Task: write the briefs", "", `Spec: ${a.specPath}`, `Laws: ${a.lawsPath}`, "Law folders:"];
   for (const f of a.lawFolders) lines.push(`- ${f}`);
   if (a.earlierReportPath) lines.push("", `Earlier report: ${a.earlierReportPath}`);
@@ -159,6 +165,15 @@ export function briefTask(a: { specPath: string; lawsPath: string; lawFolders: s
     "The section ## Changed decisions of the laws file wins over the same decision or promise in the spec.",
     `Code worktrees of the run: ${a.worktrees.length ? a.worktrees.join(", ") : "none"}`,
   );
+  for (const p of a.packageManagers ?? []) {
+    lines.push(p.command === null
+      ? `Package manager command: none (worktree ${p.worktree}: no lockfile found)`
+      : `Package manager command: ${p.command} (worktree ${p.worktree})`);
+  }
+  if (a.gaps?.length) {
+    lines.push("", "Proof gaps: a law below has no proof. Name each gap in the brief of the unit that touches its promise.");
+    for (const g of a.gaps) lines.push(`- ${g}`);
+  }
   lines.push(
     "",
     `Write one brief file for each change in this folder: ${a.briefsDir}, named like 01-name.md.`,
@@ -196,23 +211,26 @@ export function fixTask(a: { faults: string; checkPath: string }): string {
   ].join("\n") + "\n";
 }
 
-/** The task of a check node: the spec, the laws, the plan, the baseline and run tests, and the base commit of the run. */
-export function checkTask(a: { specPath: string; lawsPath: string; planPath: string; baselinePath: string; testsPath: string; baseCommit: string; worktrees: string[] }): string {
+/** The task of a check node: the spec, the laws, the plan, the run tests, and the base commit of the run. */
+export function checkTask(a: { specPath: string; lawsPath: string; planPath: string; testsPath: string; baseCommit: string; worktrees: string[]; gaps?: string[] }): string {
+  const gapLines = a.gaps?.length
+    ? ["", "Proof gaps: a law below has no proof. Check its promise in the code by hand. Its line in ## Laws has the normal form `- <slug> | <path>:<line> | holds` or `broken`. Add the line `checked by hand, no proof: <slug>` under ## Notes.", ...a.gaps.map((g) => `- ${g}`)]
+    : [];
   return [
     "# Task: check the run",
     "",
     `Spec: ${a.specPath}`,
     `Laws: ${a.lawsPath}`,
     `Plan: ${a.planPath}`,
-    `Baseline tests: ${a.baselinePath}`,
     `Run tests: ${a.testsPath}`,
     `Base commit of the run: ${a.baseCommit}`,
     `Worktrees of the run: ${a.worktrees.join(", ")}`,
+    ...gapLines,
     "",
     "The section ## Changed decisions of the laws file wins over the same decision or promise in the spec.",
     "Review the diff of the run since the base commit in each worktree, with the code-review skill, in default mode, with security included.",
     "The first line of your output is `VERDICT: PASS` or `VERDICT: FAULT`.",
-    "Write these sections: ## Laws (one line for each law: `- <slug> | <path>:<line> | holds|broken`), ## Review (groups Must fix and Comments), ## Tests (new failures against the baseline), and ## Faults (only for FAULT: what implement must fix).",
+    "Write these sections: ## Laws (one line for each law: `- <slug> | <path>:<line> | holds|broken`), ## Review (groups Must fix and Comments), ## Tests (each test or typecheck failure that links to a changed file of the run, and no dash in front of the line `TESTS: not run: <reason>` when no test ran or every failure is of the environment). A changed file is a file that `git diff --name-only <base>` lists, in each worktree of the run. A failure links to a changed file when the failing test file is one, or the failure output names one, or the failing test imports or calls a file from that list. ## Notes (one line `ENV: <what failed>` for each failure of the environment: only a command that cannot start, or a package name (not a path that starts with ./ or ../) that node_modules does not have. A missing file of the repo, and a test that runs and fails on an assertion, are never ENV: judge them by the link rule. Also one line `checked by hand, no proof: <slug>` for each proof gap), and ## Faults (only for FAULT: what implement must fix). A failure of the environment is never a FAULT.",
   ].join("\n") + "\n";
 }
 
@@ -248,20 +266,6 @@ export function triageTask(a: { node: string; role: string; taskPath: string; ou
   ].join("\n") + "\n";
 }
 
-/** The task of a triage node for a failed install: the command, and the tail of its output. */
-export function setupTriageTask(a: { command: string; outputTail: string }): string {
-  return [
-    "# Task: triage a failed install",
-    "",
-    `Install command: ${a.command}`,
-    "Output tail:",
-    a.outputTail.trimEnd(),
-    "",
-    "Your output has one line that starts with RETRY: or BLOCK:, and the reason after it.",
-    "For RETRY, add the section ## Command with one command line: the install to run instead.",
-  ].join("\n") + "\n";
-}
-
 /** The task of the route agent for one follow-up: the follow-up id, its text, and its source. */
 export function routeTask(a: { followupId: string; text: string; source: string; specPath: string | null; outputPath: string }): string {
   return [
@@ -291,6 +295,20 @@ const EARLIER_LAWS = "The laws of this cycle come from an earlier cycle; they ha
 /** report.md, in this order: changed laws, decisions, laws, review and tests, result. */
 export function reportMd(d: ReportData): string {
   const out: string[] = ["# Run report", ""];
+
+  if (d.testsNotRun !== undefined && d.testsNotRun !== null) out.push("## Tests not run", "", d.testsNotRun, "");
+
+  if (d.proofGaps?.length) {
+    out.push("## Proof gaps", "");
+    for (const g of d.proofGaps) out.push(`- ${g.slug} (promise ${g.promise}): ${g.reason}`);
+    out.push("");
+  }
+
+  if (d.conflicts?.length) {
+    out.push("## Conflicts with your decisions", "");
+    for (const c of d.conflicts) out.push(`- ${c.id}: ${c.text}`);
+    out.push("");
+  }
 
   out.push("## Changed promises and decisions", "");
   if (!d.changedPromises.length && !d.changedRules.length) out.push("None");

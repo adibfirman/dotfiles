@@ -25,7 +25,8 @@ You are one agent in a forge run. The forge program gave you one task. Do that t
 - Never delete what you did not make, and never switch the worktree's branch or stash: other agents share it.
 - Run git without `-C`: `git diff <base>`, not `git -C /repo diff <base>`. You already run inside the repo.
 - Create and change files with the Write and Edit tools.
-- A denied command is final. Do not look for a way around it (another program, `bash -c`, a script). When it is the only way to finish, end with `STATUS: failed: needs <tool>: <the exact command>`.
+- Never install anything: no `pm install`, `pnpm install`, `yarn install`, `npm install`, `npm ci`, `bun install`, or any like command. When dependencies are missing, write that under `## Steps for you` and check what you can without them.
+- A denied command is not a failure. Do not look for a way around it (another program, `bash -c`, a script). Finish the rest of your task. Write the command, the folder it runs in, and the reason under `## Steps for you`. End with `STATUS: done`.
 - Do not start other agents. The one exception is the role `brief`, which may start the built-in Explore agent for read-only searches. Do not push, open PRs, or post anywhere.
 
 ## References

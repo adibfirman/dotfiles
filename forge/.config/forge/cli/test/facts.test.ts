@@ -10,6 +10,7 @@ import {
   findAnswers,
   invariantSlugs,
   lawMarks,
+  specConflicts,
   mergedChanges,
   outcomeOf,
   planLines,
@@ -148,11 +149,10 @@ const check = (output: string, lawSlugs: string[] = ["no-loss"]): NodeInput => (
   lawSlugs,
 });
 
-const triage = (body: string, setup = false): NodeInput => ({
+const triage = (body: string): NodeInput => ({
   role: "triage",
   output: done(body),
   live: false,
-  setup,
 });
 
 // generic rules
@@ -761,12 +761,21 @@ test("triage: RETRY with a ## Task section gives Retry, BLOCK gives GiveUp", () 
   expect(outcomeOf(triage("BLOCK: the repo has no test command"), checks)).toEqual({ kind: "GiveUp" });
 });
 
-test("triage: RETRY with no ## Task gives Broken 3, and a setup RETRY needs ## Command", () => {
+test("triage: RETRY with no ## Task gives Broken 3, and a RETRY with ## Task is a retry", () => {
   const { checks } = fakeChecks();
   expect(outcomeOf(triage("RETRY: run again"), checks)).toMatchObject({ kind: "Broken", sig: 3 });
   expect(outcomeOf(triage("RETRY: run again\n## Task\nx"), checks)).toEqual({ kind: "Retry" });
-  expect(outcomeOf(triage("RETRY: run again\n## Task\nx", true), checks)).toMatchObject({ kind: "Broken", sig: 3 });
-  expect(outcomeOf(triage("RETRY: pnpm i\n## Command\npnpm i", true), checks)).toEqual({ kind: "Retry" });
+});
+
+test("specConflicts: a CONFLICT line under a decision is listed with that decision id", () => {
+  const spec = [
+    "# Spec", "", "## 1. Goal", "x", "", "## 2. Decisions", "",
+    "D1: The list is sorted.", "REF: src/list.ts:4", "CONFLICT: src/list.ts:9 sorts by id, not by name.", "",
+    "D2: The list is paged.", "AGENT-DECISION: the page size is a guess.", "",
+    "## 3. Promises", "P1: x",
+  ].join("\n");
+  expect(specConflicts(spec)).toEqual([{ id: "D1", text: "src/list.ts:9 sorts by id, not by name" }]);
+  expect(specConflicts("## 2. Decisions\n\nD1: a.\nREF: a.ts:1\n")).toEqual([]);
 });
 
 test("triage: neither RETRY nor BLOCK gives Broken 3", () => {
@@ -925,6 +934,14 @@ test("checkLaws reads the law lines under ## Laws, with bold slugs", () => {
   const text = "## Laws\n- **a** | src/x.ts:12 | holds\n- b | a/b.ts:3 | broken\n";
   expect(checkLaws(text)).toEqual([
     { slug: "a", path: "src/x.ts", line: 12, holds: true },
+    { slug: "b", path: "a/b.ts", line: 3, holds: false },
+  ]);
+});
+
+test("checkLaws: words after holds or broken are allowed, and the result is the first word", () => {
+  const text = "## Laws\n- paid-once | src/x.ts:12 | holds (checked by hand: no proof)\n- b | a/b.ts:3 | broken (see the notes)\n";
+  expect(checkLaws(text)).toEqual([
+    { slug: "paid-once", path: "src/x.ts", line: 12, holds: true },
     { slug: "b", path: "a/b.ts", line: 3, holds: false },
   ]);
 });

@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { appendEvent, currentCycleDir, loadState, Refused } from "../src/append";
-import { apply, emptyState, Event, GENESIS } from "../src/events";
+import { apply, emptyState, Event, GENESIS, HUMAN_KINDS } from "../src/events";
+import { main } from "../src/main";
 import { add, setup, toExec } from "./helpers";
 
 const openAt = (start: string) => apply(emptyState(), { ts: "", cycle: 1, phase: start as never, kind: "cycle_open", data: { start }, prev: GENESIS } as Event);
@@ -218,7 +219,7 @@ describe("retry cap", () => {
 
   test("4 failures block the node across evolves; only the user's retry or skip moves it", () => {
     const { run } = setup();
-    add(run, "node_add", "a");
+    add(run, "node_add", "a", { role: "law-proof", slug: "a" });
     failOnce(run, "E1");
     failOnce(run, "E1");
     add(run, "node_evolve", "a");
@@ -239,7 +240,7 @@ describe("retry cap", () => {
 
   test("skip counts as done, so the phase can end", () => {
     const { run } = setup();
-    add(run, "node_add", "a");
+    add(run, "node_add", "a", { role: "law-proof", slug: "a" });
     for (const s of ["E1", "E2", "E3", "E4"]) failOnce(run, s);
     refused(() => add(run, "phase_done"), /not done: a/);
     add(run, "node_skip", "a");
@@ -252,10 +253,104 @@ describe("retry cap", () => {
     process.env.FORGE_RETRY_CAP = "2";
     const { run } = setup();
     delete process.env.FORGE_RETRY_CAP;
-    add(run, "node_add", "a");
+    add(run, "node_add", "a", { role: "law-proof", slug: "a" });
     failOnce(run, "E1");
     failOnce(run, "E2");
     expect(loadState(run).state.nodes.get("a")!.blocked).toBe(true);
+  });
+
+  test("a cycle with the nocap flag: a node other than a proof is never blocked by the count, with alternating errors (the same-error path is not tested here) (D8)", () => {
+    const { run } = setup();
+    expect(loadState(run).state.noCap).toBe(true);
+    add(run, "node_add", "impl-1", { role: "implement" });
+    for (let i = 0; i < 8; i++) {
+      add(run, "node_start", "impl-1");
+      add(run, "node_fail", "impl-1", { sig: `E${i % 2}` });
+    }
+    const n = loadState(run).state.nodes.get("impl-1")!;
+    expect([n.fails, n.blocked, n.status]).toEqual([8, false, "failed"]);
+    add(run, "node_start", "impl-1");
+  });
+
+  test("a cycle with the nocap flag: a proof is still blocked by the count, with four different errors (the same-error path is not tested here)", () => {
+    const { run } = setup();
+    add(run, "node_add", "p", { role: "law-proof", slug: "p" });
+    for (const sig of ["E1", "E2", "E3", "E4"]) {
+      add(run, "node_start", "p");
+      add(run, "node_fail", "p", { sig });
+    }
+    expect(loadState(run).state.nodes.get("p")!.blocked).toBe(true);
+  });
+
+  test("a cycle with no flag keeps the count rule for every node, applied to synthetic events (not a replay of an old file)", () => {
+    const s = emptyState();
+    const ev = (kind: Event["kind"], node?: string, data?: Record<string, unknown>) => ({ ts: "", cycle: 1, phase: "grill" as const, kind, node, data, prev: GENESIS }) as Event;
+    expect(apply(s, ev("cycle_open", undefined, { start: "grill" }))).toBeNull();
+    s.count = 1; // replay counts the cycle_open line; apply alone does not
+    expect(s.noCap).toBe(false);
+    expect(apply(s, ev("node_add", "impl-1", { role: "implement" }))).toBeNull();
+    for (let i = 0; i < 4; i++) {
+      expect(apply(s, ev("node_start", "impl-1"))).toBeNull();
+      expect(apply(s, ev("node_fail", "impl-1", { sig: `E${i}` }))).toBeNull();
+    }
+    expect(s.nodes.get("impl-1")!.blocked).toBe(true);
+  });
+});
+
+describe("node_gap (D6)", () => {
+  test("a running proof ends done with its gap, and the grill phase can end", () => {
+    const { run } = setup();
+    add(run, "node_add", "p", { role: "law-proof", slug: "p" });
+    add(run, "node_start", "p");
+    add(run, "node_gap", "p", { reason: "the model cannot reach the state", outcome: { kind: "Pass" } });
+    const n = loadState(run).state.nodes.get("p")!;
+    expect([n.status, n.blocked, n.gap]).toEqual(["done", false, "the model cannot reach the state"]);
+    add(run, "phase_done");
+  });
+
+  test("a blocked proof ends done with its gap; a proof that is not blocked or not failed is refused", () => {
+    const { run } = setup();
+    add(run, "node_add", "p", { role: "law-proof", slug: "p" });
+    add(run, "node_add", "q", { role: "law-proof", slug: "q" });
+    refused(() => add(run, "node_gap", "p", { reason: "x" }), /only a running or blocked proof/);
+    for (const s of ["E1", "E2", "E3", "E4"]) {
+      add(run, "node_start", "p");
+      add(run, "node_fail", "p", { sig: s });
+    }
+    expect(loadState(run).state.nodes.get("p")!.blocked).toBe(true);
+    add(run, "node_gap", "p", { reason: "no mutant is caught" });
+    const n = loadState(run).state.nodes.get("p")!;
+    expect([n.status, n.blocked, n.gap]).toEqual(["done", false, "no mutant is caught"]);
+    refused(() => add(run, "node_gap", "q", { reason: "x" }), /only a running or blocked proof/);
+  });
+
+  test("only a proof ends with a gap, and the gap needs a reason", () => {
+    const { run } = setup();
+    add(run, "node_add", "i", { role: "implement" });
+    add(run, "node_add", "p", { role: "law-proof", slug: "p" });
+    add(run, "node_start", "i");
+    refused(() => add(run, "node_gap", "i", { reason: "x" }), /only a proof ends with a gap/);
+    add(run, "node_start", "p");
+    refused(() => add(run, "node_gap", "p"), /node_gap needs data.reason/);
+  });
+
+  test("the gap kind is the user's or the program's: an agent is refused", async () => {
+    expect(HUMAN_KINDS).toContain("node_gap");
+    const { run } = setup();
+    add(run, "node_add", "p", { role: "law-proof", slug: "p" });
+    add(run, "node_start", "p");
+    Object.assign(process.env, { FORGE_RUN: run.dir, FORGE_NODE: "p" });
+    const log = console.log, err = console.error;
+    console.log = console.error = () => {};
+    try {
+      expect(await main(["append", "node_gap", "--node", "p", "--data", JSON.stringify({ reason: "x" })])).toBe(1);
+    } finally {
+      console.log = log;
+      console.error = err;
+      delete process.env.FORGE_RUN;
+      delete process.env.FORGE_NODE;
+    }
+    expect(loadState(run).state.nodes.get("p")?.status).toBe("running");
   });
 });
 

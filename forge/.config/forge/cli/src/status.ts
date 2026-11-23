@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { cycleDirs, cycleEvents, isLegacyLines, legacyPhaseOf, loadState, parseEvents, readLines, type Run } from "./append";
+import { cycleDirs, cycleEvents, isLegacyLines, legacyPhaseOf, loadState, newestNotice, parseEvents, readLines, type Run } from "./append";
 import { replay, running, type State } from "./events";
 import { queued } from "./spawn";
 import { coordinators, followups, liveDriver, specs } from "./agents";
@@ -8,7 +8,6 @@ import { listRefs } from "./refs";
 import { isWorkspace, reposWithHead, runMeta, runOptions } from "./repos";
 import { needsOf } from "./checks";
 import { coordinatorOf } from "./registry";
-import { readSetup } from "./setup";
 
 /** The step of each role that works in a phase, as the status shows it. */
 const ROLE_STEP: Record<string, string> = {
@@ -17,18 +16,29 @@ const ROLE_STEP: Record<string, string> = {
 };
 
 /**
- * The step the run is in, for a person who reads the status: OLD (the newest cycle is from the old flow), SETUP (the
- * install has not passed yet), a step of the phase (the role that runs now, or the phase's first step when none
- * runs), DONE, or STOPPED (the newest comment is a "blocked:" note, and no agent and no driver is live).
+ * The setup triage nodes (target setup) of a run from before the install step was removed. They are not steps any more.
+ * If the old file still marks one running, it must not make the run look busy. The events are not changed.
+ */
+function oldSetupNodes(cycleDir: string): Set<string> {
+  return new Set(cycleEvents(cycleDir).filter((e) => e.kind === "node_add" && e.data?.target === "setup" && e.node !== undefined).map((e) => e.node as string));
+}
+
+/** The running nodes that are not old setup triage nodes. */
+const liveRunning = (state: State, oldSetup: Set<string>) => running(state).filter((n) => !oldSetup.has(n.id));
+
+/**
+ * The step the run is in, for a person who reads the status: OLD (the newest cycle is from the old flow), a step of
+ * the phase (the role that runs now, or the phase's first step when none runs), DONE, or STOPPED (the newest comment
+ * is a "blocked:" note, and no agent and no driver is live).
  */
 export function stepOf(run: Run, state: State, cycleDir: string, legacy = false): string {
   if (legacy) return "OLD";
   if (state.phase === "done") return "DONE";
-  const busy = running(state).length > 0 || liveDriver(run) !== undefined;
+  const oldSetup = oldSetupNodes(cycleDir);
+  const busy = liveRunning(state, oldSetup).length > 0 || liveDriver(run) !== undefined;
   const comments = cycleEvents(cycleDir).filter((e) => e.kind === "comment");
   if (!busy && /^blocked:/i.test(String(comments[comments.length - 1]?.data?.text ?? ""))) return "STOPPED";
-  if (readSetup(run)?.ok !== true) return "SETUP";
-  const active = [...state.nodes.values()].filter((n) => n.phase === state.phase && (n.status === "running" || n.status === "pending"));
+  const active = [...state.nodes.values()].filter((n) => n.phase === state.phase && !oldSetup.has(n.id) && (n.status === "running" || n.status === "pending"));
   const now = active.find((n) => n.status === "running") ?? active[0];
   if (now?.role && ROLE_STEP[now.role]) return ROLE_STEP[now.role];
   if (state.phase === "grill") return existsSync(join(cycleDir, "grill", "SPEC.md")) ? "RECAP" : "GRILLING";
@@ -58,7 +68,8 @@ export function status(run: Run) {
     cap: state.cap,
     retryCap: state.retryCap,
     blocked: [...state.nodes.values()].filter((n) => n.blocked).map((n) => n.id),
-    running: running(state).length,
+    notice: newestNotice(cycleDir), // the newest notice of the cycle: a node failed 4, 8, 12, ... times (D8)
+    running: liveRunning(state, oldSetupNodes(cycleDir)).length,
     nodes: [...state.nodes.values()].map((n) => ({
       id: n.id, phase: n.phase, gen: n.gen, status: n.status, sameErr: n.sameErr, fails: n.fails,
       ...(n.blocked ? { blocked: true } : {}),

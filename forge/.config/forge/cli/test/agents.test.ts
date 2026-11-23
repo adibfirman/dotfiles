@@ -7,7 +7,6 @@ import { driveRound } from "../src/drive";
 import { main } from "../src/main";
 import { closeTerminal, isLive, nodeSpawnId, spawnInfo, spawnNode } from "../src/spawn";
 import { status } from "../src/status";
-import { writeSetup } from "../src/setup";
 import { add, hcCalls, setup } from "./helpers";
 
 const quiet = async <T>(fn: () => T | Promise<T>): Promise<T> => {
@@ -223,6 +222,16 @@ test("node_done through the CLI closes the agent's terminal", async () => {
   expect(hcCalls(env).map((c) => c[0])).toContain("kill");
 });
 
+test("node_gap through the CLI closes the terminal of a running proof and frees its slot", async () => {
+  const env = setup();
+  process.env.FORGE_RUN = env.run.dir;
+  add(env.run, "node_add", "prove-a", { role: "law-proof", slug: "a" });
+  spawnNode(env.run, "law-proof", "prove-a", "x");
+  expect(await quiet(() => main(["append", "node_gap", "--node", "prove-a", "--data", JSON.stringify({ reason: "no mutant is caught" })]))).toBe(0);
+  expect(hcCalls(env).map((c) => c[0])).toContain("kill");
+  expect(loadState(env.run).state.nodes.get("prove-a")?.status).toBe("done");
+});
+
 test("the driver that ends the run is closed after a delay", async () => {
   const env = setup();
   process.env.FORGE_RUN = env.run.dir;
@@ -260,7 +269,6 @@ test("retry, skip, and config changes are the user's: an agent shell (FORGE_NODE
     expect(await main(["append", "node_retry", "--run", env.run.dir])).toBe(1);
     expect(await main(["retry", "a", "--run", env.run.dir])).toBe(1);
     expect(await main(["config", "grill-rounds", "2", "--main", env.repo])).toBe(1);
-    expect(await main(["config", "setup", "pnpm install", "--main", env.repo])).toBe(1);
   } finally {
     delete process.env.FORGE_NODE;
   }
@@ -268,7 +276,7 @@ test("retry, skip, and config changes are the user's: an agent shell (FORGE_NODE
 
 test("decide: retry starts a driver when none is live; with a live driver it only records the decision", () => {
   const env = setup();
-  add(env.run, "node_add", "a");
+  add(env.run, "node_add", "a", { role: "law-proof", slug: "a" }); // a proof is the node the count blocks in a cycle with no cap (D8)
   for (const s of ["E1", "E2", "E3", "E4"]) {
     add(env.run, "node_start", "a");
     add(env.run, "node_fail", "a", { sig: s });
@@ -312,10 +320,8 @@ test("a run of the old flow (its cycle_open has no flow 2) is at rest: every sta
   expect(() => add(env.run, "node_add", "x", { role: "grill" })).toThrow("this cycle is from the old flow: send a follow-up to continue");
 });
 
-test("status step: SETUP until the install passes, then the running role, then STOPPED on a blocked note", () => {
+test("status step: GRILLING at the start, then the running role, then STOPPED on a blocked note", () => {
   const env = setup();
-  expect(status(env.run).step).toBe("SETUP");
-  writeSetup(env.run, { ok: true, command: null, tries: 0, at: "now" });
   expect(status(env.run).step).toBe("GRILLING");
   add(env.run, "node_add", "f1", { role: "find-proof" });
   add(env.run, "node_start", "f1", { role: "find-proof" });
@@ -364,7 +370,7 @@ describe("debug files of old cycles", () => {
   test("cleanSpawn keeps .spawn of a cycle with a blocked node", () => {
     const env = setup();
     const first = currentCycleDir(env.run);
-    add(env.run, "node_add", "b", { role: "find-proof" });
+    add(env.run, "node_add", "b", { role: "law-proof", slug: "b" });
     for (const sig of ["e1", "e2", "e3", "e4"]) {
       add(env.run, "node_start", "b");
       add(env.run, "node_fail", "b", { sig });

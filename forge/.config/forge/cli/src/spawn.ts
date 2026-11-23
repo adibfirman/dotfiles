@@ -122,7 +122,7 @@ export function claudeArgs(run: Run, phase: string, role: string, id: string, cy
   const outDir = isCoordinator(role) ? cycleDir : join(cycleDir, phase);
   mkdirSync(outDir, { recursive: true });
   const stateDeny = ["**/events.jsonl", "**/queue.jsonl", "run.json", "HEAD"].map((f) => `Edit(${abs(join(run.dir, f))})`);
-  stateDeny.push(`Edit(${abs(join(run.dir, "setup.json"))})`, `Edit(${abs(join(run.main, ".forge", "config.json"))})`);
+  stateDeny.push(`Edit(${abs(join(run.main, ".forge", "config.json"))})`);
   const modeDeny = role === "brief" ? FORGE_MODE_DENY.filter((t) => t !== "Agent" && t !== "Task") : FORGE_MODE_DENY;
   const deny = [...rules, ...stateDeny, ...modeDeny];
 

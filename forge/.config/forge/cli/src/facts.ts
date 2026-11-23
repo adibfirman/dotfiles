@@ -37,7 +37,7 @@ export type NodeInput =
   | (Base & { role: "implement" })
   | (Base & { role: "check"; lawSlugs: string[] })
   | (Base & { role: "commit" })
-  | (Base & { role: "triage"; setup: boolean });
+  | (Base & { role: "triage" });
 
 /** The signature text of a code (design section 4). `slug` fills codes 1 and 7. */
 export function sigText(code: number, slug?: string): string {
@@ -252,6 +252,25 @@ export function specDecisions(text: string): SpecDecision[] {
     if (r && last.ref === null) last.ref = r;
     const a = labelled(raw, "AGENT-DECISION");
     if (a && last.agentReason === null) last.agentReason = a;
+  }
+  return out;
+}
+
+/**
+ * The CONFLICT lines of a spec's decisions: each one with the id of the decision it sits under (the lines between that
+ * decision and the next one), in order. Read by the report only.
+ */
+export function specConflicts(text: string): { id: string; text: string }[] {
+  const out: { id: string; text: string }[] = [];
+  let current: string | null = null;
+  for (const raw of section(text, /^2\./) ?? []) {
+    const d = /^(?:[-*+]\s+)?[*_`]*(D\d+)[*_`]*(?::|\s+[-–—]|\.)[*_`]*\s*(.*?)[*_`\s]*$/.exec(raw.trim());
+    if (d && d[2] !== "") {
+      current = d[1];
+      continue;
+    }
+    const c = labelled(raw, "CONFLICT");
+    if (c && current !== null) out.push({ id: current, text: c });
   }
   return out;
 }
@@ -552,7 +571,8 @@ export interface LawLine {
 export function checkLaws(text: string): LawLine[] {
   const out: LawLine[] = [];
   for (const raw of section(text, /^Laws$/i) ?? []) {
-    const m = /^-\s+([a-z0-9][a-z0-9-]*)\s*\|\s*(.+):(\d+)\s*\|\s*(holds|broken)\s*$/.exec(plain(raw));
+    // The first word after the last bar is the result. Words after it (for example a note in brackets) are allowed.
+    const m = /^-\s+([a-z0-9][a-z0-9-]*)\s*\|\s*(.+):(\d+)\s*\|\s*(holds|broken)(?:\s.*)?$/.exec(plain(raw));
     if (m) out.push({ slug: m[1], path: m[2].trim(), line: Number(m[3]), holds: m[4] === "holds" });
   }
   return out;
@@ -633,7 +653,7 @@ function doneOutcome(input: NodeInput, text: string, checks: Checks): Outcome {
     case "implement": return { kind: "Pass" };
     case "check": return checkOutcome(input, text, checks);
     case "commit": return commitOutcome(text, checks);
-    case "triage": return triageOutcome(text, input.setup);
+    case "triage": return triageOutcome(text);
   }
 }
 
@@ -937,11 +957,10 @@ function commitOutcome(text: string, checks: Checks): Outcome {
   return broken(16, "## Commit names no commit of a code worktree");
 }
 
-function triageOutcome(text: string, setup: boolean): Outcome {
+function triageOutcome(text: string): Outcome {
   const lines = text.split("\n");
   const retry = lines.some((l) => labelled(l, "RETRY") !== null);
-  const needed = setup ? "Command" : "Task";
-  if (retry && section(text, new RegExp(`^${needed}$`, "i")) !== null) return { kind: "Retry" };
+  if (retry && section(text, /^Task$/i) !== null) return { kind: "Retry" };
   if (lines.some((l) => labelled(l, "BLOCK") !== null)) return { kind: "GiveUp" };
-  return broken(3, retry ? `RETRY has no ## ${needed} section` : "the output has neither RETRY nor BLOCK");
+  return broken(3, retry ? "RETRY has no ## Task section" : "the output has neither RETRY nor BLOCK");
 }

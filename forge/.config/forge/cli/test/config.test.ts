@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadState } from "../src/append";
-import { deny, force, settings, setCap, setCheck, setFixRounds, setModels, setRetryCap, setSetupTries, undeny, unforce } from "../src/config";
+import { deny, force, settings, setCap, setCheck, setFixRounds, setModels, setRetryCap, undeny, unforce } from "../src/config";
 import { main } from "../src/main";
 import { claudeArgs } from "../src/spawn";
 import { currentCycleDir } from "../src/append";
@@ -52,19 +52,17 @@ test("bad values are refused", () => {
 
 test("limits: each setter takes its range; settings shows the 5 values in force", () => {
   const env = setup();
-  expect(settings(env.repo).limits).toEqual({ cap: 4, grillRounds: 3, fixRounds: 2, retryCap: 4, setupTries: 2 });
+  expect(settings(env.repo).limits).toEqual({ cap: 4, grillRounds: 3, fixRounds: 2, retryCap: 4 });
   setCap(env.repo, 2);
   setFixRounds(env.repo, 0);
   setRetryCap(env.repo, 8);
-  setSetupTries(env.repo, 5);
-  expect(settings(env.repo).limits).toEqual({ cap: 2, grillRounds: 3, fixRounds: 0, retryCap: 8, setupTries: 5 });
+  expect(settings(env.repo).limits).toEqual({ cap: 2, grillRounds: 3, fixRounds: 0, retryCap: 8 });
   expect(() => setFixRounds(env.repo, 6)).toThrow("fix-rounds must be 0 to 5");
   expect(() => setFixRounds(env.repo, -1)).toThrow("fix-rounds must be 0 to 5");
   expect(() => setRetryCap(env.repo, 0)).toThrow("retry-cap must be 1 to 8");
   expect(() => setRetryCap(env.repo, 9)).toThrow("retry-cap must be 1 to 8");
-  expect(() => setSetupTries(env.repo, 6)).toThrow("setup-tries must be 0 to 5");
-  expect(() => setSetupTries(env.repo, 1.5)).toThrow("setup-tries must be 0 to 5");
-  expect(settings(env.repo).limits).toEqual({ cap: 2, grillRounds: 3, fixRounds: 0, retryCap: 8, setupTries: 5 });
+  expect(settings(env.repo).limits).toEqual({ cap: 2, grillRounds: 3, fixRounds: 0, retryCap: 8 });
+  expect(settings(env.repo)).not.toHaveProperty("setup");
 });
 
 test("the retry cap of a new cycle: the repo setting, or FORGE_RETRY_CAP when it is set", () => {
@@ -85,21 +83,23 @@ test("the retry cap of a new cycle: the repo setting, or FORGE_RETRY_CAP when it
   expect(loadState(env.run).state.retryCap).toBe(3);
 });
 
-test("fix-rounds, retry-cap, setup-tries: the CLI sets them; an agent's shell is refused", async () => {
+test("fix-rounds, retry-cap: the CLI sets them; an agent's shell is refused; setup and setup-tries are gone", async () => {
   const env = setup();
   expect(await main(["config", "fix-rounds", "3", "--main", env.repo])).toBe(0);
   expect(await main(["config", "retry-cap", "5", "--main", env.repo])).toBe(0);
-  expect(await main(["config", "setup-tries", "0", "--main", env.repo])).toBe(0);
-  expect(settings(env.repo).limits).toMatchObject({ fixRounds: 3, retryCap: 5, setupTries: 0 });
+  expect(settings(env.repo).limits).toMatchObject({ fixRounds: 3, retryCap: 5 });
+  expect(settings(env.repo).limits).not.toHaveProperty("setupTries");
   process.env.FORGE_NODE = "drive-1";
   try {
     expect(await main(["config", "fix-rounds", "1", "--main", env.repo])).toBe(1);
     expect(await main(["config", "retry-cap", "1", "--main", env.repo])).toBe(1);
-    expect(await main(["config", "setup-tries", "1", "--main", env.repo])).toBe(1);
   } finally {
     delete process.env.FORGE_NODE;
   }
-  expect(settings(env.repo).limits).toMatchObject({ fixRounds: 3, retryCap: 5, setupTries: 0 });
+  expect(settings(env.repo).limits).toMatchObject({ fixRounds: 3, retryCap: 5 });
+  expect(await main(["config", "setup-tries", "0", "--main", env.repo])).toBe(2);
+  expect(await main(["config", "setup", "pnpm install", "--main", env.repo])).toBe(2);
+  expect(settings(env.repo)).not.toHaveProperty("setup");
 });
 
 test("the project cap applies from the next cycle", () => {
@@ -254,7 +254,6 @@ test("forge config: a value must be a plain decimal integer; 0x3, 2.5, 1e1, and 
   expect(await quietMain(["config", "retry-cap", "", "--main", env.repo])).toBe(1);
   expect(await quietMain(["config", "fix-rounds", "2.5", "--main", env.repo])).toBe(1);
   expect(await quietMain(["config", "grill-rounds", "1e1", "--main", env.repo])).toBe(1);
-  expect(await quietMain(["config", "setup-tries", "0x1", "--main", env.repo])).toBe(1);
   expect(await quietMain(["config", "cap", "", "--main", env.repo])).toBe(1);
   expect(settings(env.repo).limits).toEqual(before);
   expect(await quietMain(["config", "grill-rounds", "7", "--main", env.repo])).toBe(0);

@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { assertClean, followup, followups, grillMode, removeRun, startCoordinator } from "../src/agents";
 import { entries, rename, runs } from "../src/registry";
 import { CHAT_DENY, chatArgs, openChat } from "../src/chat";
-import { projectGrill, projectGrillRounds, projectSetup, setGrillRounds, setModels, setRunDefault, setSetup, settings } from "../src/config";
+import { projectGrill, projectGrillRounds, setGrillRounds, setModels, setRunDefault, settings } from "../src/config";
 import { init, setRunOptions } from "../src/init";
 import { main } from "../src/main";
 import { runMeta, runOptions } from "../src/repos";
@@ -43,14 +43,6 @@ test("grill rounds: the default is 3; a set value is read back; only whole numbe
   expect(projectGrillRounds(env.repo)).toBe(5);
 });
 
-test("setup: no command by default; a command is set and read back; free text is refused", () => {
-  const env = setup();
-  expect(projectSetup(env.repo)).toBeNull();
-  setSetup(env.repo, "pnpm install --frozen-lockfile");
-  expect(projectSetup(env.repo)).toBe("pnpm install --frozen-lockfile");
-  expect(() => setSetup(env.repo, "install all the things && rm -rf")).toThrow("is not a command");
-  expect(projectSetup(env.repo)).toBe("pnpm install --frozen-lockfile");
-});
 
 test("a run made before the option grills with agents and 3 rounds; setRunOptions sets the grill mode", () => {
   const env = setup();
@@ -350,6 +342,23 @@ test("followup --grill: the cycle it opens grills that way; without it the run's
   expect(grillMode(env.run)).toBe("auto");
 });
 
+test("a follow-up runs in auto even when the run and the workspace say me; --grill me gives me; the first cycle keeps the run's mode", () => {
+  const env = setup();
+  setRunDefault(env.repo, "grill", "me");
+  setRunOptions(env.run, "me");
+  expect(grillMode(env.run)).toBe("me");
+  toExec(env.run);
+  add(env.run, "phase_done");
+  const r = followup(env.run, "small thing", "user");
+  add(env.run, "cycle_open", undefined, { start: "grill", slug: "small", reason: "follow-up", followup: r.id });
+  expect(grillMode(env.run)).toBe("auto");
+  toExec(env.run);
+  add(env.run, "phase_done");
+  const r2 = followup(env.run, "ask me the questions", "user", "me");
+  add(env.run, "cycle_open", undefined, { start: "grill", slug: "ask", reason: "follow-up", followup: r2.id });
+  expect(grillMode(env.run)).toBe("me");
+});
+
 test("rename and progress: the list shows the new title, blocked nodes, and finished waves", () => {
   const env = setup();
   expect(rename(env.run.dir, "  New   name ")).toEqual({ dir: env.run.dir, title: "New name" });
@@ -439,4 +448,12 @@ test("remove: a ticket worktree forge made is removed", () => {
     if (before.wt === undefined) delete process.env.FAKE_HERDR_WT;
     else process.env.FAKE_HERDR_WT = before.wt;
   }
+});
+
+test("an old setup triage still marked running does not make the run busy: the step is STOPPED after a blocked comment", () => {
+  const env = setup();
+  add(env.run, "node_add", "triage-setup-1", { role: "triage", target: "setup" });
+  add(env.run, "node_start", "triage-setup-1");
+  add(env.run, "comment", undefined, { text: "blocked: the run stopped" });
+  expect(status(env.run)).toMatchObject({ running: 0, step: "STOPPED" });
 });

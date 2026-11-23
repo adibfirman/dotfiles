@@ -181,7 +181,7 @@ function load(run: Run, phase: Phase, given?: Partial<Deps>): Ctx {
     if (e.kind !== "node_add" || e.node === undefined) return;
     const node = state.nodes.get(e.node);
     if (!node || node.phase !== phase) return;
-    if (e.data?.target === "setup") return; // the setup triage belongs to the setup step, not to the core
+    if (e.data?.target === "setup") return; // a setup triage of a run from before the install step was removed: skipped, so the old run still loads
     const core = CORE_ROLE[node.role ?? ""];
     if (core === undefined) throw new Refused(`node ${e.node} has no known role: ${node.role ?? "(none)"}`);
     const slug = typeof e.data?.slug === "string" ? e.data.slug : undefined;
@@ -220,7 +220,8 @@ function lastIdx(c: Ctx, pred: (e: Event) => boolean): number {
   return -1;
 }
 const startIdx = (c: Ctx, id: string) => lastIdx(c, (e) => e.kind === "node_start" && e.node === id);
-const doneIdx = (c: Ctx, id: string) => lastIdx(c, (e) => e.kind === "node_done" && e.node === id);
+// A proof that ended with a gap is done too: its judged event is node_gap (D6).
+const doneIdx = (c: Ctx, id: string) => lastIdx(c, (e) => (e.kind === "node_done" || e.kind === "node_gap") && e.node === id);
 const doneData = (c: Ctx, id: string): Record<string, unknown> | undefined => {
   const i = doneIdx(c, id);
   return i < 0 ? undefined : c.events[i].data;
@@ -442,7 +443,7 @@ function nodeInput(c: Ctx, e: Entry, agent: AgentState | null): NodeInput {
     case "commit":
       return { ...base, role: "commit" };
     case "triage":
-      return { ...base, role: "triage", setup: false };
+      return { ...base, role: "triage" };
     default:
       throw new Refused(`node ${e.id} has no judge rules for role ${e.role}`);
   }

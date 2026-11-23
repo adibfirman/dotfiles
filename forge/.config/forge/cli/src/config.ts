@@ -102,31 +102,6 @@ export function retryCapFor(main: string): number {
   return envRetryCap() ?? projectRetryCap(main);
 }
 
-/** The repo's setup tries: triage tries after a failed install, a whole number from 0 to 5 (default 2). */
-export const projectSetupTries = (main: string): number => wholeSetting(main, "setup-tries", 0, 5, 2);
-
-/** Set the repo's setup tries: a whole number from 0 to 5. */
-export const setSetupTries = (main: string, n: number) => setWhole(main, "setup-tries", n, 0, 5);
-
-/** The repo's setup command, run to install dependencies in a new worktree, or null when none is set. */
-export function projectSetup(main: string): string | null {
-  const v = readConfig(main).setup;
-  return typeof v === "string" && commandLike(v.trim()) ? v.trim() : null;
-}
-
-/** The project setting `setup` as written, trimmed, or null. The caller checks it with commandLike before a run. */
-export function rawSetup(main: string): string | null {
-  const v = readConfig(main).setup;
-  return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
-}
-
-/** Set the repo's setup command: a program and plain words, like "pnpm install --frozen-lockfile". */
-export function setSetup(main: string, command: string) {
-  const v = command.trim();
-  if (!commandLike(v)) throw new Refused(`"${v}" is not a command: give a program and its words`);
-  writeConfig(main, { ...readConfig(main), setup: v });
-}
-
 export const CHECK_KINDS = ["test", "typecheck"] as const;
 export type CheckKind = (typeof CHECK_KINDS)[number];
 /** A project check command, and the folder it runs in, relative to the worktree root ("." is the root). */
@@ -226,7 +201,6 @@ export function settings(main: string, worktree = main) {
     cap: { value: cap ?? envCap() ?? 4, from: cap ? "project" : "default" },
     grill: { value: projectGrill(main), from: readConfig(main).grill ? "project" : "default" },
     "grill-rounds": { value: projectGrillRounds(main), from: readConfig(main)["grill-rounds"] ? "project" : "default" },
-    setup: { value: projectSetup(main), from: projectSetup(main) ? "project" : "default" },
     test: { value: checkSetting(main, "test"), from: readConfig(main).test ? "project" : "default" },
     typecheck: { value: checkSetting(main, "typecheck"), from: readConfig(main).typecheck ? "project" : "default" },
     // The limits in force for this repo: each is the project value, or its default when not set.
@@ -236,7 +210,6 @@ export function settings(main: string, worktree = main) {
       grillRounds: projectGrillRounds(main),
       fixRounds: projectFixRounds(main),
       retryCap: envRetryCap() ?? projectRetryCap(main),
-      setupTries: projectSetupTries(main),
     },
     sources,
     scripts,

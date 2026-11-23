@@ -6,11 +6,14 @@ export const WORK: readonly Phase[] = ["grill", "verify", "exec"];
 
 export const KINDS = [
   "cycle_open", "node_add", "node_start", "node_done", "node_fail", "node_evolve",
-  "phase_done", "comment", "followup", "pause", "resume", "coord_start", "node_retry", "node_skip", "node_block",
+  "phase_done", "comment", "followup", "pause", "resume", "coord_start", "node_retry", "node_skip", "node_block", "node_gap",
 ] as const;
 
-/** Kinds only the user sends (the retry-cap decisions). An agent (FORGE_NODE set) is refused. */
-export const HUMAN_KINDS: readonly string[] = ["node_retry", "node_skip"];
+/**
+ * Kinds only the user or the program sends: the retry-cap decisions, and the gap of a proof that cannot be proven.
+ * An agent (FORGE_NODE set) is refused.
+ */
+export const HUMAN_KINDS: readonly string[] = ["node_retry", "node_skip", "node_gap"];
 /** Failures of one node, since the user last decided, after which forge stops starting it. */
 export const DEFAULT_RETRY_CAP = 4;
 export type Kind = (typeof KINDS)[number];
@@ -43,6 +46,7 @@ export interface NodeState {
   fails: number; // failures since the user last decided (any signature, across evolves)
   blocked: boolean; // fails reached the retry cap: only node_retry or node_skip moves it
   skipped?: boolean;
+  gap?: string; // a law-proof node that ended done with a gap: its reason
   wave?: number;
   files: string[];
   role?: string;
@@ -57,6 +61,8 @@ export interface State {
   paused: boolean;
   cap: number;
   retryCap: number;
+  /** A cycle opened with data.nocap: a failure of a node other than a proof never blocks it by the count. */
+  noCap: boolean;
   nodes: Map<string, NodeState>;
   lastHash: string;
   count: number;
@@ -69,7 +75,7 @@ export const idx = (p: Phase) => PHASES.indexOf(p);
 export const hashLine = (line: string) => createHash("sha256").update(line).digest("hex");
 
 export function emptyState(): State {
-  return { cycle: 0, slug: "", phase: "grill", paused: false, cap: 4, retryCap: DEFAULT_RETRY_CAP, nodes: new Map(), lastHash: GENESIS, count: 0 };
+  return { cycle: 0, slug: "", phase: "grill", paused: false, cap: 4, retryCap: DEFAULT_RETRY_CAP, noCap: false, nodes: new Map(), lastHash: GENESIS, count: 0 };
 }
 
 export const running = (s: State) => [...s.nodes.values()].filter((n) => n.status === "running");
@@ -116,6 +122,7 @@ export function apply(s: State, e: Event): string | null {
         cycle: e.cycle, phase: start, slug: text(e.data, "slug") ?? "",
         cap: typeof cap === "number" && cap > 0 ? cap : 4,
         retryCap: typeof retryCap === "number" && retryCap > 0 ? retryCap : DEFAULT_RETRY_CAP,
+        noCap: e.data?.nocap === true,
       });
       if (e.phase !== start) return `cycle_open phase ${e.phase} differs from data.start ${start}`;
       break;
@@ -168,7 +175,21 @@ export function apply(s: State, e: Event): string | null {
       node!.lastSig = sig;
       node!.status = "failed";
       node!.fails += 1;
-      if (node!.fails >= s.retryCap) node!.blocked = true;
+      // In a cycle with no cap, only a proof is blocked by the count. Other nodes start again with no end (D8).
+      if (node!.fails >= s.retryCap && (!s.noCap || node!.role === "law-proof")) node!.blocked = true;
+      break;
+    }
+    case "node_gap": {
+      // The program: a law-proof node that cannot be proven ends done with a gap. It counts as proven, with the hashes it stores.
+      const err = needNode();
+      if (err) return err;
+      if (node!.role !== "law-proof") return `node ${node!.id} is not a law-proof node: only a proof ends with a gap`;
+      if (!(node!.status === "running" || (node!.status === "failed" && node!.blocked))) {
+        return `node ${node!.id} is ${node!.status}${node!.blocked ? " and blocked" : ""}: only a running or blocked proof ends with a gap`;
+      }
+      const reason = text(e.data, "reason");
+      if (!reason) return "node_gap needs data.reason";
+      Object.assign(node!, { status: "done", blocked: false, sameErr: 0, lastSig: undefined, terminal: undefined, gap: reason });
       break;
     }
     case "node_evolve": {

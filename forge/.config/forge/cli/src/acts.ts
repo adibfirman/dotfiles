@@ -3,21 +3,20 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { appendEvent, cycleDirs, cycleEvents, isLegacyDir, loadState, readLines, Refused, type Run } from "./append";
-import { oldInputs } from "./agents";
-import { commandLike, projectSetup, projectSetupTries, rawSetup, setSetup } from "./config";
+import { grillMode, oldInputs } from "./agents";
 import type { Act, FixKind, SnapNode } from "./core";
 import type { Data, Event } from "./events";
-import { changedLines, checkLaws, collectSteps, decisionLines, hasSection, idList, invariantSlugs, labelled, lawMarks, mergedChanges, outcomeOf, promiseLines, proofSummary, roundQuestions, sigText, specDecisions, specInvariants, specPromises, statusOf, summaryOf, type Checks, type PlanLine, unreadableStepsOf } from "./facts";
+import { changedLines, checkLaws, collectSteps, decisionLines, hasSection, idList, invariantSlugs, labelled, lawMarks, mergedChanges, promiseLines, proofSummary, roundQuestions, sigText, specConflicts, specDecisions, specInvariants, specPromises, statusOf, summaryOf, type PlanLine, unreadableStepsOf } from "./facts";
 import { codeWorktrees, runMeta, runOptions, updateMeta } from "./repos";
 import { refsIndexPath } from "./refs";
-import { defaultExec, readSetup, runInstall, runTests, writeSetup, type SetupState } from "./setup";
-import { closeTerminal, drainQueue, hc, isLive, nodeSpawnId, spawnInfo, spawnNode, terminalTurn } from "./spawn";
-import { agentCheckOf, IDLE_DETAIL, nudgeLapsed, nudgeOfTry, nudgeText, type Deps, type Nudge, type ViewNode } from "./snapshot";
-import { briefTask, checkTask, commitTask, findTask, fixTask, grillTask, implTask, lawGenTask, proofTask, reportMd, setupTriageTask, triageTask, type ReportData } from "./write";
+import { packageManagerCommand } from "./sources";
+import { defaultExec, runTests } from "./setup";
+import { closeTerminal, drainQueue, hc, nodeSpawnId, spawnInfo, spawnNode, terminalTurn } from "./spawn";
+import { nudgeText, type Deps, type Nudge, type ViewNode } from "./snapshot";
+import { briefTask, checkTask, commitTask, findTask, fixTask, grillTask, implTask, lawGenTask, proofTask, reportMd, triageTask, type ReportData } from "./write";
 
 // The actions of the driver (design section 6). The driver (drive.ts) reads the snapshot and asks the core; this
 // module runs each action. A node runs through spawnNode. Its output is judged in a later round by the driver.
-// Nothing here reads a model's answer except to judge a setup triage.
 
 export type Phase = "grill" | "verify" | "exec";
 export interface Followup { id: string; text: string; handled: boolean }
@@ -62,11 +61,6 @@ export interface Ctx {
   planPath: string;
   rounds: number[];
 }
-
-export type SetupStep = { status: "ready" } | { status: "wait" } | { status: "stopped"; reason: string };
-
-/** The checks of a triage node: a triage has no machine check, so every check gives no answer. */
-const NO_CHECKS: Checks = { check: () => "ERROR", lawCheck: () => ({ ok: false, out: "" }), fileLines: () => null, isCommit: () => false, sha: () => null };
 
 const sha256 = (file: string): string | null => (existsSync(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : null);
 export const readOpt = (file: string): string | null => (existsSync(file) ? readFileSync(file, "utf8") : null);
@@ -124,7 +118,7 @@ export function ctxOf(run: Run, deps: ActDeps, phase: Phase, view: PhaseView): C
     run,
     deps,
     phase,
-    mode: runOptions(run).grill,
+    mode: grillMode(run),
     cycleDir: view.cycleDir,
     phaseDir: join(view.cycleDir, phase),
     nodes: view.nodes,
@@ -211,7 +205,7 @@ export function baseOf(run: Run): string {
 }
 
 /** Store the commit that HEAD has in the first code worktree, when run.json has no baseCommit yet. */
-function ensureBaseCommit(run: Run): void {
+export function ensureBaseCommit(run: Run): void {
   if (runMeta(run).baseCommit) return;
   const worktree = codeWorktrees(run)[0];
   if (worktree === undefined) return;
@@ -288,7 +282,30 @@ function copyEarlierLaws(c: Ctx): void {
     if (existsSync(src)) cpSync(src, join(dest, sub), { recursive: true });
   }
   const hashes = keptHashesOf(prev);
-  if (hashes !== undefined) appendEvent(c.run, { kind: "comment", data: { text: "laws copied from an earlier cycle", keptHashes: hashes } });
+  // The gaps of the earlier cycle travel with the laws: this cycle has no proof node for them.
+  const gaps = proofGapsOf(prev);
+  if (hashes !== undefined || gaps.length > 0) {
+    appendEvent(c.run, {
+      kind: "comment",
+      data: {
+        text: "laws copied from an earlier cycle",
+        ...(hashes !== undefined ? { keptHashes: hashes } : {}),
+        ...(gaps.length > 0 ? { proofGaps: gaps } : {}),
+      },
+    });
+  }
+}
+
+/** The gaps that an earlier cycle carried into this cycle with its copied laws (see copyEarlierLaws). */
+function carriedGapsOf(ev: Event[]): Map<string, { promise: string; reason: string }> {
+  const out = new Map<string, { promise: string; reason: string }>();
+  for (const e of ev) {
+    if (e.kind !== "comment" || !Array.isArray(e.data?.proofGaps)) continue;
+    for (const g of e.data.proofGaps as { slug?: unknown; promise?: unknown; reason?: unknown }[]) {
+      if (typeof g?.slug === "string") out.set(g.slug, { promise: String(g.promise ?? "(no promise)"), reason: String(g.reason ?? "") });
+    }
+  }
+  return out;
 }
 
 /** The hashes of the newest finished law-generate node of a cycle, or undefined when it stored none. */
@@ -383,6 +400,55 @@ function addProof(c: Ctx, law: number): void {
 
 // ---- exec ----
 
+/** The proof gaps of a cycle: for each law whose newest proof ended with a gap. */
+export function proofGapsOf(cycleDir: string): { slug: string; promise: string; reason: string }[] {
+  const ev = eventsOf(cycleDir);
+  const carried = carriedGapsOf(ev);
+  const out: { slug: string; promise: string; reason: string }[] = [];
+  for (const inv of specInvariants(readOpt(join(cycleDir, "verify", "laws.md")) ?? "")) {
+    const proofs = ev.filter((e) => e.kind === "node_add" && e.data?.role === "law-proof" && e.data?.slug === inv.slug && e.node !== undefined);
+    const newest = proofs[proofs.length - 1]?.node;
+    if (newest === undefined) {
+      // No proof in this cycle (an exec cycle copied the laws): the gap of the earlier cycle still counts.
+      const c = carried.get(inv.slug);
+      if (c !== undefined) out.push({ slug: inv.slug, promise: c.promise, reason: c.reason });
+      continue;
+    }
+    const gap = ev.filter((e) => e.kind === "node_gap" && e.node === newest).pop();
+    if (gap === undefined) continue;
+    out.push({ slug: inv.slug, promise: idList(inv.promise ?? "")[0] ?? "(no promise)", reason: String(gap.data?.reason ?? "") });
+  }
+  return out;
+}
+
+/** One gap as the brief and check tasks name it. */
+const gapLine = (g: { slug: string; promise: string; reason: string }): string => `Proof gap: ${g.slug} (promise ${g.promise}): ${g.reason}`;
+
+/** The reason of a proof gap: the ## Blocked text of its newest result, else the detail of its failure. */
+function proofReason(c: Ctx, v: ViewNode, detail: string | undefined): string {
+  const result = readOpt(join(c.phaseDir, "laws", v.slug ?? "", "result.md")) ?? "";
+  const blocked = sectionText(result, "## Blocked") ?? "";
+  const text = (blocked.trim() !== "" ? blocked : detail ?? "").split("\n").map((l) => l.trim()).filter((l) => l !== "").join(" ");
+  return text === "" ? "(no reason given)" : text;
+}
+
+/** A proof that cannot be proven ends done with a gap. The program stores the reason and the hashes it was checked against. */
+function gapNode(c: Ctx, v: ViewNode, reason: string): void {
+  const sha = c.deps.sha ?? sha256;
+  appendEvent(c.run, {
+    kind: "node_gap",
+    node: v.id,
+    data: {
+      outcome: { kind: "Pass" },
+      summary: `${v.slug}: gap: ${reason}`,
+      reason,
+      gap: true,
+      proved: { model: sha(join(c.phaseDir, "model", "MODEL.bend")) ?? "", law: sha(join(c.phaseDir, "laws", v.slug ?? "", "LAWS.bend")) ?? "" },
+    },
+  });
+  note(c, "gap", v.id, reason);
+}
+
 function addBrief(c: Ctx): void {
   // A cycle that starts at exec has no laws of its own: they come from the newest earlier cycle, before the brief.
   if (cycleStartOf(c) === "exec") copyEarlierLaws(c);
@@ -397,6 +463,8 @@ function addBrief(c: Ctx): void {
     briefsDir: join(c.phaseDir, "briefs"),
     planPath: c.planPath,
     worktrees: codeWorktrees(c.run),
+    gaps: proofGapsOf(c.cycleDir).map(gapLine),
+    packageManagers: codeWorktrees(c.run).map((w) => ({ worktree: w, command: packageManagerCommand(w) })),
   }));
   note(c, "add-brief", "brief");
 }
@@ -442,10 +510,10 @@ function addCheck(c: Ctx): void {
     specPath: c.specPath,
     lawsPath: join(c.cycleDir, "verify", "laws.md"),
     planPath: c.planPath,
-    baselinePath: join(c.cycleDir, "baseline.json"),
     testsPath: join(c.phaseDir, `tests-r${k}.json`),
     baseCommit: baseOf(c.run),
     worktrees: codeWorktrees(c.run),
+    gaps: proofGapsOf(c.cycleDir).map(gapLine),
   }));
   note(c, "add-check", id);
 }
@@ -490,6 +558,14 @@ function judgeDone(c: Ctx, n: number): void {
   if (c.phase === "grill" && c.mode === "me" && /^find-r\d+$/.test(v.id)) sendAnswers(c, v.id);
 }
 
+/** Failures of one node after which the program adds a notice comment: at 4, 8, 12, and so on (D8). */
+const NOTICE_EVERY = 4;
+
+/** The text of the notice for a node that has failed `fails` times since the user last decided, or null when there is none. */
+export function noticeText(id: string, fails: number): string | null {
+  return fails > 0 && fails % NOTICE_EVERY === 0 ? `notice: node ${id} failed ${fails} times` : null;
+}
+
 function judgeFail(c: Ctx, n: number, code: number): void {
   const v = viewNode(c, n);
   if (code === 1 && v.slug !== undefined) {
@@ -507,10 +583,25 @@ function judgeFail(c: Ctx, n: number, code: number): void {
   const outcome = snapNodeOf(c, n).outcome;
   const detail = outcome.kind === "Broken" ? outcome.detail : undefined;
   const untestable = outcome.kind === "Cex" && outcome.untestable === true;
+  // D6: the second UNVERIFIED of one proof ends it with a gap. The first one is a failure, and the proof starts again.
+  if (v.role === "law-proof" && v.slug !== undefined && code === 7 && eventsOf(c.cycleDir).some((e) => e.kind === "node_fail" && e.node === v.id && e.data?.code === 7)) {
+    gapNode(c, v, proofReason(c, v, detail));
+    closeTerminal(c.cycleDir, nodeSpawnId(v.id, v.gen));
+    drainQueue(c.run);
+    return;
+  }
   appendEvent(c.run, { kind: "node_fail", node: v.id, data: { sig, code, ...(detail !== undefined ? { detail } : {}), ...(untestable ? { untestable: true } : {}) } });
   closeTerminal(c.cycleDir, nodeSpawnId(v.id, v.gen));
   drainQueue(c.run);
   note(c, "fail", v.id, detail ? `${sig}: ${detail}` : sig);
+  // D6: a proof that reaches its retry limit ends with a gap. A counterexample at the limit is not a gap: it stops the run.
+  if (v.role === "law-proof" && v.slug !== undefined && code !== 1 && loadState(c.run).state.nodes.get(v.id)?.blocked === true) {
+    gapNode(c, v, proofReason(c, v, detail));
+  }
+  // D8: every NOTICE_EVERY-th failure of one node leaves a notice. It does not stop the run.
+  const fails = loadState(c.run).state.nodes.get(v.id)?.fails ?? 0;
+  const notice = noticeText(v.id, fails);
+  if (notice !== null) appendEvent(c.run, { kind: "comment", data: { text: notice, notice: true, node: v.id, fails } });
 }
 
 /** The detail of the newest node_fail event of a node, or undefined. */
@@ -538,6 +629,11 @@ function blockNode(c: Ctx, n: number): void {
   const blockLine = out === null ? undefined : out.split("\n").find((l) => l.startsWith("BLOCK:"));
   const why = blockLine !== undefined ? blockLine.slice("BLOCK:".length).trim() : loadState(c.run).state.nodes.get(v.id)?.lastSig ?? "(no signature)";
   appendEvent(c.run, { kind: "node_block", node: v.id });
+  // D6: a proof that a triage blocks ends with a gap, not with a stop.
+  if (v.role === "law-proof" && v.slug !== undefined) {
+    gapNode(c, v, proofReason(c, v, why));
+    return;
+  }
   appendEvent(c.run, { kind: "comment", data: { text: `blocked: ${v.id} needs you: ${why}` } });
   note(c, "block", v.id, why);
 }
@@ -685,7 +781,8 @@ export function writeReportFile(cycleDir: string, stopReason: string | null): vo
     return [{ id: d.id, reason: line?.reason ?? "no line in ## Decisions" }];
   });
 
-  const stepTexts = [...idsOf("brief"), ...idsOf("implement"), ...(checkId === undefined ? [] : [checkId])].map((id) => readOpt(outputOf(id)) ?? "");
+  // The steps of every node: a role may write a step the user must do (D7), and each one reaches the report.
+  const stepTexts = [...where.keys()].map((id) => readOpt(outputOf(id)) ?? "");
   const steps = collectSteps(stepTexts);
   const stepsText = steps.length > 0 ? null : stepTexts.map((t) => unreadableStepsOf(t)).filter((t): t is string => t !== null).join("\n") || null;
 
@@ -699,6 +796,9 @@ export function writeReportFile(cycleDir: string, stopReason: string | null): vo
     earlierLaws,
     review: sectionText(checkText, "## Review") ?? "",
     tests: sectionText(checkText, "## Tests") ?? "",
+    testsNotRun: testsNotRunOf(checkText),
+    proofGaps: proofGapsOf(cycleDir),
+    conflicts: specConflicts(specText),
     fixRounds: idsOf("implement").filter((id) => /^fix-r\d+$/.test(id)).length,
     steps,
     stepsText,
@@ -706,6 +806,20 @@ export function writeReportFile(cycleDir: string, stopReason: string | null): vo
     stopReason,
   };
   writeFileSync(join(cycleDir, "report.md"), reportMd(data));
+}
+
+/**
+ * The reason of a `TESTS: not run: <reason>` line of a check output. A list dash and bold or code marks are allowed.
+ * Null when no such line has a reason.
+ */
+export function testsNotRunOf(checkText: string): string | null {
+  for (const line of checkText.split("\n")) {
+    const value = labelled(line, "TESTS");
+    if (value === null || !value.startsWith("not run:")) continue;
+    const reason = value.slice("not run:".length).trim();
+    return reason === "" ? null : reason;
+  }
+  return null;
 }
 
 function writeReportAct(c: Ctx): void {
@@ -727,8 +841,7 @@ export function stopRun(run: Run, cycleDir: string, reason: string): void {
 
 /**
  * The cause of a core Stop, in this order: a blocked node of the phase (its id, its failures, its last signature and
- * detail); the newest check, when the exec phase has faults left after the fix rounds; a setup that is not ok; else the
- * plain reason of the phase.
+ * detail); the newest check, when the exec phase has faults left after the fix rounds; else the plain reason of the phase.
  */
 export function stopCause(run: Run, cycleDir: string, phase: Phase): string {
   const { state } = loadState(run);
@@ -757,8 +870,6 @@ export function stopCause(run: Run, cycleDir: string, phase: Phase): string {
     const check = [...state.nodes.keys()].filter((id) => /^check-r\d+$/.test(id)).pop();
     if (check !== undefined) return `the check still finds faults after the fix rounds: see ${join(cycleDir, "exec", `${check}.md`)}`;
   }
-  const st = readSetup(run);
-  if (st !== null && !st.ok) return `setup failed: ${st.command ?? "(no command)"}`;
   if (phase === "exec") return "the check still finds faults after the fix rounds";
   if (phase === "verify") return "a law still has a counterexample and no agent slot is free";
   return "the grill phase has no next step";
@@ -791,69 +902,7 @@ export function runAct(c: Ctx, act: Act): void {
   }
 }
 
-// ---- setup: the install, the setup triage, the test baseline ----
-
-function baselineStep(run: Run, cycleDir: string): SetupStep {
-  const file = join(cycleDir, "baseline.json");
-  if (!existsSync(file)) runTests(run, { exec: defaultExec }, file, join(cycleDir, "baseline"));
-  return { status: "ready" };
-}
-
-/** The first non-empty line of the `## Command` section, without backticks. */
-function commandOf(text: string): string {
-  const s = sectionText(text, "## Command") ?? "";
-  return (s.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "").replace(/^`|`$/g, "");
-}
-
-/** The setup triage nodes of the run: the node_add events that name `setup` as their target. */
-function setupTriagesOf(cycleDir: string): string[] {
-  return eventsOf(cycleDir).filter((e) => e.kind === "node_add" && e.data?.target === "setup").map((e) => e.node ?? "");
-}
-
-/** True while a setup triage runs and has no output yet. The driver waits for it. */
-export function setupWaiting(run: Run): boolean {
-  const { state, cycleDir } = loadState(run);
-  return setupTriagesOf(cycleDir).some((id) => state.nodes.get(id)?.status === "running" && readOpt(join(cycleDir, state.phase, `${id}.md`)) === null);
-}
-
-/**
- * One install try. A given command runs in each worktree. The project setting `setup` is saved when a given command
- * works. A failed try starts a setup triage, while fewer triage tries are used than the repo's setup tries. When that
- * number is 0, a failed install stops the run at once, with no triage node.
- */
-function installAttempt(run: Run, d: ActDeps, cycleDir: string, phase: Phase, command: string | undefined, tries: number): SetupStep {
-  // A command is checked before any program runs it: a command from a triage, or the project setting.
-  const checked = (command ?? rawSetup(run.main) ?? "").trim();
-  if (checked !== "" && !commandLike(checked)) {
-    return { status: "stopped", reason: `setup failed: the command is not allowed: ${checked}` };
-  }
-  const r = runInstall(run, { exec: defaultExec, projectSetup: projectSetup(run.main) }, command);
-  const at = new Date().toISOString();
-  if (r.ok) {
-    if (command !== undefined) {
-      try {
-        setSetup(run.main, command);
-      } catch (e) {
-        if (!(e instanceof Refused)) throw e;
-        return { status: "stopped", reason: `setup failed: ${command}` };
-      }
-    }
-    writeSetup(run, { ok: true, command: r.command, tries, at });
-    noteIn(join(cycleDir, phase), d.log, "setup", undefined, r.command ?? "no install command");
-    return baselineStep(run, cycleDir);
-  }
-  const failed = r.command ?? command ?? "(no command)";
-  if (tries >= projectSetupTries(run.main)) return { status: "stopped", reason: `setup failed: ${failed}` };
-  const id = freeId(loadState(run).state.nodes, "triage-setup-");
-  appendEvent(run, { kind: "node_add", node: id, data: { role: "triage", target: "setup", command: failed } });
-  mkdirSync(join(cycleDir, "tasks"), { recursive: true });
-  const task = setupTriageTask({ command: failed, outputTail: r.tail });
-  writeFileSync(join(cycleDir, "tasks", `${id}.md`), task);
-  spawnNode(run, "triage", id, task);
-  writeSetup(run, { ok: false, command: failed, tries: tries + 1, at });
-  noteIn(join(cycleDir, phase), d.log, "setup-triage", id, failed);
-  return { status: "wait" };
-}
+// ---- nudges ----
 
 /**
  * Sends the nudge to a running node whose agent is idle and has no answer. The nudge is recorded first, as a comment
@@ -869,51 +918,3 @@ export function nudgeNode(run: Run, log: (line: string) => void, cycleDir: strin
   noteIn(dirname(path), log, "nudge", id, sent ? "" : "the send failed");
 }
 
-/** Judges the running setup triage. A RETRY runs its command as the install; a GiveUp or a fault stops the run. */
-function judgeSetupTriage(run: Run, d: ActDeps, cycleDir: string, phase: Phase, id: string, st: SetupState | null): SetupStep {
-  const node = loadState(run).state.nodes.get(id);
-  const info = spawnInfo(cycleDir, nodeSpawnId(id, node?.gen ?? 0));
-  const agent = info === null ? "gone" : agentCheckOf(d)(info.terminal);
-  const live = agent !== "gone";
-  const out = readOpt(join(cycleDir, phase, `${id}.md`));
-  let outcome = outcomeOf({ role: "triage", setup: true, output: out, live }, NO_CHECKS);
-  // An idle triage with no answer gets one message per try, then fails with IDLE_DETAIL once the nudge lapses (the same rule as the core nodes).
-  if (outcome.kind === "Waiting" && agent === "idle") {
-    const nudge = nudgeOfTry(eventsOf(cycleDir), id);
-    if (nudge === null) {
-      nudgeNode(run, d.log, cycleDir, id, node?.gen ?? 0, join(cycleDir, phase, `${id}.md`));
-      return { status: "wait" };
-    }
-    const turnNow = info === null ? 0 : (d.turn ?? terminalTurn)(info.terminal);
-    if (nudgeLapsed(nudge, turnNow, Date.now())) outcome = { kind: "Broken", sig: 6, detail: IDLE_DETAIL };
-  }
-  if (outcome.kind === "Waiting") return { status: "wait" };
-  if (outcome.kind === "Retry" || outcome.kind === "GiveUp") {
-    appendEvent(run, { kind: "node_done", node: id, data: { outcome, summary: summaryOf(out ?? "") } });
-    closeTerminal(cycleDir, nodeSpawnId(id, node?.gen ?? 0));
-    if (outcome.kind === "GiveUp") {
-      const failedCmd = String(eventsOf(cycleDir).find((e) => e.kind === "node_add" && e.node === id)?.data?.command ?? "(no command)");
-      const block = (out ?? "").split("\n").map((l) => labelled(l, "BLOCK")).find((v) => v !== null);
-      return { status: "stopped", reason: `setup failed: ${failedCmd}${block ? `. Triage: ${block}` : ""}` };
-    }
-    return installAttempt(run, d, cycleDir, phase, commandOf(out ?? ""), st?.tries ?? 0);
-  }
-  const code = outcome.kind === "Broken" ? outcome.sig : 3;
-  const detail = outcome.kind === "Broken" ? outcome.detail : undefined;
-  appendEvent(run, { kind: "node_fail", node: id, data: { sig: sigText(code), code, ...(detail !== undefined ? { detail } : {}) } });
-  closeTerminal(cycleDir, nodeSpawnId(id, node?.gen ?? 0));
-  return { status: "stopped", reason: `setup failed: the setup triage ${id} did not answer` };
-}
-
-/** The setup step of one round: the base commit, the install, the setup triage, and the test baseline. */
-export function setupStep(run: Run, d: ActDeps, cycleDir: string): SetupStep {
-  ensureBaseCommit(run);
-  const { state } = loadState(run);
-  const phase = state.phase as Phase;
-  const st = readSetup(run);
-  if (st?.ok === true) return baselineStep(run, cycleDir);
-  const open = setupTriagesOf(cycleDir).find((id) => state.nodes.get(id)?.status === "running");
-  if (open !== undefined) return judgeSetupTriage(run, d, cycleDir, phase, open, st);
-  // The command comes from the project setting or the lockfile rule, never from setup.json.
-  return installAttempt(run, d, cycleDir, phase, undefined, st?.tries ?? 0);
-}

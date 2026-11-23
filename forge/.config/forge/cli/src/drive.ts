@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { appendEvent, currentCycleDir, cycleEvents, loadState, readLines, Refused, type Run } from "./append";
 import { bend } from "./bend";
 import { execNext, grillNext, verifyNext, type Act } from "./core";
-import { ctxOf, noteIn, nudgeNode, runAct, setupStep, setupWaiting, stopCause, stopRun, writeReportFile, type ActDeps, type Ctx, type Phase, type PhaseView } from "./acts";
+import { ctxOf, ensureBaseCommit, noteIn, nudgeNode, runAct, stopCause, stopRun, writeReportFile, type ActDeps, type Ctx, type Phase, type PhaseView } from "./acts";
 import { closeEarlierCoordinators } from "./agents";
 import { agentCheckOf, execView, grillView, verifyView } from "./snapshot";
 import { isLive } from "./spawn";
 
-// `forge drive`: the program that runs the flow. Each round it runs the setup step, takes the snapshot of the phase
+// `forge drive`: the program that runs the flow. Each round it takes the snapshot of the phase
 // (snapshot.ts), asks the core (core.ts), and runs each action (acts.ts). It never writes events.jsonl itself.
 // The round process and the stop rules are the same as before; the phases now run one after the other.
 
@@ -89,12 +89,6 @@ function waitForOutput(run: Run, d: DriveDeps, waitMs: number, phase: Phase): vo
   }
 }
 
-/** Wait while `busy` is true, up to the wait of the round. */
-function waitWhile(d: DriveDeps, waitMs: number, busy: () => boolean): void {
-  const steps = Math.ceil(waitMs / WAIT_STEP_MS);
-  for (let i = 0; i < steps && busy(); i++) d.sleep(WAIT_STEP_MS);
-}
-
 /** After the last phase: a follow-up that no cycle handled starts the route agent, the oldest first. */
 function followUp(run: Run, d: DriveDeps): void {
   if (!d.followups || !d.startRoute) return;
@@ -119,7 +113,7 @@ function closeOnceInCycle(run: Run, cycleDir: string, legacy: boolean): void {
   appendEvent(run, { kind: "comment", data: { text: `driver ${self} closed: ${closed.join(", ") || "none"}`, driver: self, closed } });
 }
 
-/** One round: the setup step, the snapshot, the core, then each action. A Refused action is logged and counted, not thrown. */
+/** One round: the snapshot, the core, then each action. A Refused action is logged and counted, not thrown. */
 function runRound(run: Run, d: DriveDeps, waitMs: number): Round {
   const { state, cycleDir, legacy } = loadState(run);
   if (state.phase === "done") {
@@ -128,15 +122,7 @@ function runRound(run: Run, d: DriveDeps, waitMs: number): Round {
   }
   const phase = state.phase as Phase;
   closeOnceInCycle(run, cycleDir, legacy);
-  const setup = setupStep(run, d, cycleDir);
-  if (setup.status === "stopped") {
-    stopRun(run, cycleDir, setup.reason);
-    return { acts: [{ kind: "Stop" }], why: "stop", refused: 0 };
-  }
-  if (setup.status === "wait") {
-    waitWhile(d, waitMs, () => setupWaiting(run));
-    return { acts: [{ kind: "Wait" }], why: "continue", refused: 0 };
-  }
+  ensureBaseCommit(run);
   const { view, acts } = decide(run, d, phase);
   // An idle agent with no answer gets its one message in this try (snapshot.ts nudgesOf).
   for (const n of view.nudges ?? []) nudgeNode(run, d.log, cycleDir, n.id, n.gen, n.path, n.text);
@@ -192,7 +178,7 @@ export function parseRound(code: number | null, output: string, events: number):
   return { why: "continue", key: "", events, refused: `round process failed: ${code}: ${text.slice(-200)}`, waited: false };
 }
 
-/** One round: the setup step, the snapshot, the core's answer, then the actions. A Wait answer polls for up to waitMs. Never decides "no progress". */
+/** One round: the snapshot, the core's answer, then the actions. A Wait answer polls for up to waitMs. Never decides "no progress". */
 export function driveRound(run: Run, deps?: Partial<DriveDeps>, waitMs = WAIT_MS): RoundResult {
   const d = withDefaults(deps);
   let round: Round;

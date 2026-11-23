@@ -26,7 +26,9 @@ REF: <reference>
 REF: <another reference, when there is one>
 ```
 
-Each question has one `ANSWER:` line and at least one `REF:` line. Reference forms:
+Each question has one `ANSWER:` line and at least one `REF:` line. When the question says `The user decided:` and the code does not do that, say so plainly in the `ANSWER:` line, for example `ANSWER: The code does the opposite of the user's decision: <what the code does>`. Put the reference of the contradiction in `REF:`. The grill agent then writes the `CONFLICT:` line from it.
+
+Reference forms:
 
 - `<path>:<line>`: a file and a line, relative to the worktree or absolute. The file must exist and have that many lines.
 - `commit <hash>`: a commit of a code worktree.

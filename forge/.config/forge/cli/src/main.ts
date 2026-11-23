@@ -13,7 +13,7 @@ import { assertClean, cleanSpawn, coordinators, decide, followup, followups, rec
 import { registerExisting, rename, runs } from "./registry";
 import { addRefs, fetchAll, listRefs, refreshRef, storeRefs } from "./refs";
 import { knownServers } from "./mcp";
-import { deny, ensureProjectSources, envCap, force, MODELS, projectCap, projectGrill, setCap, setCheck, setFixRounds, setGrillRounds, setModels, setRetryCap, setRunDefault, setSetup, setSetupTries, settings, undeny, unforce } from "./config";
+import { deny, ensureProjectSources, envCap, force, MODELS, projectCap, projectGrill, setCap, setCheck, setFixRounds, setGrillRounds, setModels, setRetryCap, setRunDefault, settings, undeny, unforce } from "./config";
 import { addRepos, branchRepos, reposWithHead, updateMeta } from "./repos";
 import { mainCheckout } from "./append";
 import { frontMatterList } from "./init";
@@ -58,15 +58,14 @@ const USAGE = `forge: guard and spawner for forge coordinators
                                               brought back; --keep-worktrees: a failed start keeps the worktree it ran in)
   forge settings [--main <dir>]               models, cap, denied commands per phase, deny floor (default or project)
   forge config model <role>=<${MODELS.join("|")}|default>... | forge config cap <1-8> [--main <dir>]
-  forge config grill auto|me | forge config grill-rounds <1-10> | forge config setup "<install command>" [--main <dir>]
-                                              grill: the default for new runs; grill-rounds: the most rounds in auto mode;
-                                              setup: the command that installs each worktree's packages
+  forge config grill auto|me | forge config grill-rounds <1-10> [--main <dir>]
+                                              grill: the default for new runs; grill-rounds: the most rounds in auto mode
   forge config test|typecheck "<command>" [--dir <folder>] [--main <dir>] | forge config test|typecheck --clear [--main <dir>]
                                               test, typecheck: the check command of each worktree; --dir: its folder under
                                               the worktree root (default the root). Forge runs it, not the agent.
-  forge config fix-rounds <0-5> | forge config retry-cap <1-8> | forge config setup-tries <0-5> [--main <dir>]
+  forge config fix-rounds <0-5> | forge config retry-cap <1-8> [--main <dir>]
                                               fix-rounds: fix rounds after a failed check; retry-cap: failures of one agent
-                                              before it is blocked (new cycles only); setup-tries: triage tries after a failed install
+                                              before it is blocked (new cycles only)
   forge config sources-file [--main <dir>]    the project SOURCES.md path (created when missing)
   forge config deny|undeny <phase> <command|tool> [--main <dir>]
                                               add or remove one denied command for this repo or workspace
@@ -85,10 +84,11 @@ const USAGE = `forge: guard and spawner for forge coordinators
   Exit:    0 ok, 1 refused, 2 usage, 3 queued`;
 
 // Events after which a queued node may be able to start.
-const FREES_SLOT: Kind[] = ["node_done", "node_fail", "node_evolve", "phase_done", "resume", "node_retry", "node_skip"];
+// node_gap ends a proof like node_done does (a user may type it on a running proof), so it frees the slot too.
+const FREES_SLOT: Kind[] = ["node_done", "node_gap", "node_fail", "node_evolve", "phase_done", "resume", "node_retry", "node_skip"];
 
 // The forge config sub-commands that change a setting. An agent's shell may run only the reads (sources-file).
-const CONFIG_CHANGES = ["model", "cap", "grill", "grill-rounds", "fix-rounds", "retry-cap", "setup-tries", "setup", "test", "typecheck", "deny", "undeny", "force", "unforce", "sources-file"];
+const CONFIG_CHANGES = ["model", "cap", "grill", "grill-rounds", "fix-rounds", "retry-cap", "test", "typecheck", "deny", "undeny", "force", "unforce", "sources-file"];
 
 /** A config value as typed: only plain decimal digits count. Anything else (empty, 0x3, 2.5, 1e1) is NaN, so the setter refuses it. */
 const plainInt = (v: string) => (/^\d+$/.test(v) ? Number(v) : NaN);
@@ -180,7 +180,7 @@ export async function main(argv: string[]): Promise<number> {
         }
         const kind = rest[0] as Kind;
         // The gate and the retry-cap decisions are the user's: an agent's shell has FORGE_NODE set.
-        if (HUMAN_KINDS.includes(kind) && process.env.FORGE_NODE) throw new Refused(`${kind} is the user's decision; an agent cannot append it`);
+        if (HUMAN_KINDS.includes(kind) && process.env.FORGE_NODE) throw new Refused(`${kind} is the user's or the program's decision; an agent cannot append it`);
         const run = findRun(runFlag);
         const { event, cycleDir, state } = appendEvent(run, { kind, node, data });
         // A new cycle opened: the debug files (.spawn) of the cycles before it go, unless a cycle still needs them.
@@ -192,7 +192,7 @@ export async function main(argv: string[]): Promise<number> {
           }
         }
         // A finished agent's terminal is closed (screen saved), so idle agents do not pile up.
-        if ((kind === "node_done" || kind === "node_fail") && node) closeTerminal(cycleDir, nodeSpawnId(node, state.nodes.get(node)!.gen));
+        if ((kind === "node_done" || kind === "node_gap" || kind === "node_fail") && node) closeTerminal(cycleDir, nodeSpawnId(node, state.nodes.get(node)!.gen));
         const started = FREES_SLOT.includes(kind) ? drainQueue(run) : [];
         // The run just ended: nothing will start a next coordinator to close this one, so close it
         // after a short delay (it prints its summary first). FORGE_CLOSE_DELAY_S changes the delay.
@@ -351,14 +351,12 @@ export async function main(argv: string[]): Promise<number> {
         else if (what === "grill-rounds" && vals.length === 1) setGrillRounds(main, plainInt(vals[0]));
         else if (what === "fix-rounds" && vals.length === 1) setFixRounds(main, plainInt(vals[0]));
         else if (what === "retry-cap" && vals.length === 1) setRetryCap(main, plainInt(vals[0]));
-        else if (what === "setup-tries" && vals.length === 1) setSetupTries(main, plainInt(vals[0]));
-        else if (what === "setup" && vals.length >= 1) setSetup(main, vals.join(" "));
         else if ((what === "deny" || what === "undeny") && vals.length >= 2) (what === "deny" ? deny : undeny)(main, vals[0], vals.slice(1).join(" "));
         else if ((what === "force" || what === "unforce") && vals.length >= 3) (what === "force" ? force : unforce)(main, vals[0], vals[1], vals.slice(2).join(" "));
         else if (what === "sources-file" && !vals.length) {
           print({ file: ensureProjectSources(main) });
           return 0;
-        } else throw new UsageError("forge config model <role>=<model>... | forge config cap <n> | forge config grill auto|me | forge config grill-rounds <1-10> | forge config fix-rounds <0-5> | forge config retry-cap <1-8> | forge config setup-tries <0-5> | forge config setup <command> | forge config test|typecheck <command> [--dir <folder>] | forge config test|typecheck --clear | forge config deny|undeny <phase> <command> | forge config force|unforce <phase> <key> <value> | forge config sources-file");
+        } else throw new UsageError("forge config model <role>=<model>... | forge config cap <n> | forge config grill auto|me | forge config grill-rounds <1-10> | forge config fix-rounds <0-5> | forge config retry-cap <1-8> | forge config test|typecheck <command> [--dir <folder>] | forge config test|typecheck --clear | forge config deny|undeny <phase> <command> | forge config force|unforce <phase> <key> <value> | forge config sources-file");
         print(settings(main));
         return 0;
       }

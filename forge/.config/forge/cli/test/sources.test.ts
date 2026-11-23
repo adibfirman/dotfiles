@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentCycleDir } from "../src/append";
-import { deniedBy, denyRule, denyRules, ignoredLines, mergeSources, modelFor, parseSources, safeScript, scriptDenies, withWrappers } from "../src/sources";
+import { deniedBy, denyRule, denyRules, ignoredLines, mergeSources, modelFor, packageManagerCommand, parseSources, safeScript, scriptDenies, withWrappers } from "../src/sources";
 import { claudeArgs } from "../src/spawn";
 import { setup } from "./helpers";
 
@@ -103,6 +103,60 @@ describe("repo scripts that reach outside", () => {
     const { repo } = setup();
     expect(scriptDenies(repo)).toEqual([]);
   });
+
+  test("a denied script is denied through pm as `pm run` and `pm`; pm test and an allowed pm run stay allowed", () => {
+    const { root } = setup();
+    const dir = join(root, "pm-denies");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: "x", build: "y", deploy: "z" } }));
+    const d = scriptDenies(dir);
+    expect(d).toEqual(expect.arrayContaining(["Bash(pm run deploy:*)", "Bash(pm deploy:*)"]));
+    expect(deniedBy("Bash(pm run deploy:*)", d)).toBe(true);
+    expect(deniedBy("Bash(pm test:*)", d)).toBe(false);
+    expect(deniedBy("Bash(pm run test:*)", d)).toBe(false);
+    expect(deniedBy("Bash(pm run build:*)", d)).toBe(false);
+  });
+});
+
+describe("package manager command for the brief task", () => {
+  const withPath = (value: string, run: () => void) => {
+    const old = process.env.PATH;
+    process.env.PATH = value;
+    try { run(); } finally { process.env.PATH = old; }
+  };
+
+  test("pm on the agent PATH wins over the lockfile", () => {
+    const { root } = setup();
+    const dir = join(root, "pm-on-path");
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    writeFileSync(join(dir, "bin", "pm"), "#!/bin/sh\n");
+    writeFileSync(join(dir, "pnpm-lock.yaml"), "");
+    withPath(join(dir, "bin"), () => expect(packageManagerCommand(dir)).toBe("pm"));
+  });
+
+  test("with no pm on the PATH, the lockfile at the worktree root names the manager", () => {
+    const { root } = setup();
+    const empty = join(root, "no-pm-bin");
+    mkdirSync(empty, { recursive: true });
+    const cases: [string, string][] = [["bun.lock", "bun"], ["bun.lockb", "bun"], ["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["package-lock.json", "npm"]];
+    withPath(empty, () => {
+      for (const [file, manager] of cases) {
+        const dir = join(root, `lock-${file}`);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, file), "");
+        expect(packageManagerCommand(dir)).toBe(manager);
+      }
+    });
+  });
+
+  test("with no pm and no lockfile, the result is null", () => {
+    const { root } = setup();
+    const empty = join(root, "no-lock-bin");
+    const dir = join(root, "no-lockfile");
+    mkdirSync(empty, { recursive: true });
+    mkdirSync(dir, { recursive: true });
+    withPath(empty, () => expect(packageManagerCommand(dir)).toBeNull());
+  });
 });
 
 describe("models", () => {
@@ -143,12 +197,13 @@ describe("claude argv", () => {
     expect(settings.permissions.deny).toEqual(expect.arrayContaining(["Agent", "Task", "AskUserQuestion"]));
   });
 
-  test("an agent's Edit and Write tools cannot change the run's setup.json or the project's config.json", () => {
+  test("an agent's Edit and Write tools cannot change the project's config.json", () => {
     const { run } = setup();
     const { args } = claudeArgs(run, "exec", "implement", "u1", currentCycleDir(run));
     const settings = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
     const abs = (p: string) => `//${p.replace(/^\//, "")}`;
-    expect(settings.permissions.deny).toEqual(expect.arrayContaining([`Edit(${abs(join(run.dir, "setup.json"))})`, `Edit(${abs(join(run.main, ".forge", "config.json"))})`]));
+    expect(settings.permissions.deny).toContain(`Edit(${abs(join(run.main, ".forge", "config.json"))})`);
+    expect(settings.permissions.deny).not.toContain(`Edit(${abs(join(run.dir, "setup.json"))})`);
   });
 
   test("a Bash deny rule also covers the command behind rtk", () => {

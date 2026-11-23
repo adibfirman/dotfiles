@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { cycleDirs, cycleEvents, isLegacyDir, loadState, readLines, Refused, type Run } from "./append";
+import { cycleDirs, cycleEvents, isLegacyDir, loadState, newestNotice, readLines, Refused, type Run } from "./append";
 import { needsOf } from "./checks";
 import { planLines } from "./facts";
 
@@ -134,7 +134,8 @@ export function runs() {
     const run = { dir: e.dir, ticket: e.ticket, main: e.main, worktree: e.worktree };
     const dirs = cycleDirs(run);
     const oldFlow = dirs.length > 0 && isLegacyDir(dirs[dirs.length - 1]);
-    return { ...e, mode: meta.mode ?? "repo", space: meta.space ?? null, hasSpec: hasSpec(e), ...(repos ? { repos } : {}), head, coordinator: coordinatorOf(e.dir, head), chat: meta.chat ?? null, blocked: p.blocked, progress: { committed: p.committed, waves: p.waves }, needs: needsOf(run), ...(oldFlow ? { oldFlow: true } : {}) };
+    const notice = dirs.length > 0 ? newestNotice(dirs[dirs.length - 1]) : null;
+    return { ...e, mode: meta.mode ?? "repo", space: meta.space ?? null, hasSpec: hasSpec(e), ...(repos ? { repos } : {}), head, coordinator: coordinatorOf(e.dir, head), chat: meta.chat ?? null, blocked: p.blocked, progress: { committed: p.committed, waves: p.waves }, needs: needsOf(run), ...(oldFlow ? { oldFlow: true } : {}), notice };
   });
 }
 

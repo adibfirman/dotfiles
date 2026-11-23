@@ -125,6 +125,12 @@ export function cycleEvents(cycleDir: string): Event[] {
   return parseEvents(readLines(join(cycleDir, "events.jsonl")));
 }
 
+/** The newest notice of a cycle (a comment with data.notice), or null when it has none. */
+export function newestNotice(cycleDir: string): { text: string; ts: string } | null {
+  const e = cycleEvents(cycleDir).filter((x) => x.kind === "comment" && x.data?.notice === true).pop();
+  return e === undefined ? null : { text: String(e.data?.text ?? ""), ts: e.ts };
+}
+
 const PHASE_ORDER = ["grill", "gate", "verify", "exec", "done"];
 
 /**
@@ -287,10 +293,11 @@ function openCycle(run: Run, cycle: number, start: Phase, slug: string, cap: num
   mkdirSync(cycleDir, { recursive: true });
   const state = emptyState();
   // The retry cap applies from this cycle: FORGE_RETRY_CAP when set, else the repo's setting (forge config retry-cap).
-  // flow 2 marks a cycle of this flow; a cycle without it is an old one.
+  // flow 2 marks a cycle of this flow; a cycle without it is an old one. nocap: no node but a proof is blocked by its
+  // failure count (events.ts, D8). A cycle without the flag keeps the count rule.
   const event: Event = {
     ts: new Date().toISOString(), cycle, phase: start, kind: "cycle_open",
-    data: { start, slug, cap, retryCap: retryCapFor(run.main), reason, flow: 2, ...extra }, prev: state.lastHash,
+    data: { start, slug, cap, retryCap: retryCapFor(run.main), reason, flow: 2, nocap: true, ...extra }, prev: state.lastHash,
   };
   write(join(cycleDir, "events.jsonl"), state, event);
   writeHead(run, state, cycleDir);

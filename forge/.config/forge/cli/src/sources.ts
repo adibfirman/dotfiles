@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { Refused } from "./append";
 import { toolPrefix } from "./mcp";
+import { onAgentPath } from "./env";
 
 export const forgeHome = () => process.env.FORGE_HOME ?? join(homedir(), ".config", "forge");
 
@@ -87,7 +88,7 @@ export function scriptDenies(worktree: string): string[] {
       /* a broken package.json has no scripts to deny */
     }
     for (const s of scripts.filter((x) => /^[A-Za-z0-9:_.-]+$/.test(x) && OUTSIDE_WORDS.test(x))) {
-      for (const pm of ["npm", "pnpm", "yarn", "bun"]) out.push(`${pm} run ${s}`, ...(pm === "npm" ? [] : [`${pm} ${s}`]));
+      for (const pm of ["npm", "pnpm", "yarn", "bun", "pm"]) out.push(`${pm} run ${s}`, ...(pm === "npm" ? [] : [`${pm} ${s}`]));
     }
   }
   for (const dir of ["script", "scripts"]) {
@@ -104,6 +105,19 @@ export function scriptDenies(worktree: string): string[] {
     for (const m of readFileSync(make, "utf8").matchAll(/^([A-Za-z0-9_.-]+):(?!=)/gm)) if (OUTSIDE_WORDS.test(m[1])) out.push(`make ${m[1]}`);
   }
   return [...new Set(out)].map((c) => `Bash(${c}:*)`);
+}
+
+/** The lockfiles at a worktree root, in the order they are checked, with the manager each one names. */
+const LOCKFILES: [string, string][] = [["bun.lock", "bun"], ["bun.lockb", "bun"], ["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["package-lock.json", "npm"]];
+
+/**
+ * The package manager command that a brief task names: `pm` when it is on the agent PATH, else the manager of the
+ * lockfile at the worktree root, else null.
+ */
+export function packageManagerCommand(worktree: string): string | null {
+  if (onAgentPath("pm")) return "pm";
+  for (const [file, manager] of LOCKFILES) if (existsSync(join(worktree, file))) return manager;
+  return null;
 }
 
 const BUILD_WORDS = /(^|[^a-z])(gen|generate|codegen|build|test|tests|check|lint|fmt|format|coverage|proto|typecheck|compile|vet)/i;

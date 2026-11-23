@@ -2,15 +2,15 @@ import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentCycleDir, loadState, readLines, type Run } from "../src/append";
-import { setFixRounds, setSetup } from "../src/config";
+import { setFixRounds } from "../src/config";
 import { driveLoop, driveRound, parseRound, type DriveDeps, type RoundResult } from "../src/drive";
 import type { Event } from "../src/events";
 import { setRunOptions } from "../src/init";
 import { addRef } from "../src/refs";
-import { readSetup } from "../src/setup";
 import { verifyView } from "../src/snapshot";
 import { nodeSpawnId, spawnInfo } from "../src/spawn";
-import { add, hcCalls, setAgent, setup, type Env } from "./helpers";
+import { followup } from "../src/agents";
+import { add, hcCalls, setAgent, setup, toExec, type Env } from "./helpers";
 
 // The fake agent answers every running node with the output a good agent would write. A test changes one answer
 // with the `over` map (node id to the whole output text) or with the options below.
@@ -28,6 +28,8 @@ interface Opts {
   over?: Record<string, string>;
   laws?: string[];          // the law slugs of laws.md
   cex?: string[];           // slugs whose proof finds a counterexample
+  unverified?: string[];    // slugs whose proof answers UNVERIFIED every time
+  badProof?: string[];      // slugs whose proof answers PASS but has no PROOF.bend (signature 8)
   fixMarks?: Record<string, string>; // the mark of a slug in a fix round (laws-r<n>, n from 1), e.g. "same: ..."
   fixModel?: string;        // the text of MODEL.bend written by a fix round
   checkFaults?: number;     // the first N check nodes report FAULT
@@ -83,6 +85,14 @@ function answer(env: Env, opts: Opts, id: string, slug: string | undefined): str
     const mark = (s: string) => (fix && opts.fixMarks?.[s]) || (fix && opts.cex?.includes(s) ? "changed: the rule is stricter" : "new: first rule");
     return `## Invariants\n${slugs.map((s) => `- ${s}: ${mark(s)}`).join("\n")}\n## Fixes\nnone\nSUMMARY: ${slugs.length} laws\n${OK}`;
   }
+  if (/^prove-/.test(id) && slug !== undefined && opts.unverified?.includes(slug)) {
+    write(join(verify, "laws", slug, "result.md"), "VERDICT: UNVERIFIED\nMUTATION: n/a\n## Blocked\nBend found no proof\n");
+    return `SUMMARY: rule ${slug} unverified\n${OK}`;
+  }
+  if (/^prove-/.test(id) && slug !== undefined && opts.badProof?.includes(slug)) {
+    write(join(verify, "laws", slug, "result.md"), "VERDICT: PASS\nMUTATION: caught\n");
+    return `SUMMARY: rule ${slug} checked\n${OK}`;
+  }
   if (/^prove-/.test(id) && slug !== undefined) {
     // The proof files that the judge reads: a PASS needs PROOF.bend and a mutant, a counterexample needs cex/PROOF.bend.
     const folder = join(verify, "laws", slug);
@@ -114,7 +124,7 @@ function answer(env: Env, opts: Opts, id: string, slug: string | undefined): str
     return `VERDICT: PASS\n## Laws\n${laws}\n## Review\nnone\n## Tests\nnone\n${OK}`;
   }
   if (id === "commit") return `## Commit\nabc1234\n## Files\n- src/a.ts\n${OK}`;
-  if (/^triage-setup-\d+$/.test(id)) return null; // the setup tests give the answer in `over`
+  if (/^triage-setup-\d+$/.test(id)) return null; // a setup triage belongs to an old run: no agent answers it
   throw new Error(`the fake agent has no answer for ${id}`);
 }
 
@@ -272,25 +282,39 @@ test("fix rounds 3: a third fix round runs after three check faults, and the run
   expect(nodeOf(env.run, "check-r4")?.status).toBe("done");
 }, 120000);
 
-test("a failed install: a setup triage runs, its RETRY command works, and the command is saved as the setup", () => {
+test("an old run folder with a setup.json and a triage-setup-1 node loads and runs to the end", () => {
   const env = setup();
-  setSetup(env.repo, "false");
-  const opts: Opts = { over: { "triage-setup-1": `RETRY: use true\n\n## Command\ntrue\n${OK}` } };
-  for (let i = 0; i < 40 && !nodeOf(env.run, "grill-r1"); i++) step(env, opts);
-  expect(readSetup(env.run)).toMatchObject({ ok: true, command: "true" });
-  expect(nodeOf(env.run, "triage-setup-1")?.status).toBe("done");
-  expect(readFileSync(join(env.repo, ".forge", "config.json"), "utf8")).toContain('"setup": "true"');
+  writeFileSync(join(env.run.dir, "setup.json"), JSON.stringify({ ok: false, command: "false", tries: 1, at: "2026-11-22T00:00:00.000Z" }) + "\n");
+  add(env.run, "node_add", "triage-setup-1", { role: "triage", target: "setup", command: "false" });
+  add(env.run, "node_start", "triage-setup-1");
+  add(env.run, "node_done", "triage-setup-1", { outcome: { kind: "Retry" } });
+  const r = runUntilEnd(env);
+  expect(r.why).toBe("run ended");
+  expect(loadState(env.run).state.phase).toBe("done");
 }, 120000);
 
-test("a setup triage that gives up stops the run with a report", () => {
+test("the first round runs no install and no baseline: a lockfile starts no install, and the grill node is added", () => {
   const env = setup();
-  setSetup(env.repo, "false");
-  const opts: Opts = { over: { "triage-setup-1": `BLOCK: the install cannot work here\n${OK}` } };
-  const r = runUntilEnd(env, opts, 40);
-  expect(r.why).toBe("stop");
-  expect(loadState(env.run).state.phase).toBe("grill");
-  expect(cycleEvents(env.run).some((e) => e.kind === "comment" && String(e.data?.text).startsWith("blocked: setup failed: false"))).toBe(true);
-  expect(readFileSync(join(currentCycleDir(env.run), "report.md"), "utf8")).toContain("Stopped: setup failed: false");
+  writeFileSync(join(env.repo, "pnpm-lock.yaml"), "");
+  const r = driveRound(env.run, fakeDeps());
+  expect(r.why).toBe("continue");
+  expect(r.refused).toBeNull();
+  expect(nodeOf(env.run, "grill-r1")).toBeDefined();
+  expect(nodeOf(env.run, "triage-setup-1")).toBeUndefined();
+  expect(existsSync(join(currentCycleDir(env.run), "baseline.json"))).toBe(false);
+  expect(existsSync(join(env.run.dir, "setup.json"))).toBe(false);
+}, 120000);
+
+test("a follow-up cycle with no grill option runs in auto, even when the run is mode me: it adds grill-r1, not grill-me", () => {
+  const env = setup();
+  setRunOptions(env.run, "me");
+  toExec(env.run);
+  add(env.run, "phase_done");
+  const r = followup(env.run, "small thing", "user");
+  add(env.run, "cycle_open", undefined, { start: "grill", slug: "small", reason: "follow-up", followup: r.id });
+  driveRound(env.run, fakeDeps());
+  expect(nodeOf(env.run, "grill-r1")).toBeDefined();
+  expect(nodeOf(env.run, "grill-me")).toBeUndefined();
 }, 120000);
 
 test("mode me: the answers of a find node go to the terminal of grill-me", () => {
@@ -431,16 +455,6 @@ test("parseRound: a good last line is the result; a non-zero exit or no JSON is 
   expect(parseRound(0, "no json here", 2).refused).toBe("round process failed: 0: no json here");
 });
 
-test("a project setting that is not a plain command is never run: the run stops with the reason", () => {
-  const env = setup();
-  mkdirSync(join(env.repo, ".forge"), { recursive: true });
-  writeFileSync(join(env.repo, ".forge", "config.json"), JSON.stringify({ setup: "echo $(whoami)" }) + "\n");
-  const r = runUntilEnd(env, {}, 40);
-  expect(r.why).toBe("stop");
-  expect(cycleEvents(env.run).some((e) => e.kind === "comment" && e.data?.text === "blocked: setup failed: the command is not allowed: echo $(whoami)")).toBe(true);
-  expect(existsSync(join(env.repo, ".forge", "setup-ran"))).toBe(false);
-}, 120000);
-
 // ---- an idle agent: its turn ended and it has no output file ----
 
 /** Deps without a live check: the agents are read through the fake hc, so a test sets their state with setAgent. */
@@ -580,3 +594,75 @@ test("a node that starts again after its idle failure can get one more message",
   driveRound(env.run, deps); // message 2, in the new try
   expect(sendsTo(env, t)).toHaveLength(2);
 });
+
+/** Rounds until the condition holds, or the limit. */
+function stepsUntil(env: Env, opts: Opts, done: () => boolean, limit = 100): void {
+  for (let i = 0; i < limit && !done(); i++) step(env, opts);
+}
+
+/** Runs the setup with a retry cap for its first cycle only (the cycle reads FORGE_RETRY_CAP when it opens). */
+function withRetryCap(n: number, fn: () => Env): Env {
+  process.env.FORGE_RETRY_CAP = String(n);
+  try {
+    return fn();
+  } finally {
+    delete process.env.FORGE_RETRY_CAP;
+  }
+}
+
+test("D6: the second UNVERIFIED of a proof ends it done with a gap; the first one is a failure", () => {
+  const env = setup();
+  stepsUntil(env, { unverified: ["a"] }, () => nodeOf(env.run, "prove-a")?.status === "done");
+  const ev = cycleEvents(env.run);
+  const fails = ev.filter((e) => e.kind === "node_fail" && e.node === "prove-a");
+  expect(fails.map((e) => e.data?.code)).toEqual([7]);
+  expect(ev.some((e) => e.kind === "node_gap" && e.node === "prove-a")).toBe(true);
+  expect(nodeOf(env.run, "prove-a")).toMatchObject({ status: "done", gap: "Bend found no proof" });
+}, 120000);
+
+test("D6: a proof at the retry limit with a failure that is not a counterexample ends done with a gap", () => {
+  const env = withRetryCap(1, () => setup());
+  stepsUntil(env, { badProof: ["a"] }, () => nodeOf(env.run, "prove-a")?.status === "done");
+  const ev = cycleEvents(env.run);
+  expect(ev.filter((e) => e.kind === "node_fail" && e.node === "prove-a").map((e) => e.data?.code)).toEqual([8]);
+  expect(ev.some((e) => e.kind === "node_gap" && e.node === "prove-a")).toBe(true);
+}, 120000);
+
+test("D6: a counterexample at the retry limit is not a gap: the proof stays blocked", () => {
+  const env = withRetryCap(1, () => setup());
+  stepsUntil(env, { cex: ["a"] }, () => nodeOf(env.run, "prove-a")?.blocked === true);
+  expect(nodeOf(env.run, "prove-a")?.blocked).toBe(true);
+  expect(cycleEvents(env.run).some((e) => e.kind === "node_gap")).toBe(false);
+}, 120000);
+
+test("D6: a triage BLOCK on a proof ends it done with a gap, and writes no needs-you comment", () => {
+  const env = setup();
+  const over = { "triage-1": "BLOCK: needs the user: pick the rule\n" + OK };
+  stepsUntil(env, { badProof: ["a"], over }, () => nodeOf(env.run, "prove-a")?.status === "done", 150);
+  const ev = cycleEvents(env.run);
+  expect(ev.some((e) => e.kind === "node_block" && e.node === "prove-a")).toBe(true);
+  expect(ev.some((e) => e.kind === "node_gap" && e.node === "prove-a")).toBe(true);
+  expect(ev.some((e) => e.kind === "comment" && String(e.data?.text ?? "").includes("needs you"))).toBe(false);
+}, 120000);
+
+test("D6: a triage BLOCK on a node that is not a proof writes the needs-you comment, and the node stays blocked", () => {
+  const env = setup();
+  const over = {
+    "impl-01-a": "SUMMARY: the tool is missing\nSTATUS: failed: the tool is missing\n",
+    "triage-1": "BLOCK: needs the user: install the tool by hand\n" + OK,
+  };
+  stepsUntil(env, { over }, () => nodeOf(env.run, "impl-01-a")?.blocked === true, 150);
+  expect(nodeOf(env.run, "impl-01-a")?.blocked).toBe(true);
+  expect(cycleEvents(env.run).some((e) => e.kind === "comment" && e.data?.text === "blocked: impl-01-a needs you: needs the user: install the tool by hand")).toBe(true);
+  expect(cycleEvents(env.run).some((e) => e.kind === "node_gap")).toBe(false);
+}, 120000);
+
+test("D8: the 4th failure of an implement node in a cycle with no count limit writes the notice and does not block the node", () => {
+  const env = setup();
+  const over: Record<string, string> = { "impl-01-a": "SUMMARY: the tool is missing\nSTATUS: failed: the tool is missing\n" };
+  for (let k = 1; k <= 6; k++) over[`triage-${k}`] = "RETRY: try the change again\n\n## Task\n\nDo the change again, with the same files.\n" + OK;
+  stepsUntil(env, { over }, () => (nodeOf(env.run, "impl-01-a")?.fails ?? 0) >= 4, 150);
+  const ev = cycleEvents(env.run);
+  expect(ev.some((e) => e.kind === "comment" && e.data?.text === "notice: node impl-01-a failed 4 times" && e.data?.notice === true)).toBe(true);
+  expect(nodeOf(env.run, "impl-01-a")?.blocked).toBe(false);
+}, 120000);

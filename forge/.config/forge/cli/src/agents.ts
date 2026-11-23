@@ -7,16 +7,16 @@ import { dirtyWorktrees, removeWorktrees, runMeta, runOptions } from "./repos";
 import { closeTerminal, hc, isLive, launch, launchProgram, nodeSpawnId, spawnInfo, terminalName, type Launched } from "./spawn";
 import { routeTask } from "./write";
 
-/** The grill mode of the current cycle: the --grill of the follow-up that opened it, else the run's own. */
+/**
+ * The grill mode of the current cycle. A cycle that a follow-up opened runs in its --grill, and auto when the
+ * follow-up has none. The first cycle of a run uses the run's own mode.
+ */
 export function grillMode(run: Run): "auto" | "me" {
   const { cycleDir } = loadState(run);
   const id = cycleEvents(cycleDir)[0]?.data?.followup;
-  if (id !== undefined) {
-    const fu = cycleDirs(run).flatMap(cycleEvents).find((e) => e.kind === "followup" && String(e.data?.id) === String(id));
-    const g = fu?.data?.grill;
-    if (g === "me" || g === "auto") return g;
-  }
-  return runOptions(run).grill;
+  if (id === undefined) return runOptions(run).grill;
+  const fu = cycleDirs(run).flatMap(cycleEvents).find((e) => e.kind === "followup" && String(e.data?.id) === String(id));
+  return fu?.data?.grill === "me" ? "me" : "auto";
 }
 
 /**
