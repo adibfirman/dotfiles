@@ -2,15 +2,43 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   canSaveDraft,
+  deleteDraftFile,
   draftFile,
   draftRows,
   draftToRemove,
   parseRequest,
   pasteLine,
   pasteName,
+  removeDraftAfterStart,
   requestText,
+  saveDraftFile,
   slugOf,
 } from "../model.js";
+
+/** An in-memory io. Options: failMkdir, failRm (rm rejects), keepOnRm (rm resolves but the file stays), dropWrite (write resolves but stores nothing). */
+function fakeIo({ failMkdir = false, failRm = false, keepOnRm = false, dropWrite = false } = {}) {
+  const files = new Map();
+  const writes = [];
+  return {
+    files,
+    writes,
+    async mkdir() {
+      if (failMkdir) throw new Error("mkdir failed");
+    },
+    async write(file, text, expected) {
+      writes.push({ file, expected });
+      if (!dropWrite) files.set(file, text);
+    },
+    async rm(file) {
+      if (failRm) throw new Error("rm failed");
+      if (!keepOnRm) files.delete(file);
+    },
+    async read(file) {
+      if (!files.has(file)) throw new Error("missing: " + file);
+      return files.get(file);
+    },
+  };
+}
 
 test("pasteName uses the local date and time, zero padded", () => {
   assert.equal(pasteName(new Date(2026, 10, 23, 9, 5, 7)), "pasted-20261123-090507.png");
@@ -77,4 +105,63 @@ test("draftToRemove gives the bound file only when Start worked", () => {
   assert.equal(draftToRemove("/i/f.md", true), "/i/f.md");
   assert.equal(draftToRemove("/i/f.md", false), null);
   assert.equal(draftToRemove(null, true), null);
+});
+
+test("saveDraftFile writes the file, reads it back and returns Draft saved.", async () => {
+  const io = fakeIo();
+  const result = await saveDraftFile(io, { dir: "/d", file: "/d/a.md", text: "t", expected: "e" });
+  assert.equal(result, "Draft saved.");
+  assert.equal(io.files.get("/d/a.md"), "t");
+  assert.deepEqual(io.writes, [{ file: "/d/a.md", expected: "e" }]);
+});
+
+test("saveDraftFile throws and does not return Draft saved. when the file is not readable", async () => {
+  const io = fakeIo({ dropWrite: true });
+  await assert.rejects(saveDraftFile(io, { dir: "/d", file: "/d/a.md", text: "t", expected: null }), /The draft file was not written/);
+});
+
+test("saveDraftFile rejects when mkdir rejects", async () => {
+  const io = fakeIo({ failMkdir: true });
+  await assert.rejects(saveDraftFile(io, { dir: "/d", file: "/d/a.md", text: "t", expected: null }), /mkdir failed/);
+  assert.equal(io.writes.length, 0);
+});
+
+test("deleteDraftFile removes the file and resolves", async () => {
+  const io = fakeIo();
+  io.files.set("/d/a.md", "t");
+  await deleteDraftFile(io, "/d/a.md");
+  assert.equal(io.files.has("/d/a.md"), false);
+});
+
+test("deleteDraftFile rejects when rm rejects", async () => {
+  const io = fakeIo({ failRm: true });
+  io.files.set("/d/a.md", "t");
+  await assert.rejects(deleteDraftFile(io, "/d/a.md"), /rm failed/);
+});
+
+test("deleteDraftFile rejects with Could not delete when the file stays", async () => {
+  const io = fakeIo({ keepOnRm: true });
+  io.files.set("/d/a.md", "t");
+  await assert.rejects(deleteDraftFile(io, "/d/a.md"), /Could not delete/);
+});
+
+test("removeDraftAfterStart removes the bound file when Start worked", async () => {
+  const io = fakeIo();
+  io.files.set("/d/a.md", "t");
+  await removeDraftAfterStart(io, "/d/a.md", true);
+  assert.equal(io.files.has("/d/a.md"), false);
+});
+
+test("removeDraftAfterStart keeps the file when Start failed or nothing is bound", async () => {
+  const io = fakeIo();
+  io.files.set("/d/a.md", "t");
+  await removeDraftAfterStart(io, "/d/a.md", false);
+  await removeDraftAfterStart(io, null, true);
+  assert.equal(io.files.get("/d/a.md"), "t");
+});
+
+test("removeDraftAfterStart resolves even when rm rejects", async () => {
+  const io = fakeIo({ failRm: true });
+  io.files.set("/d/a.md", "t");
+  await assert.doesNotReject(removeDraftAfterStart(io, "/d/a.md", true));
 });

@@ -14,8 +14,9 @@
 // drags it).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, theme, closeOverlay, exec, home, shared, setShared, notify, terminals } from "herdr";
+import { props, theme, closeOverlay, exec, home, shared, setShared, notify, terminals, focused } from "herdr";
 import { cycleNote, cycleStep } from "./cycle.js";
+import { pickSelected, nextLast, commandOf, COMMAND_KEY } from "./spaces-bar.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -45,6 +46,11 @@ export default class ForgeWindow extends View {
     this.fix = null; // null | "working" | {ok, text}: the last Allow / Restart result
     this.cycle = null; // forge status → { n, source, text }: the current cycle, and why a later cycle exists
     const p0 = props() ?? {};
+    // The Spaces bar: a click on a bar button moves focus to the bar, so remember the last focused tree terminal here.
+    if (p0.part === "spacesbar") {
+      cx.timer.every(400, (cx) => { this.last = nextLast({ addrs: p0.addrs ?? [], focus: focused()?.terminal ?? null, last: this.last ?? null }); });
+      return;
+    }
     if (!p0.run || p0.part === "tabs") return;
     this.loadNeeds(cx);
     cx.timer.every(5000, (cx) => this.loadNeeds(cx));
@@ -154,7 +160,7 @@ export default class ForgeWindow extends View {
     const p = props() ?? {};
     if (p.part === "tabs") {
       const win = shared("forge.window");
-      const tab = win?.run === p.run && (win?.tab === "pr" || win?.tab === "refs") ? win.tab : "graph";
+      const tab = win?.run === p.run && (win?.tab === "pr" || win?.tab === "refs" || win?.tab === "spaces") ? win.tab : "graph";
       // A Push or Create PR (shared "prs.busy") or an Add reference (shared "refs.busy") locks the switch: a switch
       // would close it mid-way. Only a busy job of this run counts.
       const busy = [shared("prs.busy"), shared("refs.busy")].find((x) => x?.run === p.run);
@@ -173,7 +179,51 @@ export default class ForgeWindow extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(item("fw-tab-graph", "Graph", "graph"))
         .child(item("fw-tab-pr", "Pull request", "pr"))
-        .child(item("fw-tab-refs", "References", "refs"));
+        .child(item("fw-tab-refs", "References", "refs"))
+        .child(item("fw-tab-spaces", "Spaces", "spaces"));
+    }
+    // The Spaces bar: New, Split right, Split down, Close for the selected Spaces terminal, and one chip per folder
+    // when the run has more than one. A click writes a command under COMMAND_KEY; forge-runs runs it.
+    if (p.part === "spacesbar") {
+      const addrs = p.addrs ?? [];
+      const none = addrs.length === 0;
+      const send = (action) => setShared(COMMAND_KEY, commandOf({
+        run: p.run, folder: p.folder, action,
+        selected: pickSelected({ addrs, focus: focused()?.terminal ?? null, last: this.last ?? null }),
+        at: Date.now(),
+      }));
+      const folders = p.folders ?? [];
+      const bbtn = (id, label, action, tip, needsTerminal) => {
+        const off = needsTerminal && none;
+        return div().id(id).h(24).px(10).flex().flex_none().items_center().rounded(6).text_size(11.5)
+          .bg(t.raised).text_color(off ? t.dim : t.foreground).tooltip(off ? "No terminal yet" : tip)
+          .when(!off, (e) => e.cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => { cx.stop_propagation(); send(action); }))
+          .child(label);
+      };
+      return h_flex().id("fw-spaces-bar").h_full().px(8).gap(6).items_center().bg(t.chrome)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .when(folders.length > 1, (e) => e.children(folders.map((f, i) => {
+          const on = f === p.folder;
+          return div().id(`fw-space-folder-${i}`).h(24).px(10).flex().flex_none().items_center().rounded(6).text_size(11.5)
+            .bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted).tooltip(f)
+            .cursor_pointer().hover((s) => s.opacity(0.85))
+            .on_click((_e, cx) => {
+              const win = shared("forge.window");
+              if (win?.run === p.run && win.folder !== f) setShared("forge.window", { ...win, folder: f });
+              cx.notify();
+            })
+            .child(String(f).split("/").filter(Boolean).pop() ?? f);
+        })))
+        .child(bbtn("fw-spaces-new", "New", "new", "A new shell in this folder", false))
+        .child(bbtn("fw-spaces-right", "Split right", "right", "Split the selected terminal to the right", true))
+        .child(bbtn("fw-spaces-down", "Split down", "down", "Split the selected terminal down", true))
+        .child(bbtn("fw-spaces-close", "Close", "close", "Close the selected terminal", true));
+    }
+    // The Spaces tab's note, shown in place of the terminals (for example "No terminal yet").
+    if (p.part === "spacesnote") {
+      return v_flex().id("fw-spaces-note").size_full().items_center().justify_center().bg(t.background).text_size(12).text_color(t.dim)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(p.text ?? "");
     }
     if (p.part === "agent") {
       const opening = this.chat === "opening";

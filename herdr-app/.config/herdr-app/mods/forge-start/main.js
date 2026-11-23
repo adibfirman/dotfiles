@@ -6,7 +6,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { props, openOverlay, closeOverlay, theme, exec, home, readTextFile, writeTextFile, notify, run, setShared, settings as appSettings, window } from "herdr";
 import * as fs from "fs/promises";
-import { PASTE_SCRIPT, pasteLine, pasteName, requestText, slugOf, canSaveDraft, draftFile, draftRows, draftToRemove } from "./model.js";
+import { PASTE_SCRIPT, pasteLine, pasteName, requestText, slugOf, canSaveDraft, draftFile, draftRows, saveDraftFile, deleteDraftFile, removeDraftAfterStart } from "./model.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -30,6 +30,17 @@ const jsonOf = (r) => {
   } catch {
     return null;
   }
+};
+// Draft files: the model.js helpers take these calls. A command that fails, or rejects, throws its error text.
+const runOk = (cmd, args) => exec(cmd, args).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+const throwIfFailed = (r) => {
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout || "command failed").trim());
+};
+const draftIo = {
+  mkdir: (dir) => runOk("mkdir", ["-p", dir]).then(throwIfFailed),
+  write: (file, text, expected) => writeTextFile(file, text, expected),
+  rm: (file) => runOk("rm", ["-f", file]).then(throwIfFailed),
+  read: (file) => readTextFile(file),
 };
 
 export default class ForgeStart extends View {
@@ -463,12 +474,10 @@ export default class ForgeStart extends View {
   // Save the form as a draft. A draft that Load picked is rewritten in place. Else a new file is made.
   saveDraft(cx) {
     if (!canSaveDraft({ space: this.space, repo: this.repo, goal: this.goal.value() })) return;
-    this.task(cx, "save draft", async () => {
+    this.task(cx, "save draft", () => {
       const dir = this.draftDir();
-      await fs.mkdir(dir, { recursive: true });
       const file = draftFile(dir, this.bound, this.goal.value().trim(), Date.now().toString(36).slice(-4));
-      await writeTextFile(file, this.formRequest(), this.bound ? this.boundText : null);
-      return "Draft saved.";
+      return saveDraftFile(draftIo, { dir, file, text: this.formRequest(), expected: this.bound ? this.boundText : null });
     });
   }
 
@@ -485,10 +494,18 @@ export default class ForgeStart extends View {
   // Delete a draft file. When the form was bound to that draft, the form is unbound.
   deleteDraft(cx, d) {
     if (this.busy) return;
-    fs.unlink(d.file).catch(() => {});
-    this.drafts = this.drafts.filter((x) => x.file !== d.file);
-    if (this.bound === d.file) Object.assign(this, { bound: null, boundText: null });
-    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await deleteDraftFile(draftIo, d.file);
+        this.drafts = this.drafts.filter((x) => x.file !== d.file);
+        if (this.bound === d.file) Object.assign(this, { bound: null, boundText: null });
+        this.error = null;
+      } catch (e) {
+        // The file is still there: the row and the binding stay, so the draft can be found and deleted again.
+        this.error = String(e?.message ?? e);
+      }
+      cx.notify();
+    });
   }
 
   start(cx) {
@@ -518,8 +535,8 @@ export default class ForgeStart extends View {
         throw new Error(coord.err);
       }
       // Start worked, so a bound draft is used up: remove its file. An earlier failure keeps the draft.
-      const gone = draftToRemove(this.bound, true);
-      if (gone) await fs.unlink(gone).catch(() => {});
+      // This never throws: a failed delete does not block the run.
+      await removeDraftAfterStart(draftIo, this.bound, true);
       // "With me": the run window opens now, so round 1 shows up in front of you. An Auto run opens only when you
       // click its row in projects (a long run should not cover your work).
       if (opts[1] === "me") {

@@ -97,3 +97,26 @@ export function draftRows(entries) {
 export function draftToRemove(bound, ok) {
   return ok && typeof bound === "string" && bound ? bound : null;
 }
+
+/** Saves a draft file. Resolves "Draft saved." only after the file reads back as the same text. io: { mkdir, write, rm, read }. */
+export async function saveDraftFile(io, { dir, file, text, expected }) {
+  await io.mkdir(dir);
+  await io.write(file, text, expected);
+  const back = await io.read(file).catch(() => null);
+  if (back !== text) throw new Error("The draft file was not written: " + file);
+  return "Draft saved.";
+}
+
+/** Deletes a draft file. Resolves only when the file is gone. A read that fails or returns null counts as gone. */
+export async function deleteDraftFile(io, file) {
+  await io.rm(file);
+  const back = await io.read(file).catch(() => null);
+  if (back !== null) throw new Error("Could not delete the draft: " + file);
+}
+
+/** Removes the bound draft after a Start that worked. Never throws: a failed delete does not block the run. */
+export async function removeDraftAfterStart(io, bound, ok) {
+  const file = draftToRemove(bound, ok);
+  if (!file) return;
+  await io.rm(file).catch(() => {});
+}

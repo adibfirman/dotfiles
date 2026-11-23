@@ -9,12 +9,47 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run } from "herdr";
+import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc } from "herdr";
+import { treeKey, runArgs, addressOf, addrsOf, addTerminal, removeAddr, pruneDead, parseTrees, toLayout, foldersOf, folderOf, ownedBy, orphans } from "./spaces.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
 
 const forgeBin = () => `${home()}/.local/bin/forge`;
+
+// The Spaces tab's terminal trees (spaces.js), kept in localStorage under "spaces" as { treeKey: tree }.
+// SPACES_CMD is the shared key the Spaces bar writes its command under (COMMAND_KEY in forge-window/spaces-bar.js).
+const spacesState = { map: {}, loaded: false };
+const SPACES_CMD = "forge.spaces.cmd";
+
+// Loads the saved trees once, when the terminal list is ready. An empty list is not ready: no tree is dropped then.
+function loadSpaces() {
+  if (spacesState.loaded || terminals().length === 0) return;
+  let raw = null;
+  try {
+    raw = localStorage.getItem("spaces");
+  } catch {
+    // no storage: the trees live for this session only
+  }
+  spacesState.map = parseTrees(raw, terminals().filter((t) => t.state === "live").map((t) => t.address));
+  spacesState.loaded = true;
+}
+
+function saveSpaces() {
+  try {
+    localStorage.setItem("spaces", JSON.stringify(spacesState.map));
+  } catch {
+    // not saved: the trees live for this session only
+  }
+}
+
+// The tree for a run folder, without the terminals that ended. With no terminal list yet, the saved tree as it is.
+function treeOf(key) {
+  loadSpaces();
+  const stored = spacesState.map[key] ?? null;
+  if (terminals().length === 0) return stored;
+  return pruneDead(stored, terminals().filter((t) => t.state === "live").map((t) => t.address));
+}
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -45,8 +80,9 @@ const liveChat = (f) => live(f.chat?.terminal);
 // View "chat": the chat, else a panel (with "Start a chat").
 const leftTerminal = (f, view) => (view === "chat" ? liveChat(f) : liveCoord(f) ?? liveChat(f));
 const viewOf = (v) => (v === "chat" ? "chat" : "coord");
-// The right side's tab: "graph" (the forge graph), "pr" (the Pull request list and detail), or "refs" (the References list).
-const tabOf = (x) => (x === "pr" ? "pr" : x === "refs" ? "refs" : "graph");
+// The right side's tab: "graph" (the forge graph), "pr" (the Pull request list and detail), "refs" (the References list),
+// or "spaces" (the terminal trees of the run's folder).
+const tabOf = (x) => (x === "pr" ? "pr" : x === "refs" ? "refs" : x === "spaces" ? "spaces" : "graph");
 // Blocked node ids: `forge runs` gives them at the top level (older CLIs only in HEAD).
 const blockedOf = (f) => f.blocked ?? f.head?.blocked ?? [];
 // A coordinator's "blocked: <role> needs <tool>: <command>" that nothing has acted on yet (forge runs → needs).
@@ -100,13 +136,27 @@ function openRunWindow(f, view, tab) {
   // each mod draws its cached data first, so the switch shows no empty frame.
   const panel = { background: "background", border: { width: 1, color: "border" }, radius: 8 };
   const right = tb === "pr" ? { mod: "prs", props: { run: f.dir } } : tb === "refs" ? { mod: "forge-refs", props: { run: f.dir, worktree: f.worktree } } : { mod: "forge", props: { run: f.dir } };
+  // The Spaces tab: the run's folder (the first one, or the one the bar picked) and its terminal tree. Opening it starts
+  // no terminal. Other tabs leave the folder null.
+  const folder = tb === "spaces" ? folderOf(f, mine ? win0?.folder : null) : null;
+  let rightNode = { type: "block", size: { weight: 1 }, min: 220, ...panel, content: right };
+  if (tb === "spaces" && !folder) {
+    rightNode = { type: "block", size: { weight: 1 }, min: 220, ...panel, content: { mod: "forge-window", props: { part: "spacesnote", text: "No worktree yet" } } };
+  } else if (tb === "spaces") {
+    const tree = treeOf(treeKey(f.dir, folder));
+    const leaf = (a) => ({ type: "block", size: { weight: 1 }, min: 80, ...panel, content: { terminal: a } });
+    rightNode = { type: "column", size: { weight: 1 }, min: 220, gap: 6, children: [
+      { type: "block", size: { px: 36 }, content: { mod: "forge-window", props: { part: "spacesbar", run: f.dir, folder, folders: foldersOf(f), addrs: addrsOf(tree) } } },
+      tree ? { ...toLayout(tree, leaf), size: { weight: 1 } } : { type: "block", size: { weight: 1 }, min: 80, ...panel, content: { mod: "forge-window", props: { part: "spacesnote", text: "No terminal yet. Press New." } } },
+    ] };
+  }
   const win = { type: "column", background: "chrome", children: [
     { type: "block", size: { px: 40 }, content: { mod: "forge-window", props: { part: "bar", title, run: f.dir } } },
     { type: "row", padding: 8, gap: 8, children: [
       { type: "block", size: { weight: 1 }, min: 260, ...panel, content: term ? { terminal: term } : { mod: "forge-window", props: { part: "agent", run: f.dir } } },
       { type: "column", size: { weight: 1 }, min: 420, gap: 6, children: [
         { type: "block", size: { px: 32 }, content: { mod: "forge-window", props: { part: "tabs", run: f.dir } } },
-        { type: "block", size: { weight: 1 }, min: 220, ...panel, content: right },
+        rightNode,
       ] },
     ] },
   ] };
@@ -121,7 +171,7 @@ function openRunWindow(f, view, tab) {
     }
   }
   const id = openOverlay({ kind: "window", width: 0.9, height: 0.88, layout: win });
-  setShared("forge.window", { run: f.dir, id, terminal: term, view: v, tab: tb, shownView: v, shownTab: tb });
+  setShared("forge.window", { run: f.dir, id, terminal: term, view: v, tab: tb, shownView: v, shownTab: tb, folder, shownFolder: folder });
 }
 
 // Closes the run window like its ×: forge.lastWindow keeps the run, and a cleared forge.window stops the reopen
@@ -185,6 +235,7 @@ export default class ForgeRuns extends View {
     this.prev = null; // the last poll's state per run, for the notifications
     this.turn = new Map(); // each forge chat's and coordinator's last status, per terminal address
     this.openAt = shared("forge.open")?.at ?? null; // a request from before this mod loaded is not acted on
+    this.cmdAt = shared(SPACES_CMD)?.at ?? null; // a Spaces command from before this mod loaded is not run
     this.renameIn = InputState.new({ placeholder: "Title" });
     this.renameIn.on("submit", (_e, cx) => this.saveRename(cx));
     this.renameIn.on("blur", (_e, cx) => { if (this.renaming) { this.renaming = null; cx.notify(); } });
@@ -216,6 +267,7 @@ export default class ForgeRuns extends View {
   followWindow(cx) {
     this.openRequested(cx);
     this.finished();
+    this.spacesEnded();
     // The row marks follow each coordinator's live status: redraw when one changes.
     const marks = JSON.stringify(this.forge.map((f) => { const c = rowCoord(f); return [f.dir, c, statusOf(c)]; }));
     if (marks !== this.marks) {
@@ -243,6 +295,7 @@ export default class ForgeRuns extends View {
       const r = await exec(forgeBin(), ["runs"], { timeout: 20000 }).catch(() => null);
       if (r?.code !== 0) return;
       const next = JSON.parse(r.stdout);
+      this.killOrphans(next);
       this.announce(next);
       const key = JSON.stringify(next.map((f) => [f.dir, f.title, f.head?.phase, f.head?.cycle, f.head?.paused, blockedOf(f), needsOf(f)?.at ?? null, f.coordinator?.terminal, f.chat?.terminal, f.progress?.committed]));
       this.forge = next;
@@ -252,6 +305,21 @@ export default class ForgeRuns extends View {
       this.forgeKey = key;
       cx.notify();
     });
+  }
+
+  // Ends the Spaces terminals of runs that are no longer in `next` (a `forge remove` typed in a shell), and drops
+  // their trees. Only terminals with the forge.spaces label are ended, so no coordinator, chat, or user terminal is.
+  killOrphans(next) {
+    const dirs = next.map((x) => x.dir);
+    for (const a of orphans(terminals(), dirs)) hc(["kill", a]).catch(() => {});
+    let changed = false;
+    for (const k of Object.keys(spacesState.map)) {
+      if (!dirs.includes(k.split("\n")[0])) {
+        delete spacesState.map[k];
+        changed = true;
+      }
+    }
+    if (changed) saveSpaces();
   }
 
   // shared "forge.runs": the list with each run's owning space, for the agents list's forge groups.
@@ -288,6 +356,13 @@ export default class ForgeRuns extends View {
   // on the timer, which loads the list first.
   sharedChanged() {
     if (checking()) return;
+    // The Spaces bar writes one command under SPACES_CMD. Each new "at" runs once.
+    const c = shared(SPACES_CMD);
+    if (c?.at && c.at !== this.cmdAt) {
+      this.cmdAt = c.at;
+      this.spacesCommand(c);
+      return;
+    }
     const o = shared("forge.open");
     if (o?.at && o.at !== this.openAt) {
       const f = this.forge.find((x) => x.dir === o.dir);
@@ -299,9 +374,69 @@ export default class ForgeRuns extends View {
     }
     const w = shared("forge.window");
     if (!w?.run) return;
-    if (tabOf(w.tab) === tabOf(w.shownTab) && viewOf(w.view) === viewOf(w.shownView)) return;
+    const spacesMoved = tabOf(w.tab) === "spaces" && (w.folder ?? null) !== (w.shownFolder ?? null);
+    if (!spacesMoved && tabOf(w.tab) === tabOf(w.shownTab) && viewOf(w.view) === viewOf(w.shownView)) return;
     const f = this.forge.find((x) => x.dir === w.run);
     if (f) openRunWindow(f, w.view, w.tab);
+  }
+
+  // A command from the Spaces bar: a new terminal, a split, or a close, in the run's own folder. The run and the folder
+  // must match the command, so it never reaches another run's tree (laws tree-own-folder, run-trees-apart).
+  async spacesCommand(cmd) {
+    if (this.spacesBusy) return;
+    this.spacesBusy = true;
+    try {
+      const f = this.forge.find((x) => x.dir === cmd.run);
+      if (!f) return;
+      const folder = folderOf(f, cmd.folder);
+      if (!folder || folder !== cmd.folder) return;
+      const key = treeKey(f.dir, folder);
+      let tree = treeOf(key);
+      if (cmd.action === "close") {
+        if (!cmd.selected || !addrsOf(tree).includes(cmd.selected)) return;
+        await hc(["kill", cmd.selected]).catch(() => {});
+        tree = removeAddr(tree, cmd.selected);
+      } else {
+        const r = await hc(runArgs(f.dir, folder)).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+        if (r.code !== 0) {
+          notify({ title: "Forge: terminal not started", body: String(r.stderr || r.stdout || "").trim().slice(0, 300), level: "error" });
+          return;
+        }
+        let addr;
+        try {
+          addr = addressOf(r.stdout);
+        } catch (e) {
+          notify({ title: "Forge: terminal not started", body: String(e?.message ?? e), level: "error" });
+          return;
+        }
+        tree = addTerminal(tree, cmd.selected, cmd.action, addr);
+      }
+      if (tree) spacesState.map[key] = tree;
+      else delete spacesState.map[key];
+      saveSpaces();
+      const win = shared("forge.window");
+      if (win?.run === f.dir && tabOf(win.tab) === "spaces") openRunWindow(f, win.view, "spaces");
+    } finally {
+      this.spacesBusy = false;
+    }
+  }
+
+  // A terminal of a Spaces tree that ended leaves the others (pruneDead keeps the live leaves). The window reopens on
+  // the Spaces tab with the rest (spec D13).
+  spacesEnded() {
+    const win = shared("forge.window");
+    if (!win?.run || tabOf(win.tab) !== "spaces" || terminals().length === 0) return;
+    const f = this.forge.find((x) => x.dir === win.run);
+    if (!f) return;
+    const folder = folderOf(f, win.folder);
+    if (!folder) return;
+    const key = treeKey(f.dir, folder);
+    const pruned = treeOf(key);
+    if (JSON.stringify(addrsOf(spacesState.map[key] ?? null)) === JSON.stringify(addrsOf(pruned))) return;
+    if (pruned) spacesState.map[key] = pruned;
+    else delete spacesState.map[key];
+    saveSpaces();
+    openRunWindow(f, win.view, "spaces");
   }
 
   // A click switches to the run's space, else to the active one: every notification needs an action, because
@@ -391,6 +526,9 @@ export default class ForgeRuns extends View {
         notify({ title: "Forge: remove failed", body: String(r.stderr || r.stdout || "").trim().slice(0, 300), level: "error" });
         return;
       }
+      for (const a of ownedBy(terminals(), f.dir)) await hc(["kill", a]).catch(() => {});
+      for (const k of Object.keys(spacesState.map)) if (k.startsWith(f.dir + "\n")) delete spacesState.map[k];
+      saveSpaces();
       const win = shared("forge.window");
       if (win?.run === f.dir) {
         closeOverlay(win.id);
