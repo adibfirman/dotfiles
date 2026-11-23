@@ -4,7 +4,9 @@
 // Opened as: openOverlay({ mod: "forge-start", kind: "dialog", props: { spaces: [{ id, name, folder }] } }).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { props, openOverlay, closeOverlay, theme, exec, home, writeTextFile, notify, run, setShared, settings as appSettings } from "herdr";
+import { props, openOverlay, closeOverlay, theme, exec, home, writeTextFile, notify, run, setShared, settings as appSettings, window } from "herdr";
+import * as fs from "fs/promises";
+import { PASTE_SCRIPT, pasteLine, pasteName } from "./model.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -42,6 +44,7 @@ export default class ForgeStart extends View {
     // Workspace runs (a root that holds repos): which repos the change touches, one per line or comma separated.
     this.repoIn = InputState.new({ placeholder: "Repos, like api, web-app (grill can add more)" });
     this.refs = TextareaState.new({ placeholder: "A URL, a Confluence page, JIRA-123, or a file or image path", rows: 3 });
+    this.refs.on("paste_other", (_e, cx) => this.pasteImage(cx));
     // Settings → Denied commands: one row per phase to deny one more command, or lift a deny floor rule.
     this.toolIn = Object.fromEntries(["grill", "verify", "exec"].map((ph) => [ph, InputState.new({ placeholder: "kubectl delete" })]));
     // The last refusal per phase ("not a command prefix", "never lift"), shown under the row.
@@ -369,6 +372,40 @@ export default class ForgeStart extends View {
     cx.notify();
   }
 
+  // A paste with no text (a screenshot, say). Only macOS: osascript writes the clipboard PNG to a new file, and the
+  // file's path goes into the references like a dropped file. The path is added only when osascript exits 0.
+  pasteImage(cx) {
+    if (window()?.platform !== "macos") {
+      this.pasteFailed(cx);
+      return;
+    }
+    cx.spawn(async (cx) => {
+      const dir = `${home()}/.config/herdr-app/data/forge-refs/paste`;
+      const file = `${dir}/${pasteName(new Date())}`;
+      let r;
+      try {
+        await fs.mkdir(dir, { recursive: true });
+        r = await exec("osascript", ["-e", PASTE_SCRIPT, file], { timeout: 30_000 });
+      } catch {
+        r = { code: 1 };
+      }
+      const line = pasteLine(r.code, file);
+      if (line) {
+        this.error = null;
+        this.dropped([line], cx);
+      } else {
+        await fs.unlink(file).catch(() => {});
+        this.pasteFailed(cx);
+      }
+    });
+  }
+
+  // The typed lines stay in the references. Only the error text changes.
+  pasteFailed(cx) {
+    this.error = "Could not read an image from the clipboard. Save it as a file and drop it here.";
+    cx.notify();
+  }
+
   // The run's floating window: the projects list (forge-runs) opens it on shared "forge.open", the same as a click
   // on its row, so one place builds the window.
   openPanel(r) {
@@ -502,7 +539,7 @@ export default class ForgeStart extends View {
             .when(Boolean(this.workspace), (y) => y.child(label("Repos", "comma separated · grill can add more")).child(inputField(this.repoIn)))
             .child(label("What to build"))
             .child(areaField(this.goal))
-            .child(label("References", "one per line · or drop files"))
+            .child(label("References", "one per line · drop files or paste an image"))
             .child(areaField(this.refs))
             .when(Boolean(this.doc && !this.doc.ok), (y) => y.child(this.doctorView(t)))
             .child(this.runOptions(t))
