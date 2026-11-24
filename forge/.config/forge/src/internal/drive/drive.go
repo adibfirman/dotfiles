@@ -6,6 +6,7 @@ package drive
 import (
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"time"
 
@@ -86,6 +87,9 @@ type Deps struct {
 	Fetch bool
 	// RunCommand runs a program such as herdr. The driver does not call it in this brief.
 	RunCommand func(name string, args ...string) (string, error)
+	// Live receives the live log of the driver: a header, then one line per event of the log file.
+	// Nil prints nothing.
+	Live io.Writer
 
 	// idle holds when the current idle wait of each agent started. The key is the node try.
 	// A wait starts at the reminder, or at the first idle state after the agent worked again.
@@ -269,12 +273,21 @@ func tickRound(run *store.Run, d *Deps, r *store.Round) (TickResult, error) {
 
 // Loop runs ticks until the driver can exit. It holds the driver lock, reloads run.json each tick,
 // sleeps when a tick changed nothing, and stops the round when one error repeats too often.
-func Loop(run store.Run, d *Deps) error {
+// It prints the live log header before the first tick, and the end line when it ends.
+func Loop(run store.Run, d *Deps) (err error) {
 	unlock, err := store.Lock(run)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	printHeader(run, d)
+	defer func() {
+		if err != nil {
+			d.writeEnd("error: " + err.Error())
+			return
+		}
+		d.writeEnd(endReason(run))
+	}()
 	lastErr, count := "", 0
 	for {
 		cur, err := store.LoadRun(run.Dir)
@@ -569,9 +582,15 @@ func stepOf(name string) store.Step {
 	return store.StepExplore
 }
 
-// logLine appends one line to the log of round n. The time comes from Deps.
+// logLine appends one line to the log of round n, then prints it to the live log. The time comes from Deps.
+// The live line is printed only after the log write worked.
 func logLine(run *store.Run, d *Deps, n int, node, kind, text string) error {
-	return store.AppendLog(*run, n, store.LogLine{TS: d.stamp(), Node: node, Kind: kind, Text: text})
+	now := d.now()
+	if err := store.AppendLog(*run, n, store.LogLine{TS: now.Format(time.RFC3339), Node: node, Kind: kind, Text: text}); err != nil {
+		return err
+	}
+	d.writeLive(now.Local().Format(clockFormat), node, kind, text)
+	return nil
 }
 
 // persist saves round.json.

@@ -379,6 +379,8 @@ forge settings [--main <dir>] [--json]   the explore default, the models, and th
 
 `<run>` is a run folder or a run id. With no `--run`, forge takes the run of the current folder.
 
+The driver terminal shows a live log. It has a header with the run and the log file of the newest round, then one line per event of that round's `log.jsonl`: the time, the node, the kind, and the text. When the driver starts on a round that already has events, it first prints the last 20 of them. The live log is only a view, and the log file stays the record.
+
 ### `forge status --json`
 
 ```json

@@ -330,6 +330,7 @@ func cmdDrive(e Env, args []string, out io.Writer) error {
 		return refusef("an old run has no driver")
 	}
 	deps := e.deps()
+	deps.Live = out
 	return drive.Loop(run, &deps)
 }
 
