@@ -931,6 +931,126 @@ func TestReportStepsForYouSection(t *testing.T) {
 	})
 }
 
+// lastStart returns the spec of the newest start of a node.
+func (e *env) lastStart(node string) agent.Spec {
+	e.t.Helper()
+	for i := len(e.ag.starts) - 1; i >= 0; i-- {
+		if e.ag.starts[i].Node == node {
+			return e.ag.starts[i]
+		}
+	}
+	e.t.Fatalf("node %s was never started", node)
+	return agent.Spec{}
+}
+
+// TestReviewIgnoresForeignCommit checks that a commit from another session on the branch is not in the
+// review task, while the round's own modified and untracked files are.
+func TestReviewIgnoresForeignCommit(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toCodeWith(planText)
+	e.writeCode()
+	writeTo(t, filepath.Join(e.run.Worktree, "README.md"), "changed by the round\n")
+	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
+	writeTo(t, filepath.Join(e.run.Worktree, "other.txt"), "foreign\n")
+	gitRun(t, e.run.Worktree, "add", "other.txt")
+	gitRun(t, e.run.Worktree, "commit", "-q", "-m", "other session")
+	e.tick()
+	task := e.lastStart("review").Task
+	if strings.Contains(task, "other.txt") {
+		t.Fatalf("review task names the foreign commit file other.txt:\n%s", task)
+	}
+	if !strings.Contains(task, "  x.txt\n") || !strings.Contains(task, "  README.md\n") {
+		t.Fatalf("review task lacks the round's own files x.txt and README.md:\n%s", task)
+	}
+	if !strings.Contains(task, "Review only these uncommitted changes.") || !strings.Contains(task, "`git diff HEAD`") {
+		t.Fatalf("review task lacks the uncommitted-only rule:\n%s", task)
+	}
+}
+
+// TestForeignCommitGivesNoCommitNode checks that a repo whose only change is a commit from another session gets no commit node.
+func TestForeignCommitGivesNoCommitNode(t *testing.T) {
+	e := newEnv(t, "auto")
+	base := gitOut(t, e.run.Main, "rev-parse", "HEAD")
+	writeTo(t, filepath.Join(e.run.Main, "other.txt"), "foreign\n")
+	gitRun(t, e.run.Main, "add", "other.txt")
+	gitRun(t, e.run.Main, "commit", "-q", "-m", "other session")
+	r := store.Round{N: 1, BaseCommits: map[string]string{"app": base}, Nodes: []store.Node{{ID: "review", Kind: store.KindReview, Status: store.NodeDone}}}
+	run := e.run
+	if err := finishExecute(&run, e.d, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Node("commit-app") != nil {
+		t.Fatal("a repo with only a foreign commit got a commit node")
+	}
+	if r.Node("report") == nil {
+		t.Fatal("the round has no report node")
+	}
+}
+
+// TestCommitWithNoNewCommitFailsAfterForeignCommit checks that a commit node that makes no commit fails,
+// even when a foreign commit moved HEAD before the node started.
+func TestCommitWithNoNewCommitFailsAfterForeignCommit(t *testing.T) {
+	e := newEnv(t, "auto")
+	base := gitOut(t, e.run.Main, "rev-parse", "HEAD")
+	e.writeCode()
+	// Another session commits the round's file, so the worktree is clean before the commit node starts.
+	e.commitAll()
+	node := store.Node{ID: "commit-app", Kind: store.KindCommit, Repo: "app"}
+	if err := snapshotStart(e.run, 1, node); err != nil {
+		t.Fatal(err)
+	}
+	r := store.Round{N: 1, BaseCommits: map[string]string{"app": base}, Nodes: []store.Node{node}}
+	problem, err := checkCommit(e.run, r, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(problem, "no commit was made") {
+		t.Fatalf("check = %q, want the no commit was made failure", problem)
+	}
+	// A commit that this node makes after its start passes the check.
+	writeTo(t, filepath.Join(e.run.Worktree, "y.txt"), "own\n")
+	e.commitAll()
+	if problem, err := checkCommit(e.run, r, node); err != nil || problem != "" {
+		t.Fatalf("check after the node's own commit = %q, %v; want no problem", problem, err)
+	}
+}
+
+// TestSecondMismatchResumeRunsReviewAgain checks that a round stopped by the second mismatch runs the review
+// again after Resume, and that a passing review with a match adds the commit node and finishes the round.
+func TestSecondMismatchResumeRunsReviewAgain(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toReview()
+	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
+	e.tick()
+	e.out("laws", "STATUS: done\n")
+	e.tick()
+	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.tick()
+	if r := e.latest(); r.Status != store.RoundStopped {
+		t.Fatalf("round = %s, want stopped", r.Status)
+	}
+	if err := Resume(e.run); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	if got := e.latest().Status; got != store.RoundRunning {
+		t.Fatalf("round status after resume = %s, want running", got)
+	}
+	if got := e.lastStart("review"); got.Node != "review" {
+		t.Fatalf("review did not start again after resume")
+	}
+	e.out("review", "SUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.tick()
+	e.commitAll()
+	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
+	e.tick()
+	if got := e.latest().Status; got != store.RoundDone {
+		t.Fatalf("round status = %s, want done", got)
+	}
+}
+
 // toLawsFix runs round 1 to the point where a counterexample sends the laws node back with the use case.
 // The laws node has its fix try running, and SPEC.md holds specText.
 func (e *env) toLawsFix() {

@@ -54,10 +54,9 @@ type RepoCmd struct {
 	PackageManager string
 }
 
-// ReviewRepo is a repo under review, with the commit that the diff starts from.
+// ReviewRepo is a repo under review, with its uncommitted changed files.
 type ReviewRepo struct {
 	RepoRef
-	BaseCommit   string
 	ChangedFiles []string
 }
 
@@ -346,10 +345,11 @@ func Fix(in FixInput) string {
 func Review(in ReviewInput) string {
 	var b strings.Builder
 	b.WriteString("# Task: review the changes\n\n")
+	b.WriteString("Review only these uncommitted changes. A commit that is already in the branch is not part of this round, also when it is newer than the start of the round.\n\n")
 	b.WriteString("Repos to review:\n")
 	for _, r := range in.Repos {
-		fmt.Fprintf(&b, "- %s: worktree %s. Base commit: %s. Run `git diff %s` in the worktree.\n", r.Name, r.Worktree, r.BaseCommit, r.BaseCommit)
-		b.WriteString("  Changed files of the round (some can be new and not tracked by git, so `git diff` does not show them: read those files in full):\n")
+		fmt.Fprintf(&b, "- %s: worktree %s. Run `git diff HEAD` in the worktree.\n", r.Name, r.Worktree)
+		b.WriteString("  Changed files of the round (uncommitted; some can be new and not tracked by git, so `git diff` does not show them: read those files in full):\n")
 		for _, f := range r.ChangedFiles {
 			fmt.Fprintf(&b, "  %s\n", f)
 		}

@@ -7,7 +7,7 @@ You are the review agent of one forge run. You review the code changes of the ru
 Your task names:
 
 - each repo to review, with its worktree path;
-- the base commit of each repo: the diff starts there;
+- the changed files of each repo: the uncommitted changes of the round;
 - the path of `SPEC.md` and the path of `laws/laws.md`;
 - the test output, when the task gives it;
 - the path of your output file.
@@ -19,7 +19,7 @@ Write only your output file, at the path that your task names.
 ## The rules of the work
 
 1. Call the `technical` skill before you review code.
-2. Run the `code-review` skill on the diff in each repo. The diff is the changes since the base commit: `git diff <base>` in the worktree. Skip every pull request step. Never comment on a PR, and never change a PR. The task lists the changed files of the round. A new file that git does not track is not in `git diff`: read it in full.
+2. Run the `code-review` skill on the diff in each repo. The diff is the uncommitted changes of the round: `git diff HEAD` in the worktree, plus the untracked files of the list. Commits that are already in the branch are not reviewed, also when they are newer than the start of the round. Skip every pull request step. Never comment on a PR, and never change a PR. The task lists the changed files of the round. A new file that git does not track is not in `git diff`: read it in full.
 3. Sort each finding of `/code-review`:
    - A **must fix** is one of these four kinds:
      - a bug that gives a wrong result, or a crash, in a real flow;

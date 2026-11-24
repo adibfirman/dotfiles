@@ -336,7 +336,7 @@ func TestFix(t *testing.T) {
 }
 
 func TestReview(t *testing.T) {
-	repos := []ReviewRepo{{RepoRef: RepoRef{Name: "app", Worktree: "/ws/wt/app"}, BaseCommit: "abc123"}}
+	repos := []ReviewRepo{{RepoRef: RepoRef{Name: "app", Worktree: "/ws/wt/app"}}}
 	tests := []struct {
 		name  string
 		tests TestResult
@@ -365,7 +365,8 @@ func TestReview(t *testing.T) {
 				OutputPath: "/run/rounds/001/out/review.md", Tests: tt.tests,
 			})
 			assertContains(t, got, append(tt.want,
-				"/ws/wt/app", "abc123", "`git diff abc123`", "/run/SPEC.md", "/run/laws/laws.md", "/run/rounds/001/out/review.md"))
+				"/ws/wt/app", "`git diff HEAD`", "Review only these uncommitted changes.", "/run/SPEC.md", "/run/laws/laws.md", "/run/rounds/001/out/review.md"))
+			assertNotContains(t, got, []string{"Base commit"})
 		})
 	}
 }
@@ -373,7 +374,6 @@ func TestReview(t *testing.T) {
 func TestReviewListsChangedFiles(t *testing.T) {
 	repos := []ReviewRepo{{
 		RepoRef:      RepoRef{Name: "app", Worktree: "/ws/wt/app"},
-		BaseCommit:   "abc123",
 		ChangedFiles: []string{"src/new_rule.go", "src/existing.go"},
 	}}
 	got := Review(ReviewInput{
@@ -381,7 +381,7 @@ func TestReviewListsChangedFiles(t *testing.T) {
 		OutputPath: "/run/rounds/001/out/review.md", Tests: TestResult{Status: "passed"},
 	})
 	assertContains(t, got, []string{
-		"Changed files of the round (some can be new and not tracked by git, so `git diff` does not show them: read those files in full):",
+		"Changed files of the round (uncommitted; some can be new and not tracked by git, so `git diff` does not show them: read those files in full):",
 		"  src/new_rule.go\n",
 		"  src/existing.go\n",
 	})

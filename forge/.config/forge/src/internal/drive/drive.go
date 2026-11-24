@@ -315,6 +315,7 @@ func logTickError(run store.Run, d *Deps, msg string) {
 }
 
 // Resume continues a stopped round. Each stopped node waits again, with its hint and its tries kept.
+// A round that stopped on a result has no stopped node: then runAgainAfterStop puts one node back in the queue.
 // It does not start a driver.
 func Resume(run store.Run) error {
 	r, ok, err := store.LatestRound(run)
@@ -324,11 +325,21 @@ func Resume(run store.Run) error {
 	if !ok || r.Status != store.RoundStopped {
 		return fmt.Errorf("the run has no stopped round to resume")
 	}
+	reason := r.StopReason
 	r.Status = store.RoundRunning
 	r.StopReason = ""
+	stoppedNode := false
 	for i := range r.Nodes {
 		if r.Nodes[i].Status == store.NodeStopped {
 			r.Nodes[i].Status = store.NodeWaiting
+			stoppedNode = true
+		}
+	}
+	if !stoppedNode {
+		// Resume has no driver Deps. The zero Deps uses the real clock, which is what a log line needs.
+		var d Deps
+		if err := runAgainAfterStop(&run, &d, &r, reason); err != nil {
+			return err
 		}
 	}
 	if err := store.AppendLog(run, r.N, store.LogLine{Kind: "notice", Text: "the round resumes"}); err != nil {

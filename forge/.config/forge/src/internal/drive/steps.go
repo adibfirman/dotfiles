@@ -20,6 +20,9 @@ import (
 	"forge/internal/tasks"
 )
 
+// secondMismatchReason starts the stop reason of a round that stopped on a second mismatch.
+const secondMismatchReason = "the code and the spec still differ"
+
 // outputOf returns the file that holds the output of a node. A proof node writes its result in its law folder.
 func outputOf(run store.Run, n int, node store.Node) string {
 	if node.Kind == store.KindProof {
@@ -131,7 +134,7 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 		_, problems := judge.ParseReview(text)
 		return strings.Join(problems, "; "), nil
 	case store.KindCommit:
-		return checkCommit(*run, *r, node.Repo)
+		return checkCommit(*run, *r, node)
 	}
 	return "", nil
 }
@@ -271,10 +274,12 @@ func addRepo(run *store.Run, d *Deps, r *store.Round, name string) (string, erro
 }
 
 // checkCommit checks that the commit node left a clean worktree and moved HEAD.
-func checkCommit(run store.Run, r store.Round, repo string) (string, error) {
-	rp := repoByName(run, repo)
+// HEAD must differ from the HEAD that the repo had when the commit node started, not from the round base:
+// a commit from another session that is already in the branch does not count as the commit of this node.
+func checkCommit(run store.Run, r store.Round, node store.Node) (string, error) {
+	rp := repoByName(run, node.Repo)
 	if rp == nil {
-		return "", fmt.Errorf("the commit names repo %s, which is not in the run", repo)
+		return "", fmt.Errorf("the commit names repo %s, which is not in the run", node.Repo)
 	}
 	left, err := gitx.Dirty(rp.Worktree)
 	if err != nil {
@@ -283,14 +288,37 @@ func checkCommit(run store.Run, r store.Round, repo string) (string, error) {
 	if len(left) > 0 {
 		return "files are left after the commit: " + strings.Join(left, ", "), nil
 	}
+	start, err := commitStartHead(run, r, node)
+	if err != nil {
+		return "", err
+	}
 	head, err := gitx.Head(rp.Worktree)
 	if err != nil {
 		return "", err
 	}
-	if head == r.BaseCommits[repo] {
-		return "no commit was made: HEAD is still the base commit", nil
+	if head == start {
+		return "no commit was made: HEAD did not move from the HEAD at the start of the commit node", nil
 	}
 	return "", nil
+}
+
+// commitStartHeadPath is the file that holds the HEAD of a commit node when the node started.
+func commitStartHeadPath(run store.Run, n int, id string) string {
+	return filepath.Join(run.RoundDir(n), id+".head")
+}
+
+// commitStartHead returns the HEAD that the repo had when the commit node started.
+// A round that started before this check has no file: then the base commit of the round is used.
+func commitStartHead(run store.Run, r store.Round, node store.Node) (string, error) {
+	p := commitStartHeadPath(run, r.N, node.ID)
+	if !exists(p) {
+		return r.BaseCommits[node.Repo], nil
+	}
+	text, err := readOptional(p)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(text), nil
 }
 
 // judgeProof turns the result of a proof into proved, back to the laws node, or a failed try.
@@ -412,7 +440,7 @@ func afterReview(run *store.Run, d *Deps, r *store.Round, text string) error {
 	case rv.Compare == "mismatch" && !r.Reproved:
 		return reproveOnce(run, d, r, rv.Mismatch)
 	case rv.Compare == "mismatch":
-		return stopRound(run, d, r, "the code and the spec still differ after one proof round: "+firstLine(rv.Mismatch))
+		return stopRound(run, d, r, secondMismatchReason+" after one proof round: "+firstLine(rv.Mismatch))
 	}
 	return finishExecute(run, d, r)
 }
@@ -724,6 +752,16 @@ func snapshotStart(run store.Run, n int, node store.Node) error {
 		return writeText(specBeforePath(run, n), spec)
 	case store.KindLaws:
 		return writeLawsBefore(run, n)
+	case store.KindCommit:
+		rp := repoByName(run, node.Repo)
+		if rp == nil {
+			return fmt.Errorf("commit node %s names repo %s, which is not in the run", node.ID, node.Repo)
+		}
+		head, err := gitx.Head(rp.Worktree)
+		if err != nil {
+			return err
+		}
+		return writeText(commitStartHeadPath(run, n, node.ID), head+"\n")
 	}
 	return nil
 }
@@ -1077,11 +1115,11 @@ func buildReview(run store.Run, r store.Round, node store.Node) (string, error) 
 	var repos []tasks.ReviewRepo
 	for _, name := range names {
 		rp := repoByName(run, name)
-		files, err := gitx.ChangedSince(rp.Worktree, r.BaseCommits[name])
+		files, err := gitx.Dirty(rp.Worktree)
 		if err != nil {
 			return "", err
 		}
-		repos = append(repos, tasks.ReviewRepo{RepoRef: repoRef(*rp), BaseCommit: r.BaseCommits[name], ChangedFiles: files})
+		repos = append(repos, tasks.ReviewRepo{RepoRef: repoRef(*rp), ChangedFiles: files})
 	}
 	tests, err := testResult(run, r.N)
 	if err != nil {
@@ -1103,10 +1141,6 @@ func buildCommit(run store.Run, r store.Round, node store.Node) (string, error) 
 		return "", fmt.Errorf("commit node %s names repo %s, which is not in the run", node.ID, node.Repo)
 	}
 	base := r.BaseCommits[node.Repo]
-	committed, err := gitx.ChangedSince(rp.Worktree, base)
-	if err != nil {
-		return "", err
-	}
 	dirty, err := gitx.Dirty(rp.Worktree)
 	if err != nil {
 		return "", err
@@ -1120,7 +1154,7 @@ func buildCommit(run store.Run, r store.Round, node store.Node) (string, error) 
 		Repo:           repoRef(*rp),
 		Branch:         run.Branch,
 		BaseCommit:     base,
-		ChangedFiles:   union(committed, dirty),
+		ChangedFiles:   dirty,
 		RecentSubjects: subjects,
 		TestLine:       testLine(recs[node.Repo]),
 		PRPath:         prPath(run, r, node.Repo),
@@ -1226,6 +1260,45 @@ func bump(run *store.Run, d *Deps, r *store.Round, id string) error {
 		return logLine(run, d, r.N, id, "notice", fmt.Sprintf("%s counts %d tries", title, tries))
 	}
 	return nil
+}
+
+// runAgainAfterStop puts one node of a round back in the queue. It is for a round that stopped on a
+// result, so that no node is stopped. A second mismatch runs the review again. Any other stop runs
+// the node that ended last. The node goes back through bump, as a failed node does.
+func runAgainAfterStop(run *store.Run, d *Deps, r *store.Round, reason string) error {
+	if strings.HasPrefix(reason, secondMismatchReason) {
+		if r.Node("review") == nil {
+			return fmt.Errorf("the round stopped on a second mismatch, but it has no review node")
+		}
+		return bump(run, d, r, "review")
+	}
+	last, err := lastEnded(*r)
+	if err != nil {
+		return err
+	}
+	if last == "" {
+		return fmt.Errorf("the round stopped with no node that ended, so there is nothing to run again")
+	}
+	return bump(run, d, r, last)
+}
+
+// lastEnded returns the id of the node that ended last, or "" when no node has an end time.
+func lastEnded(r store.Round) (string, error) {
+	var last string
+	var lastAt time.Time
+	for _, n := range r.Nodes {
+		if n.Ended == "" {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, n.Ended)
+		if err != nil {
+			return "", fmt.Errorf("node %s has a bad end time %q: %w", n.ID, n.Ended, err)
+		}
+		if last == "" || at.After(lastAt) {
+			last, lastAt = n.ID, at
+		}
+	}
+	return last, nil
 }
 
 // addFix adds a fix node, or sends the existing fix node back to the queue. A fix node has no deps.
@@ -1378,23 +1451,16 @@ func repoByName(run store.Run, name string) *store.Repo {
 	return nil
 }
 
-// changedNames returns the repos that have a change since the round's base commit, or that are dirty.
+// changedNames returns the repos that have uncommitted changes. A commit that is already in the branch
+// is not a change of the round.
 func changedNames(run store.Run, r store.Round) ([]string, error) {
 	var names []string
 	for _, rp := range run.Repos {
-		base := r.BaseCommits[rp.Name]
-		if base == "" {
-			return nil, fmt.Errorf("repo %s has no base commit in round %d", rp.Name, r.N)
-		}
-		files, err := gitx.ChangedSince(rp.Worktree, base)
-		if err != nil {
-			return nil, err
-		}
 		dirty, err := gitx.Dirty(rp.Worktree)
 		if err != nil {
 			return nil, err
 		}
-		if len(files)+len(dirty) > 0 {
+		if len(dirty) > 0 {
 			names = append(names, rp.Name)
 		}
 	}

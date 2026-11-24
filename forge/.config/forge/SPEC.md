@@ -226,7 +226,7 @@ The plan agent never installs packages and never changes code.
    - The command comes from `<main>/.forge/config.json` (`test`), else from the plan's `## Test commands`, else from the package manager rule below.
    - `none`, or no command found: the report starts with `## Tests not run` and the reason. The round continues.
    - A failed run starts a **fix** node (sonnet) with the failing output, then the tests run again.
-3. **review** (sonnet) runs `/code-review` on the diff since the round's base commit, in each repo. It also compares the diff with `SPEC.md` and the laws. Its output has:
+3. **review** (sonnet) runs `/code-review` on the uncommitted changes of the round (`git diff HEAD` and the untracked files), in each repo. It also compares the diff with `SPEC.md` and the laws. Its output has:
    - `VERDICT: pass | fix`, and a section `## Must fix` when the verdict is `fix`.
    - `COMPARE: match | mismatch`, and a section `## Mismatch` when the code breaks a rule or adds a rule that no law or test line covers.
    - `fix`: a **fix** node gets the findings. Then tests and review run again.
