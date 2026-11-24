@@ -8,8 +8,8 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host } from "herdr";
-import { activity, ago, bodyParts, checkLine, overview, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, timeline } from "./model.js";
+import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, run, closeOverlay } from "herdr";
+import { activity, ago, bodyParts, checkLine, overview, prBase, prState, reviewWord, sortChecks, sortPrs, spaceTarget, stateIcon, timeline } from "./model.js";
 import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -192,6 +192,21 @@ export default class Prs extends View {
   }
 
   // ---------------------------------------------------------------- actions
+
+  // Goes to the run's space and closes the run window like its ×, so cmd-escape reopens it on this tab.
+  goSpace(target) {
+    run("space.select", { id: target.id });
+    const win = shared("forge.window");
+    if (win?.id) {
+      try {
+        closeOverlay(win.id);
+      } catch {
+        // already closed
+      }
+    }
+    if (win?.run) setShared("forge.lastWindow", { run: win.run, tab: win.tab ?? "pr" });
+    setShared("forge.window", null);
+  }
 
   // Open a link from PR data in the browser: https only (a check's link comes from the CI workflow).
   openUrl(url) {
@@ -416,11 +431,20 @@ export default class Prs extends View {
     } else if (this.sub === "commits") this.commits(t, body, pr, d, item.key);
     else if (this.sub === "files") this.files(t, body, pr, d, item.key);
     else this.overviewTab(t, body, pr, d, item.key);
+    let spaceList = [];
+    try {
+      spaceList = spaces();
+    } catch {
+      // a failing call hides the Space link
+    }
+    const target = spaceTarget(shared("forge.runs"), spaceList, this.run);
     return v_flex().size_full().min_h(0)
       .child(h_flex().h(40).flex_none().px(12).items_center().justify_between().border_b(1).border_color(t.border)
         .child(h_flex().id("prs-back").gap(2).items_center().text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.open = null; this.saveCache(); cx.notify(); }).child(ico("chevron-left", 13)).child("List"))
-        .when(Boolean(pr), (e) => e.child(h_flex().id("prs-gh").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().on_click(() => this.openUrl(pr.url)).child("GitHub").child(ico("external-link", 12)))))
+        .child(h_flex().gap(12).items_center()
+          .when(Boolean(target), (e) => e.child(h_flex().id("prs-space").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().tooltip(target.tooltip).on_click(() => this.goSpace(target)).child("Space").child(ico("layers", 12))))
+          .when(Boolean(pr), (e) => e.child(h_flex().id("prs-gh").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().on_click(() => this.openUrl(pr.url)).child("GitHub").child(ico("external-link", 12))))))
       .child(head)
       .when(Boolean(pr), (e) => e.child(h_flex().flex_none().px(10).gap(2).border_b(1).border_color(t.border)
         .child(this.subTab(t, "overview", "Overview", null))

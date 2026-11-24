@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actionStep, activity, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, ticketOf, timeline } from "../model.js";
+import { actionStep, activity, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -221,4 +221,31 @@ test("prBase: an empty base is skipped, then the row's base is used", () => {
 test("prBase: main when no candidate is a non-empty string", () => {
   assert.equal(prBase("", undefined, null), "main");
   assert.equal(prBase(), "main");
+});
+
+const spaceList = [{ id: "s1", name: "Alpha" }, { id: "s2", name: "Beta" }];
+
+test("spaceTarget: a run with a known space gives its id, name, and tooltip", () => {
+  const runs = [{ dir: "/runs/a", space: "s1" }];
+  assert.deepEqual(spaceTarget(runs, spaceList, "/runs/a"), { id: "s1", name: "Alpha", tooltip: "Go to space Alpha" });
+});
+
+test("spaceTarget: null or empty runs give null", () => {
+  assert.equal(spaceTarget(null, spaceList, "/runs/a"), null);
+  assert.equal(spaceTarget([], spaceList, "/runs/a"), null);
+});
+
+test("spaceTarget: a run with no space gives null", () => {
+  assert.equal(spaceTarget([{ dir: "/runs/a", space: null }], spaceList, "/runs/a"), null);
+});
+
+test("spaceTarget: a space id that is not in spaces() gives null", () => {
+  assert.equal(spaceTarget([{ dir: "/runs/a", space: "gone" }], spaceList, "/runs/a"), null);
+});
+
+test("spaceTarget: each run dir gets its own space, and the same dir gets the same target", () => {
+  const runs = [{ dir: "/runs/a", space: "s1" }, { dir: "/runs/b", space: "s2" }];
+  assert.equal(spaceTarget(runs, spaceList, "/runs/a").name, "Alpha");
+  assert.equal(spaceTarget(runs, spaceList, "/runs/b").name, "Beta");
+  assert.deepEqual(spaceTarget(runs, spaceList, "/runs/a"), spaceTarget(runs, spaceList, "/runs/a"));
 });

@@ -380,3 +380,18 @@ export function activity(pr, detail) {
 export function prBase(...candidates) {
   return candidates.find((c) => typeof c === "string" && c !== "") ?? "main";
 }
+
+/**
+ * The owner space of a forge run as { id, name, tooltip }, for the Space link in the PR detail header.
+ * runs is the shared forge.runs (array of { dir, space }, may be null). spaceList is spaces() ({ id, name }).
+ * dir is the run folder, so every repo row of a workspace run gets the same target.
+ * Returns null when the run or its space is missing.
+ */
+export function spaceTarget(runs, spaceList, dir) {
+  if (!Array.isArray(runs)) return null;
+  const run = runs.find((r) => r.dir === dir);
+  if (!run || !run.space) return null;
+  const space = (spaceList ?? []).find((s) => s.id === run.space);
+  if (!space) return null;
+  return { id: space.id, name: space.name, tooltip: `Go to space ${space.name}` };
+}
