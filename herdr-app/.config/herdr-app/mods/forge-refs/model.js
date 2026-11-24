@@ -117,12 +117,47 @@ export function viewPath(run, ref) {
 }
 
 /**
- * True when the copy must be written: there is no copy yet (`dst` is null), or the source file is newer than the copy,
- * or the two have another size. `src` and `dst` are fs.stat results (size, mtimeMs).
+ * True when the copy must be written: there is no copy yet, or the copy bytes are unreadable (`dstBytes` is null),
+ * or the two byte arrays differ in length or in any byte. The runtime has no stat, so bytes are compared.
  */
-export function copyStale(src, dst) {
-  if (!dst) return true;
-  return src.mtimeMs > dst.mtimeMs || src.size !== dst.size;
+export function needsCopy(dstExists, srcBytes, dstBytes) {
+  if (!dstExists || dstBytes == null) return true;
+  if (srcBytes.length !== dstBytes.length) return true;
+  for (let i = 0; i < srcBytes.length; i++) {
+    if (srcBytes[i] !== dstBytes[i]) return true;
+  }
+  return false;
+}
+
+export const LIST_DEFAULT = 200, LIST_MIN = 30, DETAIL_MIN = 100;
+
+/**
+ * The list height from the text of the prefs file (or null). Anything that is not a finite number above 0
+ * (bad JSON, null, a string, 0, a negative) gives LIST_DEFAULT.
+ */
+export function parseListHeight(raw) {
+  let v;
+  try {
+    v = JSON.parse(raw)?.listHeight;
+  } catch {
+    return LIST_DEFAULT;
+  }
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : LIST_DEFAULT;
+}
+
+/**
+ * The list height to draw: `want`, kept between LIST_MIN and the room that leaves DETAIL_MIN for the detail.
+ * Without a usable `space` only the minimum applies. The wanted value itself is never changed by this call.
+ */
+export function clampListHeight(want, space) {
+  if (typeof space !== "number" || !Number.isFinite(space) || space <= 0) return Math.max(LIST_MIN, want);
+  const max = Math.max(LIST_MIN, space - DETAIL_MIN);
+  return Math.min(max, Math.max(LIST_MIN, want));
+}
+
+/** The text of the prefs file for a list height. */
+export function listPrefsText(height) {
+  return JSON.stringify({ listHeight: height });
 }
 
 function text(b, o, n) {
@@ -218,7 +253,7 @@ export function pasteName(date) {
 
 /**
  * Tracks which view copies are current in this panel. An image is drawn only after its copy is current
- * (draw-after-copy). Whether a copy must be written is decided by copyStale.
+ * (draw-after-copy). Whether a copy must be written is decided by needsCopy.
  */
 export function viewTracker() {
   const copied = new Set();

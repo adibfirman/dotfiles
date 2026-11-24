@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GRAPH_DEFAULTS, boxHeight, layoutGraph, wrapTitle, subLine, statusWords, cutText, fenced, isMarkdown, opensOutput, OUTPUT_MAX } from "../graph.js";
+import { GRAPH_DEFAULTS, boxBorder, boxPadY, boxHeight, layoutGraph, wrapTitle, subLine, statusWords, cutText, fenced, isMarkdown, opensOutput, OUTPUT_MAX } from "../graph.js";
 
 const AREA_NAMES = ["explore", "prove", "plan", "execute"];
 
@@ -204,4 +204,29 @@ test("fenced: the fence is longer than any run of backticks in the text", () => 
   const out = fenced("a ``` b");
   assert.equal(out, "````\na ``` b\n````");
   assert.equal(fenced("plain"), "```\nplain\n```");
+});
+
+test("boxPadY: the content room inside the border and padding equals the stack, so the status line is not cut", () => {
+  const o = GRAPH_DEFAULTS;
+  for (const lines of [1, 2]) {
+    for (const border of [1, 2]) {
+      assert.equal(boxHeight(lines, o) - 2 * border - 2 * boxPadY(o, border), lines * o.titleLineH + o.titleGap + o.statusH);
+    }
+  }
+});
+
+test("boxBorder: 2 px for a running box, 1 px for the others", () => {
+  assert.equal(boxBorder("running"), 2);
+  assert.equal(boxBorder("done"), 1);
+});
+
+test("layoutGraph: a running box and a done box with the same title have the same height", () => {
+  const long = "A very long title that needs two lines to be shown in the box of the graph";
+  for (const title of ["Short", long]) {
+    const g = layoutGraph({ nodes: [
+      { id: "a", step: "execute", title, status: "running" },
+      { id: "b", step: "execute", title, status: "done" },
+    ], edges: [] });
+    assert.equal(g.boxes[0].h, g.boxes[1].h);
+  }
 });

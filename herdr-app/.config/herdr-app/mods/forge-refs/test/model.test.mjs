@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  addLines, copyStale, cutNote, firstNew, fitSize, fnv1a, imageSize, isImage, newRefs, parseRefs, pasteLine, pasteName, refAction, refPath,
-  sizeLabel, splitLines, viewPath, viewTracker,
+  addLines, clampListHeight, cutNote, firstNew, fitSize, fnv1a, imageSize, isImage, listPrefsText, needsCopy, newRefs, parseListHeight,
+  parseRefs, pasteLine, pasteName, refAction, refPath, sizeLabel, splitLines, viewPath, viewTracker,
 } from "../model.js";
 
 const ref = (over = {}) => ({
@@ -73,16 +73,44 @@ test("viewPath gives 2 run folders with the same name in other repos other copy 
   assert.match(b, /^data\/forge-refs\/view\/abc-/);
 });
 
-test("copyStale: a missing copy is stale, a copy as new as the source and the same size is not", () => {
-  const src = { size: 10, mtimeMs: 1000 };
-  assert.equal(copyStale(src, null), true);
-  assert.equal(copyStale(src, { size: 10, mtimeMs: 1000 }), false);
-  assert.equal(copyStale(src, { size: 10, mtimeMs: 2000 }), false);
+test("needsCopy: no copy, unreadable copy, other length, or a changed byte need a copy; same bytes do not", () => {
+  const src = Uint8Array.from([1, 2, 3]);
+  assert.equal(needsCopy(false, src, null), true);
+  assert.equal(needsCopy(true, src, null), true);
+  assert.equal(needsCopy(true, src, Uint8Array.from([1, 2, 3])), false);
+  assert.equal(needsCopy(true, src, Uint8Array.from([1, 9, 3])), true);
+  assert.equal(needsCopy(true, src, Uint8Array.from([1, 2])), true);
+  assert.equal(needsCopy(true, src, Uint8Array.from([1, 2, 3, 4])), true);
 });
 
-test("copyStale: a source newer than the copy, or another size, is stale", () => {
-  assert.equal(copyStale({ size: 10, mtimeMs: 3000 }, { size: 10, mtimeMs: 1000 }), true);
-  assert.equal(copyStale({ size: 12, mtimeMs: 1000 }, { size: 10, mtimeMs: 1000 }), true);
+test("parseListHeight gives 200 for null, bad JSON, and values that are not a number above 0", () => {
+  assert.equal(parseListHeight(null), 200);
+  assert.equal(parseListHeight("oops"), 200);
+  assert.equal(parseListHeight("{}"), 200);
+  assert.equal(parseListHeight('{"listHeight":0}'), 200);
+  assert.equal(parseListHeight('{"listHeight":-5}'), 200);
+  assert.equal(parseListHeight('{"listHeight":"300"}'), 200);
+  assert.equal(parseListHeight('{"listHeight":NaN}'), 200);
+  assert.equal(parseListHeight('{"listHeight":null}'), 200);
+});
+
+test("parseListHeight gives the saved number", () => {
+  assert.equal(parseListHeight('{"listHeight":350}'), 350);
+});
+
+test("clampListHeight keeps the list between the minimum and the room that leaves 100 px for the detail", () => {
+  assert.equal(clampListHeight(500, 400), 300);
+  assert.equal(clampListHeight(200, 100), 30);
+  assert.equal(clampListHeight(200, 129), 30);
+  assert.equal(clampListHeight(10, 600), 30);
+  assert.equal(clampListHeight(150, 600), 150);
+  assert.equal(clampListHeight(10, 0), 30);
+  assert.equal(clampListHeight(150, NaN), 150);
+});
+
+test("listPrefsText round trips through parseListHeight", () => {
+  assert.equal(listPrefsText(275), '{"listHeight":275}');
+  assert.equal(parseListHeight(listPrefsText(275)), 275);
 });
 
 /** A WebP file: RIFF header, then one chunk with its payload from byte 20 on. Padded so every header fits. */

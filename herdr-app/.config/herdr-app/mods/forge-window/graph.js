@@ -99,6 +99,16 @@ export function boxHeight(lines, o) {
   return o.padY + lines * o.titleLineH + o.titleGap + o.statusH + o.padY;
 }
 
+/** The border width of a box in px: 2 for a running box, 1 for the others. main.js draws with this width. */
+export function boxBorder(status) {
+  return status === "running" ? 2 : 1;
+}
+
+/** The vertical padding to draw with. The border is inside the box height, so the padding gives up the border width. */
+export function boxPadY(o, border) {
+  return o.padY - border;
+}
+
 /**
  * The 4 areas (explore, prove, plan, execute, from left to right), the boxes stacked in each area in the order of
  * `nodes`, and the edges between the boxes. A box is as high as its title needs (1 or 2 lines) and its status line.

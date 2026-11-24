@@ -4,14 +4,16 @@
 // Confluence page, JIRA-123, or a file or image path, one per line, then Add. A failed add keeps the typed text.
 // The list, the selected row, and the run are kept in shared "refs.cache" for this run: a reopened panel draws them
 // at once. The pure rules (parsing, splitting, labels) live in ./model.js.
-import { View, div, image } from "gpui-kit";
+import { View, div, image, v_resizable, resizable_panel } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { theme, exec, readTextFile, home, shared, setShared, window, props as given } from "herdr";
 import * as fs from "fs/promises";
-import { addLines, copyStale, cutNote, firstNew, fitSize, imageSize, parseRefs, pasteLine, pasteName, refAction, refPath, sizeLabel, splitLines, viewPath, viewTracker } from "./model.js";
+import { DETAIL_MIN, LIST_DEFAULT, LIST_MIN, addLines, clampListHeight, cutNote, firstNew, fitSize, imageSize, listPrefsText, needsCopy, parseListHeight, parseRefs, pasteLine, pasteName, refAction, refPath, sizeLabel, splitLines, viewPath, viewTracker } from "./model.js";
 
 const LIST_MS = 8000;
 const forgeBin = () => `${home()}/.local/bin/forge`;
+// One prefs file for all runs: the height of the saved list.
+const prefsFile = () => `${home()}/.config/herdr-app/data/forge-refs/prefs.json`;
 // Writes the clipboard PNG to the file path in argv. The file is closed and removed again when the write fails.
 const PASTE_SCRIPT = `on run argv
 set f to open for access (POSIX file (item 1 of argv)) with write permission
@@ -35,7 +37,7 @@ export default class Refs extends View {
     this.old = given()?.old === true;
     this.form =TextareaState.new({ placeholder: "A URL, a Confluence page, JIRA-123, or a file or image path (one per line)", rows: 4 });
     this.form.on("paste_other", (_e, cx) => this.pasteImage(cx));
-    Object.assign(this, { items: [], sel: null, text: null, img: null, room: 0, detailError: null, error: null, adding: false, cacheKey: null });
+    Object.assign(this, { items: [], sel: null, text: null, img: null, room: 0, wantH: LIST_DEFAULT, dragH: null, space: 0, seq: 0, detailError: null, error: null, adding: false, cacheKey: null });
     this.views = viewTracker();
     const c = shared("refs.cache");
     if (this.run && c?.run === this.run) {
@@ -44,10 +46,39 @@ export default class Refs extends View {
     }
     // A new copy runs no add yet: a lock left by a closed copy goes.
     if (this.run && shared("refs.busy")?.run === this.run) setShared("refs.busy", null);
+    // The saved list height. A missing or bad file gives the default. A drag made meanwhile wins.
+    cx.spawn(async (cx) => {
+      let text = null;
+      try {
+        const f = prefsFile();
+        if (await fs.exists(f)) text = await fs.readFile(f, "utf8");
+      } catch {
+        text = null;
+      }
+      if (this.dragH == null) this.wantH = parseListHeight(text);
+      cx.notify();
+    });
     if (!this.run) return;
     cx.timer.every(LIST_MS, (cx) => this.load(cx));
     this.load(cx);
     if (this.sel != null) this.select(this.sel, cx);
+  }
+
+  // Keep the dragged height at once, then write it. It stays only in this panel when the write fails.
+  saveListHeight(h, cx) {
+    this.dragH = h;
+    cx.spawn(async (cx) => {
+      try {
+        const f = prefsFile();
+        await fs.mkdir(f.slice(0, f.lastIndexOf("/")), { recursive: true });
+        await fs.writeFile(f, listPrefsText(h));
+        this.wantH = h;
+        this.dragH = null;
+      } catch {
+        this.dragH = h;
+      }
+      cx.notify();
+    });
   }
 
   // The panel goes (a tab switch reopens it): keep the list and the selection for the next panel of this run.
@@ -89,6 +120,7 @@ export default class Refs extends View {
 
   // Show one row. A text row is read from the run folder; a binary row has no text to show.
   async select(n, cx) {
+    const seq = ++this.seq;
     this.sel = n;
     this.text = null;
     this.img = null;
@@ -99,7 +131,7 @@ export default class Refs extends View {
     cx.notify();
     if (!ref) return;
     if (refAction(ref) === "image") {
-      await this.loadImage(ref, n, cx);
+      await this.loadImage(ref, n, seq, cx);
       return;
     }
     if (ref.binary) return;
@@ -110,17 +142,17 @@ export default class Refs extends View {
     } catch (e) {
       this.detailError = `Could not read ${path}: ${String(e?.message ?? e)}`;
     }
-    // Only the row still selected gets the text: a click on another row while this read runs wins.
-    if (this.sel !== n) return;
+    // Only the newest select gets the text: a click while this read runs wins.
+    if (this.seq !== seq) return;
     if (text == null && !this.detailError) this.detailError = `Could not read ${path}`;
     this.text = text;
     cx.notify();
   }
 
   // image() reads only inside ~/.config/herdr-app, so the image is copied there first.
-  // The copy is written when it is missing, older than the source, or has another size (copyStale). The image is
-  // drawn only after the copy is current.
-  async loadImage(ref, n, cx) {
+  // The copy is written when it is missing or its bytes differ from the source (needsCopy). The image is
+  // drawn only after the copy is current. Only the newest select (seq) changes the state.
+  async loadImage(ref, n, seq, cx) {
     const src = refPath(this.run, ref);
     const rel = viewPath(this.run, ref);
     const abs = `${home()}/.config/herdr-app/${rel}`;
@@ -128,19 +160,19 @@ export default class Refs extends View {
       const bytes = await fs.readFile(src);
       const size = imageSize(bytes);
       if (!size) {
-        if (this.sel === n) this.detailError = `Could not read the size of ${ref.file}`;
+        if (this.seq === seq) this.detailError = `Could not read the size of ${ref.file}`;
         return;
       }
-      const srcStat = await fs.stat(src);
-      const dstStat = await fs.stat(abs).catch(() => null);
-      if (copyStale(srcStat, dstStat)) {
+      const had = await fs.exists(abs);
+      const old = had ? await fs.readFile(abs).catch(() => null) : null;
+      if (needsCopy(had, bytes, old)) {
         await fs.mkdir(abs.slice(0, abs.lastIndexOf("/")), { recursive: true });
         await fs.writeFile(abs, bytes);
       }
       this.views.markCopied(rel);
-      if (this.sel === n) this.img = { rel, w: size.w, h: size.h };
+      if (this.seq === seq) this.img = { rel, w: size.w, h: size.h };
     } catch (e) {
-      if (this.sel === n) this.detailError = `Could not show ${src}: ${String(e?.message ?? e)}`;
+      if (this.seq === seq) this.detailError = `Could not show ${src}: ${String(e?.message ?? e)}`;
     } finally {
       cx.notify();
     }
@@ -242,9 +274,27 @@ export default class Refs extends View {
       // In a run window, a press that reaches the window drags it: stop presses here, so the window stays where it is.
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_drop((e, cx) => this.dropped(e.paths ?? [], cx))
-      .child(this.list(t))
-      .child(this.detail(t))
+      .child(this.split(t))
       .child(this.old ? this.readOnly(t) : this.addForm(t));
+  }
+
+  // The list and the detail in a column with a draggable border. The list height is the saved one, kept between
+  // LIST_MIN and the room that leaves DETAIL_MIN. The group id holds that height: a new height rebuilds the group.
+  split(t) {
+    const want = this.dragH ?? this.wantH;
+    const h = clampListHeight(want, this.space);
+    return div().id("refs-split-box").flex_1().min_h(0)
+      .on_size_change((s, cx) => {
+        const v = Math.round(s.height);
+        if (v !== this.space) {
+          this.space = v;
+          cx.notify();
+        }
+      })
+      .child(v_resizable(`refs-split-${h}`).size_full()
+        .on_resize((sizes, cx) => this.saveListHeight(Math.round(sizes[0]), cx))
+        .child(resizable_panel().size(h).size_range(LIST_MIN, Math.max(LIST_MIN, this.space - DETAIL_MIN)).child(this.list(t)))
+        .child(resizable_panel().size_range(DETAIL_MIN).child(this.detail(t))));
   }
 
   // The bottom of an old run's panel: no add form, one line that says why.
@@ -261,7 +311,7 @@ export default class Refs extends View {
   }
 
   list(t) {
-    return v_flex().id("refs-list").flex_none().max_h(200).overflow_y_scrollbar().border_b(1).border_color(t.border)
+    return v_flex().id("refs-list").size_full().overflow_y_scrollbar().border_b(1).border_color(t.border)
       .when(this.items.length === 0, (e) => e.child(div().p(12).text_color(t.dim).child("No references yet.")))
       .children(this.items.map((ref) => this.row(t, ref)));
   }
@@ -282,7 +332,7 @@ export default class Refs extends View {
   // The selected row: a text row as markdown (selectable), a binary row with an Open button.
   detail(t) {
     const ref = this.items.find((r) => r.n === this.sel);
-    const body = div().id("refs-detail").flex_1().min_h(0).overflow_y_scrollbar().p(14);
+    const body = div().id("refs-detail").size_full().min_h(0).overflow_y_scrollbar().p(14);
     if (!ref) return body.when(this.items.length > 0, (e) => e.child(div().text_color(t.dim).child("Select a reference to see it.")));
     body.child(div().font_semibold().child(ref.title));
     const cut = cutNote(ref);

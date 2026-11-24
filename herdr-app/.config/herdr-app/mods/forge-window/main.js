@@ -15,7 +15,7 @@
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Popover, TextView } from "gpui-base";
 import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
-import { GRAPH_DEFAULTS, layoutGraph, subLine, statusWords, cap, fenced, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
+import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutGraph, subLine, statusWords, cap, fenced, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -412,10 +412,10 @@ export default class ForgeWindow extends View {
       // A finished box (done, failed, stopped) with an output file opens that file. Boxes of an old run do not open.
       const finished = opensOutput(n, st.run);
       const color = statusColor(t, b.status);
-      // The box height comes from the layout (title lines, status line); each line here has the same height as in layoutGraph.
+      // The box height comes from the layout (title lines, status line); each line here has the same height as in layoutGraph. The border sits inside the box height, so the padding gives up the border width.
       const M = L.metrics;
       els.push(v_flex().id(`fw-box-${key}-${b.id}`).absolute().left(X(b.x)).top(Y(b.y)).w(b.w * z).h(b.h * z).justify_center()
-        .px(M.padX * z).py(M.padY * z).gap(M.titleGap * z).rounded(8 * z).bg(t.background).border(b.status === "running" ? 2 : 1).border_color(color)
+        .px(M.padX * z).py(boxPadY(M, boxBorder(b.status)) * z).gap(M.titleGap * z).rounded(8 * z).bg(t.background).border(boxBorder(b.status)).border_color(color)
         .when(focus || finished, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => {
             if (this.dragged) return;
