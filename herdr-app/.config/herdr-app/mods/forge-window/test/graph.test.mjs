@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { layoutGraph, wrapTitle, subLine, statusWords } from "../graph.js";
+import { GRAPH_DEFAULTS, boxHeight, layoutGraph, wrapTitle, subLine, statusWords, cutText, fenced, isMarkdown, opensOutput, OUTPUT_MAX } from "../graph.js";
 
 const AREA_NAMES = ["explore", "prove", "plan", "execute"];
 
@@ -27,7 +27,7 @@ test("layoutGraph: 3 proofs are stacked in the prove area, in order", () => {
   assert.ok(boxes[0].y < boxes[1].y && boxes[1].y < boxes[2].y);
 });
 
-test("layoutGraph: a box with a note is taller, 64 against 48", () => {
+test("layoutGraph: a note sits in the status line, so it does not change the box height", () => {
   const g = layoutGraph({
     nodes: [
       { id: "a", step: "explore", title: "With note", status: "failed", note: "3 tries, Coordinator: try again" },
@@ -35,10 +35,63 @@ test("layoutGraph: a box with a note is taller, 64 against 48", () => {
     ],
   });
   const [a, b] = g.boxes;
-  assert.equal(a.h, 64);
+  assert.equal(a.h, 48);
   assert.equal(b.h, 48);
-  assert.ok(a.h > b.h);
   assert.equal(b.y, a.y + a.h + 14);
+});
+
+test("layoutGraph: a short title gives a 1-line box, 48 high", () => {
+  const g = layoutGraph({ nodes: [{ id: "s", step: "explore", title: "Short title", status: "done" }] });
+  assert.equal(g.boxes[0].titleLines, 1);
+  assert.equal(g.boxes[0].h, 48);
+});
+
+test("layoutGraph: a long title gives a 2-line box, taller than a short one", () => {
+  const g = layoutGraph({
+    nodes: [
+      { id: "s", step: "explore", title: "Short title", status: "done" },
+      { id: "l", step: "explore", title: "A long title for the explore box that wraps onto a second line here", status: "done" },
+    ],
+  });
+  const [s, l] = g.boxes;
+  assert.equal(l.titleLines, 2);
+  assert.equal(l.h, 64);
+  assert.ok(l.h > s.h);
+});
+
+test("layoutGraph: a title of any length is at most 2 lines high", () => {
+  const g = layoutGraph({ nodes: [{ id: "x", step: "explore", title: "word ".repeat(80), status: "done" }] });
+  assert.equal(g.boxes[0].titleLines, 2);
+  assert.equal(g.boxes[0].h, 64);
+});
+
+test("layoutGraph: boxes of different heights in one area keep the gap and do not overlap", () => {
+  const g = layoutGraph({
+    nodes: [
+      { id: "s1", step: "explore", title: "Short", status: "done" },
+      { id: "l", step: "explore", title: "A long title for the explore box that wraps onto a second line here", status: "done" },
+      { id: "s2", step: "explore", title: "Short again", status: "done" },
+    ],
+  });
+  const [s1, l, s2] = g.boxes;
+  assert.equal(l.y, s1.y + s1.h + 14);
+  assert.equal(s2.y, l.y + l.h + 14);
+  assert.ok(s1.y + s1.h <= l.y && l.y + l.h <= s2.y);
+});
+
+test("boxHeight: one gap between the title and the status line, for 1 and 2 title lines", () => {
+  const o = GRAPH_DEFAULTS;
+  // Drawn stack: top pad, title (lines high), one gap, status line, bottom pad. A 2-line title adds 2 lines, no gap.
+  assert.equal(boxHeight(1, o), 8 + 16 + 2 + 14 + 8);
+  assert.equal(boxHeight(2, o), 8 + 32 + 2 + 14 + 8);
+  assert.equal(boxHeight(2, o) - boxHeight(1, o), o.titleLineH);
+});
+
+test("layoutGraph: the metrics that main.js draws with are in the result", () => {
+  const g = layoutGraph({ nodes: [] });
+  assert.equal(g.metrics.padY, 8);
+  assert.equal(g.metrics.titleLineH, 16);
+  assert.equal(g.metrics.statusH, 14);
 });
 
 test("layoutGraph: an edge between areas starts at the right side and ends at the left side", () => {
@@ -109,4 +162,46 @@ test("statusWords: a stopped round with a long reason says only Stopped", () => 
 
 test("statusWords: an old run that is not finished", () => {
   assert.equal(statusWords({ status: "running", run: { old: true }, steps: [] }), "Old run, not finished");
+});
+
+test("opensOutput: a finished box with an output file opens it", () => {
+  for (const status of ["done", "failed", "stopped"]) {
+    assert.equal(opensOutput({ status, output: "/r/out.md" }, { old: false }), true, status);
+  }
+});
+
+test("opensOutput: a running box, a box with no output, and a box of an old run do not open it", () => {
+  assert.equal(opensOutput({ status: "running", output: "/r/out.md" }, {}), false);
+  assert.equal(opensOutput({ status: "done", output: "" }, {}), false);
+  assert.equal(opensOutput({ status: "done" }, {}), false);
+  assert.equal(opensOutput({ status: "done", output: "/r/out.md" }, { old: true }), false);
+});
+
+test("cutText: a short text is kept whole", () => {
+  assert.deepEqual(cutText("hello"), { text: "hello", cut: false });
+});
+
+test("cutText: a long text keeps its last OUTPUT_MAX characters and says it was cut", () => {
+  const long = "a".repeat(OUTPUT_MAX) + "END";
+  const out = cutText(long);
+  assert.equal(out.cut, true);
+  assert.equal(out.text.length, OUTPUT_MAX);
+  assert.ok(out.text.endsWith("END"));
+});
+
+test("cutText: a text of exactly OUTPUT_MAX characters is not cut", () => {
+  assert.deepEqual(cutText("x".repeat(OUTPUT_MAX)).cut, false);
+});
+
+test("isMarkdown: .md in any case, and nothing else", () => {
+  assert.equal(isMarkdown("/r/out.md"), true);
+  assert.equal(isMarkdown("/r/OUT.MD"), true);
+  assert.equal(isMarkdown("/r/out.json"), false);
+  assert.equal(isMarkdown("/r/out.bend"), false);
+});
+
+test("fenced: the fence is longer than any run of backticks in the text", () => {
+  const out = fenced("a ``` b");
+  assert.equal(out, "````\na ``` b\n````");
+  assert.equal(fenced("plain"), "```\nplain\n```");
 });

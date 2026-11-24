@@ -2,7 +2,7 @@
 // names the space it belongs to). Click opens the run window (a popup over the main area); right-click
 // offers Rename and Remove; the "+" in the header opens the Start dialog, where you pick the space.
 // The run window has the run's chat at the left (its terminal, or a "Start a chat" panel), the bar on top, and at the
-// right the Graph | Pull request tabs with the graph or the pull requests below them at full width. The rounds are a
+// right the Graph | Pull request | References tabs with the graph, the pull requests, or the references below them at full width. The rounds are a
 // button on the graph (forge-window). A tab click (shared "forge.window".tab) reopens it with the other tab.
 // It also posts a notification when a run needs you, ends, or stops, and when a running run shows a notice (once),
 // and publishes the run list in shared "forge.runs".
@@ -18,8 +18,8 @@ const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).fl
 const forgeBin = () => `${home()}/.local/bin/forge`;
 
 const live = (a) => (a && terminals().some((t) => t.address === a && t.state === "live") ? a : null);
-// The right side's tab: "graph" (the forge graph) or "pr" (the Pull request list and detail).
-const tabOf = (x) => (x === "pr" ? "pr" : "graph");
+// The right side's tab: "graph" (the forge graph), "pr" (the Pull request list and detail), or "refs" (the References list).
+const tabOf = (x) => (x === "pr" ? "pr" : x === "refs" ? "refs" : "graph");
 // The step names of forge runs, in words for a row.
 const STEP_WORD = { explore: "Explore", prove: "Prove", plan: "Plan", execute: "Execute" };
 
@@ -89,7 +89,10 @@ async function openRunWindowNow(f, tab) {
   // Top: the bar. Right: the tabs, and below them the graph or the pull requests at full width.
   // A window cannot switch a block in place, so a tab click reopens the window with the other tab.
   const panel = { background: "background", border: { width: 1, color: "border" }, radius: 8 };
-  const right = tb === "pr" ? { mod: "prs", props: { run: f.dir } } : { mod: "forge-window", props: { part: "graph", run: f.dir } };
+  // The References tab: forge-refs with the run's folder and worktree, and old: true for an old run (read-only).
+  const right = tb === "pr" ? { mod: "prs", props: { run: f.dir } }
+    : tb === "refs" ? { mod: "forge-refs", props: { run: f.dir, worktree: f.worktree, ...(f.old ? { old: true } : {}) } }
+    : { mod: "forge-window", props: { part: "graph", run: f.dir } };
   const win = { type: "column", background: "chrome", children: [
     { type: "block", size: { px: 40 }, content: { mod: "forge-window", props: { part: "bar", title, run: f.dir } } },
     { type: "row", size: { weight: 1 }, padding: 8, gap: 8, children: [

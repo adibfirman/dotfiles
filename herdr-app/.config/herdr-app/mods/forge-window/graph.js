@@ -1,7 +1,12 @@
 // Pure layout of the forge run graph: no herdr imports, so `node --test` can load it.
 // The input is the JSON of `forge status --json`. The output is in layout px; main.js applies the zoom.
 
-export const GRAPH_DEFAULTS = { w: 260, hNote: 64, hPlain: 48, gap: 14, areaGap: 72, pad: 24, headH: 44, lane: 12, titleChars: 34 };
+// The box metrics (layout px) match the font sizes that main.js draws: a title line is 12.5 px, the status line 10.5 px.
+// charW is the average width of a title character at 12.5 px semibold. A box is padY + title lines + titleGap + statusH + padY high.
+export const GRAPH_DEFAULTS = {
+  w: 260, gap: 14, areaGap: 72, pad: 24, headH: 44, lane: 12, titleChars: 34,
+  charW: 7, padX: 8, padY: 8, titleLineH: 16, titleGap: 2, statusH: 14,
+};
 
 const AREAS = ["explore", "prove", "plan", "execute"];
 
@@ -16,6 +21,30 @@ export function wrapTitle(title, chars = GRAPH_DEFAULTS.titleChars) {
   const cut = (s) => (s.length > chars ? `${s.slice(0, chars - 1)}…` : s);
   if (lines.length <= 2) return lines.map(cut).join("\n");
   return [lines[0], `${lines[1]} ${lines.slice(2).join(" ")}`].map(cut).join("\n");
+}
+
+/** The output file's text is at most this many characters: the last ones when the file is longer. */
+export const OUTPUT_MAX = 400_000;
+
+/** { text, cut } for an output file's text: the last OUTPUT_MAX characters when it is longer. `cut` says it was cut. */
+export function cutText(text) {
+  if (text.length <= OUTPUT_MAX) return { text, cut: false };
+  return { text: text.slice(text.length - OUTPUT_MAX), cut: true };
+}
+
+/** A text as a code block. The fence is longer than any run of backticks in the text, so the text cannot close it. */
+export function fenced(text) {
+  const longest = (String(text).match(/`+/g) ?? []).reduce((n, r) => Math.max(n, r.length), 0);
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}\n${text}\n${fence}`;
+}
+
+/** True for a file name that ends in .md (any case). Other files are shown as code. */
+export const isMarkdown = (file) => /\.md$/i.test(String(file ?? ""));
+
+/** True when a box opens its output: a node that is done, failed, or stopped, with an output file, in a run that is not old. */
+export function opensOutput(node, runInfo) {
+  return !runInfo?.old && ["done", "failed", "stopped"].includes(node?.status) && Boolean(node?.output);
 }
 
 /** The text under a box's title: its status word, then its note. */
@@ -56,10 +85,27 @@ function route(a, b, sameArea, isNext, o) {
 }
 
 /**
+ * The number of title lines (1 or 2) of a box: the estimate from the title length and the box width, or the lines
+ * that wrapTitle gives, whichever is more. The box draws those lines, so its height must hold them.
+ */
+export function titleLines(title, wrapped, o) {
+  const avail = Math.max(1, o.w - 2 * o.padX);
+  const est = Math.ceil((String(title ?? "").trim().length * o.charW) / avail);
+  return Math.min(2, Math.max(1, est, String(wrapped ?? "").split("\n").length));
+}
+
+/** The height of a box with `lines` title lines: top pad, the title lines, the gap, the status line, bottom pad. */
+export function boxHeight(lines, o) {
+  return o.padY + lines * o.titleLineH + o.titleGap + o.statusH + o.padY;
+}
+
+/**
  * The 4 areas (explore, prove, plan, execute, from left to right), the boxes stacked in each area in the order of
- * `nodes`, and the edges between the boxes. An edge inside one area goes from the bottom of its source to the top of
+ * `nodes`, and the edges between the boxes. A box is as high as its title needs (1 or 2 lines) and its status line.
+ * An edge inside one area goes from the bottom of its source to the top of
  * the box below it, else it runs along the left side of the area. An edge between areas is a curve from the right
  * side of its source to the left side of its target. An edge with a missing end is skipped.
+ * The result has `metrics`: the padding, line heights, and gap that main.js draws the boxes with.
  */
 export function layoutGraph(status, opts = {}) {
   const o = { ...GRAPH_DEFAULTS, ...opts };
@@ -82,9 +128,11 @@ export function layoutGraph(status, opts = {}) {
     let y = area.y + o.headH;
     list.forEach((n, i) => {
       const note = String(n.note ?? "").trim();
+      const title = wrapTitle(n.title || n.id, o.titleChars);
+      const lines = titleLines(n.title || n.id, title, o);
       const box = {
-        id: n.id, x: area.x, y, w: o.w, h: note ? o.hNote : o.hPlain,
-        title: wrapTitle(n.title || n.id, o.titleChars), status: n.status || "waiting", note,
+        id: n.id, x: area.x, y, w: o.w, h: boxHeight(lines, o), titleLines: lines,
+        title, status: n.status || "waiting", note,
       };
       boxes.push(box);
       byId.set(n.id, box);
@@ -104,5 +152,6 @@ export function layoutGraph(status, opts = {}) {
   }
   const width = areas[areas.length - 1].x + o.w + o.pad;
   const height = Math.max(...areas.map((a) => a.y + a.h)) + o.pad;
-  return { width, height, areas, boxes, edges };
+  const metrics = { padX: o.padX, padY: o.padY, titleLineH: o.titleLineH, titleGap: o.titleGap, statusH: o.statusH };
+  return { width, height, areas, boxes, edges, metrics };
 }

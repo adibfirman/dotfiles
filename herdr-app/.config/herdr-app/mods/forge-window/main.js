@@ -1,19 +1,21 @@
 // forge-window: one part of a forge run window. props.part picks it:
 //   "bar":    the run title, the branch, the status of the shown round in words, the notice, Resume (when the round
 //             is stopped), and close.
-//   "tabs":   Graph | Pull request. A click writes tab in shared "forge.window"; the sidebar (forge-runs) then reopens
+//   "tabs":   Graph | Pull request | References. A click writes tab in shared "forge.window"; the sidebar (forge-runs) then reopens
 //             the window with that tab's mod.
 //   "graph":  the graph of the shown round (graph.js). A click on a running box opens its terminal in its own window. Its top left has
 //             the round button ("Round n of total"): a click opens the rounds, newest first. A click on a row writes
 //             round in shared "forge.window". The shown round has a mark.
 //   "agent":  the chat area, when the run has no live chat terminal (forge-runs shows the terminal instead): a centered
 //             "Start a chat" button (`forge chat --open --run <dir>`), for an old run too.
+//   "output": the output file of a finished box (a click on it opens this window): the title and the path, then the file
+//             as text (a .md file as markdown, any other file as a code block). It re-reads the file every 8 s.
 // The data is `forge status --run <dir> [--round <n>] --json`. It loads on the 8 s timer of the old forge mod, on a
 // change of the run folder, and when the shown round changes. The window does not move: every part stops presses.
 import { View, div, svg, PathBuilder } from "gpui-kit";
-import { v_flex, h_flex, Popover } from "gpui-base";
-import { props, theme, closeOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
-import { GRAPH_DEFAULTS, layoutGraph, subLine, statusWords, cap } from "./graph.js";
+import { v_flex, h_flex, Popover, TextView } from "gpui-base";
+import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
+import { GRAPH_DEFAULTS, layoutGraph, subLine, statusWords, cap, fenced, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -84,6 +86,13 @@ export default class ForgeWindow extends View {
     Object.assign(this, { st: null, error: null, removed: false, loadGen: 0, loadedRound: null, busy: false, chat: null, roundsOpen: false, views: {}, cur: null,
       size: { width: 640, height: 420 }, zoom: 1, drag: null, dragged: false, lay: null, layFor: null });
     const p = props() ?? {};
+    if (p.part === "output") {
+      // The output window reads its file on open and every 8 s while it is open.
+      this.out = null;
+      this.loadFile(cx);
+      cx.timer.every(8000, (cx) => this.loadFile(cx));
+      return;
+    }
     if (!p.run || !DATA_PARTS.has(p.part)) return;
     this.load(cx);
     cx.timer.every(8000, (cx) => this.load(cx));
@@ -126,6 +135,33 @@ export default class ForgeWindow extends View {
     });
   }
 
+  // The output file: read on open and every 8 s. The end of the file is read (tail), so a big file shows its end, and
+  // wc tells whether it was cut. A file that cannot be read (tail fails) is shown as missing. Only a change is drawn.
+  async loadFile(cx) {
+    const file = String((props() ?? {}).file ?? "");
+    let next = { missing: true };
+    if (file) {
+      const tail = await exec("/usr/bin/tail", ["-c", String(OUTPUT_MAX), file], { timeout: 15_000 }).catch(() => null);
+      if (tail?.code === 0) {
+        const size = await exec("/usr/bin/wc", ["-c", file], { timeout: 15_000 }).catch(() => null);
+        const total = size?.code === 0 ? Number(String(size.stdout).trim().split(/\s+/)[0]) : NaN;
+        next = { missing: false, text: String(tail.stdout ?? ""), cut: total > OUTPUT_MAX };
+      }
+    }
+    const same = this.out && this.out.missing === next.missing && this.out.text === next.text && this.out.cut === next.cut;
+    if (same) return;
+    this.out = next;
+    cx.notify();
+  }
+
+  // A click on a finished box: its output file in its own window, about 0.6 x 0.8 of the screen.
+  // The root is a column with one block, as the other run windows are.
+  openOutput(n) {
+    openOverlay({ kind: "window", width: 0.6, height: 0.8, layout: { type: "column", background: "chrome", children: [
+      { type: "block", size: { weight: 1 }, content: { mod: "forge-window", props: { part: "output", file: n.output, title: n.title || n.id } } },
+    ] } });
+  }
+
   // ---------------------------------------------------------------- actions
 
   // Resume the stopped run: forge resume --run <dir>.
@@ -165,11 +201,39 @@ export default class ForgeWindow extends View {
     const p = props() ?? {};
     if (p.part === "tabs") return this.tabs(t, p);
     if (p.part === "agent") return this.agent(t);
+    if (p.part === "output") return this.output(t, p);
     if (!p.run || !DATA_PARTS.has(p.part)) return div();
     // A click on another round (shared "forge.window".round) loads that round's status.
     if (shownRound(p) !== this.loadedRound) this.load(cx);
     if (p.part === "bar") return this.bar(t, p);
     return this.graph(t, p);
+  }
+
+  // The output window of a finished box: a header with the title, the path (dim, cut), and a close button; below it the
+  // file as text in a scrolling area. Until the first read it shows Loading.
+  output(t, p) {
+    const file = String(p.file ?? "");
+    const o = this.out;
+    const head = h_flex().id("fw-out-head").h(38).flex_none().px(12).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().min_w(0).truncate().font_semibold().text_size(12.5).child(String(p.title || file)))
+        .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).tooltip(file).child(file)))
+      .child(div().id("fw-out-close").flex_none().w(26).h(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close this window")
+        .on_click(() => closeOverlay(p.overlay)).child(ico("x", 14)));
+    let body;
+    if (!o) body = div().text_color(t.dim).child("Loading…");
+    else if (o.missing) body = div().text_color(t.blocked).child(`The file is not there: ${file}`);
+    else {
+      body = v_flex().min_w(0).gap(8)
+        .when(o.cut, (e) => e.child(div().text_size(11).text_color(t.blocked).child("This file was cut: only its last 400,000 bytes are shown.")))
+        .child(TextView.markdown("fw-out-md", isMarkdown(file) ? o.text : fenced(o.text)).selectable());
+    }
+    return v_flex().id("fw-output").size_full().min_h(0).bg(t.background).text_color(t.foreground)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(head)
+      .child(div().id("fw-out-body").flex_1().min_h(0).overflow_y_scrollbar().p(14).text_size(12).child(body));
   }
 
   button(t, id, label, onClick, primary = false) {
@@ -229,18 +293,22 @@ export default class ForgeWindow extends View {
         // Closed by you: the sidebar stops reopening it. cmd-escape can bring it back.
         .on_click(() => {
           const w = shared("forge.window");
-          if (w?.run) setShared("forge.lastWindow", { run: w.run });
+          if (w?.run) setShared("forge.lastWindow", { run: w.run, tab: w.tab ?? "graph" });
           setShared("forge.window", null);
           closeOverlay(p.overlay);
         }).child(ico("x", 14)));
   }
 
-  // The two tabs. A Push or Create PR of this run (shared "prs.busy") locks the switch: a switch would close it mid-way.
+  // The three tabs. A Push or Create PR (shared "prs.busy") or an Add reference (shared "refs.busy") of this run locks the
+  // switch: a switch would close it mid-way. Only a busy job of this run counts. A refs.busy older than 180 s (or with
+  // no time, from before the time was kept) is a lock left by a quit app, so it does not count.
   tabs(t, p) {
     const win = shared("forge.window");
-    const tab = win?.run === p.run && win?.tab === "pr" ? "pr" : "graph";
-    const busy = shared("prs.busy");
-    const locked = busy?.run === p.run ? busy.label : null;
+    const tab = win?.run === p.run && (win?.tab === "pr" || win?.tab === "refs") ? win.tab : "graph";
+    const refsBusy = shared("refs.busy");
+    const refsLive = Boolean(refsBusy?.at) && Date.now() - refsBusy.at <= 180_000;
+    const busy = [shared("prs.busy"), refsLive ? refsBusy : null].find((x) => x?.run === p.run);
+    const locked = busy ? busy.label : null;
     const item = (id, label, v) => {
       const on = tab === v;
       const open = !on && !locked;
@@ -254,7 +322,8 @@ export default class ForgeWindow extends View {
     return h_flex().id("fw-tabs").size_full().px(2).gap(2).items_center().bg(t.chrome)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(item("fw-tab-graph", "Graph", "graph"))
-      .child(item("fw-tab-pr", "Pull request", "pr"));
+      .child(item("fw-tab-pr", "Pull request", "pr"))
+      .child(item("fw-tab-refs", "References", "refs"));
   }
 
   // The round button, floating at the top left of the graph (it stays put when the graph is panned or zoomed). It
@@ -340,13 +409,23 @@ export default class ForgeWindow extends View {
     for (const b of L.boxes) {
       const n = (st.nodes ?? []).find((x) => x.id === b.id);
       const focus = n?.status === "running" && Boolean(n?.terminal);
+      // A finished box (done, failed, stopped) with an output file opens that file. Boxes of an old run do not open.
+      const finished = opensOutput(n, st.run);
       const color = statusColor(t, b.status);
+      // The box height comes from the layout (title lines, status line); each line here has the same height as in layoutGraph.
+      const M = L.metrics;
       els.push(v_flex().id(`fw-box-${key}-${b.id}`).absolute().left(X(b.x)).top(Y(b.y)).w(b.w * z).h(b.h * z).justify_center()
-        .px(8 * z).gap(2 * z).rounded(8 * z).bg(t.background).border(b.status === "running" ? 2 : 1).border_color(color)
-        .when(focus, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => { if (!this.dragged) run("terminal.peek", { terminal: n.terminal }); }))
-        .children(b.title.split("\n").map((line) => div().min_w(0).truncate().text_size(12.5 * z).font_semibold().text_color(t.foreground).child(line)))
-        .child(div().min_w(0).truncate().text_size(10.5 * z).text_color(color).child(subLine(b))));
+        .px(M.padX * z).py(M.padY * z).gap(M.titleGap * z).rounded(8 * z).bg(t.background).border(b.status === "running" ? 2 : 1).border_color(color)
+        .when(focus || finished, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => {
+            if (this.dragged) return;
+            if (focus) run("terminal.peek", { terminal: n.terminal });
+            else this.openOutput(n);
+          }))
+        // The title is one child that holds all its lines, so the box has one gap (titleGap) between title and status, as boxHeight counts.
+        .child(v_flex().flex_none().min_w(0).h(b.titleLines * M.titleLineH * z)
+          .children(b.title.split("\n").map((line) => div().h(M.titleLineH * z).min_w(0).truncate().text_size(12.5 * z).font_semibold().text_color(t.foreground).child(line))))
+        .child(div().h(M.statusH * z).min_w(0).truncate().text_size(10.5 * z).text_color(color).child(subLine(b))));
     }
 
     // The zoom control, at the bottom right.
