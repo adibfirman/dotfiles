@@ -13,7 +13,7 @@
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { props, theme, closeOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
-import { GRAPH_DEFAULTS, layoutGraph, subLine } from "./graph.js";
+import { GRAPH_DEFAULTS, layoutGraph, subLine, statusWords, cap } from "./graph.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -23,11 +23,9 @@ const alpha = (hex, a) => (/^#[0-9a-f]{6}$/i.test(hex) ? hex + Math.round(a * 25
 // Herdr's zoom scales the px we give and paint_path geometry, not on_size_change sizes (see the old forge mod).
 const zoomOf = (s) => (Number(s?.zoom) > 0 ? Number(s.zoom) : 1);
 const DATA_PARTS = new Set(["bar", "graph"]);
-const STEP_WORD = { explore: "Explore", prove: "Prove", plan: "Plan", execute: "Execute" };
 const SOURCE_WORD = { qa: "Q and A", pr: "pull request", user: "you" };
 const HEAD_H = GRAPH_DEFAULTS.headH;
 
-const cap = (s) => STEP_WORD[s] ?? String(s ?? "");
 const capWord = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
 const statusColor = (t, s) => (s === "done" ? t.done : s === "running" ? t.working : s === "failed" || s === "stopped" ? t.blocked : s === "waiting" ? t.accent : t.input);
@@ -42,15 +40,6 @@ const shownRound = (p) => {
 function patchWindow(p, patch) {
   const win = shared("forge.window");
   if (win?.run === p.run) setShared("forge.window", { ...win, ...patch });
-}
-
-// The status of the shown round in words: Done, Stopped: <reason>, or Running: <step>.
-function statusWords(st) {
-  if (st.run?.old) return st.status === "done" ? "Old run" : "Old run, not finished";
-  if (st.status === "done") return "Done";
-  if (st.status === "stopped") return st.stopReason ? `Stopped: ${st.stopReason}` : "Stopped";
-  const now = (st.steps ?? []).find((s) => s.status === "running");
-  return now ? `Running: ${cap(now.name)}` : "Running";
 }
 
 // The arrow head of an edge that ends at `end` and comes from `before` (screen px). The line stops at `stop`.
@@ -185,7 +174,7 @@ export default class ForgeWindow extends View {
 
   button(t, id, label, onClick, primary = false) {
     const on = !this.busy;
-    return div().id(id).h(26).px(10).flex().items_center().rounded(6).text_size(12)
+    return div().id(id).h(26).px(10).flex().flex_none().items_center().rounded(6).text_size(12)
       .bg(primary && on ? t.solid : t.raised).text_color(primary && on ? t.solid_foreground : on ? t.foreground : t.dim)
       .when(on, (e) => e.cursor_pointer().hover((s) => s.bg(primary ? t.solid : t.hover)).on_click((_e, cx) => onClick(cx)))
       .child(label);
@@ -212,7 +201,8 @@ export default class ForgeWindow extends View {
           .child(failed ? this.chat : "Your own Claude, with this run as context. Ask about it, change code, or send a follow-up.")));
   }
 
-  // The bar: the run title, the branch, the status in words, the notice, Resume (stopped only), and close.
+  // The bar: the run title, the branch, the status in words, the stop reason or the notice (one line each, the full text
+  // in the tooltip), Resume (stopped only), and close.
   bar(t, p) {
     const st = this.st;
     const title = st?.run?.title || p.title || st?.run?.id || "";
@@ -220,15 +210,21 @@ export default class ForgeWindow extends View {
     const stale = Boolean(this.error);
     const color = st && !stale && !st.run?.old ? statusColor(t, st.status) : t.dim;
     const words = this.removed ? "This run was removed" : stale ? "Status unavailable" : st ? statusWords(st) : "Loading…";
+    // The stop reason of a stopped round. It wins over the notice.
+    const reason = !this.removed && !stale && st && !st.run?.old && st.status === "stopped" ? String(st.stopReason ?? "").trim() : "";
+    const second = reason
+      ? div().id("fw-reason").flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).tooltip(reason).child(reason)
+      : st?.notice ? div().id("fw-notice").flex_1().min_w(0).truncate().text_size(11.5).text_color(t.accent).tooltip(st.notice).child(st.notice) : null;
+    const titleEl = div().min_w(0).truncate().font_semibold().tooltip(this.error ?? title).child(title);
     return h_flex().id("fw-bar").size_full().px(14).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12.5)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(div().flex().items_center().text_color(t.accent).child(ico("forge", 15)))
-      .child(div().flex_1().min_w(0).truncate().font_semibold().tooltip(this.error ?? title).child(title))
+      .child(div().flex().flex_none().items_center().text_color(t.accent).child(ico("forge", 15)))
+      .child(second ? titleEl.flex_none().max_w(260) : titleEl.flex_1())
       .when(Boolean(st?.run?.branch), (e) => e.child(div().flex_none().text_color(t.muted).child(st.run.branch)))
-      .child(div().flex_none().px(7).py(1).rounded(10).text_size(11).bg(alpha(color, 0.16)).text_color(color).tooltip(this.error ?? words).child(words))
-      .when(Boolean(st?.notice), (e) => e.child(div().id("fw-notice").max_w(360).truncate().text_size(11.5).text_color(t.accent).tooltip(st.notice).child(st.notice)))
+      .child(div().flex_none().px(7).py(1).rounded(10).text_size(11).bg(alpha(color, 0.16)).text_color(color).tooltip(this.error ?? (reason || words)).child(words))
+      .when(Boolean(second), (e) => e.child(second))
       .when(st?.status === "stopped" && !stale && !st.run?.old, (e) => e.child(this.button(t, "fw-resume", "Resume", (cx) => this.resume(cx), true)))
-      .child(div().id("fw-close").w(26).h(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
+      .child(div().id("fw-close").flex_none().w(26).h(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close the window (ctrl-s esc)")
         // Closed by you: the sidebar stops reopening it. cmd-escape can bring it back.
         .on_click(() => {

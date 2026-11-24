@@ -23,6 +23,20 @@ export function subLine(box) {
   return box.note ? `${box.status} · ${box.note}` : box.status;
 }
 
+const STEP_WORD = { explore: "Explore", prove: "Prove", plan: "Plan", execute: "Execute" };
+
+/** A step name with a capital, for the status words. */
+export const cap = (s) => STEP_WORD[s] ?? String(s ?? "");
+
+/** The short status of the shown round: Old run, Old run, not finished, Done, Stopped, or Running: <Step>. A stop reason is not in it. */
+export function statusWords(st) {
+  if (st.run?.old) return st.status === "done" ? "Old run" : "Old run, not finished";
+  if (st.status === "done") return "Done";
+  if (st.status === "stopped") return "Stopped";
+  const now = (st.steps ?? []).find((s) => s.status === "running");
+  return now ? `Running: ${cap(now.name)}` : "Running";
+}
+
 // An edge is [from, to] in forge status, or { from, to }.
 const endsOf = (e) => (Array.isArray(e) ? [e[0], e[1]] : [e?.from, e?.to]);
 

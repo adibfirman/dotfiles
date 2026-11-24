@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { layoutGraph, wrapTitle, subLine } from "../graph.js";
+import { layoutGraph, wrapTitle, subLine, statusWords } from "../graph.js";
 
 const AREA_NAMES = ["explore", "prove", "plan", "execute"];
 
@@ -93,4 +93,20 @@ test("wrapTitle: at most 2 lines, each within the limit, the cut line ends with 
 test("subLine: the status word, then the note", () => {
   assert.equal(subLine({ status: "done", note: "" }), "done");
   assert.equal(subLine({ status: "failed", note: "3 tries, Coordinator: try again" }), "failed · 3 tries, Coordinator: try again");
+});
+
+test("statusWords: a running round names its step", () => {
+  assert.equal(statusWords({ status: "running", steps: [{ name: "prove", status: "running" }] }), "Running: Prove");
+});
+
+test("statusWords: a done round says Done", () => {
+  assert.equal(statusWords({ status: "done", steps: [] }), "Done");
+});
+
+test("statusWords: a stopped round with a long reason says only Stopped", () => {
+  assert.equal(statusWords({ status: "stopped", stopReason: "x".repeat(400), steps: [] }), "Stopped");
+});
+
+test("statusWords: an old run that is not finished", () => {
+  assert.equal(statusWords({ status: "running", run: { old: true }, steps: [] }), "Old run, not finished");
 });
