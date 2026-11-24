@@ -1,11 +1,11 @@
 ---
 name: brainstorming
 description: Stress-test a plan or idea with grilling and domain modeling.
-disable-model-invocation: true
 ---
 
 - Read [grilling](./grilling/SKILL.md) and [domain-modeling](./domain-modeling/SKILL.md). Follow both, except where this file says otherwise.
 - Never create or write any file, even when `grilling` or `domain-modeling` says to (for example `GLOSSARY.md` or an ADR). This overrides both skills. Show the text in chat first. Exception: the recap file.
+- Take every fact about what the system does from the code: the source, the tests, the config, and the data. Do not use a doc or an ADR in the repo as proof: it can be out of date. Read one only to find where to look in the code. When a doc and the code differ, the code is right, and you say so. This overrides `domain-modeling` where it tells you to trust `GLOSSARY.md` or an ADR.
 - Never ask an execution question in a question round. An execution question asks to run an action, for example "apply the drafts?" or "run this query?".
   - A Level 1 cheap action (see "Cheap actions" in `workflow.md`) is fact finding. Run it without a question.
   - Collect every other action for the recap.
