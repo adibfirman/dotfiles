@@ -419,40 +419,28 @@ export function parseWorktrees(text) {
 }
 
 /**
- * The worktree of a PR's head branch as { kind: "worktree", path, branch, tooltip }. worktrees is
+ * The worktree of a PR's head branch as { kind: "worktree", path, branch, space, tooltip }. worktrees is
  * [{ repo, path, branch }] (repo is the repo name). repo is the PR repo (owner/name or name); head is the PR head
- * branch. Returns null when the list, repo, or head is missing, or nothing matches both repo and branch.
+ * branch. rows is the shared spaces.worktreeRows: [{ path, machine, space }]. A worktree counts only when rows has a
+ * row of this computer (machine null) with the same path. space is the row's space id, or null when the row has
+ * none. Returns null when the list, repo, or head is missing, nothing matches both repo and branch, or no row matches.
  */
-export function worktreeTarget(worktrees, repo, head) {
+export function worktreeTarget(worktrees, repo, head, rows) {
   if (!Array.isArray(worktrees) || !repo || !head) return null;
   const name = String(repo).split("/").pop();
   const w = worktrees.find((x) => x.repo === name && x.branch === head);
   if (!w) return null;
-  return { kind: "worktree", path: w.path, branch: w.branch, tooltip: `Go to worktree ${w.branch}` };
+  const row = (Array.isArray(rows) ? rows : []).find((x) => x.path === w.path && x.machine == null);
+  if (!row) return null;
+  return { kind: "worktree", path: w.path, branch: w.branch, space: row.space ?? null, tooltip: `Go to worktree ${w.branch}` };
 }
 
 /**
- * The id of the first space that has a pane in the worktree path (the pane folder is the path or inside it).
- * spaceList is spaces() ({ id, tabs, machine }); paneList is panes ({ tab, cwd }). A pane belongs to a space when
- * the space has a tab with the pane's tab id. Spaces of another computer are skipped. Returns null when none.
+ * Where the PR detail header's go link leads: the worktree of the PR's head branch that has a sidebar row in rows
+ * (see worktreeTarget), else the run's space (kind "space"), else null.
  */
-export function worktreeSpaceId(spaceList, paneList, path) {
-  if (!path) return null;
-  const inside = (cwd) => typeof cwd === "string" && (cwd === path || cwd.startsWith(`${path}/`));
-  for (const s of spaceList ?? []) {
-    if (s.machine != null) continue;
-    const tabs = new Set((s.tabs ?? []).map((t) => t.id));
-    if ((paneList ?? []).some((p) => tabs.has(p.tab) && inside(p.cwd))) return s.id;
-  }
-  return null;
-}
-
-/**
- * Where the PR detail header's go link leads: the worktree of the PR's head branch, else the run's space
- * (kind "space"), else null.
- */
-export function goTarget(runs, spaceList, dir, worktrees, repo, head) {
-  const wt = worktreeTarget(worktrees, repo, head);
+export function goTarget(runs, spaceList, dir, worktrees, repo, head, rows) {
+  const wt = worktreeTarget(worktrees, repo, head, rows);
   if (wt) return wt;
   const sp = spaceTarget(runs, spaceList, dir);
   return sp ? { kind: "space", ...sp } : null;
