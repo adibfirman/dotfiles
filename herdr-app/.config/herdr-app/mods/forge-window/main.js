@@ -46,6 +46,7 @@ function patchWindow(p, patch) {
 
 // The status of the shown round in words: Done, Stopped: <reason>, or Running: <step>.
 function statusWords(st) {
+  if (st.run?.old) return st.status === "done" ? "Old run" : "Old run, not finished";
   if (st.status === "done") return "Done";
   if (st.status === "stopped") return st.stopReason ? `Stopped: ${st.stopReason}` : "Stopped";
   const now = (st.steps ?? []).find((s) => s.status === "running");
@@ -217,7 +218,7 @@ export default class ForgeWindow extends View {
     const title = st?.run?.title || p.title || st?.run?.id || "";
     // A failed load means the status in st is old: it is not shown as live.
     const stale = Boolean(this.error);
-    const color = st && !stale ? statusColor(t, st.status) : t.dim;
+    const color = st && !stale && !st.run?.old ? statusColor(t, st.status) : t.dim;
     const words = this.removed ? "This run was removed" : stale ? "Status unavailable" : st ? statusWords(st) : "Loading…";
     return h_flex().id("fw-bar").size_full().px(14).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12.5)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -226,7 +227,7 @@ export default class ForgeWindow extends View {
       .when(Boolean(st?.run?.branch), (e) => e.child(div().flex_none().text_color(t.muted).child(st.run.branch)))
       .child(div().flex_none().px(7).py(1).rounded(10).text_size(11).bg(alpha(color, 0.16)).text_color(color).tooltip(this.error ?? words).child(words))
       .when(Boolean(st?.notice), (e) => e.child(div().id("fw-notice").max_w(360).truncate().text_size(11.5).text_color(t.accent).tooltip(st.notice).child(st.notice)))
-      .when(st?.status === "stopped" && !stale, (e) => e.child(this.button(t, "fw-resume", "Resume", (cx) => this.resume(cx), true)))
+      .when(st?.status === "stopped" && !stale && !st.run?.old, (e) => e.child(this.button(t, "fw-resume", "Resume", (cx) => this.resume(cx), true)))
       .child(div().id("fw-close").w(26).h(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close the window (ctrl-s esc)")
         // Closed by you: the sidebar stops reopening it. cmd-escape can bring it back.
