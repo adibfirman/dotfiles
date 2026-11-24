@@ -26,8 +26,10 @@ Before you answer a question about the run, read these files:
 ## Work that forge must do again
 
 - Send that work through a follow-up. Never edit `SPEC.md`, the laws, `round.json`, or `proved.json` by hand.
-- The command is `forge followup <run dir> "<text>" --source qa|pr|user [--explore me]`.
-- `--source qa` means a test or a review found the problem. `--source pr` means a pull request comment asked for it. `--source user` means the user asked for it.
+- The command is `forge followup <run dir> "<text>" --start explore|prove [--explore me]`.
+- Use `--start explore` when the request brings new facts or new scope, or when you are not sure.
+- Use `--start prove` when the spec stays and a rule or the code must change, for example a code fault, a review comment, or a failed test.
+- When you show the command, say which start step you chose, so the user sees it.
 - `--explore me` lets the user answer the explore questions in their own terminal. Leave it out unless the user asks for it.
 - A follow-up starts a new round at once. Show the command and its text to the user first.
 - Run the follow-up only after the user says yes.

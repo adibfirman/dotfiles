@@ -1,6 +1,6 @@
 # forge
 
-forge takes a request and turns it into committed code. A Go program moves the work through 4 steps in a fixed order. Agents do the work of each step. The program checks each result. A coordinator (a sonnet call) is asked only when a node fails, when a result would stop the round, when a case has no rule, and when a follow-up arrives.
+forge takes a request and turns it into committed code. A Go program moves the work through 4 steps in a fixed order. Agents do the work of each step. The program checks each result. A coordinator (a sonnet call) is asked only when a node fails, when a result would stop the round, and when a case has no rule.
 
 This file describes the flow as it is now. It holds no history.
 
@@ -93,8 +93,8 @@ This file describes the flow as it is now. It holds no history.
 ```json
 {
   "n": 1,
-  "start": "explore | prove | plan | execute",
-  "followup": { "id": 1, "text": "...", "source": "qa | pr | user" },
+  "start": "explore | prove",
+  "followup": { "id": 1, "text": "...", "start": "explore | prove" },
   "step": "explore | prove | plan | execute | done",
   "status": "running | done | stopped",
   "stopReason": "",
@@ -328,19 +328,14 @@ A reference is a GitHub pull request, issue, or file, a Confluence page, a Jira 
 ## Follow-ups
 
 ```
-forge followup <run> "<text>" [--source qa|pr|user] [--explore me] [--ref <reference>]...
+forge followup <run> "<text>" [--start explore|prove] [--explore me] [--ref <reference>]...
 ```
 
-1. The follow-up is added to `followups.jsonl`. When a round is running, it waits until that round ends.
-2. The program adds a dated note with the text and the source to `SPEC.md` under `## Follow-ups`.
-3. The coordinator reads the text, the spec, and the last report. It answers `START: explore | prove | plan | execute` with `REASON:`.
-   - explore: new facts or new scope.
-   - prove: a rule changes.
-   - plan: the plan was wrong.
-   - execute: a code fault only.
-   - When it is not sure, it names the earlier step. An answer that cannot be read means explore.
+1. The follow-up is added to `followups.jsonl` with its start step. `--start explore` is the default. Any other value is refused. `--source` is refused. When a round is running, the follow-up waits until that round ends.
+2. The program adds a dated note with the text to `SPEC.md` under `## Follow-ups`, when the run has a spec.
+3. The start step is `explore` when the run has no `SPEC.md`, or when `laws/laws.md` has no law in the new form. Otherwise it is the start step of the follow-up. No coordinator call is made for a follow-up. The round log gives the reason.
 4. A new round starts at that step, on the same branch. EXPLORE runs in `auto`, or in `me` with `--explore me`. A decision that the follow-up text states is a `(user)` decision.
-5. A round that starts at PLAN or EXECUTE keeps the spec and the proved laws. A round that starts at EXECUTE gets one `code-followup` task from the follow-up text and the last plan. The compare in the review step is the guard against a wrong start step.
+5. A round that starts at PROVE keeps the spec and reads `laws/laws.md`. Its first node is `laws`. The compare in the review step is the guard against a wrong start step.
 
 ## The chat
 
@@ -361,7 +356,7 @@ forge start <file | text> [--here | --branch <name>] [--base <ref>] [--repo <nam
 forge drive --run <dir>            the driver loop (started by forge, in its own terminal)
 forge status [--run <dir>] [--round <n>] [--json]
 forge runs [--json]
-forge followup <run> "<text>" [--source qa|pr|user] [--explore me] [--ref <reference>]...
+forge followup <run> "<text>" [--start explore|prove] [--explore me] [--ref <reference>]...
 forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images, or a plain text note)
 forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]   fetch one reference again; the new copy gets a new number

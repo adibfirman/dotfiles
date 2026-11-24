@@ -1,5 +1,5 @@
 // Package coord asks the coordinator, a headless claude call, for a decision.
-// It covers a failed node, a follow-up, and a status question.
+// It covers a failed node, a stop that a result causes, and a status question.
 package coord
 
 import (
@@ -73,23 +73,6 @@ type FailureInput struct {
 	SpecPath   string
 }
 
-// FollowupInput is what the coordinator needs to pick the start step of a follow-up.
-type FollowupInput struct {
-	RunDir         string
-	Text           string
-	Source         string
-	SpecPath       string
-	LastReportPath string
-	LastPlanPath   string
-}
-
-// StartPick is the step that a follow-up starts from.
-type StartPick struct {
-	Step     string
-	Reason   string
-	Fallback bool
-}
-
 // AskInput is a status question for the coordinator.
 type AskInput struct {
 	RunDir     string
@@ -127,15 +110,6 @@ func (c Coordinator) Decide(ctx context.Context, in FailureInput) Decision {
 		return fallback(out, in.Error, "coordinator call failed: "+err.Error())
 	}
 	return parseDecision(out, in.Error)
-}
-
-// Start asks the coordinator which step a follow-up starts from.
-func (c Coordinator) Start(ctx context.Context, in FollowupInput) StartPick {
-	out, err := c.call(ctx, in.RunDir, startPrompt(in))
-	if err != nil {
-		return startFallback("coordinator call failed: " + err.Error())
-	}
-	return parseStart(out)
 }
 
 // Ask sends a status question to the coordinator and returns the answer as written.
@@ -260,13 +234,8 @@ func fallback(raw, errText, cause string) Decision {
 	}
 }
 
-// startFallback is the start step used when the coordinator answer cannot be used.
-func startFallback(cause string) StartPick {
-	return StartPick{Step: "explore", Reason: cause, Fallback: true}
-}
-
 // answerLabels are the labels that start a line of a coordinator answer.
-var answerLabels = []string{"DECISION", "REASON", "HINT", "START", "TASK-BEGIN", "TASK-END"}
+var answerLabels = []string{"DECISION", "REASON", "HINT", "TASK-BEGIN", "TASK-END"}
 
 // answer holds the text under each label of a coordinator answer.
 type answer struct {
@@ -383,29 +352,6 @@ func parseDecision(raw, errText string) Decision {
 	}
 }
 
-// parseStart turns a coordinator answer into a StartPick. Any answer that cannot
-// be read gives explore with Fallback set.
-func parseStart(raw string) StartPick {
-	a := readAnswer(raw)
-	if !a.seen["START"] {
-		return startFallback("no START line")
-	}
-	step := firstWord(a.text("START"))
-	switch step {
-	case "explore", "prove", "plan", "execute":
-		return StartPick{Step: step, Reason: firstLine(a.text("REASON"))}
-	}
-	return startFallback("unknown START value: " + step)
-}
-
-// orNone returns s, or "none" when s is empty.
-func orNone(s string) string {
-	if s == "" {
-		return "none"
-	}
-	return s
-}
-
 // failurePrompt builds the prompt for a failed node. repeated adds the note about
 // the same error coming again and again.
 func failurePrompt(in FailureInput, repeated bool) string {
@@ -444,29 +390,6 @@ HINT: <text>                      (retry only)
 TASK-BEGIN                        (change only)
 <new task text>
 TASK-END                          (change only)
-`
-
-// startPrompt builds the prompt for a follow-up.
-func startPrompt(in FollowupInput) string {
-	var b strings.Builder
-	b.WriteString("You pick the step that a follow-up starts from in a forge run. You read and decide. You never edit a file, never run a command, and never ask a person.\n\n")
-	fmt.Fprintf(&b, "Read these files by absolute path:\n- spec: %s\n- last report: %s\n- last plan: %s\n\n", in.SpecPath, orNone(in.LastReportPath), orNone(in.LastPlanPath))
-	fmt.Fprintf(&b, "Follow-up (source: %s):\n%s\n\n", in.Source, in.Text)
-	b.WriteString(startFormat)
-	return b.String()
-}
-
-// startFormat is the rule set and the answer format for a follow-up.
-const startFormat = `Pick one step:
-- explore: new facts or new scope.
-- prove: a rule changes.
-- plan: the plan was wrong.
-- execute: a code fault only.
-When you are not sure, name the earlier step.
-
-Answer in exactly this format:
-START: explore | prove | plan | execute
-REASON: <one sentence>
 `
 
 // stopFallback is the stop used when the coordinator answer about a result cannot be used.

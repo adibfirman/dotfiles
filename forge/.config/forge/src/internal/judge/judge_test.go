@@ -183,17 +183,22 @@ func TestAddFollowupNote(t *testing.T) {
 		{
 			name: "existing section gets the note at its end",
 			spec: "# S\n## Follow-ups\n- old note\n\n## Other\nx\n",
-			want: "# S\n## Follow-ups\n- old note\n- 2026-11-23 (round 1): first line\n\n## Other\nx\n",
+			want: "# S\n## Follow-ups\n- old note\n- 2026-11-23: first line\n\n## Other\nx\n",
 		},
 		{
 			name: "missing section is created at the end",
 			spec: "# S\n## Rules\nR1: a\n",
-			want: "# S\n## Rules\nR1: a\n\n## Follow-ups\n- 2026-11-23 (round 1): first line\n",
+			want: "# S\n## Rules\nR1: a\n\n## Follow-ups\n- 2026-11-23: first line\n",
+		},
+		{
+			name: "old note with a source stays as it is",
+			spec: "# S\n## Follow-ups\n- 2026-11-20 (qa): old label\n",
+			want: "# S\n## Follow-ups\n- 2026-11-20 (qa): old label\n- 2026-11-23: first line\n",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := AddFollowupNote(tt.spec, "2026-11-23", "round 1", "first\nline")
+			got := AddFollowupNote(tt.spec, "2026-11-23", "first\nline")
 			if got != tt.want {
 				t.Errorf("AddFollowupNote() =\n%q\nwant\n%q", got, tt.want)
 			}

@@ -119,7 +119,7 @@ func TestRoundJSONUsesSpecFieldNames(t *testing.T) {
 	assertKeys(t, round.Nodes[0], []string{"id", "step", "kind", "title", "law", "task", "repo", "deps",
 		"status", "tries", "lastError", "hint", "summary", "terminal", "nudged", "decisions", "started", "ended"})
 	assertKeys(t, round.Nodes[0].Decisions[0], []string{"at", "try", "kind", "reason", "hint"})
-	assertKeys(t, *round.Followup, []string{"id", "text", "source", "explore", "at"})
+	assertKeys(t, *round.Followup, []string{"id", "text", "start", "source", "explore", "at"})
 
 	data, err := json.Marshal(round)
 	if err != nil {

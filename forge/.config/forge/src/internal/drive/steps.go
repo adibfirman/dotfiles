@@ -506,7 +506,7 @@ func reproveOnce(run *store.Run, d *Deps, r *store.Round, mismatch string) error
 		return err
 	}
 	date := d.now().Format("2006-01-02")
-	if err := writeText(run.SpecPath(), judge.AddFollowupNote(spec, date, "review", mismatch)); err != nil {
+	if err := writeText(run.SpecPath(), judge.AddFollowupNote(spec, date, mismatch)); err != nil {
 		return err
 	}
 	if err := logLine(run, d, r.N, "", "notice", "the mismatch went to SPEC.md, and the laws run again"); err != nil {
@@ -1082,7 +1082,7 @@ func buildCode(run store.Run, d *Deps, r store.Round, node store.Node) (string, 
 		f := followupText(r)
 		body := ""
 		if f != nil {
-			body = fmt.Sprintf("Follow-up (source: %s): %s", f.Source, f.Text)
+			body = fmt.Sprintf("Follow-up: %s", f.Text)
 		}
 		body += "\nEarlier plan, read it first: " + newestPlan(run, r.N-1)
 		return tasks.Code(tasks.CodeInput{
@@ -1477,7 +1477,7 @@ func followupText(r store.Round) *tasks.FollowupText {
 	if r.Followup == nil {
 		return nil
 	}
-	return &tasks.FollowupText{Text: r.Followup.Text, Source: r.Followup.Source}
+	return &tasks.FollowupText{Text: r.Followup.Text}
 }
 
 // oldSpecPath returns the old spec copy of an old run, or "" when the run has none.

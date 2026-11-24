@@ -25,7 +25,7 @@ import (
 var sessionIDRe = regexp.MustCompile(`^[0-9a-f-]{36}$`)
 
 // oldFollowupNote is the paragraph of the chat prompt that tells the user how to continue an old run.
-const oldFollowupNote = "This run is from the earlier forge. It cannot continue. To have forge do more work on it, send a follow-up: `forge followup %s \"<text>\" --source qa|pr|user`. That creates a new run, which starts at EXPLORE in auto mode with this run's spec as input."
+const oldFollowupNote = "This run is from the earlier forge. It cannot continue. To have forge do more work on it, send a follow-up: `forge followup %s \"<text>\"`. That creates a new run, which starts at EXPLORE in auto mode with this run's spec as input."
 
 // chatFile is chat.json: the chat terminal of the run and the claude session that it runs.
 // A new run keeps it in its run folder. An old run keeps it in the state folder, because its folder is read-only.

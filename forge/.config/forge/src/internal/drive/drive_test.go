@@ -112,7 +112,6 @@ func (f *fakeAgents) nodesStarted() []string {
 // fakeCoord answers with scripted decisions. With no script left, it says retry with a fixed hint.
 type fakeCoord struct {
 	decisions  []coord.Decision
-	picks      []coord.StartPick
 	inputs     []coord.FailureInput
 	stops      []coord.StopDecision
 	stopInputs []coord.StopInput
@@ -138,16 +137,6 @@ func (c *fakeCoord) Decide(ctx context.Context, in coord.FailureInput) coord.Dec
 	dec := c.decisions[0]
 	c.decisions = c.decisions[1:]
 	return dec
-}
-
-// Start returns the next scripted pick, or explore.
-func (c *fakeCoord) Start(ctx context.Context, in coord.FollowupInput) coord.StartPick {
-	if len(c.picks) == 0 {
-		return coord.StartPick{Step: "explore", Reason: "default"}
-	}
-	pick := c.picks[0]
-	c.picks = c.picks[1:]
-	return pick
 }
 
 // fakeBend passes every Bend run: PROOF.bend --verdict prints ALL PROOFS CHECK, and LAWS.bend is accepted.
@@ -778,33 +767,66 @@ func TestCommitLeftFilesFailTry(t *testing.T) {
 	}
 }
 
-// TestFollowupOpensRound checks the note in SPEC.md and the round that a follow-up opens.
-func TestFollowupOpensRound(t *testing.T) {
-	t.Run("execute pick", func(t *testing.T) {
+// TestFollowupStartsRound checks the start step that a follow-up names, the note in SPEC.md, and the
+// round log. No follow-up asks the coordinator.
+func TestFollowupStartsRound(t *testing.T) {
+	t.Run("prove with a spec and laws starts at prove", func(t *testing.T) {
 		e := newEnv(t, "auto")
 		e.config("true")
 		e.finishSimple()
-		e.co.picks = []coord.StartPick{{Step: "execute", Reason: "a code fault"}}
-		if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also do Y", Source: "qa"}); err != nil {
+		e.writeLaws(oneLawText)
+		if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also do Y", Start: "prove"}); err != nil {
 			t.Fatal(err)
 		}
 		e.tick()
 		r := e.latest()
-		if r.N != 2 || r.Start != store.StepExecute || r.Node("code-followup") == nil {
-			t.Fatalf("round 2 = %+v, want execute with code-followup", r)
+		if r.N != 2 || r.Start != store.StepProve || len(r.Nodes) == 0 || r.Nodes[0].ID != "laws" {
+			t.Fatalf("round 2 = %+v, want prove with laws first", r)
 		}
-		if !strings.Contains(readFile(t, e.run.SpecPath()), "also do Y") {
-			t.Fatal("SPEC.md has no note of the follow-up")
+		if len(e.co.inputs) != 0 || len(e.co.stopInputs) != 0 {
+			t.Fatal("the coordinator was asked, but a follow-up needs no coordinator call")
+		}
+		if got := readFile(t, e.run.SpecPath()); !strings.Contains(got, "- 2026-11-23: also do Y") {
+			t.Fatalf("SPEC.md note = %q, want a note with no source label", got)
+		}
+		if got := e.logLines("round"); len(got) != 1 || !strings.Contains(got[0].Text, "the follow-up names the start step prove") {
+			t.Fatalf("round log = %+v, want the prove reason", got)
 		}
 	})
-	t.Run("unreadable pick opens explore", func(t *testing.T) {
+	t.Run("no flag starts at explore with questions", func(t *testing.T) {
 		e := newEnv(t, "auto")
 		e.config("true")
 		e.finishSimple()
-		e.co.picks = []coord.StartPick{{Step: "explore", Reason: "no START line", Fallback: true}}
-		if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also do Y", Source: "qa"}); err != nil {
+		e.writeLaws(oneLawText)
+		if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also do Y", Start: "explore"}); err != nil {
 			t.Fatal(err)
 		}
+		e.tick()
+		if r := e.latest(); r.N != 2 || r.Start != store.StepExplore || r.Node("questions") == nil {
+			t.Fatalf("round 2 = %+v, want explore with questions", r)
+		}
+	})
+	t.Run("prove with no laws starts at explore", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.config("true")
+		e.finishSimple()
+		if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also do Y", Start: "prove"}); err != nil {
+			t.Fatal(err)
+		}
+		e.tick()
+		if r := e.latest(); r.N != 2 || r.Start != store.StepExplore {
+			t.Fatalf("round 2 starts at %s, want explore", r.Start)
+		}
+		if got := e.logLines("round"); len(got) != 1 || !strings.Contains(got[0].Text, "the run has no laws yet, so the round starts at explore") {
+			t.Fatalf("round log = %+v, want the no-laws reason", got)
+		}
+	})
+	t.Run("old line with no start field starts at explore", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.config("true")
+		e.finishSimple()
+		e.writeLaws(oneLawText)
+		writeTo(t, e.run.FollowupsPath(), `{"id":1,"text":"also do Y","source":"qa"}`+"\n")
 		e.tick()
 		if r := e.latest(); r.N != 2 || r.Start != store.StepExplore {
 			t.Fatalf("round 2 starts at %s, want explore", r.Start)
@@ -1676,10 +1698,9 @@ func TestFollowupAtExploreMovesQuestionsAside(t *testing.T) {
 	e.config("true")
 	e.finishSimple()
 	writeTo(t, e.run.FactPath(1, 1), "ANSWER: x\nREF: y\n")
-	if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also do Y", Source: "qa"}); err != nil {
+	if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also do Y", Start: "explore"}); err != nil {
 		t.Fatal(err)
 	}
-	e.co.picks = []coord.StartPick{{Step: "explore", Reason: "the spec needs more facts"}}
 	e.tick()
 	e.tick()
 	if r := e.latest(); r.N != 2 || r.Start != store.StepExplore {

@@ -210,34 +210,6 @@ func TestDecidePromptAddsRepeatNote(t *testing.T) {
 	}
 }
 
-func TestStartPick(t *testing.T) {
-	tests := []struct {
-		name     string
-		out      string
-		err      error
-		step     string
-		fallback bool
-	}{
-		{name: "explore", out: "START: explore\nREASON: new facts", step: "explore"},
-		{name: "prove", out: "START: prove\nREASON: a rule changed", step: "prove"},
-		{name: "plan", out: "**START:** plan", step: "plan"},
-		{name: "execute", out: "START: execute\nREASON: code fault", step: "execute"},
-		{name: "missing line falls back", out: "REASON: unsure", step: "explore", fallback: true},
-		{name: "unknown step falls back", out: "START: maybe\nREASON: unsure", step: "explore", fallback: true},
-		{name: "exec error falls back", err: errors.New("claude exited 1"), step: "explore", fallback: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := &fakeExec{out: tt.out, err: tt.err}
-			c := Coordinator{Exec: f.run, Timeout: time.Second}
-			got := c.Start(context.Background(), FollowupInput{RunDir: "/run", Text: "change the rule"})
-			if got.Step != tt.step || got.Fallback != tt.fallback {
-				t.Errorf("Start() = step %q fallback %v; want step %q fallback %v", got.Step, got.Fallback, tt.step, tt.fallback)
-			}
-		})
-	}
-}
-
 func TestAskReturnsAnswer(t *testing.T) {
 	f := &fakeExec{out: "The run waits for the laws node."}
 	c := Coordinator{Exec: f.run, Timeout: time.Second}

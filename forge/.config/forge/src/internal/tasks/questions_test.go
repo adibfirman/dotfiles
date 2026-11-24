@@ -19,16 +19,17 @@ func TestQuestions(t *testing.T) {
 		})
 		assertNotContains(t, got, []string{"## Follow-up", "Earlier spec from an old run"})
 	})
-	t.Run("follow-up gives the text, the source, and the old spec", func(t *testing.T) {
+	t.Run("follow-up gives the text and the old spec, with no source label", func(t *testing.T) {
 		got := Questions(QuestionsInput{
 			Mode: "me", RequestPath: "/run/request.md", Worktree: "/ws/wt/app", Repos: repos,
 			QuestionsPath: "/run/explore/questions-r1.md", OutputPath: "/run/out.md",
-			Followup: &FollowupText{Text: "refunds go to the card", Source: "qa"}, OldSpecPath: "/old/SPEC.md",
+			Followup: &FollowupText{Text: "refunds go to the card"}, OldSpecPath: "/old/SPEC.md",
 		})
 		assertContains(t, got, []string{
-			"Source: qa", "Text: refunds go to the card", "ask only what the follow-up opens",
+			"Text: refunds go to the card", "ask only what the follow-up opens",
 			"/old/SPEC.md",
 		})
+		assertNotContains(t, got, []string{"Source:"})
 	})
 	t.Run("workspace names the root and the repo folders", func(t *testing.T) {
 		got := Questions(QuestionsInput{

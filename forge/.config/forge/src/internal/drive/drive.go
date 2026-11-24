@@ -55,8 +55,6 @@ type Agents interface {
 type Coordinator interface {
 	// Decide answers what to do after a failed try.
 	Decide(ctx context.Context, in coord.FailureInput) coord.Decision
-	// Start answers which step a follow-up starts from.
-	Start(ctx context.Context, in coord.FollowupInput) coord.StartPick
 	// AskStop answers a stop that a result causes: retry with a hint, or stop.
 	AskStop(ctx context.Context, in coord.StopInput) coord.StopDecision
 }
@@ -512,74 +510,60 @@ func openRound(run *store.Run, d *Deps, n int, start store.Step, f *store.Follow
 		}
 		r.BaseCommits[repo.Name] = head
 	}
-	r.Nodes = firstNodes(start, *run)
+	r.Nodes = firstNodes(start)
 	if err := store.SaveRound(*run, r); err != nil {
 		return err
 	}
 	return logLine(run, d, n, "", "round", fmt.Sprintf("round %d starts at %s: %s", n, start, reason))
 }
 
-// firstNodes returns the nodes that a round starts with.
-func firstNodes(start store.Step, run store.Run) []store.Node {
-	switch start {
-	case store.StepProve:
+// firstNodes returns the nodes that a round starts with. Only EXPLORE and PROVE start a round.
+func firstNodes(start store.Step) []store.Node {
+	if start == store.StepProve {
 		return []store.Node{newNode("laws", store.StepProve, store.KindLaws, nil)}
-	case store.StepPlan:
-		return []store.Node{newNode("plan", store.StepPlan, store.KindPlan, nil)}
-	case store.StepExecute:
-		n := newNode("code-followup", store.StepExecute, store.KindCode, nil)
-		if len(run.Repos) == 1 {
-			n.Repo = run.Repos[0].Name
-		}
-		n.Title = "Code: follow-up"
-		return []store.Node{n}
 	}
 	return []store.Node{newNode("questions", store.StepExplore, store.KindQuestions, nil)}
 }
 
-// openFollowup opens round n for a follow-up. It adds the note to SPEC.md, then asks the coordinator
-// which step starts. A run with no spec starts at EXPLORE, and no question goes to the coordinator.
+// openFollowup opens round n for a follow-up. The follow-up names its start step, explore or prove.
+// It adds the note to SPEC.md first, when the run has a spec.
 func openFollowup(run *store.Run, d *Deps, n int, f store.Followup) error {
-	start := store.StepExplore
-	reason := "the run has no spec yet, so it starts at explore"
 	if exists(run.SpecPath()) {
 		spec, err := readOptional(run.SpecPath())
 		if err != nil {
 			return err
 		}
 		date := d.now().Format("2006-01-02")
-		if err := writeText(run.SpecPath(), judge.AddFollowupNote(spec, date, f.Source, f.Text)); err != nil {
+		if err := writeText(run.SpecPath(), judge.AddFollowupNote(spec, date, f.Text)); err != nil {
 			return err
 		}
-		pick := d.Coord.Start(context.Background(), coord.FollowupInput{
-			RunDir:         run.Dir,
-			Text:           f.Text,
-			Source:         f.Source,
-			SpecPath:       run.SpecPath(),
-			LastReportPath: newestFile(*run, n-1, run.ReportPath),
-			LastPlanPath:   newestPlan(*run, n-1),
-		})
-		start = stepOf(pick.Step)
-		reason = pick.Reason
-		if pick.Fallback {
-			reason += " (the answer could not be read, so the round starts at explore)"
-		}
+	}
+	start, reason, err := followupStart(*run, f)
+	if err != nil {
+		return err
 	}
 	followup := f
 	return openRound(run, d, n, start, &followup, reason)
 }
 
-// stepOf turns the step name of a coordinator answer into a step. An unknown name is explore.
-func stepOf(name string) store.Step {
-	switch name {
-	case "prove":
-		return store.StepProve
-	case "plan":
-		return store.StepPlan
-	case "execute":
-		return store.StepExecute
+// followupStart picks the start step of a follow-up round, and the reason that the round log gives.
+// A run with no spec, or with no laws in the new form, starts at explore: PROVE needs laws/laws.md.
+// A follow-up with no Start (written before the start flag) counts as explore.
+func followupStart(run store.Run, f store.Followup) (store.Step, string, error) {
+	if !exists(run.SpecPath()) {
+		return store.StepExplore, "the run has no spec yet, so the round starts at explore", nil
 	}
-	return store.StepExplore
+	laws, problems, err := lawsList(run)
+	if err != nil {
+		return "", "", err
+	}
+	if len(laws) == 0 || len(problems) > 0 {
+		return store.StepExplore, "the run has no laws yet, so the round starts at explore", nil
+	}
+	if f.Start == string(store.StepProve) {
+		return store.StepProve, "the follow-up names the start step prove", nil
+	}
+	return store.StepExplore, "the follow-up names the start step explore", nil
 }
 
 // logLine appends one line to the log of round n, then prints it to the live log. The time comes from Deps.

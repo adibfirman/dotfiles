@@ -149,7 +149,7 @@ func TestFollowupWithRefsNamesNewReferences(t *testing.T) {
 	pic := filepath.Join(t.TempDir(), "qa.png")
 	writeBytes(t, pic, pngBytes)
 
-	code, out, errOut := runCmd(e, "followup", dir, "Check the screenshot", "--source", "qa", "--ref", pic)
+	code, out, errOut := runCmd(e, "followup", dir, "Check the screenshot", "--start", "explore", "--ref", pic)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}

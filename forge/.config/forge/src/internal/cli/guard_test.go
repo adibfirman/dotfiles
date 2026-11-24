@@ -153,7 +153,7 @@ func TestFollowupRefusesBadOldBranch(t *testing.T) {
 	e, _ := testEnv(t, t.TempDir(), nil)
 	oldDir := t.TempDir()
 	writeFile(t, filepath.Join(oldDir, "run.json"), `{"branch":"-x","main":"`+t.TempDir()+`"}`)
-	err := e.followupOld(oldDir, "more work", "user", "", nil, io.Discard)
+	err := e.followupOld(oldDir, "more work", "explore", "", nil, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "not a valid git branch name") {
 		t.Fatalf("followupOld error = %v, want the branch name refusal", err)
 	}

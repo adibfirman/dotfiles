@@ -34,10 +34,9 @@ type Retry struct {
 	Earlier []Earlier
 }
 
-// FollowupText is the text of a follow-up and the source that sent it.
+// FollowupText is the text of a follow-up.
 type FollowupText struct {
-	Text   string
-	Source string
+	Text string
 }
 
 // RepoRef names one repo of a run with its main checkout and its worktree.
@@ -534,9 +533,9 @@ func packageLine(cmd, worktree string) string {
 	return fmt.Sprintf("Package manager command: %s (worktree %s)", cmd, worktree)
 }
 
-// writeFollowup writes the text and the source of a follow-up.
+// writeFollowup writes the text of a follow-up.
 func writeFollowup(b *strings.Builder, f *FollowupText) {
-	fmt.Fprintf(b, "\n## Follow-up\nSource: %s\nText: %s\n", f.Source, f.Text)
+	fmt.Fprintf(b, "\n## Follow-up\nText: %s\n", f.Text)
 }
 
 // repoLines writes one line for each repo with its worktree and main checkout.

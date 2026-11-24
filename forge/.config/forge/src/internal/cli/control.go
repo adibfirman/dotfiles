@@ -17,17 +17,20 @@ import (
 	"forge/internal/view"
 )
 
-// followupSources are the values that --source accepts.
-var followupSources = []string{"qa", "pr", "user"}
+// followupStarts are the start steps that --start accepts.
+var followupStarts = []string{"explore", "prove"}
 
 // askLogLines is how many log lines the coordinator reads for `forge ask`.
 const askLogLines = 80
 
 // cmdFollowup saves a follow-up in a run and starts its driver. An old run gets a new run instead.
 func cmdFollowup(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"source", "explore", "ref"}, nil)
+	f, err := parseArgs(args, []string{"source", "start", "explore", "ref"}, nil)
 	if err != nil {
 		return err
+	}
+	if len(f.all("source")) > 0 {
+		return refusef("--source is gone: name the start step with --start explore or --start prove")
 	}
 	if len(f.pos) < 2 {
 		return usagef(`forge followup needs a run and a text: forge followup <run> "<text>"`)
@@ -36,9 +39,9 @@ func cmdFollowup(e Env, args []string, out io.Writer) error {
 	if text == "" {
 		return refusef("the follow-up text is empty")
 	}
-	source := firstOf(f.get("source"), "user")
-	if !contains(followupSources, source) {
-		return refusef("--source must be qa, pr, or user, not %q", source)
+	start := firstOf(f.get("start"), "explore")
+	if !contains(followupStarts, start) {
+		return refusef("--start must be explore or prove, not %q", start)
 	}
 	explore := f.get("explore")
 	if explore != "" && explore != "me" {
@@ -51,18 +54,18 @@ func cmdFollowup(e Env, args []string, out io.Writer) error {
 	// The references are fetched first: a failed one sends no follow-up.
 	refList := f.all("ref")
 	if old {
-		return e.followupOld(run.Dir, text, source, explore, refList, out)
+		return e.followupOld(run.Dir, text, start, explore, refList, out)
 	}
 	text, err = e.addRefsTo(run.Dir, text, refList)
 	if err != nil {
 		return err
 	}
-	return e.addFollowup(run, text, source, explore, out)
+	return e.addFollowup(run, text, start, explore, out)
 }
 
 // addFollowup saves a follow-up in a new-format run and starts the driver of that run.
-func (e Env) addFollowup(run store.Run, text, source, explore string, out io.Writer) error {
-	saved, err := store.AppendFollowup(run, store.Followup{Text: text, Source: source, Explore: explore})
+func (e Env) addFollowup(run store.Run, text, start, explore string, out io.Writer) error {
+	saved, err := store.AppendFollowup(run, store.Followup{Text: text, Start: start, Explore: explore})
 	if err != nil {
 		return err
 	}
@@ -77,7 +80,7 @@ func (e Env) addFollowup(run store.Run, text, source, explore string, out io.Wri
 
 // followupOld makes a new run from an old run folder, with the follow-up as its request.
 // When a new-format run with the same id exists, the follow-up goes to that run instead.
-func (e Env) followupOld(oldDir, text, source, explore string, refList []string, out io.Writer) error {
+func (e Env) followupOld(oldDir, text, start, explore string, refList []string, out io.Writer) error {
 	old, err := readOldRun(oldDir)
 	if err != nil {
 		return err
@@ -100,7 +103,7 @@ func (e Env) followupOld(oldDir, text, source, explore string, refList []string,
 		if err != nil {
 			return err
 		}
-		return e.addFollowup(existing, text, source, explore, out)
+		return e.addFollowup(existing, text, start, explore, out)
 	}
 	mode := old.Mode
 	if mode == "" {

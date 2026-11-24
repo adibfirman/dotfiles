@@ -465,12 +465,13 @@ func TestRunsListsNewAndOld(t *testing.T) {
 	}
 }
 
-// TestFollowupSavesAndStartsDriver checks a follow-up on a new run, and that a wrong source is refused.
+// TestFollowupSavesAndStartsDriver checks a follow-up on a new run with --start, and that a wrong start
+// step and the old --source flag are refused.
 func TestFollowupSavesAndStartsDriver(t *testing.T) {
 	repo := newRepo(t)
 	e, h := testEnv(t, repo, nil)
 	dir := startNoDrive(t, e, "# Follow me\n")
-	code, out, errOut := runCmd(e, "followup", dir, "Also do the second part", "--source", "qa")
+	code, out, errOut := runCmd(e, "followup", dir, "Also do the second part", "--start", "prove")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -478,15 +479,43 @@ func TestFollowupSavesAndStartsDriver(t *testing.T) {
 		t.Fatalf("stdout = %q", out)
 	}
 	fus, err := store.ReadFollowups(loadRunFile(t, dir))
-	if err != nil || len(fus) != 1 || fus[0].Source != "qa" || fus[0].Text != "Also do the second part" {
+	if err != nil || len(fus) != 1 || fus[0].Start != "prove" || fus[0].Source != "" || fus[0].Text != "Also do the second part" {
 		t.Fatalf("followups = %+v, %v", fus, err)
 	}
 	if len(h.runs) != 1 {
 		t.Fatalf("started %d terminals, want 1", len(h.runs))
 	}
-	code, _, errOut = runCmd(e, "followup", dir, "Bad source", "--source", "bogus")
-	if code != 1 || !strings.Contains(errOut, "--source must be qa, pr, or user") {
-		t.Fatalf("bad source: exit %d, stderr %q", code, errOut)
+	code, _, errOut = runCmd(e, "followup", dir, "Bad start", "--start", "plan")
+	if code != 1 || !strings.Contains(errOut, `--start must be explore or prove, not "plan"`) {
+		t.Fatalf("bad start: exit %d, stderr %q", code, errOut)
+	}
+	code, _, errOut = runCmd(e, "followup", dir, "Old flag", "--source", "qa")
+	if code != 1 || !strings.Contains(errOut, "--source is gone: name the start step with --start explore or --start prove") {
+		t.Fatalf("old source flag: exit %d, stderr %q", code, errOut)
+	}
+}
+
+// TestStatusShowsOldRoundWithSource checks that a round.json from an earlier forge, with a source label and
+// a start at execute, still loads and shows in the status.
+func TestStatusShowsOldRoundWithSource(t *testing.T) {
+	repo := newRepo(t)
+	e, _ := testEnv(t, repo, nil)
+	dir := startNoDrive(t, e, "# Legacy run\n")
+	run := loadRunFile(t, dir)
+	writeFile(t, run.RoundPath(1), `{"n":1,"start":"execute","step":"execute","status":"running","followup":{"id":1,"text":"also do Y","source":"qa"}}`)
+	code, out, errOut := runCmd(e, "status", "--run", dir, "--json")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	var st view.Status
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatalf("status is not JSON: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, `"start": "execute"`) && !strings.Contains(out, `"start":"execute"`) {
+		t.Fatalf("status does not show the start execute: %s", out)
+	}
+	if !strings.Contains(out, `"source": "qa"`) && !strings.Contains(out, `"source":"qa"`) {
+		t.Fatalf("status does not show the old source: %s", out)
 	}
 }
 

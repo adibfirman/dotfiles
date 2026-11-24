@@ -160,8 +160,10 @@ type Followup struct {
 	ID int `json:"id"`
 	// Text is what the follow-up asks for.
 	Text string `json:"text"`
-	// Source names who sent the follow-up: qa, pr, or user.
-	Source string `json:"source"`
+	// Start is the step that the new round starts from: explore or prove. An empty Start counts as explore.
+	Start string `json:"start"`
+	// Source is the label of the old format (qa, pr, or user). No new follow-up sets it.
+	Source string `json:"source,omitempty"`
 	// Explore is "" or "me". It sets the explore mode of the new round.
 	Explore string `json:"explore,omitempty"`
 	// At is the time the follow-up was added.

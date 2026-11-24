@@ -101,16 +101,17 @@ func TestExplore(t *testing.T) {
 			unwant: []string{"Never ask."},
 		},
 		{
-			name: "follow-up gives the text, the source, and the note location",
+			name: "follow-up gives the text and the note location, with no source label",
 			in: ExploreInput{
 				Mode: "auto", RequestPath: "/run/request.md", SpecPath: "/run/SPEC.md",
 				OutputPath: "/run/out.md", Worktree: "/ws/wt/app", Repos: repos,
-				Followup: &FollowupText{Text: "refunds go to the card", Source: "qa"},
+				Followup: &FollowupText{Text: "refunds go to the card"},
 			},
 			want: []string{
-				"Source: qa", "Text: refunds go to the card",
+				"Text: refunds go to the card",
 				"already added this note under `## Follow-ups`",
 			},
+			unwant: []string{"Source:"},
 		},
 		{
 			name: "workspace names the root, the repo folders, and the scope rule",
@@ -188,10 +189,10 @@ func TestLaws(t *testing.T) {
 		{
 			name: "follow-up at PROVE changes SPEC.md first and marks user decisions",
 			mutate: func(in *LawsInput) {
-				in.Followup = &FollowupText{Text: "orders close after 5 minutes", Source: "user"}
+				in.Followup = &FollowupText{Text: "orders close after 5 minutes"}
 			},
 			want: []string{
-				"Source: user", "Text: orders close after 5 minutes",
+				"Text: orders close after 5 minutes",
 				"Change the touched rules in SPEC.md first.", "with the mark (user).",
 			},
 		},
@@ -250,7 +251,7 @@ func TestPlan(t *testing.T) {
 			SpecPath: "/run/SPEC.md", LawsPath: "/run/laws/laws.md", PlanPath: "/run/rounds/002/plan.impl.md",
 			OutputPath:   "/run/rounds/002/out/plan.md",
 			Repos:        []RepoCmd{{RepoRef: RepoRef{Name: "app", Path: "/ws/app", Worktree: "/ws/wt/app"}, PackageManager: "npm test"}},
-			Followup:     &FollowupText{Text: "add the button", Source: "pr"},
+			Followup:     &FollowupText{Text: "add the button"},
 			LastPlanPath: "/run/rounds/001/plan.impl.md",
 		})
 		assertContains(t, got, []string{

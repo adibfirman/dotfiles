@@ -206,8 +206,8 @@ func CheckSpec(old, new string) []string {
 
 // AddFollowupNote adds a dated note under ## Follow-ups.
 // It creates the section at the end of the spec when the section is missing.
-func AddFollowupNote(spec, date, source, text string) string {
-	note := fmt.Sprintf("- %s (%s): %s", date, source, oneLine(text))
+func AddFollowupNote(spec, date, text string) string {
+	note := fmt.Sprintf("- %s: %s", date, oneLine(text))
 	lines := strings.Split(spec, "\n")
 	if start := findHeading(lines, "Follow-ups"); start >= 0 {
 		level, _, _ := heading(lines[start])
