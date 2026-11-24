@@ -395,3 +395,65 @@ export function spaceTarget(runs, spaceList, dir) {
   if (!space) return null;
   return { id: space.id, name: space.name, tooltip: `Go to space ${space.name}` };
 }
+
+/**
+ * The linked worktrees in the text of `git worktree list --porcelain`, as [{ path, branch }]. The first entry
+ * (the main checkout) and the prunable or bare ones are left out. A detached one is named by its short commit.
+ * Same parse as linkedWorktrees in omarchy-spaces/main.js. Returns [] for a non-string.
+ */
+export function parseWorktrees(text) {
+  if (typeof text !== "string") return [];
+  const all = [];
+  for (const block of text.split(/\n\s*\n/)) {
+    const w = {};
+    for (const line of block.split("\n")) {
+      if (line.startsWith("worktree ")) w.path = line.slice(9);
+      else if (line.startsWith("HEAD ")) w.head = line.slice(5);
+      else if (line.startsWith("branch ")) w.branch = line.slice(7).replace(/^refs\/heads\//, "");
+      else if (line.startsWith("prunable")) w.gone = true;
+      else if (line === "bare") w.gone = true;
+    }
+    if (w.path) all.push(w);
+  }
+  return all.slice(1).filter((w) => !w.gone).map((w) => ({ path: w.path, branch: w.branch ?? ((w.head ?? "").slice(0, 7) || "detached") }));
+}
+
+/**
+ * The worktree of a PR's head branch as { kind: "worktree", path, branch, tooltip }. worktrees is
+ * [{ repo, path, branch }] (repo is the repo name). repo is the PR repo (owner/name or name); head is the PR head
+ * branch. Returns null when the list, repo, or head is missing, or nothing matches both repo and branch.
+ */
+export function worktreeTarget(worktrees, repo, head) {
+  if (!Array.isArray(worktrees) || !repo || !head) return null;
+  const name = String(repo).split("/").pop();
+  const w = worktrees.find((x) => x.repo === name && x.branch === head);
+  if (!w) return null;
+  return { kind: "worktree", path: w.path, branch: w.branch, tooltip: `Go to worktree ${w.branch}` };
+}
+
+/**
+ * The id of the first space that has a pane in the worktree path (the pane folder is the path or inside it).
+ * spaceList is spaces() ({ id, tabs, machine }); paneList is panes ({ tab, cwd }). A pane belongs to a space when
+ * the space has a tab with the pane's tab id. Spaces of another computer are skipped. Returns null when none.
+ */
+export function worktreeSpaceId(spaceList, paneList, path) {
+  if (!path) return null;
+  const inside = (cwd) => typeof cwd === "string" && (cwd === path || cwd.startsWith(`${path}/`));
+  for (const s of spaceList ?? []) {
+    if (s.machine != null) continue;
+    const tabs = new Set((s.tabs ?? []).map((t) => t.id));
+    if ((paneList ?? []).some((p) => tabs.has(p.tab) && inside(p.cwd))) return s.id;
+  }
+  return null;
+}
+
+/**
+ * Where the PR detail header's go link leads: the worktree of the PR's head branch, else the run's space
+ * (kind "space"), else null.
+ */
+export function goTarget(runs, spaceList, dir, worktrees, repo, head) {
+  const wt = worktreeTarget(worktrees, repo, head);
+  if (wt) return wt;
+  const sp = spaceTarget(runs, spaceList, dir);
+  return sp ? { kind: "space", ...sp } : null;
+}

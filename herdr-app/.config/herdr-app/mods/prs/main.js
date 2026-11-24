@@ -8,8 +8,8 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, run, closeOverlay } from "herdr";
-import { activity, ago, bodyParts, checkLine, overview, prBase, prState, reviewWord, sortChecks, sortPrs, spaceTarget, stateIcon, timeline } from "./model.js";
+import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
+import { activity, ago, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeSpaceId } from "./model.js";
 import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -144,7 +144,11 @@ export default class Prs extends View {
       // A run on the default branch commits straight to it, so it has no PR.
       const branch = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
       const def = await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+      // Any worktree of the repo lists all its worktrees, so this is the list of the row's repo.
+      const wt = await git(["worktree", "list", "--porcelain"]);
+      const repoName = (item.pr?.repo ?? item.fr?.repo ?? "").split("/").pop();
       local.set(item.key, {
+        worktrees: wt ? parseWorktrees(wt).map((w) => ({ ...w, repo: repoName })) : [],
         cwd, ahead: ahead === null ? null : Number(ahead), branch, base: def ? def.replace(/^origin\//, "") : "main",
         forge: { dir: item.fr.runDir ?? item.fr.dir, main: item.fr.main, ticket: item.fr.ticket, status: item.fr.status ?? null },
       });
@@ -193,9 +197,19 @@ export default class Prs extends View {
 
   // ---------------------------------------------------------------- actions
 
-  // Goes to the run's space and closes the run window like its ×, so cmd-escape reopens it on this tab.
-  goSpace(target) {
-    run("space.select", { id: target.id });
+  // Goes to the PR's worktree (its open space, else a new one) or to the run's space, and closes the run window
+  // like its ×, so cmd-escape reopens it on this tab.
+  goTo(target) {
+    if (target.kind === "worktree") {
+      let id = null;
+      try {
+        id = worktreeSpaceId(spaces(), panes(), target.path);
+      } catch {
+        id = null;
+      }
+      if (id) run("space.select", { id });
+      else run("space.new", { folder: target.path, machine: "" });
+    } else run("space.select", { id: target.id });
     const win = shared("forge.window");
     if (win?.id) {
       try {
@@ -437,13 +451,13 @@ export default class Prs extends View {
     } catch {
       // a failing call hides the Space link
     }
-    const target = spaceTarget(shared("forge.runs"), spaceList, this.run);
+    const target = goTarget(shared("forge.runs"), spaceList, this.run, l?.worktrees ?? [], pr?.repo ?? null, pr?.head ?? null);
     return v_flex().size_full().min_h(0)
       .child(h_flex().h(40).flex_none().px(12).items_center().justify_between().border_b(1).border_color(t.border)
         .child(h_flex().id("prs-back").gap(2).items_center().text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.open = null; this.saveCache(); cx.notify(); }).child(ico("chevron-left", 13)).child("List"))
         .child(h_flex().gap(12).items_center()
-          .when(Boolean(target), (e) => e.child(h_flex().id("prs-space").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().tooltip(target.tooltip).on_click(() => this.goSpace(target)).child("Space").child(ico("layers", 12))))
+          .when(Boolean(target), (e) => e.child(h_flex().id("prs-space").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().tooltip(target.tooltip).on_click(() => this.goTo(target)).child("Space").child(ico("layers", 12))))
           .when(Boolean(pr), (e) => e.child(h_flex().id("prs-gh").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().on_click(() => this.openUrl(pr.url)).child("GitHub").child(ico("external-link", 12))))))
       .child(head)
       .when(Boolean(pr), (e) => e.child(h_flex().flex_none().px(10).gap(2).border_b(1).border_color(t.border)

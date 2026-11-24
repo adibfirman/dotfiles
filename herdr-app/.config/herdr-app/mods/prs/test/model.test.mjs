@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actionStep, activity, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline } from "../model.js";
+import { actionStep, activity, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeTarget, worktreeSpaceId, goTarget } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -248,4 +248,56 @@ test("spaceTarget: each run dir gets its own space, and the same dir gets the sa
   assert.equal(spaceTarget(runs, spaceList, "/runs/a").name, "Alpha");
   assert.equal(spaceTarget(runs, spaceList, "/runs/b").name, "Beta");
   assert.deepEqual(spaceTarget(runs, spaceList, "/runs/a"), spaceTarget(runs, spaceList, "/runs/a"));
+});
+
+const PORCELAIN = [
+  "worktree /w/main\nHEAD aaaaaaaaaaaa\nbranch refs/heads/main",
+  "worktree /w/INT-661\nHEAD bbbbbbbbbbbb\nbranch refs/heads/feat/INT-661",
+  "worktree /w/detached\nHEAD 1234567890ab\ndetached",
+  "worktree /w/old\nHEAD cccccccccccc\nbranch refs/heads/old\nprunable gitdir file points to non-existent location",
+].join("\n\n") + "\n";
+
+test("parseWorktrees: linked entries only, detached by short commit, non-string gives []", () => {
+  assert.deepEqual(parseWorktrees(PORCELAIN), [{ path: "/w/INT-661", branch: "feat/INT-661" }, { path: "/w/detached", branch: "1234567" }]);
+  assert.deepEqual(parseWorktrees(null), []);
+  assert.deepEqual(parseWorktrees(undefined), []);
+});
+
+const wts = [{ repo: "backoffice-v2-be", path: "/w/INT-661", branch: "feat/INT-661" }];
+
+test("worktreeTarget: repo name and head branch match gives the worktree and its tooltip", () => {
+  assert.deepEqual(worktreeTarget(wts, "sambatechno/backoffice-v2-be", "feat/INT-661"), { kind: "worktree", path: "/w/INT-661", branch: "feat/INT-661", tooltip: "Go to worktree feat/INT-661" });
+  assert.equal(worktreeTarget(wts, "backoffice-v2-be", "feat/INT-661").path, "/w/INT-661");
+});
+
+test("worktreeTarget: other repo, other head, or missing input gives null", () => {
+  assert.equal(worktreeTarget(wts, "sambatechno/other-repo", "feat/INT-661"), null);
+  assert.equal(worktreeTarget(wts, "sambatechno/backoffice-v2-be", "feat/OTHER"), null);
+  assert.equal(worktreeTarget(wts, "sambatechno/backoffice-v2-be", ""), null);
+  assert.equal(worktreeTarget(wts, "", "feat/INT-661"), null);
+  assert.equal(worktreeTarget(null, "sambatechno/backoffice-v2-be", "feat/INT-661"), null);
+});
+
+test("worktreeTarget: two repos with the same branch each get their own path", () => {
+  const two = [{ repo: "a", path: "/w/a/X", branch: "feat/X" }, { repo: "b", path: "/w/b/X", branch: "feat/X" }];
+  assert.equal(worktreeTarget(two, "o/a", "feat/X").path, "/w/a/X");
+  assert.equal(worktreeTarget(two, "o/b", "feat/X").path, "/w/b/X");
+});
+
+test("worktreeSpaceId: a pane in the path or a subfolder finds its space, none gives null", () => {
+  const sp = [{ id: "s1", tabs: [{ id: "t1" }] }, { id: "s2", tabs: [{ id: "t2" }] }];
+  assert.equal(worktreeSpaceId(sp, [{ tab: "t1", cwd: "/w/INT-661" }], "/w/INT-661"), "s1");
+  assert.equal(worktreeSpaceId(sp, [{ tab: "t1", cwd: "/elsewhere" }, { tab: "t2", cwd: "/w/INT-661/src" }], "/w/INT-661"), "s2");
+  assert.equal(worktreeSpaceId(sp, [{ tab: "t1", cwd: "/w/INT-6612" }], "/w/INT-661"), null);
+  assert.equal(worktreeSpaceId(sp, [], "/w/INT-661"), null);
+  assert.equal(worktreeSpaceId([{ id: "s3", machine: "other", tabs: [{ id: "t1" }] }], [{ tab: "t1", cwd: "/w/INT-661" }], "/w/INT-661"), null);
+});
+
+test("goTarget: a worktree wins, else the run's space with kind, else null", () => {
+  const runs = [{ dir: "/runs/a", space: "s1" }];
+  const repo = "sambatechno/backoffice-v2-be";
+  assert.equal(goTarget(runs, spaceList, "/runs/a", wts, repo, "feat/INT-661").kind, "worktree");
+  assert.deepEqual(goTarget(runs, spaceList, "/runs/a", wts, repo, "feat/OTHER"), { kind: "space", id: "s1", name: "Alpha", tooltip: "Go to space Alpha" });
+  assert.deepEqual(goTarget(runs, spaceList, "/runs/a", wts, repo, null), { kind: "space", id: "s1", name: "Alpha", tooltip: "Go to space Alpha" });
+  assert.equal(goTarget(null, spaceList, "/runs/a", wts, repo, "feat/OTHER"), null);
 });
