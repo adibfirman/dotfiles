@@ -129,35 +129,35 @@ export function needsCopy(dstExists, srcBytes, dstBytes) {
   return false;
 }
 
-export const LIST_DEFAULT = 200, LIST_MIN = 30, DETAIL_MIN = 100;
+export const DETAIL_DEFAULT = 160, LIST_MIN = 30, DETAIL_MIN = 100;
 
 /**
- * The list height from the text of the prefs file (or null). Anything that is not a finite number above 0
- * (bad JSON, null, a string, 0, a negative) gives LIST_DEFAULT.
+ * The detail height from the text of the prefs file (or null). Anything that is not a finite number above 0
+ * (bad JSON, null, a string, 0, a negative, a file with only `listHeight`) gives DETAIL_DEFAULT.
  */
-export function parseListHeight(raw) {
+export function parseDetailHeight(raw) {
   let v;
   try {
-    v = JSON.parse(raw)?.listHeight;
+    v = JSON.parse(raw)?.detailHeight;
   } catch {
-    return LIST_DEFAULT;
+    return DETAIL_DEFAULT;
   }
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : LIST_DEFAULT;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : DETAIL_DEFAULT;
 }
 
 /**
- * The list height to draw: `want`, kept between LIST_MIN and the room that leaves DETAIL_MIN for the detail.
- * Without a usable `space` only the minimum applies. The wanted value itself is never changed by this call.
+ * The detail height to draw: `want`, at least DETAIL_MIN and at most the room that leaves LIST_MIN for the list.
+ * DETAIL_MIN wins when the room is too small. Without a usable `space` only the minimum applies.
+ * The wanted value itself is never changed by this call.
  */
-export function clampListHeight(want, space) {
-  if (typeof space !== "number" || !Number.isFinite(space) || space <= 0) return Math.max(LIST_MIN, want);
-  const max = Math.max(LIST_MIN, space - DETAIL_MIN);
-  return Math.min(max, Math.max(LIST_MIN, want));
+export function clampDetailHeight(want, space) {
+  if (typeof space !== "number" || !Number.isFinite(space) || space <= 0) return Math.max(DETAIL_MIN, want);
+  return Math.max(DETAIL_MIN, Math.min(want, space - LIST_MIN));
 }
 
-/** The text of the prefs file for a list height. */
-export function listPrefsText(height) {
-  return JSON.stringify({ listHeight: height });
+/** The text of the prefs file for a detail height. */
+export function detailPrefsText(height) {
+  return JSON.stringify({ detailHeight: height });
 }
 
 function text(b, o, n) {

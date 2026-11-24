@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  addLines, clampListHeight, cutNote, firstNew, fitSize, fnv1a, imageSize, isImage, listPrefsText, needsCopy, newRefs, parseListHeight,
-  parseRefs, pasteLine, pasteName, refAction, refPath, sizeLabel, splitLines, viewPath, viewTracker,
+  DETAIL_DEFAULT, DETAIL_MIN, LIST_MIN, addLines, clampDetailHeight, cutNote, detailPrefsText, firstNew, fitSize, fnv1a, imageSize,
+  isImage, needsCopy, newRefs, parseDetailHeight, parseRefs, pasteLine, pasteName, refAction, refPath, sizeLabel, splitLines, viewPath, viewTracker,
 } from "../model.js";
 
 const ref = (over = {}) => ({
@@ -83,34 +83,56 @@ test("needsCopy: no copy, unreadable copy, other length, or a changed byte need 
   assert.equal(needsCopy(true, src, Uint8Array.from([1, 2, 3, 4])), true);
 });
 
-test("parseListHeight gives 200 for null, bad JSON, and values that are not a number above 0", () => {
-  assert.equal(parseListHeight(null), 200);
-  assert.equal(parseListHeight("oops"), 200);
-  assert.equal(parseListHeight("{}"), 200);
-  assert.equal(parseListHeight('{"listHeight":0}'), 200);
-  assert.equal(parseListHeight('{"listHeight":-5}'), 200);
-  assert.equal(parseListHeight('{"listHeight":"300"}'), 200);
-  assert.equal(parseListHeight('{"listHeight":NaN}'), 200);
-  assert.equal(parseListHeight('{"listHeight":null}'), 200);
+test("parseDetailHeight gives 160 for null, a missing key, bad JSON, and values that are not a number above 0", () => {
+  assert.equal(DETAIL_DEFAULT, 160);
+  assert.equal(parseDetailHeight(null), 160);
+  assert.equal(parseDetailHeight("oops"), 160);
+  assert.equal(parseDetailHeight("{}"), 160);
+  assert.equal(parseDetailHeight('{"detailHeight":0}'), 160);
+  assert.equal(parseDetailHeight('{"detailHeight":-5}'), 160);
+  assert.equal(parseDetailHeight('{"detailHeight":"300"}'), 160);
+  assert.equal(parseDetailHeight('{"detailHeight":NaN}'), 160);
+  assert.equal(parseDetailHeight('{"detailHeight":null}'), 160);
 });
 
-test("parseListHeight gives the saved number", () => {
-  assert.equal(parseListHeight('{"listHeight":350}'), 350);
+test("parseDetailHeight gives the saved number", () => {
+  assert.equal(parseDetailHeight('{"detailHeight":220}'), 220);
 });
 
-test("clampListHeight keeps the list between the minimum and the room that leaves 100 px for the detail", () => {
-  assert.equal(clampListHeight(500, 400), 300);
-  assert.equal(clampListHeight(200, 100), 30);
-  assert.equal(clampListHeight(200, 129), 30);
-  assert.equal(clampListHeight(10, 600), 30);
-  assert.equal(clampListHeight(150, 600), 150);
-  assert.equal(clampListHeight(10, 0), 30);
-  assert.equal(clampListHeight(150, NaN), 150);
+test("parseDetailHeight ignores an old file that has only listHeight", () => {
+  assert.equal(parseDetailHeight('{"listHeight":757}'), 160);
 });
 
-test("listPrefsText round trips through parseListHeight", () => {
-  assert.equal(listPrefsText(275), '{"listHeight":275}');
-  assert.equal(parseListHeight(listPrefsText(275)), 275);
+test("clampDetailHeight gives at least the detail minimum", () => {
+  assert.equal(DETAIL_MIN, 100);
+  assert.equal(clampDetailHeight(10, 600), 100);
+  assert.equal(clampDetailHeight(99, 600), 100);
+  assert.equal(clampDetailHeight(100, 600), 100);
+});
+
+test("clampDetailHeight leaves the list at least 30 when the space allows", () => {
+  assert.equal(LIST_MIN, 30);
+  assert.equal(clampDetailHeight(500, 400), 370);
+  assert.equal(clampDetailHeight(370, 400), 370);
+  assert.equal(clampDetailHeight(150, 600), 150);
+});
+
+test("clampDetailHeight lets the detail minimum win when the space is too small", () => {
+  assert.equal(clampDetailHeight(200, 100), 100);
+  assert.equal(clampDetailHeight(200, 129), 100);
+});
+
+test("clampDetailHeight without a usable space applies only the minimum", () => {
+  assert.equal(clampDetailHeight(10, 0), 100);
+  assert.equal(clampDetailHeight(10, NaN), 100);
+  assert.equal(clampDetailHeight(10, undefined), 100);
+  assert.equal(clampDetailHeight(500, 0), 500);
+  assert.equal(clampDetailHeight(150, NaN), 150);
+});
+
+test("detailPrefsText writes the detailHeight key and round trips through parseDetailHeight", () => {
+  assert.equal(detailPrefsText(200), '{"detailHeight":200}');
+  assert.equal(parseDetailHeight(detailPrefsText(275)), 275);
 });
 
 /** A WebP file: RIFF header, then one chunk with its payload from byte 20 on. Padded so every header fits. */
