@@ -4,10 +4,14 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"forge/internal/refs"
 )
+
+// refNumRe matches the number of a reference: digits only.
+var refNumRe = regexp.MustCompile(`^\d+$`)
 
 // refReq is one list of references, with the folder that a relative file path starts from.
 type refReq struct {
@@ -88,9 +92,10 @@ func frontList(text, key string) []string {
 }
 
 // cmdRefs lists the references of a run, or adds some to it.
-// forge refs add <reference>... [--run <dir>] and forge refs list [--run <dir>] [--json].
+// forge refs add <reference>... [--run <dir>], forge refs list [--run <dir>] [--json],
+// and forge refs refresh <n> [--run <dir>].
 func cmdRefs(e Env, args []string, out io.Writer) error {
-	const use = "forge refs add <reference>... [--run <dir>] | forge refs list [--run <dir>] [--json]"
+	const use = "forge refs add <reference>... [--run <dir>] | forge refs list [--run <dir>] [--json] | forge refs refresh <n> [--run <dir>]"
 	if len(args) == 0 {
 		return usagef("%s", use)
 	}
@@ -142,6 +147,33 @@ func cmdRefs(e Env, args []string, out io.Writer) error {
 			fmt.Fprintf(out, "%d. %s: %s (%s)\n", it.N, it.File, it.Title, it.Kind)
 		}
 		return nil
+	case "refresh":
+		f, err := parseArgs(rest, []string{"run"}, nil)
+		if err != nil {
+			return err
+		}
+		if len(f.pos) != 1 || !refNumRe.MatchString(f.pos[0]) {
+			return usagef("%s", use)
+		}
+		if node := e.env("FORGE_NODE"); node != "" && node != "drive" {
+			return refusef("this command is for the user, not for an agent")
+		}
+		run, old, err := e.findRun(f.get("run"))
+		if err != nil {
+			return err
+		}
+		if old {
+			return refusef("an old run is read-only")
+		}
+		n, err := strconv.Atoi(f.pos[0])
+		if err != nil {
+			return usagef("%s", use)
+		}
+		item, err := refs.Refresh(run.Dir, n, e.refDeps())
+		if err != nil {
+			return err
+		}
+		return writeJSON(out, item)
 	}
 	return usagef("%s", use)
 }

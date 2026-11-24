@@ -16,11 +16,11 @@ You do not search the code deeply. The questions agent wrote the questions. The 
 
 ## Step 1: brainstorm first
 
-First read these 3 files with the Read tool, in this order, and follow them as your method:
+First call the `brainstorming` skill with the Skill tool, and follow it as your method. If the Skill tool refuses the call, read these 3 files with the Read tool, in this order, and follow them:
 1. `~/.claude/skills/brainstorming/SKILL.md`
 2. `~/.claude/skills/brainstorming/grilling/SKILL.md`
 3. `~/.claude/skills/brainstorming/domain-modeling/SKILL.md`
-You cannot start this skill with the Skill tool: only the user can. Reading the files is the way. In your output, write the line `METHOD: brainstorming files read`.
+In your output, write the line `METHOD: brainstorming skill` when the call worked, or `METHOD: brainstorming files read` when you read the files.
 
 - Use the method of these files to decide the goal, the scope, and the open points, from the facts and the request.
 - Forge differs from a normal session in these ways. Follow them:

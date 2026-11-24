@@ -836,6 +836,50 @@ func AddFrom(runDir string, refList []string, cwd string, d Deps) ([]Item, error
 	return added, nil
 }
 
+// Refresh fetches reference n again from its saved source, with the same guards as AddFrom.
+// The new copy gets a new number and the old one stays. A failed fetch writes nothing.
+// An unknown number is an error that names it. A source that gives several parts stores all of them;
+// Refresh returns the first new item.
+func Refresh(runDir string, n int, d Deps) (Item, error) {
+	items, err := List(runDir)
+	if err != nil {
+		return Item{}, err
+	}
+	src := ""
+	found := false
+	for _, it := range items {
+		if it.N == n {
+			src = it.Source
+			found = true
+			break
+		}
+	}
+	if !found {
+		return Item{}, fmt.Errorf("no reference %d", n)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return Item{}, err
+	}
+	got, err := fetchAll([]string{src}, cwd, d)
+	if err != nil {
+		return Item{}, err
+	}
+	var added []Item
+	err = withLock(runDir, func() error {
+		var werr error
+		added, werr = writeFetched(runDir, got, d)
+		return werr
+	})
+	if err != nil {
+		return Item{}, err
+	}
+	if len(added) == 0 {
+		return Item{}, fmt.Errorf("reference %d gave no content", n)
+	}
+	return added[0], nil
+}
+
 // withLock takes the lock folder <runDir>/.lock, waits up to 10 s, and removes a lock older than 30 s.
 func withLock(runDir string, fn func() error) error {
 	lock := filepath.Join(runDir, ".lock")

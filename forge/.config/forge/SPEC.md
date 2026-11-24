@@ -319,7 +319,7 @@ hc run --bg --json --name <name> --cwd <folder> --label forge=<run-id>/<round>/<
 
 Models come from `models.md` in the forge home, then `<main>/.forge/models.md`. The defaults: `questions`, `explore`, and `laws` on opus; `fact`, `proof`, `plan`, `code`, `fix`, `review`, `commit`, and `coordinator` on sonnet.
 
-The skills of the explore roles: `questions` and `explore` read the 3 files of the user's `brainstorming` skill and follow them, because only the user can start that skill. Forge differs from a normal session: no recap file, no file under `~/.claude/plans`, no "say yes" step, the result is the questions file or `SPEC.md`, and no agent starts a subagent.
+The skills of the explore roles: `questions` and `explore` call the user's `brainstorming` skill, and read its 3 files when the call is refused. A fact about what the system does comes from the code, and a doc or an ADR of the repo is never proof. Forge differs from a normal session: no recap file, no file under `~/.claude/plans`, no "say yes" step, the result is the questions file or `SPEC.md`, and no agent starts a subagent.
 
 ## References
 
@@ -364,6 +364,7 @@ forge runs [--json]
 forge followup <run> "<text>" [--source qa|pr|user] [--explore me] [--ref <reference>]...
 forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images)
 forge refs list [--run <dir>] [--json]        the references of the run
+forge refs refresh <n> [--run <dir>]   fetch one reference again; the new copy gets a new number
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
 forge chat [--run <dir>] [--open] [--message <text>]   your own Claude in a terminal, with the run as context
 forge rename [--run <dir>] "<title>"   change the title of a run
