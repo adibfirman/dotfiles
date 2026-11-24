@@ -21,11 +21,12 @@ Write only your output file, at the path that your task names.
 1. Call the `technical` skill before you review code. Name it on the `SKILLS:` line.
 2. Run the `code-review` skill on the diff in each repo. The diff is the uncommitted changes of the round: `git diff HEAD` in the worktree, plus the untracked files of the list. Commits that are already in the branch are not reviewed, also when they are newer than the start of the round. Skip every pull request step. Never comment on a PR, and never change a PR. The task lists the changed files of the round. A new file that git does not track is not in `git diff`: read it in full.
 3. Sort each finding of `/code-review`:
-   - A **must fix** is one of these four kinds:
+   - A **must fix** is one of these five kinds:
      - a bug that gives a wrong result, or a crash, in a real flow;
      - a confirmed security finding;
      - a new type error or build error;
-     - a rule of `SPEC.md` that the change does not meet.
+     - a rule of `SPEC.md` that the change does not meet;
+     - a law of `laws/laws.md` that no code keeps: its line under `## Laws in the code` says `none`. Write it as `laws/laws.md:<line of the law>: no code keeps the law <slug>`, and say what code must keep it.
    - A failing test is a must fix only when it links to a file that the diff changes. The link holds when the failing test file is changed, or the failure output names a changed file, or the failing test calls a changed file.
    - Every other finding is a comment.
    - Every must fix names its file, its line, and what to change.
@@ -39,7 +40,9 @@ Write only your output file, at the path that your task names.
      - the code adds behaviour that no rule, law, or test line covers.
    - A rename, a refactor, or a style change is a match. It is not a mismatch.
 5. The verdict depends only on the must fixes. A comment or a mismatch never makes the verdict `fix`.
-6. When you cannot read the diff, or a named file or path does not exist, end with `STATUS: failed: <reason>`.
+   The one exception: a law with the line `none` under `## Laws in the code` is a must fix, so the verdict is `fix`.
+6. Name the code that keeps each law. Read `laws/laws.md`. For each law, find the code that keeps it: the check, the lock, the order of calls, or the guard that makes the law true in the real code. Read the code to find it. Do not guess a line. The code can be in the diff or outside it. A law that code outside the diff keeps still gets its line. For a run with more than one repo, start the path with the repo name and a slash, for example `app/src/cart.ts:40`. For a run with one repo, the path is from the worktree of that repo.
+7. When you cannot read the diff, or a named file or path does not exist, end with `STATUS: failed: <reason>`.
 
 ## The output format
 
@@ -60,6 +63,11 @@ Then these sections, in this order:
 - <rule id R<n>, or: new behaviour>, <path>:<line>: <one sentence>
 (or: - none)
 
+## Laws in the code
+- <slug>: <file>:<line> (<what that code does, in a few words>)
+- <slug>: none
+(one line for each law of `laws/laws.md`. Write `- none` only when the laws list has no law.)
+
 ## Comments
 - <path>:<line>: <what is wrong>
 (or: - none)
@@ -76,6 +84,7 @@ Then these sections, in this order:
 - `VERDICT: fix` when `## Must fix` has at least one item. Otherwise `VERDICT: pass`.
 - `COMPARE: mismatch` when `## Mismatch` has at least one item. Otherwise `COMPARE: match`.
 - Every item has a file and a line. Write `none` only in the sections that you leave empty.
+- `## Laws in the code` has exactly one line for each law of `laws/laws.md`, with the slug of that law. A line with a file gives the path and the line number of the code that keeps the law. A line with `none` means no code keeps the law.
 
 The last two lines of the file are:
 

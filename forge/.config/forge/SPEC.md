@@ -197,11 +197,11 @@ The program checks: the file exists, `## Rules` has at least one `R<n>` line, an
 
 **laws** (opus) reads `SPEC.md` and writes:
 
-- `laws/laws.md`: a section `## Laws` with one line per law, `- <slug> | <title> | R1, R3`, and a section `## Tests` with one line per rule that has no law, `- R2 | <what the test must show>`.
+- `laws/laws.md`: a section `## Laws` with one line per law, `- <slug> | <title> | R1, R3`, and a section `## Tests` with one line per rule that has no law, `- R2 | <what the test must show>`. A law about access has a 4th field `SEC`: `- <slug> | <title> | R5 | SEC`. A line with any other 4th field is a problem.
 - `laws/MODEL.bend`: one shared model. Each invariant is a `def`.
 - `laws/<slug>/LAWS.bend` for each law. It uses the model as `M.<name>`.
 
-A rule gets a law only when it is about order, time, or two actors at the same time. A spec has at most 6 laws. Every other rule becomes a line under `## Tests`. A spec can have 0 laws: then PROVE has no proof node.
+A rule gets a law only when it is about order, time, or two actors at the same time. A rule about access always gets a law, also when it is not about order, time, or two actors. Access means: who can call or see something, a boundary between tenants or users, or a rise in rights. Such a law has the mark `SEC`. A spec has at most 6 laws. When more rules qualify, the SEC laws are kept first and the other rules become test lines. Every other rule becomes a line under `## Tests`. A spec can have 0 laws: then PROVE has no proof node. For a SEC law, the model holds the actors and their rights in the state, and an event for a call by an actor without the right. A SEC rule that the model cannot show becomes a test line, and the agent writes the reason under `## Assumptions`.
 
 The program checks, with no model involved:
 
@@ -260,11 +260,12 @@ The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` ta
    - `VERDICT: pass | fix`, and a section `## Must fix` when the verdict is `fix`.
    - `COMPARE: match | mismatch`, and a section `## Mismatch` when the code breaks a rule or adds a rule that no law or test line covers.
    - `SKILLS: <names, comma separated>`, the skills that the agent called. The program fails the try when the line is missing or does not name `code-review`.
+   - `## Laws in the code`, with one line for each law of `laws/laws.md`: `- <slug>: <file>:<line> (<what the code does>)`, or `- <slug>: none` when no code keeps the law. The file is from the worktree of the repo. With more than one repo in the run, the file starts with the repo name and a slash. The program fails the try when the section is missing while the run has a law, when a law has no line, when a line names a law that is not in the list, when a line has neither form, or when the line number is not above 0. For each file the program checks the repos of the run, not only the repos with changes. A path must not leave the worktree, and symbolic links are resolved before that check. A run with one repo also accepts the file without a leading repo name. A run with more than one repo accepts a file without a repo name when exactly one repo has that file. An absolute path is accepted only inside a worktree of the run. The file must have at least that many lines. A law with `none` needs `VERDICT: fix`: the review writes it as a must fix, `no code keeps the law <slug>`. A law with `none` and `VERDICT: pass` is a failed try. A run with no law needs no section.
    - `fix`: a **fix** node gets the findings. Then tests and review run again.
    - `mismatch`, the first time in a round: the program adds the mismatch to `SPEC.md` under `## Follow-ups`, and runs `laws` and the changed proofs one time. A counterexample there starts a fix node. Then tests and review run again.
    - `mismatch` a second time in the same round: the coordinator is asked first (see "A stop from a result"). A retry runs the review again with its hint. A stop, or an answer that cannot be read, stops the round for the user.
 4. **commit** (sonnet), one node per repo with changes. The agent writes the message in the style of the repo's recent commits and commits every changed file of the round. It writes `PR.md` (a title, `## What`, `## Changes`, `## Tested`). The program then checks: `git status --porcelain` is empty in the worktree, and `HEAD` differs from the HEAD at the start of the commit node. An agent never pushes.
-5. **report** (program) writes `report.md`, in this order: `## Tests not run`, `## Stopped` (when the round stopped), `## What changed` (commits and files per repo), `## Proofs` (each law and its result), `## Coordinator decisions`, `## Steps for you` (collected from the `## Steps for you` section of every node output).
+5. **report** (program) writes `report.md`, in this order: `## Tests not run`, `## Stopped` (when the round stopped), `## What changed` (commits and files per repo), `## Proofs` (each law and its result), `## What the proofs cover` (the limits of a proof, and for each law the code that the last review of the round names for it, or `not named`; with a SEC law the slug has the mark `(SEC)`), `## Coordinator decisions`, `## Steps for you` (collected from the `## Steps for you` section of every node output).
 
 ### The package manager rule
 

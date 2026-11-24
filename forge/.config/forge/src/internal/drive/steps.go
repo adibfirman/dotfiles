@@ -142,13 +142,152 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 	case store.KindPlan:
 		return checkPlan(run, d, r)
 	case store.KindReview:
-		_, problems := judge.ParseReview(text)
+		laws, _, err := lawsList(*run)
+		if err != nil {
+			return "", err
+		}
+		slugs := slugsOf(laws)
+		rv, problems := judge.ParseReview(text)
+		problems = append(problems, judge.CheckLawLines(rv, slugs)...)
 		problems = append(problems, judge.SkillProblems(text)...)
+		problems = append(problems, lawSiteProblems(*run, rv, slugs)...)
 		return strings.Join(problems, "; "), nil
 	case store.KindCommit:
 		return checkCommit(*run, *r, node)
 	}
 	return "", nil
+}
+
+// lawSiteProblems checks each file and line of ## Laws in the code. The file must be in a worktree of a
+// repo of the run, the line must be in the file, and the path must not leave the worktree.
+func lawSiteProblems(run store.Run, rv judge.Review, slugs []string) []string {
+	var problems []string
+	for _, slug := range slugs {
+		site, ok := rv.Laws[slug]
+		if !ok || site.None {
+			continue
+		}
+		path, problem := lawFilePath(run, site.File)
+		if problem != "" {
+			problems = append(problems, fmt.Sprintf("laws in the code: %s names %s, and %s", slug, site.File, problem))
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("laws in the code: %s names %s:%d, and that file is not there", slug, site.File, site.Line))
+			continue
+		}
+		if n := lineCount(data); site.Line > n {
+			problems = append(problems, fmt.Sprintf("laws in the code: %s names %s:%d, and that file has only %d lines", slug, site.File, site.Line, n))
+		}
+	}
+	return problems
+}
+
+// lawRoot is a worktree that a law file can be in: a repo of the run. A run with no repo list has one root,
+// its own worktree, with an empty name.
+type lawRoot struct {
+	name     string
+	worktree string
+}
+
+// lawRoots returns the worktrees of the run.
+func lawRoots(run store.Run) []lawRoot {
+	if len(run.Repos) == 0 {
+		return []lawRoot{{worktree: run.Worktree}}
+	}
+	var out []lawRoot
+	for _, rp := range run.Repos {
+		out = append(out, lawRoot{name: rp.Name, worktree: rp.Worktree})
+	}
+	return out
+}
+
+// lawFilePath returns the path of the file of a law line, and a problem text when the path is not allowed.
+// The roots are the worktrees of the repos of the run. A path with .. is never allowed.
+// With one root, the path is from its worktree. When the file is not there and the path starts with the
+// repo name and a slash, the path without that prefix is tried too.
+// With more than one root, the path starts with the name of a repo of the run. When it does not, the file
+// is accepted only when exactly one repo has that relative file.
+func lawFilePath(run store.Run, file string) (string, string) {
+	roots := lawRoots(run)
+	if filepath.IsAbs(file) {
+		for _, root := range roots {
+			if within(root.worktree, file) {
+				return checkedLawPath(root, file)
+			}
+		}
+		return "", "that path leaves the worktree"
+	}
+	clean := filepath.Clean(file)
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", "that path leaves the worktree"
+	}
+	first, rest, hasRest := strings.Cut(clean, string(filepath.Separator))
+	if len(roots) == 1 {
+		root := roots[0]
+		if isLawFile(filepath.Join(root.worktree, clean)) || root.name == "" || !hasRest || first != root.name {
+			return checkedLawPath(root, clean)
+		}
+		return checkedLawPath(root, rest)
+	}
+	for _, root := range roots {
+		if root.name != "" && root.name == first && hasRest {
+			return checkedLawPath(root, rest)
+		}
+	}
+	var found []lawRoot
+	for _, root := range roots {
+		if isLawFile(filepath.Join(root.worktree, clean)) {
+			found = append(found, root)
+		}
+	}
+	if len(found) == 1 {
+		return checkedLawPath(found[0], clean)
+	}
+	return "", "the path does not start with the name of a repo of the run"
+}
+
+// checkedLawPath returns the real path of rel under the root, with its symbolic links resolved. A path that
+// leads outside the worktree is a problem. A file that is not there is returned as it is, so the caller reports it.
+func checkedLawPath(root lawRoot, rel string) (string, string) {
+	full := rel
+	if !filepath.IsAbs(rel) {
+		full = filepath.Join(root.worktree, rel)
+	}
+	resolved, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		return full, ""
+	}
+	wt, err := filepath.EvalSymlinks(root.worktree)
+	if err != nil {
+		return "", "the worktree cannot be read"
+	}
+	if !within(wt, resolved) {
+		return "", "that path leaves the worktree"
+	}
+	return resolved, ""
+}
+
+// isLawFile reports whether the path is a file, not a folder.
+func isLawFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// within reports whether the path p is the root or a path under it.
+func within(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// lineCount returns the number of lines of a file. A last line without a line break counts as a line.
+func lineCount(data []byte) int {
+	n := strings.Count(string(data), "\n")
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		n++
+	}
+	return n
 }
 
 // checkExplore compares the new spec with the spec from the start of the node.

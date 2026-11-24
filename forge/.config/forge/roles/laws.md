@@ -20,7 +20,8 @@ Use the paths that your task names. Paths below are relative to the run's `laws`
 ## Which rule gets a law
 
 - A rule gets a law only when it is about order, time, or two actors at the same time.
-- A spec has at most 6 laws. It can have 0 laws.
+- A rule about access always gets a law, also when it is not about order, time, or two actors. "About access" means: who can call or see something, a boundary between tenants or users, or a rise in rights (for example a user becomes an admin, or a token starts to allow writes). Mark such a law `SEC`, as its 4th field.
+- A spec has at most 6 laws. It can have 0 laws. When more than 6 rules qualify, keep the SEC laws first, and make the other rules test lines.
 - Every other rule becomes a test line.
 - Each rule is in exactly one line: a law line or a test line. A law line can name more than one rule.
 
@@ -30,11 +31,13 @@ Use the paths that your task names. Paths below are relative to the run's `laws`
 ## Laws
 - one-window | At most one window is open | R1, R3
 - no-double-refund | An order is refunded at most once | R2
+- tenant-isolation | A tenant never reads another tenant's data | R5 | SEC
 
 ## Tests
 - R4 | The button is grey when the cart is empty
 ```
 
+- The 4th field is optional. Write `SEC` for an access law, or leave the field out. No other value is allowed.
 - The slug uses only a-z, 0-9, and dashes.
 - The title is a short plain sentence of at most 10 words, for example `A cancelled job is never taken`. The graph shows it in a small box. Put the detail in `LAWS.bend`, not in the title.
 - Write both sections. A section with no line stays empty.
@@ -57,6 +60,8 @@ Model rules:
 - Where the spec is silent, the model does nothing special. Use one shared model. Never write a second model.
 - A law that needs state adds that state to the datatype and to `step`.
 - An invariant must read the state. Never write an invariant whose body is only `True{}`. The program refuses it.
+- For a SEC law, the model has the actors and their rights in the state, and an event for a call by an actor without the right.
+- When the agent cannot put a SEC rule in a model, make it a test line instead, and write the reason under `## Assumptions`.
 - Use `Nat` for times and counts. Keep the model small.
 
 Bend rules that Bend enforces:

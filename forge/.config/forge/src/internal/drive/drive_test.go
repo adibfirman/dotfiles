@@ -41,6 +41,9 @@ const noLawsText = "## Laws\n- none\n\n## Tests\n- R1 | the draft keeps its row\
 // oneLawText has one law that uses one invariant of the model.
 const oneLawText = "## Laws\n- draft-keeps-row | Draft file keeps its row | R1\n\n## Tests\n- R2 | the name shows\n"
 
+// lawsInCode is the section of a review that finds the code of draft-keeps-row in x.txt, which writeCode makes.
+const lawsInCode = "## Laws in the code\n- draft-keeps-row: x.txt:1 (the row is written)\n\n## Comments\n- none\n"
+
 // planText has one task in repo app and no test command, so the test command comes from the config.
 const planText = `## Tasks
 ### T1: Add the row
@@ -444,7 +447,7 @@ func TestHappyPath(t *testing.T) {
 	e.writeCode()
 	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
 	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\n"+lawsInCode+"STATUS: done\n")
 	e.tick()
 	e.commitAll()
 	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")

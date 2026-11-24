@@ -7,6 +7,8 @@ package judge
 import (
 	"fmt"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -21,10 +23,12 @@ var (
 )
 
 // Law is one law of the spec: a slug, a title, and the rules it proves.
+// Sec is true for an access law, the law whose line has the 4th field SEC.
 type Law struct {
 	Slug  string
 	Title string
 	Rules []string
+	Sec   bool
 }
 
 // TestLine is one rule that has no law, and what its test must show.
@@ -67,12 +71,26 @@ type Plan struct {
 
 // Review is the parsed form of a review output.
 // Skills lists the skill names of the SKILLS: line, in lower case.
+// HasLaws is true when the output has the section ## Laws in the code. Laws holds its lines by slug.
 type Review struct {
 	Verdict  string
 	MustFix  string
 	Compare  string
 	Mismatch string
 	Skills   []string
+	HasLaws  bool
+	Laws     map[string]LawSite
+}
+
+// reviewLabels are the labels of a review output that the readers of a section skip.
+var reviewLabels = map[string]bool{"VERDICT": true, "COMPARE": true, "SKILLS": true, "SUMMARY": true, "STATUS": true}
+
+// LawSite is where a review says the code keeps one law.
+// None is true when the review says that no code keeps the law. Then File and Line are empty.
+type LawSite struct {
+	File string
+	Line int
+	None bool
 }
 
 // Label returns the value of a `LABEL: value` line.
@@ -231,7 +249,8 @@ func AddFollowupNote(spec, date, text string) string {
 }
 
 // ParseLaws reads the laws and the test lines of a laws.md file.
-// It returns a problem for each bad line, a bad slug, a duplicate slug, and more than 6 laws.
+// It returns a problem for each bad line, a bad slug, a duplicate slug, a 4th field other than SEC,
+// and more than 6 laws. A 4th field SEC marks an access law. Without it a law line has 3 fields.
 func ParseLaws(text string) ([]Law, []TestLine, []string) {
 	var laws []Law
 	var tests []TestLine
@@ -242,10 +261,18 @@ func ParseLaws(text string) ([]Law, []TestLine, []string) {
 		problems = append(problems, "laws.md has no ## Laws section")
 	} else {
 		for _, line := range listLines(body) {
-			parts := strings.SplitN(line, "|", 3)
+			parts := strings.SplitN(line, "|", 4)
 			if len(parts) < 3 {
 				problems = append(problems, "bad law line: "+line)
 				continue
+			}
+			sec := false
+			if len(parts) == 4 {
+				if !strings.EqualFold(strings.TrimSpace(parts[3]), "SEC") {
+					problems = append(problems, "bad law mark, the 4th field must be SEC: "+line)
+					continue
+				}
+				sec = true
 			}
 			slug, title := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 			switch {
@@ -257,7 +284,7 @@ func ParseLaws(text string) ([]Law, []TestLine, []string) {
 				problems = append(problems, "law "+slug+" has no title")
 			default:
 				seen[slug] = true
-				laws = append(laws, Law{Slug: slug, Title: title, Rules: splitRules(parts[2])})
+				laws = append(laws, Law{Slug: slug, Title: title, Rules: splitRules(parts[2]), Sec: sec})
 			}
 		}
 	}
@@ -376,7 +403,93 @@ func ParseReview(text string) (Review, []string) {
 	if v, ok := LastLabel(text, "SKILLS"); ok {
 		r.Skills = splitSkills(v)
 	}
+	r.Laws = map[string]LawSite{}
+	body, hasLaws := maskedSection(text, "Laws in the code")
+	r.HasLaws = hasLaws
+	for _, line := range listLines(body) {
+		slug, rest, found := strings.Cut(plainTitle(line), ":")
+		slug, rest = strings.TrimSpace(slug), strings.TrimSpace(rest)
+		// The last lines SUMMARY and STATUS come after the last section, so they can sit in its body.
+		if reviewLabels[strings.ToUpper(slug)] {
+			continue
+		}
+		site, ok := parseLawSite(rest)
+		if !found || !slugRe.MatchString(slug) || !ok {
+			problems = append(problems, "bad line under ## Laws in the code: "+line)
+			continue
+		}
+		if _, dup := r.Laws[slug]; dup {
+			problems = append(problems, "## Laws in the code has two lines for law "+slug)
+			continue
+		}
+		r.Laws[slug] = site
+	}
 	return r, problems
+}
+
+// parseLawSite reads the value after the colon of a law line: none, or file:line with a text after it.
+// It returns false when the line has neither form, or when the line number is not above 0.
+func parseLawSite(rest string) (LawSite, bool) {
+	if w := strings.Fields(rest); len(w) > 0 && strings.EqualFold(strings.TrimSuffix(w[0], "."), "none") {
+		return LawSite{None: true}, true
+	}
+	ref := rest
+	if i := strings.IndexAny(rest, " \t"); i >= 0 {
+		ref = rest[:i]
+	}
+	ref = strings.Trim(ref, "`")
+	i := strings.LastIndex(ref, ":")
+	if i <= 0 || i == len(ref)-1 {
+		return LawSite{}, false
+	}
+	n, err := strconv.Atoi(ref[i+1:])
+	if err != nil || n <= 0 {
+		return LawSite{}, false
+	}
+	return LawSite{File: ref[:i], Line: n}, true
+}
+
+// CheckLawLines returns the problems of the section ## Laws in the code, for the slugs of the laws.
+// A line for a name that is not a law is a problem, also with no law.
+// With no law, the section is not needed. With a law, the section must have one line for each law.
+// A law with the line none needs the verdict fix.
+func CheckLawLines(r Review, slugs []string) []string {
+	var problems []string
+	known := map[string]bool{}
+	for _, s := range slugs {
+		known[s] = true
+	}
+	var names []string
+	for name := range r.Laws {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if !known[name] {
+			problems = append(problems, "## Laws in the code names a law that is not in laws.md: "+name)
+		}
+	}
+	if len(slugs) == 0 {
+		return problems
+	}
+	if !r.HasLaws {
+		return append(problems, "the review has no ## Laws in the code section")
+	}
+	noCode := false
+	for _, s := range slugs {
+		site, ok := r.Laws[s]
+		if !ok {
+			problems = append(problems, "## Laws in the code has no line for law "+s)
+			continue
+		}
+		if site.None {
+			noCode = true
+		}
+	}
+	if noCode && r.Verdict != "fix" {
+		problems = append(problems, "a law has no code, so the verdict must be fix")
+	}
+	return problems
 }
 
 // hasItems reports whether a section body has an item other than none.

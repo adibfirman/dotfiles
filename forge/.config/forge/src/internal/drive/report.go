@@ -223,6 +223,7 @@ func buildReport(run store.Run, r store.Round) string {
 	}
 	writeSection(&b, "What changed", whatChanged(run, r))
 	writeSection(&b, "Proofs", proofLines(run))
+	writeCover(&b, run, r)
 	writeSection(&b, "Coordinator decisions", decisionLines(r))
 	// The Steps for you section is left out when no step is left for the user.
 	if steps := stepsForYou(run, r); len(steps) > 0 {
@@ -241,6 +242,44 @@ func writeSection(b *strings.Builder, title string, items []string) {
 		fmt.Fprintf(b, "- %s\n", it)
 	}
 	b.WriteString("\n")
+}
+
+// writeCover writes the section ## What the proofs cover. Each law shows the code that the last review
+// of the round names for it. A law with no such line shows "not named", as in a round from before this check.
+func writeCover(b *strings.Builder, run store.Run, r store.Round) {
+	laws, _, err := lawsList(run)
+	b.WriteString("## What the proofs cover\n")
+	switch {
+	case err != nil:
+		fmt.Fprintf(b, "- could not read laws.md: %s\n", err.Error())
+	case len(laws) == 0:
+		b.WriteString("This run has no law.\n")
+	default:
+		b.WriteString("- A law is proved on a small model of the rules, for every order of the events in that model. The proof does not read the code.\n")
+		b.WriteString("- The review names the code that keeps each law:\n")
+		text, readErr := readOptional(run.OutPath(r.N, "review"))
+		if readErr != nil {
+			text = ""
+		}
+		rv, _ := judge.ParseReview(text)
+		for _, l := range laws {
+			name := l.Slug
+			if l.Sec {
+				name += " (SEC)"
+			}
+			site, ok := rv.Laws[l.Slug]
+			switch {
+			case !ok:
+				fmt.Fprintf(b, "  - %s: not named\n", name)
+			case site.None:
+				fmt.Fprintf(b, "  - %s: none\n", name)
+			default:
+				fmt.Fprintf(b, "  - %s: %s:%d\n", name, site.File, site.Line)
+			}
+		}
+	}
+	b.WriteString("- A test line is checked by the tests of the plan, not by a proof.\n")
+	b.WriteString("- Behaviour that the spec does not name has no proof and no test line.\n\n")
 }
 
 // testsNotRun lists the repos whose tests did not run, with the reason.

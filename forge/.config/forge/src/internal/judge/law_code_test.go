@@ -1,0 +1,121 @@
+package judge
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestParseLawsSecMark checks the 4th field of a law line: SEC marks an access law, and any other value is a problem.
+func TestParseLawsSecMark(t *testing.T) {
+	tests := []struct {
+		name        string
+		text        string
+		wantLaws    int
+		wantSec     bool
+		wantProblem string
+	}{
+		{name: "SEC field", text: "## Laws\n- tenant-isolation | A tenant never reads another tenant's data | R5 | SEC\n", wantLaws: 1, wantSec: true},
+		{name: "three fields", text: "## Laws\n- one-window | At most one window is open | R1\n", wantLaws: 1},
+		{name: "SEC in another case", text: "## Laws\n- one-window | At most one window is open | R1 |  sec \n", wantLaws: 1, wantSec: true},
+		{name: "other 4th field", text: "## Laws\n- one-window | At most one window is open | R1 | ACCESS\n", wantProblem: "bad law mark, the 4th field must be SEC"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			laws, _, problems := ParseLaws(tt.text)
+			if len(laws) != tt.wantLaws {
+				t.Fatalf("got %d laws, want %d", len(laws), tt.wantLaws)
+			}
+			if tt.wantLaws == 1 && laws[0].Sec != tt.wantSec {
+				t.Errorf("Sec = %v, want %v", laws[0].Sec, tt.wantSec)
+			}
+			if tt.wantLaws == 1 && len(laws[0].Rules) != 1 {
+				t.Errorf("rules = %q, want one rule without the mark", laws[0].Rules)
+			}
+			if tt.wantProblem == "" && len(problems) != 0 {
+				t.Errorf("got problems %q, want none", problems)
+			}
+			if tt.wantProblem != "" && !containsProblem(problems, tt.wantProblem) {
+				t.Errorf("problems %q do not contain %q", problems, tt.wantProblem)
+			}
+		})
+	}
+}
+
+// TestParseReviewLawsSection checks the lines of ## Laws in the code: a file with a line, or none.
+func TestParseReviewLawsSection(t *testing.T) {
+	text := "VERDICT: fix\nCOMPARE: match\n## Must fix\n- x.go:1: fix it\n## Laws in the code\n" +
+		"- one-window: app/cart.go:40 (the lock)\n- no-double: none\n## Comments\n- none\nSUMMARY: ok\nSTATUS: done\n"
+	r, problems := ParseReview(text)
+	if len(problems) != 0 {
+		t.Fatalf("got problems %q, want none", problems)
+	}
+	if !r.HasLaws {
+		t.Fatal("HasLaws = false, want true")
+	}
+	if got := r.Laws["one-window"]; got != (LawSite{File: "app/cart.go", Line: 40}) {
+		t.Errorf("one-window = %+v, want app/cart.go:40", got)
+	}
+	if !r.Laws["no-double"].None {
+		t.Errorf("no-double = %+v, want None", r.Laws["no-double"])
+	}
+}
+
+// TestParseReviewLawsSectionProblems checks the bad forms of a line under ## Laws in the code.
+func TestParseReviewLawsSectionProblems(t *testing.T) {
+	tests := []struct {
+		name        string
+		line        string
+		wantProblem string
+	}{
+		{name: "no line number", line: "- one-window: cart.go", wantProblem: "bad line under ## Laws in the code"},
+		{name: "line zero", line: "- one-window: cart.go:0 (x)", wantProblem: "bad line under ## Laws in the code"},
+		{name: "two lines for one law", line: "- one-window: cart.go:1 (x)\n- one-window: cart.go:2 (y)", wantProblem: "has two lines for law one-window"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, problems := ParseReview("VERDICT: pass\nCOMPARE: match\n## Laws in the code\n" + tt.line + "\n")
+			if !containsProblem(problems, tt.wantProblem) {
+				t.Errorf("problems %q do not contain %q", problems, tt.wantProblem)
+			}
+		})
+	}
+}
+
+// TestCheckLawLines checks the section against the laws of laws.md.
+func TestCheckLawLines(t *testing.T) {
+	tests := []struct {
+		name        string
+		text        string
+		slugs       []string
+		wantProblem string
+	}{
+		{name: "no law and no section", text: "VERDICT: pass\nCOMPARE: match\n", slugs: nil},
+		{name: "no law and a line", text: "VERDICT: pass\nCOMPARE: match\n## Laws in the code\n- ghost: x.go:1 (x)\n", slugs: nil, wantProblem: "names a law that is not in laws.md: ghost"},
+		{name: "law and no section", text: "VERDICT: pass\nCOMPARE: match\n", slugs: []string{"one-window"}, wantProblem: "the review has no ## Laws in the code section"},
+		{name: "law without a line", text: "VERDICT: pass\nCOMPARE: match\n## Laws in the code\n- other: x.go:1 (x)\n", slugs: []string{"one-window"}, wantProblem: "has no line for law one-window"},
+		{name: "unknown slug", text: "VERDICT: pass\nCOMPARE: match\n## Laws in the code\n- one-window: x.go:1 (x)\n- ghost: x.go:1 (x)\n", slugs: []string{"one-window"}, wantProblem: "names a law that is not in laws.md: ghost"},
+		{name: "none with verdict pass", text: "VERDICT: pass\nCOMPARE: match\n## Laws in the code\n- one-window: none\n", slugs: []string{"one-window"}, wantProblem: "a law has no code, so the verdict must be fix"},
+		{name: "none with verdict fix", text: "VERDICT: fix\nCOMPARE: match\n## Must fix\n- laws.md:1: no code keeps the law one-window\n## Laws in the code\n- one-window: none\n", slugs: []string{"one-window"}},
+		{name: "code with verdict pass", text: "VERDICT: pass\nCOMPARE: match\n## Laws in the code\n- one-window: x.go:1 (x)\n", slugs: []string{"one-window"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, _ := ParseReview(tt.text)
+			problems := CheckLawLines(r, tt.slugs)
+			if tt.wantProblem == "" && len(problems) != 0 {
+				t.Errorf("got problems %q, want none", problems)
+			}
+			if tt.wantProblem != "" && !containsProblem(problems, tt.wantProblem) {
+				t.Errorf("problems %q do not contain %q", problems, tt.wantProblem)
+			}
+		})
+	}
+}
+
+// TestParseReviewSummaryAfterLawsSection checks that the SUMMARY and STATUS lines after the section are not a bad line.
+func TestParseReviewSummaryAfterLawsSection(t *testing.T) {
+	_, problems := ParseReview("VERDICT: pass\nCOMPARE: match\n## Laws in the code\n- one-window: x.go:1 (x)\nSUMMARY: ok\nSTATUS: done\n")
+	if strings.Contains(strings.Join(problems, ";"), "bad line") {
+		t.Errorf("SUMMARY or STATUS read as a law line: %q", problems)
+	}
+}

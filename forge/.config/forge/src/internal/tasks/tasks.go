@@ -395,6 +395,7 @@ func Review(in ReviewInput) string {
 	}
 	fmt.Fprintf(&b, "\nSpec: %s\n", in.SpecPath)
 	fmt.Fprintf(&b, "Laws list: %s\n", in.LawsPath)
+	b.WriteString("Name the code that keeps each law of the laws list, under the section ## Laws in the code, as the role file says.\n")
 	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
 	fmt.Fprintf(&b, "Test result: %s\n", in.Tests.Status)
 	if in.Tests.Reason != "" {
