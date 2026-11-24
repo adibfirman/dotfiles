@@ -4,8 +4,8 @@
 // Confluence page, JIRA-123, or a file or image path, one per line, then Add. A failed add keeps the typed text.
 // The list, the selected row, and the run are kept in shared "refs.cache" for this run: a reopened panel draws them
 // at once. The pure rules (parsing, splitting, labels) live in ./model.js.
-import { View, div, image, v_resizable, resizable_panel } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
+import { View, div, image } from "gpui-kit";
+import { v_flex, h_flex, TextView, TextareaState, Textarea, v_resizable, resizable_panel } from "gpui-base";
 import { theme, exec, readTextFile, home, shared, setShared, window, props as given } from "herdr";
 import * as fs from "fs/promises";
 import { DETAIL_MIN, LIST_DEFAULT, LIST_MIN, addLines, clampListHeight, cutNote, firstNew, fitSize, imageSize, listPrefsText, needsCopy, parseListHeight, parseRefs, pasteLine, pasteName, refAction, refPath, sizeLabel, splitLines, viewPath, viewTracker } from "./model.js";
