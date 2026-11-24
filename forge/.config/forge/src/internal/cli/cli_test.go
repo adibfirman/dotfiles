@@ -565,6 +565,33 @@ func TestUnknownCommandExitsTwo(t *testing.T) {
 	}
 }
 
+// TestNeedsUserOnlyForExploreInModeMe checks that a running explore node in mode me needs the user, and that a
+// running questions or fact node does not. A stopped round always needs the user.
+func TestNeedsUserOnlyForExploreInModeMe(t *testing.T) {
+	running := func(id string, kind store.NodeKind) store.Round {
+		return store.Round{N: 1, Status: store.RoundRunning, Nodes: []store.Node{{ID: id, Kind: kind, Status: store.NodeRunning}}}
+	}
+	cases := []struct {
+		name  string
+		run   store.Run
+		round store.Round
+		want  bool
+	}{
+		{"explore in mode me", store.Run{Explore: "me"}, running("explore", store.KindExplore), true},
+		{"explore in mode auto", store.Run{Explore: "auto"}, running("explore", store.KindExplore), false},
+		{"questions in mode me", store.Run{Explore: "me"}, running("questions", store.KindQuestions), false},
+		{"fact in mode me", store.Run{Explore: "me"}, running("fact-r1-q1", store.KindFact), false},
+		{"stopped round", store.Run{Explore: "auto"}, store.Round{N: 1, Status: store.RoundStopped}, true},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := needsUser(tt.run, tt.round, true); got != tt.want {
+				t.Fatalf("needsUser = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestPickTitleOrder checks that the title comes from the flag, then the front matter, then the heading, then the first words.
 func TestPickTitleOrder(t *testing.T) {
 	cases := []struct {

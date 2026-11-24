@@ -49,11 +49,13 @@ type Spec struct {
 }
 
 // Task is one task of a plan, with the full text of the task in Body.
+// After lists the ids of the tasks that this task needs, from its After: line.
 type Task struct {
 	ID    string
 	Title string
 	Repo  string
 	Files []string
+	After []string
 	Body  string
 }
 
@@ -64,11 +66,13 @@ type Plan struct {
 }
 
 // Review is the parsed form of a review output.
+// Skills lists the skill names of the SKILLS: line, in lower case.
 type Review struct {
 	Verdict  string
 	MustFix  string
 	Compare  string
 	Mismatch string
+	Skills   []string
 }
 
 // Label returns the value of a `LABEL: value` line.
@@ -315,6 +319,9 @@ func ParsePlan(text string) (Plan, []string) {
 		}
 		task.Repo = repo
 		task.Files = splitFiles(files)
+		if after, ok := FirstLabel(body, "After"); ok {
+			task.After = splitIDs(after)
+		}
 		plan.Tasks = append(plan.Tasks, task)
 	}
 	if len(plan.Tasks) == 0 {
@@ -365,6 +372,9 @@ func ParseReview(text string) (Review, []string) {
 	}
 	if r.Compare == "match" && hasItems(r.Mismatch) {
 		problems = append(problems, "COMPARE is match but ## Mismatch has items")
+	}
+	if v, ok := LastLabel(text, "SKILLS"); ok {
+		r.Skills = splitSkills(v)
 	}
 	return r, problems
 }

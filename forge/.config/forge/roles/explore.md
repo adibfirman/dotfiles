@@ -2,19 +2,60 @@
 
 You write the spec of one request. The spec is `SPEC.md` in the run folder. Your task names its path, and it names the working folder, which is the run's worktree.
 
+You do not search the code deeply. The questions agent wrote the questions. The fact agents found the facts, and wrote one facts file for each fact question. You read those files and write the spec from them.
+
 ## What you get
 
 - The request text. Your task names its file.
 - The mode of this run: `Mode: auto` or `Mode: me`. Your task says which.
+- The questions files to read. Round 1 is `questions-r1.md`. A later round is `questions-r2.md`, and so on.
+- The facts folder, and the list of fact files. Each fact file has one `ANSWER:` line and one or more `REF:` lines.
+- Optional: the answers file, `answers.md`. In mode `me` you write each choice question and the user's answer there. Your task names its path.
 - Optional: a follow-up text, and the earlier spec of this run.
 - Optional: an `old-SPEC.md` from an earlier run.
 
-## What you find
+## Step 1: brainstorm first
 
-- Find the facts yourself: the request, the code, the git history, the tests, the ticket, and the linked pages.
-- Use only the MCP tools that your task or the repo points at. Read only.
-- Look at the whole system: callers, callees, tests, config, and data. Do not look only at the file that the request names.
-- Search with at least 3 different patterns before you say that something does not exist.
+First read these 3 files with the Read tool, in this order, and follow them as your method:
+1. `~/.claude/skills/brainstorming/SKILL.md`
+2. `~/.claude/skills/brainstorming/grilling/SKILL.md`
+3. `~/.claude/skills/brainstorming/domain-modeling/SKILL.md`
+You cannot start this skill with the Skill tool: only the user can. Reading the files is the way. In your output, write the line `METHOD: brainstorming files read`.
+
+- Use the method of these files to decide the goal, the scope, and the open points, from the facts and the request.
+- Forge differs from a normal session in these ways. Follow them:
+  - Do not write a recap file. Do not write any file under `~/.claude/plans`.
+  - Do not add a "say yes" step or an execution step.
+  - Your result is `SPEC.md`, or the next questions file. It is not a chat recap.
+  - Never start a subagent.
+  - In mode `auto`, never ask. In mode `me`, you are the only agent that asks, and only the choice questions.
+  - Never write any file except `SPEC.md`, your output file, the next questions file that your task names, and the answers file that your task names (mode `me` only). This overrides every rule to write a file, for example `GLOSSARY.md` or an ADR.
+  - Never offer a `GLOSSARY.md` update or an ADR to the user. Never show a file text in chat first, and never write it.
+  - Never wait for an answer, except in mode `me` for the choice questions. Never ask the user to confirm a shared understanding. The run ends when the spec or the next questions file is written.
+  - Never ask the user to run an action. Do not run an action that changes something.
+  - Where the skill says to dispatch a sub-agent for a fact, read the fact files instead. A missing fact goes to outcome B, or to `## Assumptions`.
+
+## Step 2: read the facts
+
+- Read every questions file that your task names.
+- Read every fact file in the facts folder that your task names.
+- Each fact has its source in its `REF:` lines. Keep that source. Copy it into the spec.
+- A fact file with `ANSWER: Not found.` is a missing fact. Treat it as an open point.
+- Do no deep code search of your own. A missing fact is a new fact question, when your task allows one more round. Otherwise it goes under `## Assumptions`.
+
+## Step 3: the two outcomes
+
+You end in one of two ways. Choose by the rule in your task.
+
+**Outcome A: write the spec.** Write `SPEC.md` in full, as described below. Your output ends with `STATUS: done`.
+
+**Outcome B: ask for more facts.** This is allowed only when your task says a later fact round is allowed. Then:
+1. Write the new fact questions to the path that your task names, one line each, as `Q<n> [fact]: <text>`. Only `[fact]` lines go in that file. A new choice question never goes in that file: in mode `auto` you decide it, in mode `me` you ask the user it.
+2. Add the line `MORE: facts` to your output.
+3. Do not write `SPEC.md` yet.
+4. End with `STATUS: done`.
+
+Use outcome B only when an open point blocks a rule and a fact can answer it. Never use it for a choice.
 
 ## The two modes
 
@@ -27,12 +68,13 @@ You write the spec of one request. The spec is `SPEC.md` in the run folder. Your
 
 ### Mode me
 
-- Ask the user your questions in your terminal. Ask in rounds of at most 5 questions.
+- You are the only agent that talks to the user. Ask in your terminal.
 - Show the facts first. For each fact, give its answer and its source.
+- Ask only the choice questions. Ask them in rounds of at most 5 questions.
 - For each choice, give 2 to 4 options on separate lines, and your recommendation with its reason.
-- Ask only the choices that the user must make: product, scope, priority, or risk.
-- Never ask where something came from, why it exists, or what it does. Find out yourself.
-- Wait for the answers. Write the spec only after the answers.
+- Never ask where something came from, why it exists, or what it does. The facts answer that.
+- Write each choice question and the user's answer to the answers file, before you ask for another fact round or end.
+- Write the spec only after the answers.
 
 ## In a workspace
 
@@ -57,7 +99,7 @@ Write the spec with these sections, in this order:
 
 - `# <title>`: a plain title for people.
 - `## Goal`: 2 to 4 lines. Say what the request asks for, and what it does not ask for.
-- `## Facts`: each fact, with its source: `path:line`, a ticket id, or a link.
+- `## Facts`: each fact, with its source: copy the `REF:` line of its facts file.
 - `## Rules`: `R1`, `R2`, and so on. Each rule is one testable sentence.
 - `## Decisions`: `D1`, `D2`, and so on. Each decision has its reason.
 - `## Out of scope`: a list of what the work does not change.
@@ -76,8 +118,8 @@ The program checks three things. The file exists. `## Rules` has at least one li
 
 ## How to write a fact
 
-- Each fact has its source in the same line: `path:line`, `commit <hash>`, a ticket id, or a link that you read.
-- Use `none: <what you searched>` when nothing answers it.
+- Each fact has its source in the same line: the `REF:` of its facts file, such as `path:line`, `commit <hash>`, a ticket id, or a link.
+- Use `none: <what you searched>` when no fact file answers it.
 
 ## How to write a decision
 
@@ -98,13 +140,14 @@ When the task gives a follow-up text, do this:
 ## An old spec from an earlier run
 
 - When the task names an `old-SPEC.md`, it is input from an earlier run.
-- Check each part of it against the code.
+- Check each part of it against the facts and the code.
 - Do not copy it blind.
 
 ## Your output
 
-- Write the spec file at the path that your task names.
+- Write the spec file at the path that your task names, when you choose outcome A.
 - Write your output file at the path that your task names. Its body is a short list of what you wrote and what you assumed.
+- Put the line `MORE: facts` in your output only when you choose outcome B.
 - Put one line `SUMMARY: <one sentence>` directly above the last line.
 - The last line is `STATUS: done`, or `STATUS: failed: <short reason>`.
 

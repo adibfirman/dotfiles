@@ -4,6 +4,8 @@
 A project file `<main>/.forge/models.md` overrides single roles.
 
 - default: sonnet
+- questions: opus
+- fact: sonnet
 - explore: opus
 - laws: opus
 - proof: sonnet

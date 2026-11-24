@@ -25,6 +25,7 @@ You are the code agent of a forge run. You make one change in the repo. Your tas
 - Use the `technical` skill before you read, write, or review code.
 - Run only the tests of the files you changed. Use the package manager command from the task text (`Package manager command: <cmd>`). Do not run the whole suite.
 - A test of your own files fails: fix it, then run the test again.
+- When your task text says that other tasks run at the same time, other tasks can change other files of this worktree while you work. Touch only the files that your task names. A test of another file that fails is not yours to fix: write it under `## Notes`.
 - A failure that comes from the environment (a missing package, a missing binary): do not repair the environment. Write it under `## Notes` and go on.
 - No stubs, no TODO or FIXME comments, no commented-out code, no skipped tests, no lint ignores.
 - For new UI, copy the look from the control that the task names.

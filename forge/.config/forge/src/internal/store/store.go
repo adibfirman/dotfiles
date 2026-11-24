@@ -42,6 +42,10 @@ var StepOrder = []Step{StepExplore, StepProve, StepPlan, StepExecute}
 type NodeKind string
 
 const (
+	// KindQuestions lists the questions of the EXPLORE step.
+	KindQuestions NodeKind = "questions"
+	// KindFact finds the answer to one fact question.
+	KindFact NodeKind = "fact"
 	// KindExplore is the explore node of the EXPLORE step.
 	KindExplore NodeKind = "explore"
 	// KindLaws writes the laws and the shared model.
@@ -384,6 +388,27 @@ func (r Run) PRPath(n int) string { return filepath.Join(r.RoundDir(n), "PR.md")
 
 // ReportPath returns the path of the report of round n.
 func (r Run) ReportPath(n int) string { return filepath.Join(r.RoundDir(n), "report.md") }
+
+// ExploreDir returns the folder that holds the files of the EXPLORE step.
+func (r Run) ExploreDir() string { return filepath.Join(r.Dir, "explore") }
+
+// QuestionsPath returns the questions file of fact round k, for example explore/questions-r1.md.
+func (r Run) QuestionsPath(k int) string {
+	return filepath.Join(r.ExploreDir(), fmt.Sprintf("questions-r%d.md", k))
+}
+
+// FactPath returns the answer file of fact question n in fact round k, for example explore/facts/r1-q2.md.
+func (r Run) FactPath(k, n int) string {
+	return filepath.Join(r.ExploreDir(), "facts", fmt.Sprintf("r%d-q%d.md", k, n))
+}
+
+// AnswersPath returns the path of answers.md, where mode me writes the answers of the user.
+func (r Run) AnswersPath() string { return filepath.Join(r.ExploreDir(), "answers.md") }
+
+// TestsOutPath returns the path of the tests output file of round n, which the tests node writes.
+func (r Run) TestsOutPath(round int) string {
+	return filepath.Join(r.RoundDir(round), "out", "tests.md")
+}
 
 // Node returns the node with the given id, or nil when the round has none.
 func (r *Round) Node(id string) *Node {

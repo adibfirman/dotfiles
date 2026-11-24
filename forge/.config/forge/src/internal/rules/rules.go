@@ -365,6 +365,7 @@ func absPath(p string) string {
 
 // ToolDenies returns the tools that no agent may use.
 // The plan role keeps the read-only Explore agent, so it may use Agent and Task.
+// The questions, fact, and explore roles have no subagent: they get the same denies as every other role.
 func ToolDenies(role string) []string {
 	if role == "plan" {
 		return []string{"AskUserQuestion"}
@@ -430,7 +431,7 @@ func ModelFor(role string, texts ...string) (string, error) {
 
 // agentRoles returns the roles that have a model in models.md.
 func agentRoles() []string {
-	return []string{"explore", "laws", "proof", "plan", "code", "fix", "review", "commit", "coordinator"}
+	return []string{"questions", "fact", "explore", "laws", "proof", "plan", "code", "fix", "review", "commit", "coordinator"}
 }
 
 // Models returns the model of every agent role. It reads <home>/models.md, then <main>/.forge/models.md.
@@ -458,7 +459,7 @@ func Models(home, main string) (map[string]string, error) {
 // MCPRole reports whether a role loads the MCP servers.
 func MCPRole(role string) bool {
 	switch role {
-	case "explore", "plan", "code", "fix":
+	case "questions", "fact", "explore", "plan", "code", "fix":
 		return true
 	}
 	return false

@@ -242,6 +242,9 @@ func newRunLines(b *strings.Builder, run store.Run) error {
 	fmt.Fprintf(b, "- Run folder: %s\n", run.Dir)
 	fmt.Fprintf(b, "- Spec: %s\n", pathNote(run.SpecPath()))
 	fmt.Fprintf(b, "- Laws: %s\n", pathNote(filepath.Join(run.LawsDir(), "laws.md")))
+	if exists(run.ExploreDir()) {
+		fmt.Fprintf(b, "- Explore folder: %s\n", run.ExploreDir())
+	}
 	n, found, err := newestReport(run)
 	if err != nil {
 		return err

@@ -81,6 +81,44 @@ type ExploreInput struct {
 	Workspace   bool
 	Root        string   // the workspace root, used in a workspace
 	RepoFolders []string // repo folder names of the workspace, used in a workspace
+
+	// The fields below are used by the fact flow. When QuestionsPaths is empty, the task is the
+	// explore task of the run with no fact nodes, and the text does not change.
+	QuestionsPaths    []string // the questions files to read, round 1 first
+	FactsDir          string   // the folder of the fact files
+	FactFiles         []string // the fact files that the fact nodes wrote
+	AnswersPath       string   // the answers file that mode me writes
+	FactRound         int      // the fact round that the explore node follows
+	LastRound         bool     // true when no more fact round is allowed
+	NextQuestionsPath string   // the questions file of the next fact round, when LastRound is false
+}
+
+// QuestionsInput holds what the questions task needs.
+type QuestionsInput struct {
+	Mode          string // "auto" or "me"
+	RequestPath   string
+	RefsIndexPath string // the references index, empty when the run has none
+	Worktree      string
+	Repos         []RepoRef
+	Workspace     bool
+	Root          string   // the workspace root, used in a workspace
+	RepoFolders   []string // repo folder names of the workspace, used in a workspace
+	QuestionsPath string   // the questions file to write
+	Followup      *FollowupText
+	OldSpecPath   string // empty when the run has no earlier spec
+	OutputPath    string
+}
+
+// FactInput holds what one fact task needs. Question is the full text of the question.
+type FactInput struct {
+	Number        int
+	Question      string
+	FactPath      string // the facts file to write
+	RequestPath   string
+	RefsIndexPath string // the references index, empty when the run has none
+	Worktree      string
+	Repos         []RepoRef
+	OutputPath    string
 }
 
 // LawFix is a counterexample or an untestable law. It starts the laws node again.
@@ -137,6 +175,8 @@ type CodeInput struct {
 	LawsPath       string
 	PlanPath       string
 	OutputPath     string
+	// Parallel is true when other tasks of the plan run at the same time in this worktree.
+	Parallel bool
 }
 
 // FixInput holds what a fix task needs. Kind is "tests", "review", or "counterexample".
@@ -196,7 +236,7 @@ func Explore(in ExploreInput) string {
 	var b strings.Builder
 	b.WriteString("# Task: explore the request\n\n")
 	fmt.Fprintf(&b, "Mode: %s\n", in.Mode)
-	b.WriteString(exploreMode(in.Mode))
+	b.WriteString(exploreModeFor(in))
 	fmt.Fprintf(&b, "\nRequest file: %s\n", in.RequestPath)
 	fmt.Fprintf(&b, "Working folder (the worktree): %s\n", in.Worktree)
 	fmt.Fprintf(&b, "Spec to write: %s\n", in.SpecPath)
@@ -204,13 +244,7 @@ func Explore(in ExploreInput) string {
 	b.WriteString("Repos of this run:\n")
 	repoLines(&b, in.Repos)
 	if in.Workspace {
-		folders := make([]string, 0, len(in.RepoFolders))
-		for _, name := range in.RepoFolders {
-			folders = append(folders, fmt.Sprintf("%s (%s/%s)", name, in.Root, name))
-		}
-		fmt.Fprintf(&b, "\nThis run is in a workspace. Root: %s\n", in.Root)
-		fmt.Fprintf(&b, "Repo folders of the workspace: %s\n", joinOrNone(folders))
-		b.WriteString("A repo is in scope when the request needs a change in it. A repo with no worktree yet is still in scope: the program makes its worktree after the plan. Read its code in its folder under the root, and change nothing there.\n")
+		workspaceBlock(&b, in.Root, in.RepoFolders)
 	}
 	if in.OldSpecPath != "" {
 		fmt.Fprintf(&b, "\nEarlier spec from an old run, input only. Check each part against the code. Do not copy it blind: %s\n", in.OldSpecPath)
@@ -218,6 +252,9 @@ func Explore(in ExploreInput) string {
 	if in.Followup != nil {
 		writeFollowup(&b, in.Followup)
 		b.WriteString("The program already added this note under `## Follow-ups` in the spec. Read the notes there first.\n")
+	}
+	if len(in.QuestionsPaths) > 0 {
+		exploreFacts(&b, in)
 	}
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
@@ -301,6 +338,9 @@ func Code(in CodeInput) string {
 	fmt.Fprintf(&b, "# Task: code %s: %s\n\n", in.TaskID, in.TaskTitle)
 	b.WriteString("The task of the plan. Do this task and nothing else:\n\n")
 	b.WriteString(in.TaskBody + "\n\n")
+	if in.Parallel {
+		b.WriteString("Other tasks can change other files of this worktree at the same time. Touch only the files of your task. A test of another file that fails is not yours to fix: write it under `## Notes`.\n\n")
+	}
 	fmt.Fprintf(&b, "Repo: %s\n", in.Repo.Name)
 	fmt.Fprintf(&b, "Worktree (working folder): %s\n", in.Repo.Worktree)
 	fmt.Fprintf(&b, "Spec: %s\n", in.SpecPath)
@@ -396,8 +436,12 @@ func Commit(in CommitInput) string {
 // For a commit, pass an empty repo when the run has one repo: the title is then "Commit the changes".
 func Title(kind string, law string, lawTitle string, taskID string, taskTitle string, repo string) string {
 	switch kind {
+	case "questions":
+		return "List the questions"
+	case "fact":
+		return "Find: " + judge.ShortTitle(taskTitle, 10)
 	case "explore":
-		return "Explore the request"
+		return "Write the spec"
 	case "laws":
 		return "Write the laws"
 	case "proof":
@@ -439,6 +483,46 @@ func exploreMode(mode string) string {
 	default:
 		return fmt.Sprintf("The mode %q is not known. Treat it as mode auto.\n", mode)
 	}
+}
+
+// exploreModeFor returns the mode rule of the explore task. The fact flow changes the rule of mode me:
+// the explore node asks the choice questions, and the answers go to the answers file.
+func exploreModeFor(in ExploreInput) string {
+	if in.Mode == "me" && len(in.QuestionsPaths) > 0 {
+		return "Show the facts first. Then ask the choice questions in rounds of at most 5, in the question format of the brainstorming skill. Write each question and the answer of the user to the answers file. Then write the spec, or ask for one more fact round.\n"
+	}
+	return exploreMode(in.Mode)
+}
+
+// exploreFacts writes the part of the explore task that names the questions and the facts of the round.
+func exploreFacts(b *strings.Builder, in ExploreInput) {
+	b.WriteString("\n## Questions and facts of this run\n")
+	fmt.Fprintf(b, "Fact round: %d\n", in.FactRound)
+	b.WriteString("Questions files to read:\n")
+	bullets(b, in.QuestionsPaths)
+	fmt.Fprintf(b, "Facts folder: %s\n", in.FactsDir)
+	b.WriteString("Fact files to read:\n")
+	bullets(b, in.FactFiles)
+	if in.AnswersPath != "" {
+		fmt.Fprintf(b, "Answers file (mode me only, you write it): %s\n", in.AnswersPath)
+	}
+	b.WriteString("Do no deep code search yourself. The fact nodes did the search. A fact that is missing is a new fact question, when the round allows it.\n")
+	if in.LastRound {
+		b.WriteString("This is the last fact round. Write the spec now. An open fact goes under `## Assumptions`.\n")
+		return
+	}
+	fmt.Fprintf(b, "If the answers open new fact questions, write them to `%s` as `Q<n> [fact]: ...` lines and add the line `MORE: facts` to your output, and do not write the spec yet.\n", in.NextQuestionsPath)
+}
+
+// workspaceBlock writes the workspace part of a task: the root, the repo folders, and the scope rule.
+func workspaceBlock(b *strings.Builder, root string, repoFolders []string) {
+	folders := make([]string, 0, len(repoFolders))
+	for _, name := range repoFolders {
+		folders = append(folders, fmt.Sprintf("%s (%s/%s)", name, root, name))
+	}
+	fmt.Fprintf(b, "\nThis run is in a workspace. Root: %s\n", root)
+	fmt.Fprintf(b, "Repo folders of the workspace: %s\n", joinOrNone(folders))
+	b.WriteString("A repo is in scope when the request needs a change in it. A repo with no worktree yet is still in scope: the program makes its worktree after the plan. Read its code in its folder under the root, and change nothing there.\n")
 }
 
 // packageLine returns the package manager line of a worktree.

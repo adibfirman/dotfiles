@@ -36,6 +36,10 @@ This file describes the flow as it is now. It holds no history.
   run.json            the run record
   request.md          the request text
   SPEC.md             the spec. One file for the whole run. Later rounds change it.
+  explore/
+    questions-r<k>.md   the questions of fact round k: one line each, Q<n> [fact] or Q<n> [choice]
+    facts/r<k>-q<n>.md  the answer of fact question n in fact round k: ANSWER, REF, ## Detail
+    answers.md          mode me: each choice question and the user's answer
   laws/
     laws.md           the list of laws: slug, title, rule ids
     MODEL.bend        the shared model
@@ -106,7 +110,7 @@ A node:
 {
   "id": "proof-draft-file-keeps-row",
   "step": "prove",
-  "kind": "explore | laws | proof | plan | code | tests | fix | review | commit | report",
+  "kind": "questions | fact | explore | laws | proof | plan | code | tests | fix | review | commit | report",
   "title": "Prove: a draft file keeps its row",
   "law": "draft-file-keeps-row",
   "task": "T1",
@@ -129,11 +133,15 @@ A node:
 ## The steps
 
 ```
-1. EXPLORE   explore (opus)                      SPEC.md
+1. EXPLORE   questions (opus)                    explore/questions-r1.md
+             fact-r1-q<n> (sonnet), one per fact question, up to 4 at a time   explore/facts/r1-q<n>.md
+             explore (opus)                      SPEC.md, or explore/questions-r2.md and MORE: facts
+             fact-r2-q<n> (sonnet)               explore/facts/r2-q<n>.md
+             explore (opus), again               SPEC.md
 2. PROVE     laws (opus)                         laws/laws.md, MODEL.bend, <slug>/LAWS.bend
              proof-<slug> (sonnet), one per law  PROOF.bend, mutant/, result.md
 3. PLAN      plan (sonnet)                       plan.impl.md
-4. EXECUTE   code-<task> (sonnet), in plan order
+4. EXECUTE   code-<task> (sonnet), in the order of the deps (see below)
              tests (program)
              review (sonnet)
              commit (sonnet), one per repo with changes
@@ -142,14 +150,33 @@ A node:
 
 A step ends when every node of the step is done. Then the next step starts. After `report`, the round is `done`.
 
-At most 4 agent nodes run at the same time. Only the proof nodes run in parallel. Every other node runs alone.
+At most 4 agent nodes run at the same time. The proof nodes run in parallel. The code nodes run in parallel when neither needs the other (see "3. PLAN" and "4. EXECUTE"). Every other node runs alone.
 
 ### 1. EXPLORE
 
-One node, `explore`. Its working folder is the run's `worktree`.
+Each file of this step is in the run folder under `explore/`. The working folder of each agent is the run's `worktree`.
 
-- Mode `auto`: the agent finds the facts itself: the request, the code, the ticket, the linked pages. It decides open points with the most careful reading and records each decision with its reason.
-- Mode `me`: the agent asks the user its questions in its terminal, in rounds, and waits for the answers. This node is never nudged.
+1. **questions** (opus). It lists the questions of the request in `explore/questions-r1.md`, one line for each question:
+   - `Q<n> [fact]: <text>`: a question that the code, the git history, the docs, the references, or a tool can answer.
+   - `Q<n> [choice]: <text>`: a question of product, scope, priority, or risk.
+
+   It answers none of them. Its check: the file exists and parses, with no problem. Zero fact questions is allowed.
+2. **fact-r<k>-q<n>** (sonnet), one node for each fact question, up to 4 at a time. It finds the answer and writes `explore/facts/r<k>-q<n>.md`:
+   - a line `ANSWER: <one or two sentences>`;
+   - a line `REF: <file:line, commit, link, or reference file>`, one for each source. `REF: none: <why>` when nothing can show it;
+   - a section `## Detail` (optional), then `SUMMARY:` and `STATUS:`.
+
+   Its check: the file has an `ANSWER:` line and at least one `REF:` line. Its deps are `questions`.
+3. **explore** (opus). Its deps are every fact node of round 1, or `questions` when there is none. Its task names the questions file and the facts folder. It does no deep code search of its own. Its output ends in one of two ways:
+   - `SPEC.md` is written. The old spec check below applies.
+   - `explore/questions-r2.md` holds only new `[fact]` questions, and the output has the line `MORE: facts`.
+
+   `MORE: facts` is accepted only in fact round 1. Then the program adds the `fact-r2-q<n>` nodes. They depend on `questions`, not on `explore`. When they are done, `explore` runs again as a new try, not a failure. Its task says: "This is the last fact round. Write the spec now. An open fact goes under `## Assumptions`." `MORE: facts` in fact round 2, or with no parsable `questions-r2.md`, is a failed try.
+4. Mode `auto`: no agent asks the user. The explore agent decides each choice with the most careful reading. It records each decision with its reason under `## Decisions`.
+5. Mode `me`: only the `explore` node talks to the user, and it is never nudged. It shows the facts first. It asks the choice questions in rounds of at most 5, and writes each question and the user's answer to `explore/answers.md` before it asks for a second fact round or ends. The `questions` and `fact` nodes never ask.
+6. A follow-up round that starts at EXPLORE runs the same flow. The questions task carries the follow-up text.
+
+The graph titles of these nodes are `List the questions`, `Find: <the question text, at most 10 words, cut with …>`, and `Write the spec`.
 
 Output: `<run>/SPEC.md` with these sections, in this order:
 
@@ -208,6 +235,7 @@ One node, `plan` (sonnet). Its working folder is the run's `worktree`. It reads 
 ### T1: <title>
 Repo: <repo name>
 Files: <path>, <path>
+After: T1, T2                  (the tasks this task needs; the line is left out when it needs none)
 Steps:
 1. ...
 Tests: <the rules and the laws.md test lines that this task covers>
@@ -215,13 +243,15 @@ Tests: <the rules and the laws.md test lines that this task covers>
 - <repo name>: <command>      or      - <repo name>: none: <reason>
 ```
 
-The program checks: at least one task, each task has `Repo:` and `Files:`, and each repo name is a repo of the run or a git repo folder in the workspace root. For a repo that is new to the run, the program creates the worktree and the branch before EXECUTE.
+The program checks: at least one task, each task has `Repo:` and `Files:`, and each repo name is a repo of the run or a git repo folder in the workspace root. For a repo that is new to the run, the program creates the worktree and the branch before EXECUTE. The `After:` ids name tasks of the plan. A task that names itself, an unknown id, or a circle is a plan problem, and the plan fails its try.
 
 The plan agent never installs packages and never changes code.
 
+The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` tasks, and every earlier task of the same repo that shares at least one path in `Files:`. Paths are compared after `path.Clean`. So 2 tasks run at the same time only when neither needs the other and they share no file.
+
 ### 4. EXECUTE
 
-1. **code-<task>** (sonnet), one node per task, in plan order, one at a time. Working folder: the worktree of the task's repo. The agent writes the code and the tests of the task. It runs only the tests of its own files.
+1. **code-<task>** (sonnet), one node per task. A node starts when its deps are done. The deps are set by the plan rule in "3. PLAN": tasks that share no file and need nothing from each other run at the same time, and at most 4 agent nodes run at a time. Working folder: the worktree of the task's repo. The agent writes the code and the tests of the task. It runs only the tests of its own files. When other tasks run at the same time, the task text says so. The agent then touches only the files of its task, and it writes a test of another file that fails under `## Notes`.
 2. **tests** (program). For each repo with changed files, the program runs the test command one time and saves the output in `tests/<repo>.txt`.
    - The command comes from `<main>/.forge/config.json` (`test`), else from the plan's `## Test commands`, else from the package manager rule below.
    - `none`, or no command found: the report starts with `## Tests not run` and the reason. The round continues.
@@ -229,6 +259,7 @@ The plan agent never installs packages and never changes code.
 3. **review** (sonnet) runs `/code-review` on the uncommitted changes of the round (`git diff HEAD` and the untracked files), in each repo. It also compares the diff with `SPEC.md` and the laws. Its output has:
    - `VERDICT: pass | fix`, and a section `## Must fix` when the verdict is `fix`.
    - `COMPARE: match | mismatch`, and a section `## Mismatch` when the code breaks a rule or adds a rule that no law or test line covers.
+   - `SKILLS: <names, comma separated>`, the skills that the agent called. The program fails the try when the line is missing or does not name `code-review`.
    - `fix`: a **fix** node gets the findings. Then tests and review run again.
    - `mismatch`, the first time in a round: the program adds the mismatch to `SPEC.md` under `## Follow-ups`, and runs `laws` and the changed proofs one time. A counterexample there starts a fix node. Then tests and review run again.
    - `mismatch` a second time in the same round: the coordinator is asked first (see "A stop from a result"). A retry runs the review again with its hint. A stop, or an answer that cannot be read, stops the round for the user.
@@ -281,12 +312,14 @@ hc run --bg --json --name <name> --cwd <folder> --label forge=<run-id>/<round>/<
 
 - The system prompt file is `roles/_common.md`, then `roles/<role>.md`. `_common.md` has the line `FORGE MODE: on`.
 - The settings file sets `FORGE_RUN`, `FORGE_NODE`, and `PATH`. The PATH is `~/.bun/bin`, then the PATH of the login shell, then the PATH of the program.
-- MCP servers load only for `explore`, `plan`, and `code`.
+- MCP servers load only for `questions`, `fact`, `explore`, `plan`, `code`, and `fix`.
 - The deny rules are: `deny-floor.json`, the hard rules (`git push --force` and its forms), every `- deny:` line of the two `SOURCES.md` files, the repo scripts whose name has a word for an outside effect (deploy, release, publish, push, migrate, and so on) for each package manager and for `pm`, the tools `Agent`, `Task`, `AskUserQuestion`, and edits of `run.json`, `round.json`, `proved.json`, `followups.jsonl`, and `<main>/.forge/config.json`. Each `Bash(x:*)` rule also exists as `Bash(rtk x:*)` and `Bash(rtk proxy x:*)`.
 - At start, the program answers the trust dialogs of Claude Code for the folders it passed, and for no other folder.
 - When a node ends, the program saves the screen and closes the terminal.
 
-Models come from `models.md` in the forge home, then `<main>/.forge/models.md`. The defaults: `explore` and `laws` on opus; `proof`, `plan`, `code`, `fix`, `review`, `commit`, and `coordinator` on sonnet.
+Models come from `models.md` in the forge home, then `<main>/.forge/models.md`. The defaults: `questions`, `explore`, and `laws` on opus; `fact`, `proof`, `plan`, `code`, `fix`, `review`, `commit`, and `coordinator` on sonnet.
+
+The skills of the explore roles: `questions` and `explore` read the 3 files of the user's `brainstorming` skill and follow them, because only the user can start that skill. Forge differs from a normal session: no recap file, no file under `~/.claude/plans`, no "say yes" step, the result is the questions file or `SPEC.md`, and no agent starts a subagent.
 
 ## References
 
@@ -356,12 +389,23 @@ forge settings [--main <dir>] [--json]   the explore default, the models, and th
   "stopReason": "",
   "notice": "",
   "steps": [ { "name": "explore", "status": "waiting | running | done | failed | stopped" } ],
-  "nodes": [ { "id": "", "step": "", "kind": "", "title": "", "status": "", "tries": 1, "note": "", "summary": "", "terminal": "" } ],
+  "nodes": [ { "id": "", "step": "", "kind": "", "title": "", "status": "", "tries": 1, "note": "", "summary": "", "terminal": "", "output": "" } ],
   "edges": [ ["explore", "laws"] ]
 }
 ```
 
 `note` is the text below the title, for example `2 tries` or `Coordinator: try again, hint: ...`. A fix node does not get its own entry in `nodes`: it counts as a try of the node that it repairs.
+
+`output` is the absolute path of the file that a person reads to see what the node did, or `""` when that file is not there. A node gets its path only when the file exists:
+- an agent node: `rounds/<NNN>/out/<node>.md`;
+- `questions`: `explore/questions-r1.md`; a `fact` node: its facts file; `explore`: `SPEC.md` when the node is done, else its out file;
+- `laws`: `laws/laws.md`; a proof: `laws/<slug>/result.md`; `plan`: `plan.impl.md`;
+- `tests`: `rounds/<NNN>/out/tests.md`, which the tests node writes: for each repo the command, the result (passed, failed, or not run with the reason), and the last 60 lines of its output in a code block;
+- `report`: `rounds/<NNN>/report.md`, also for a stopped round when the file exists.
+
+A click on a finished node in the graph shows its `output` file. Old runs have `""` for every node.
+
+The graph order of the nodes is: `questions`, the fact nodes (by round, then by number), `explore`, `laws`, the proofs, `plan`, the code nodes (in the order of the plan), `tests`, `review`, the commits, `report`. The arrows: `questions` to each fact node; each fact node to `explore`; `explore` to `laws`. `plan` to each code node with no code dep; each code dep to its node; each code node that no other code node depends on to `tests`. Without any fact node, `questions` goes to `explore`.
 
 ## Windows
 

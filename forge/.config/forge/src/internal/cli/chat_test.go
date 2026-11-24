@@ -38,6 +38,27 @@ func chatSetup(t *testing.T) (Env, *chatHC, store.Run) {
 	return e, h, run
 }
 
+// TestChatPromptListsExploreFolder checks that the chat prompt names the explore folder once it exists,
+// and leaves it out before that.
+func TestChatPromptListsExploreFolder(t *testing.T) {
+	e, _, run := chatSetup(t)
+	before, err := e.chatPrompt(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(before, "Explore folder") {
+		t.Fatal("the prompt names an explore folder before the folder exists")
+	}
+	writeFile(t, run.QuestionsPath(1), "Q1 [choice]: keep the name?\n")
+	after, err := e.chatPrompt(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "- Explore folder: " + run.ExploreDir() + "\n"; !strings.Contains(after, want) {
+		t.Fatalf("prompt lacks %q:\n%s", want, after)
+	}
+}
+
 // chatName is the hc terminal name of the chat of a run.
 func chatName(run store.Run) string {
 	return hc.TerminalName(run.ID, 0, "chat", 1)

@@ -417,7 +417,7 @@ func TestTitle(t *testing.T) {
 		kind, law, lawTitle, taskID, taskTitle, repo string
 		want                                         string
 	}{
-		{name: "explore", kind: "explore", want: "Explore the request"},
+		{name: "explore", kind: "explore", want: "Write the spec"},
 		{name: "laws", kind: "laws", want: "Write the laws"},
 		{name: "proof with a law title", kind: "proof", law: "one-window", lawTitle: "At most one window is open", want: "Prove: At most one window is open"},
 		{name: "proof without a law title uses the slug", kind: "proof", law: "draft-file-keeps-row", want: "Prove: draft file keeps row"},

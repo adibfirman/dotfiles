@@ -22,7 +22,7 @@ import (
 const (
 	// defaultTestTimeout bounds one test run when Deps.TestTimeout is zero.
 	defaultTestTimeout = 30 * time.Minute
-	// defaultMaxParallel bounds the proof nodes that run at once when Deps.MaxParallel is zero.
+	// defaultMaxParallel bounds the parallel agent nodes (proofs, fact searches, code tasks) that run at once when Deps.MaxParallel is zero.
 	defaultMaxParallel = 4
 	// idleSleep is the pause after a tick that changed nothing.
 	idleSleep = 3 * time.Second
@@ -80,7 +80,7 @@ type Deps struct {
 	PmOnPath bool
 	// TestTimeout bounds one test run.
 	TestTimeout time.Duration
-	// MaxParallel bounds the proof nodes that run at once.
+	// MaxParallel bounds the parallel agent nodes (proofs, fact searches, code tasks) that run at once.
 	MaxParallel int
 	// Fetch makes the driver run git fetch when it adds a repo worktree.
 	Fetch bool
@@ -521,7 +521,7 @@ func firstNodes(start store.Step, run store.Run) []store.Node {
 		n.Title = "Code: follow-up"
 		return []store.Node{n}
 	}
-	return []store.Node{newNode("explore", store.StepExplore, store.KindExplore, nil)}
+	return []store.Node{newNode("questions", store.StepExplore, store.KindQuestions, nil)}
 }
 
 // openFollowup opens round n for a follow-up. It adds the note to SPEC.md, then asks the coordinator

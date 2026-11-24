@@ -4,7 +4,10 @@ package view
 
 import (
 	"fmt"
+	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -51,6 +54,7 @@ type StepInfo struct {
 }
 
 // NodeInfo is one node as the windows show it. A fix node is folded into the node it repairs.
+// Output is the absolute path of the file that the node wrote, or empty when the file is not there.
 type NodeInfo struct {
 	ID       string `json:"id"`
 	Step     string `json:"step"`
@@ -61,13 +65,17 @@ type NodeInfo struct {
 	Note     string `json:"note"`
 	Summary  string `json:"summary"`
 	Terminal string `json:"terminal"`
+	Output   string `json:"output"`
 }
 
 // kindOrder is the order of the node kinds in the picture. Kinds not listed go last.
 var kindOrder = map[string]int{
-	"explore": 0, "laws": 1, "proof": 2, "plan": 3, "code": 4,
-	"tests": 5, "review": 6, "commit": 7, "report": 8,
+	"questions": 0, "fact": 1, "explore": 2, "laws": 3, "proof": 4, "plan": 5, "code": 6,
+	"tests": 7, "review": 8, "commit": 9, "report": 10,
 }
+
+// factIDRe reads the round and the number of a fact node id, such as fact-r1-q3.
+var factIDRe = regexp.MustCompile(`^fact-r(\d+)-q(\d+)$`)
 
 // stepTitles are the plain names of the steps, as the text form shows them.
 var stepTitles = map[string]string{
@@ -99,10 +107,89 @@ func Build(run store.Run, rounds []store.Round, pick int, notice string) Status 
 	st.Status = string(cur.Status)
 	st.StopReason = cur.StopReason
 	st.Nodes = foldFixes(cur.Nodes)
+	fillOutputs(st.Nodes, cur.Nodes, run, cur.N)
 	sortNodes(st.Nodes)
 	st.Steps = stepStatuses(st.Nodes, roundState{start: string(cur.Start), step: string(cur.Step), status: string(cur.Status)})
-	st.Edges = newEdges(st.Nodes)
+	st.Edges = newEdges(st.Nodes, depsOf(cur.Nodes))
 	return st
+}
+
+// depsOf maps each node id of a round to the ids that the node waits for.
+func depsOf(rnodes []store.Node) map[string][]string {
+	out := make(map[string][]string, len(rnodes))
+	for _, n := range rnodes {
+		out[n.ID] = n.Deps
+	}
+	return out
+}
+
+// fillOutputs sets the Output of each node: the file that the node wrote, when it exists.
+// nodes are the folded nodes of the round, rnodes are the stored nodes, and round is the round number.
+func fillOutputs(nodes []NodeInfo, rnodes []store.Node, run store.Run, round int) {
+	stored := make(map[string]store.Node, len(rnodes))
+	for _, n := range rnodes {
+		stored[n.ID] = n
+	}
+	for i := range nodes {
+		if n, ok := stored[nodes[i].ID]; ok {
+			nodes[i].Output = outputOf(run, round, n, nodes[i].Status)
+		}
+	}
+}
+
+// outputOf returns the file that a node wrote, or "" when the run has no such file.
+// status is the status of the node in the picture. The explore node gives SPEC.md when it is done.
+func outputOf(run store.Run, round int, n store.Node, status string) string {
+	if run.Dir == "" {
+		return ""
+	}
+	var path string
+	switch n.Kind {
+	case store.KindQuestions:
+		path = run.QuestionsPath(1)
+	case store.KindFact:
+		k, q, ok := factKey(n.ID)
+		if !ok {
+			return ""
+		}
+		path = run.FactPath(k, q)
+	case store.KindExplore:
+		path = run.OutPath(round, n.ID)
+		if status == string(store.NodeDone) && isFile(run.SpecPath()) {
+			path = run.SpecPath()
+		}
+	case store.KindLaws:
+		path = filepath.Join(run.LawsDir(), "laws.md")
+	case store.KindProof:
+		path = filepath.Join(run.LawDir(n.Law), "result.md")
+	case store.KindPlan:
+		path = run.PlanPath(round)
+	case store.KindTests:
+		path = run.TestsOutPath(round)
+	case store.KindReport:
+		path = run.ReportPath(round)
+	default:
+		path = run.OutPath(round, n.ID)
+	}
+	if isFile(path) {
+		return path
+	}
+	return ""
+}
+
+// factKey returns the fact round and the question number of a fact node id, such as fact-r2-q1.
+// The bool is false for any other id.
+func factKey(id string) (round, num int, ok bool) {
+	m := factIDRe.FindStringSubmatch(id)
+	if m == nil {
+		return 0, 0, false
+	}
+	round, err1 := strconv.Atoi(m[1])
+	num, err2 := strconv.Atoi(m[2])
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return round, num, true
 }
 
 // Text returns the status as plain text for `forge status`. Each line ends with a newline.
@@ -335,7 +422,7 @@ func truncate(s string, limit int) string {
 }
 
 // sortNodes puts the nodes in the picture order: by kind, and proofs by title.
-// Other nodes of one kind keep their order, which is the plan order for code.
+// Fact nodes are by round, then by number. Other nodes of one kind keep their order, which is the plan order for code.
 func sortNodes(nodes []NodeInfo) {
 	sort.SliceStable(nodes, func(i, j int) bool {
 		ri, rj := rankOf(nodes[i].Kind), rankOf(nodes[j].Kind)
@@ -344,6 +431,11 @@ func sortNodes(nodes []NodeInfo) {
 		}
 		if nodes[i].Kind == string(store.KindProof) {
 			return nodes[i].Title < nodes[j].Title
+		}
+		if nodes[i].Kind == string(store.KindFact) {
+			ri, qi, _ := factKey(nodes[i].ID)
+			rj, qj, _ := factKey(nodes[j].ID)
+			return ri < rj || (ri == rj && qi < qj)
 		}
 		return false
 	})
@@ -437,8 +529,9 @@ func stepRank(name string) int {
 }
 
 // newEdges returns the arrows of the picture for a round of the current program.
+// deps maps each node id to the ids that the node waits for; it sets the arrows between code nodes.
 // It only returns arrows whose two ends are in nodes.
-func newEdges(nodes []NodeInfo) [][2]string {
+func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 	group := func(kind string) []NodeInfo {
 		var out []NodeInfo
 		for _, n := range nodes {
@@ -448,6 +541,7 @@ func newEdges(nodes []NodeInfo) [][2]string {
 		}
 		return out
 	}
+	questions, facts := group("questions"), group("fact")
 	explore, laws, proofs := group("explore"), group("laws"), group("proof")
 	plan, code, tests := group("plan"), group("code"), group("tests")
 	reviews, commits, report := group("review"), group("commit"), group("report")
@@ -460,6 +554,11 @@ func newEdges(nodes []NodeInfo) [][2]string {
 			}
 		}
 	}
+	pairs(questions, facts)
+	pairs(facts, explore)
+	if len(facts) == 0 {
+		pairs(questions, explore)
+	}
 	pairs(explore, laws)
 	pairs(laws, proofs)
 	if len(proofs) > 0 {
@@ -467,15 +566,36 @@ func newEdges(nodes []NodeInfo) [][2]string {
 	} else {
 		pairs(laws, plan)
 	}
-	if len(code) > 0 {
-		pairs(plan, code[:1])
+
+	// The code nodes follow their deps. A code node with no code dep comes after the plan.
+	// A code node that no other code node depends on comes before the tests.
+	codeIDs := map[string]bool{}
+	for _, c := range code {
+		codeIDs[c.ID] = true
 	}
-	for i := 0; i+1 < len(code); i++ {
-		pairs(code[i:i+1], code[i+1:i+2])
+	hasCodeDep := map[string]bool{}
+	dependedOn := map[string]bool{}
+	for _, c := range code {
+		for _, d := range deps[c.ID] {
+			if !codeIDs[d] {
+				continue
+			}
+			hasCodeDep[c.ID] = true
+			dependedOn[d] = true
+			edges = append(edges, [2]string{d, c.ID})
+		}
 	}
-	if len(code) > 0 {
-		pairs(code[len(code)-1:], tests)
+	for _, c := range code {
+		if !hasCodeDep[c.ID] {
+			pairs(plan, []NodeInfo{c})
+		}
 	}
+	for _, c := range code {
+		if !dependedOn[c.ID] {
+			pairs([]NodeInfo{c}, tests)
+		}
+	}
+
 	pairs(tests, reviews)
 	pairs(reviews, commits)
 	pairs(commits, report)

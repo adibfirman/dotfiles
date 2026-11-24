@@ -12,8 +12,8 @@ forge denies, for each agent:
 
 Format:
 
-- `## <sections>`: role names (`explore`, `laws`, `proof`, `plan`, `code`,
-  `review`, `commit`), or `all` (every agent). Text in parentheses is a comment.
+- `## <sections>`: role names (`questions`, `fact`, `explore`, `laws`, `proof`,
+  `plan`, `code`, `review`, `commit`), or `all` (every agent). Text in parentheses is a comment.
 - `- deny: a, b`: a command prefix (`kubectl delete` denies
   `kubectl delete pod x`), a tool rule (`WebFetch`, `Edit(path)`,
   `mcp__server`), or a claude.ai connector by name (`claude.ai Sentry`).
@@ -27,11 +27,14 @@ Format:
 ## all (a PR is the user's: no agent edits an open PR)
 - deny: gh pr edit
 
-## explore, laws, proof, plan, code, review (only the commit role commits: the others never add, commit, or merge)
+## questions, fact, explore, laws, proof, plan, code, review (only the commit role commits: the others never add, commit, or merge)
 - deny: git add, git commit, git mv, git rm, git merge, git cherry-pick, git revert, git reset, git tag
 
 ## commit (the commit role adds and commits, and nothing more)
 - deny: git merge, git cherry-pick, git revert, git reset, git tag
+
+## questions
+- read: ~/.claude/plans
 
 ## explore
 - read: ~/.claude/plans

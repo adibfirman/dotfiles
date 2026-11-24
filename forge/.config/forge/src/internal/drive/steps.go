@@ -111,6 +111,13 @@ func judgeDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	if node.Kind == store.KindProof {
 		return judgeProof(run, d, r, id, text)
 	}
+	if node.Kind == store.KindExplore && judge.WantsMoreFacts(text) {
+		// While the fact round 2 nodes are not all done, the re-run of explore is already planned: do nothing.
+		if factRound(*r) == 2 && !factRoundDone(*r) {
+			return nil
+		}
+		return moreFacts(run, d, r, id)
+	}
 	problem, err := checkKind(run, d, r, *node, text)
 	if err != nil {
 		return err
@@ -124,6 +131,10 @@ func judgeDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 // checkKind runs the check of one node kind. It returns the problem text, or "" when the check passes.
 func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text string) (string, error) {
 	switch node.Kind {
+	case store.KindQuestions:
+		return checkQuestions(*run)
+	case store.KindFact:
+		return checkFact(*run, node.ID)
 	case store.KindExplore:
 		return checkExplore(*run, *r)
 	case store.KindLaws:
@@ -132,6 +143,7 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 		return checkPlan(run, d, r)
 	case store.KindReview:
 		_, problems := judge.ParseReview(text)
+		problems = append(problems, judge.SkillProblems(text)...)
 		return strings.Join(problems, "; "), nil
 	case store.KindCommit:
 		return checkCommit(*run, *r, node)
@@ -215,6 +227,9 @@ func checkPlan(run *store.Run, d *Deps, r *store.Round) (string, error) {
 	}
 	plan, problems := judge.ParsePlan(text)
 	if len(problems) > 0 {
+		return strings.Join(problems, "; "), nil
+	}
+	if problems := judge.PlanOrderProblems(plan); len(problems) > 0 {
 		return strings.Join(problems, "; "), nil
 	}
 	var folders []string
@@ -551,6 +566,12 @@ func commitTitleRepo(run store.Run, name string) string {
 // advance adds the nodes that follow from the nodes that finished. Every addition is idempotent.
 func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	changed := false
+	if q := r.Node("questions"); q != nil && q.Status == store.NodeDone && r.Node("explore") == nil {
+		if err := addExploreNodes(*run, r); err != nil {
+			return false, err
+		}
+		changed = true
+	}
 	if e := r.Node("explore"); e != nil && e.Status == store.NodeDone && r.Node("laws") == nil {
 		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, []string{"explore"}))
 		changed = true
@@ -569,7 +590,7 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		changed = true
 	}
 	if hasKind(*r, store.KindCode) && r.Node("tests") == nil {
-		r.Upsert(newNode("tests", store.StepExecute, store.KindTests, []string{lastCodeID(*r)}))
+		r.Upsert(newNode("tests", store.StepExecute, store.KindTests, codeIDs(*r)))
 		changed = true
 	}
 	if r.Node("tests") != nil && r.Node("review") == nil {
@@ -624,7 +645,8 @@ func advanceProofs(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	return changed, nil
 }
 
-// addCodeNodes adds one code node for each task of the plan, each after the one before it.
+// addCodeNodes adds one code node for each task of the plan. A code node waits for the code nodes that
+// judge.CodeDeps names for its task. A task with no such dep waits for the plan.
 func addCodeNodes(run store.Run, r *store.Round) error {
 	text, err := readOptional(run.PlanPath(r.N))
 	if err != nil {
@@ -634,17 +656,62 @@ func addCodeNodes(run store.Run, r *store.Round) error {
 	if len(problems) > 0 {
 		return fmt.Errorf("the plan of round %d has problems: %s", r.N, strings.Join(problems, "; "))
 	}
-	prev := "plan"
+	deps := judge.CodeDeps(plan)
 	for _, t := range plan.Tasks {
-		id := "code-" + strings.ToLower(t.ID)
-		n := newNode(id, store.StepExecute, store.KindCode, []string{prev})
+		var needs []string
+		for _, d := range deps[t.ID] {
+			needs = append(needs, codeID(d))
+		}
+		if len(needs) == 0 {
+			needs = []string{"plan"}
+		}
+		n := newNode(codeID(t.ID), store.StepExecute, store.KindCode, needs)
 		n.Repo = t.Repo
 		n.Task = t.ID
 		n.Title = tasks.Title("code", "", "", t.ID, t.Title, "")
 		r.Upsert(n)
-		prev = id
 	}
 	return nil
+}
+
+// codeID returns the node id of the code node of a plan task, for example code-t1.
+func codeID(task string) string {
+	return "code-" + strings.ToLower(task)
+}
+
+// parallelPeer reports whether another code node of the round can run at the same time as this node:
+// neither needs the other, directly or through other nodes.
+func parallelPeer(r store.Round, node store.Node) bool {
+	for _, o := range r.Nodes {
+		if o.Kind != store.KindCode || o.ID == node.ID {
+			continue
+		}
+		if reaches(r, node.ID, o.ID) || reaches(r, o.ID, node.ID) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// reaches reports whether the node from needs the node to, through the deps of the round.
+func reaches(r store.Round, from, to string) bool {
+	seen := map[string]bool{}
+	var walk func(id string) bool
+	walk = func(id string) bool {
+		n := r.Node(id)
+		if n == nil || seen[id] {
+			return false
+		}
+		seen[id] = true
+		for _, d := range n.Deps {
+			if d == to || walk(d) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(from)
 }
 
 // startWaiting starts the waiting nodes whose deps are done. A program node runs to its end here.
@@ -674,16 +741,23 @@ func startWaiting(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	return changed, nil
 }
 
-// nextStartable returns the first waiting node that may start now. Only the proof nodes run in parallel.
+// parallelKind reports whether a node kind may run at the same time as other nodes of its kind.
+// Proofs, fact searches, and code tasks run in parallel. Every other kind runs alone.
+func parallelKind(kind store.NodeKind) bool {
+	return kind == store.KindProof || kind == store.KindFact || kind == store.KindCode
+}
+
+// nextStartable returns the first waiting node that may start now. A parallel node starts when every running
+// agent is a parallel node too, and the limit is not reached. A code node also waits for the laws and proofs.
 // Every other node waits for the running agents to end, and for the laws and proofs to be done.
 func nextStartable(r store.Round, attempted map[string]bool, limit int) (string, bool) {
-	agents, proofs := 0, 0
+	agents, parallel := 0, 0
 	blocked := false
 	for _, n := range r.Nodes {
 		if n.Status == store.NodeRunning {
 			agents++
-			if n.Kind == store.KindProof {
-				proofs++
+			if parallelKind(n.Kind) {
+				parallel++
 			}
 		}
 		if (n.Kind == store.KindProof || n.Kind == store.KindLaws) &&
@@ -695,8 +769,11 @@ func nextStartable(r store.Round, attempted map[string]bool, limit int) (string,
 		if n.Status != store.NodeWaiting || attempted[n.ID] || !depsDone(r, n.Deps) {
 			continue
 		}
-		if n.Kind == store.KindProof {
-			if agents-proofs > 0 || proofs >= limit {
+		if parallelKind(n.Kind) {
+			if agents-parallel > 0 || parallel >= limit {
+				continue
+			}
+			if n.Kind == store.KindCode && blocked {
 				continue
 			}
 			return n.ID, true
@@ -727,6 +804,11 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 	}
 	if node.Kind == store.KindLaws {
 		if err := snapshotLawsSpec(*run, r.N); err != nil {
+			return err
+		}
+	}
+	if node.Kind == store.KindQuestions {
+		if err := setAsideExplore(*run, r.N); err != nil {
 			return err
 		}
 	}
@@ -827,8 +909,12 @@ func earlierTasks(run store.Run, n int, node store.Node) ([]tasks.Earlier, error
 // buildTask builds the task text of a node kind, before any retry section is added.
 func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string, error) {
 	switch node.Kind {
+	case store.KindQuestions:
+		return buildQuestions(*run, r, node), nil
+	case store.KindFact:
+		return buildFact(*run, r, node)
 	case store.KindExplore:
-		return buildExplore(*run, r, node), nil
+		return buildExplore(*run, r, node)
 	case store.KindLaws:
 		return buildLaws(*run, r, node)
 	case store.KindProof:
@@ -845,27 +931,6 @@ func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string,
 		return buildCommit(*run, r, node)
 	}
 	return "", fmt.Errorf("node %s has no agent task", node.ID)
-}
-
-// buildExplore builds the explore task.
-func buildExplore(run store.Run, r store.Round, node store.Node) string {
-	var folders []string
-	if run.Mode == "workspace" {
-		folders = gitx.WorkspaceRepos(run.Main)
-	}
-	return tasks.Explore(tasks.ExploreInput{
-		Mode:        exploreMode(run, r),
-		RequestPath: run.RequestPath(),
-		SpecPath:    run.SpecPath(),
-		OutputPath:  run.OutPath(r.N, node.ID),
-		Worktree:    run.Worktree,
-		Repos:       repoRefs(run),
-		OldSpecPath: oldSpecPath(run),
-		Followup:    followupText(r),
-		Workspace:   run.Mode == "workspace",
-		Root:        run.Main,
-		RepoFolders: folders,
-	})
 }
 
 // buildLaws builds the laws task. It has the mismatch of a review, or the fix case of a proof.
@@ -1051,6 +1116,7 @@ func buildCode(run store.Run, d *Deps, r store.Round, node store.Node) (string, 
 		LawsPath:       lawsMdPath(run),
 		PlanPath:       newestPlan(run, r.N),
 		OutputPath:     run.OutPath(r.N, node.ID),
+		Parallel:       parallelPeer(r, node),
 	}), nil
 }
 
@@ -1203,8 +1269,8 @@ func folderFor(run store.Run, r store.Round, node store.Node) (string, []string,
 	var names []string
 	var err error
 	switch {
-	case node.Kind == store.KindExplore, node.Kind == store.KindPlan,
-		node.Kind == store.KindLaws, node.Kind == store.KindProof:
+	case node.Kind == store.KindQuestions, node.Kind == store.KindFact, node.Kind == store.KindExplore,
+		node.Kind == store.KindPlan, node.Kind == store.KindLaws, node.Kind == store.KindProof:
 		return run.Worktree, nil, nil
 	case node.Kind == store.KindCommit, node.Kind == store.KindCode && node.ID != "code-followup":
 		names = []string{node.Repo}
@@ -1248,6 +1314,10 @@ func workingFolder(run store.Run, names []string) (string, []string, error) {
 // because the agent package reads the prompt of a role from roles/<role>.md and there is no fix.md.
 func roleOf(node store.Node) string {
 	switch node.Kind {
+	case store.KindQuestions:
+		return "questions"
+	case store.KindFact:
+		return "fact"
 	case store.KindExplore:
 		return "explore"
 	case store.KindLaws:
@@ -1800,15 +1870,15 @@ func hasKind(r store.Round, kind store.NodeKind) bool {
 	return false
 }
 
-// lastCodeID returns the id of the last code node of the round.
-func lastCodeID(r store.Round) string {
-	id := ""
+// codeIDs returns the ids of the code nodes of the round, in node order.
+func codeIDs(r store.Round) []string {
+	var ids []string
 	for _, n := range r.Nodes {
 		if n.Kind == store.KindCode {
-			id = n.ID
+			ids = append(ids, n.ID)
 		}
 	}
-	return id
+	return ids
 }
 
 // anyOpenProof reports whether a proof node is not done.

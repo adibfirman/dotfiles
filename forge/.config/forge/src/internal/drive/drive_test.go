@@ -58,6 +58,7 @@ type fakeAgents struct {
 	termNode  map[string]string
 	nudged    []string
 	closed    []string
+	closeErr  error
 }
 
 func newFakeAgents() *fakeAgents {
@@ -91,7 +92,7 @@ func (f *fakeAgents) Close(run store.Run, round int, node string, try int, term 
 	if term != "" {
 		f.closed = append(f.closed, node)
 	}
-	return nil
+	return f.closeErr
 }
 
 // Archive moves the output of an earlier try, as the real agent package does.
@@ -310,6 +311,34 @@ func (e *env) logLines(kind string) []store.LogLine {
 	return out
 }
 
+// questionsNoFacts has one choice question and no fact question, so the explore node starts at once.
+const questionsNoFacts = "Q1 [choice]: keep the name in the header?\n"
+
+// questionsTwoFacts has two fact questions and one choice question.
+const questionsTwoFacts = "Q1 [fact]: where is the draft file?\nQ2 [fact]: how is the row kept?\nQ3 [choice]: keep the name in the header?\n"
+
+// toExplore runs round 1 up to the explore node, with no fact question.
+func (e *env) toExplore() {
+	e.toExploreWith(questionsNoFacts)
+}
+
+// toExploreWith runs round 1 up to the explore node. The questions node writes questionsText and is done.
+// With fact questions, the fact nodes start at once, and the explore node waits for them.
+func (e *env) toExploreWith(questionsText string) {
+	e.tick()
+	e.tick()
+	writeTo(e.t, e.run.QuestionsPath(1), questionsText)
+	e.out("questions", "SUMMARY: questions listed\nSTATUS: done\n")
+	e.tick()
+}
+
+// factDone writes the facts file and the output of one fact node of fact round k.
+func (e *env) factDone(k, n int) {
+	e.t.Helper()
+	writeTo(e.t, e.run.FactPath(k, n), "ANSWER: the draft file holds the row.\nREF: app/draft.go:1\n")
+	e.out(fmt.Sprintf("fact-r%d-q%d", k, n), "SUMMARY: found\nSTATUS: done\n")
+}
+
 // toCode runs round 1 with no law up to the code node, with the default plan.
 func (e *env) toCode() {
 	e.toCodeWith(planText)
@@ -317,8 +346,7 @@ func (e *env) toCode() {
 
 // toCodeWith runs round 1 with no law up to the code node, with the given plan text.
 func (e *env) toCodeWith(plan string) {
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.writeSpec(specText)
 	e.out("explore", "SUMMARY: spec written\nSTATUS: done\n")
 	e.tick()
@@ -351,7 +379,7 @@ func planWithCommand(command string) string {
 // finishSimple runs round 1 with no law to its end: the report is written and the round is done.
 func (e *env) finishSimple() {
 	e.toReview()
-	e.out("review", "SUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	e.commitAll()
 	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
@@ -406,7 +434,12 @@ func readFile(t *testing.T, path string) string {
 func TestHappyPath(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
-	e.tick()
+	e.toExploreWith(questionsTwoFacts)
+	if e.node("fact-r1-q1").Status != store.NodeRunning || e.node("fact-r1-q2").Status != store.NodeRunning {
+		t.Fatal("the two fact nodes do not run at the same time")
+	}
+	e.factDone(1, 1)
+	e.factDone(1, 2)
 	e.tick()
 	e.writeSpec(specText)
 	e.out("explore", "SUMMARY: spec written\nSTATUS: done\n")
@@ -422,14 +455,14 @@ func TestHappyPath(t *testing.T) {
 	e.writeCode()
 	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
 	e.tick()
-	e.out("review", "SUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	e.commitAll()
 	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
 	e.tick()
 	res := e.tick()
 
-	want := []string{"explore", "laws", "proof-draft-keeps-row", "plan", "code-t1", "review", "commit-app"}
+	want := []string{"questions", "fact-r1-q1", "fact-r1-q2", "explore", "laws", "proof-draft-keeps-row", "plan", "code-t1", "review", "commit-app"}
 	if got := e.ag.nodesStarted(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("agent starts = %v, want %v", got, want)
 	}
@@ -454,7 +487,7 @@ func TestHappyPath(t *testing.T) {
 func TestNoLawsGoesToPlan(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toReview()
-	want := []string{"explore", "laws", "plan", "code-t1", "review"}
+	want := []string{"questions", "explore", "laws", "plan", "code-t1", "review"}
 	if got := e.ag.nodesStarted(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("agent starts = %v, want %v", got, want)
 	}
@@ -472,14 +505,13 @@ func TestFailedTryRetryKeepsContext(t *testing.T) {
 		{Kind: "retry", Reason: "first", Hint: "H1"},
 		{Kind: "retry", Reason: "second", Hint: "H2"},
 	}
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.out("explore", "STATUS: failed: x\n")
 	e.tick()
-	if len(e.ag.starts) != 2 {
-		t.Fatalf("starts = %d after one failed try, want 2 (the retry starts at once)", len(e.ag.starts))
+	if len(e.ag.starts) != 3 {
+		t.Fatalf("starts = %d after one failed try, want 3 (questions, explore, and the retry at once)", len(e.ag.starts))
 	}
-	second := e.ag.starts[1].Task
+	second := e.lastStart("explore").Task
 	if !strings.Contains(second, "## Earlier tries") || !strings.Contains(second, "x") || !strings.Contains(second, "H1") {
 		t.Fatalf("second try has no context:\n%s", second)
 	}
@@ -488,7 +520,7 @@ func TestFailedTryRetryKeepsContext(t *testing.T) {
 	if got := e.node("explore").Tries; got != 2 {
 		t.Fatalf("tries = %d, want 2", got)
 	}
-	third := e.ag.starts[2].Task
+	third := e.lastStart("explore").Task
 	for _, want := range []string{"## Earlier tries", "Try 1 failed with: x. Hint then: H1.", "The last error\ny", "H2"} {
 		if !strings.Contains(third, want) {
 			t.Fatalf("third try lacks %q:\n%s", want, third)
@@ -500,8 +532,7 @@ func TestFailedTryRetryKeepsContext(t *testing.T) {
 func TestChangeDecisionReplacesTask(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.co.decisions = []coord.Decision{{Kind: "change", Reason: "unclear", Task: "NEW TASK TEXT"}}
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.out("explore", "STATUS: failed: x\n")
 	e.tick()
 	if got := e.ag.starts[len(e.ag.starts)-1].Task; got != "NEW TASK TEXT" {
@@ -517,8 +548,7 @@ func TestChangeDecisionReplacesTask(t *testing.T) {
 func TestStopAndResume(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.co.decisions = []coord.Decision{{Kind: "stop", Reason: "needs the user"}}
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.out("explore", "STATUS: failed: x\n")
 	e.tick()
 	r := e.latest()
@@ -539,23 +569,22 @@ func TestStopAndResume(t *testing.T) {
 	if got := e.latest().Status; got != store.RoundRunning {
 		t.Fatalf("round status after resume = %s, want running", got)
 	}
-	if got := len(e.ag.starts); got != 2 {
-		t.Fatalf("starts = %d after resume, want 2 (explore, then explore again)", got)
+	if got := len(e.ag.starts); got != 3 {
+		t.Fatalf("starts = %d after resume, want 3 (questions, explore, then explore again)", got)
 	}
 }
 
 // TestFourthFailureWritesNotice checks the notice line at the 4th failed try.
 func TestFourthFailureWritesNotice(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.tick()
-	e.tick()
+	e.toExplore()
 	for i := 1; i <= 4; i++ {
 		e.out("explore", fmt.Sprintf("STATUS: failed: f%d\n", i))
 		e.tick()
 	}
 	found := false
 	for _, l := range e.logLines("notice") {
-		if l.Text == "Explore the request failed 4 times" {
+		if l.Text == "Write the spec failed 4 times" {
 			found = true
 		}
 	}
@@ -568,8 +597,7 @@ func TestFourthFailureWritesNotice(t *testing.T) {
 func TestIdleAgentGetsOneReminderThenFails(t *testing.T) {
 	t.Run("auto", func(t *testing.T) {
 		e := newEnv(t, "auto")
-		e.tick()
-		e.tick()
+		e.toExplore()
 		e.ag.nodeState["explore"] = hc.Idle
 		e.tick()
 		if len(e.ag.nudged) != 1 {
@@ -583,8 +611,7 @@ func TestIdleAgentGetsOneReminderThenFails(t *testing.T) {
 	})
 	t.Run("explore in mode me waits", func(t *testing.T) {
 		e := newEnv(t, "me")
-		e.tick()
-		e.tick()
+		e.toExplore()
 		e.ag.nodeState["explore"] = hc.Idle
 		e.tick()
 		e.clock = e.clock.Add(3 * time.Minute)
@@ -601,8 +628,7 @@ func TestIdleAgentGetsOneReminderThenFails(t *testing.T) {
 // TestGoneTerminalFailsTry checks that a closed terminal with no output is a failed try.
 func TestGoneTerminalFailsTry(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.ag.nodeState["explore"] = hc.Gone
 	e.tick()
 	if got := e.node("explore").LastError; got != "the terminal closed with no output" {
@@ -613,8 +639,7 @@ func TestGoneTerminalFailsTry(t *testing.T) {
 // TestCounterexampleSendsLawsBack checks the proof that comes back, the laws run with the use case, and the proof again.
 func TestCounterexampleSendsLawsBack(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.writeSpec(specText)
 	e.out("explore", "STATUS: done\n")
 	e.tick()
@@ -678,7 +703,7 @@ func TestReviewFixRunsTestsAndReviewAgain(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "VERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
 	e.tick()
 	fix := e.ag.starts[len(e.ag.starts)-1]
 	if fix.Node != "fix-review" || !strings.Contains(fix.Task, "- x.txt: change it") {
@@ -716,7 +741,7 @@ func TestMismatchReprovesOnceThenStops(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
 	e.tick()
 	spec := readFile(t, e.run.SpecPath())
 	if !strings.Contains(spec, "R9 is not covered by a law") {
@@ -728,7 +753,7 @@ func TestMismatchReprovesOnceThenStops(t *testing.T) {
 	}
 	e.out("laws", "STATUS: done\n")
 	e.tick()
-	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
 	r := e.latest()
 	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "still differ") {
@@ -744,7 +769,7 @@ func TestCommitLeftFilesFailTry(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "VERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	e.out("commit-app", "STATUS: done\n")
 	e.tick()
@@ -803,8 +828,7 @@ func TestWorkspacePlanAddsRepo(t *testing.T) {
 	}
 	e := &env{t: t, run: run, ag: newFakeAgents(), co: &fakeCoord{}, clock: time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)}
 	e.d = e.deps()
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.writeSpec(specText)
 	e.out("explore", "STATUS: done\n")
 	e.tick()
@@ -1035,11 +1059,11 @@ func TestSecondMismatchResumeRunsReviewAgain(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
 	e.tick()
 	e.out("laws", "STATUS: done\n")
 	e.tick()
-	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
 	if r := e.latest(); r.Status != store.RoundStopped {
 		t.Fatalf("round = %s, want stopped", r.Status)
@@ -1054,7 +1078,7 @@ func TestSecondMismatchResumeRunsReviewAgain(t *testing.T) {
 	if got := e.lastStart("review"); got.Node != "review" {
 		t.Fatalf("review did not start again after resume")
 	}
-	e.out("review", "SUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	e.commitAll()
 	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
@@ -1067,8 +1091,7 @@ func TestSecondMismatchResumeRunsReviewAgain(t *testing.T) {
 // toLawsFix runs round 1 to the point where a counterexample sends the laws node back with the use case.
 // The laws node has its fix try running, and SPEC.md holds specText.
 func (e *env) toLawsFix() {
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.writeSpec(specText)
 	e.out("explore", "STATUS: done\n")
 	e.tick()
@@ -1105,12 +1128,12 @@ func TestChangeTextClearedAfterDone(t *testing.T) {
 	e.config("true")
 	e.toReview()
 	e.co.decisions = []coord.Decision{{Kind: "change", Reason: "unclear", Task: "OLD OVERRIDE"}}
-	e.out("review", "STATUS: failed: x\n")
+	e.out("review", "SKILLS: technical, code-review\nSTATUS: failed: x\n")
 	e.tick()
 	if got := e.ag.starts[len(e.ag.starts)-1]; got.Node != "review" || got.Task != "OLD OVERRIDE" {
 		t.Fatalf("after the change, the review task = %q, want the change text", got.Task)
 	}
-	e.out("review", "VERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
 	e.tick()
 	override := filepath.Join(e.run.RoundDir(1), "tasks", "review-override.md")
 	if _, err := os.Stat(override); !os.IsNotExist(err) {
@@ -1156,12 +1179,12 @@ func TestDoneNodeClearsHintAndLastError(t *testing.T) {
 	e.config("true")
 	e.toReview()
 	e.co.decisions = []coord.Decision{{Kind: "retry", Reason: "again", Hint: "H1"}}
-	e.out("review", "STATUS: failed: x\n")
+	e.out("review", "SKILLS: technical, code-review\nSTATUS: failed: x\n")
 	e.tick()
 	if got := e.node("review"); got.LastError != "x" || got.Hint != "H1" {
 		t.Fatalf("before done: lastError = %q, hint = %q", got.LastError, got.Hint)
 	}
-	e.out("review", "VERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
 	e.tick()
 	fix := e.node("fix-review")
 	if fix.Status != store.NodeRunning && fix.Status != store.NodeWaiting {
@@ -1186,8 +1209,7 @@ func TestDoneNodeClearsHintAndLastError(t *testing.T) {
 // wait from the moment it is idle again, and that it gets only one reminder in the try.
 func TestReminderWaitCountsFromIdleAgain(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.ag.nodeState["explore"] = hc.Idle
 	e.tick()
 	if len(e.ag.nudged) != 1 {
@@ -1217,14 +1239,13 @@ func TestReminderWaitCountsFromIdleAgain(t *testing.T) {
 // TestNewTryGetsOwnReminder checks that a new try of a node gets its own reminder.
 func TestNewTryGetsOwnReminder(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.ag.nodeState["explore"] = hc.Idle
 	e.tick()
 	e.clock = e.clock.Add(2*time.Minute + time.Second)
 	e.tick()
-	if got := len(e.ag.starts); got != 2 {
-		t.Fatalf("starts = %d, want the retry to start at once", got)
+	if got := len(e.ag.starts); got != 3 {
+		t.Fatalf("starts = %d, want the retry to start at once (questions, explore, explore)", got)
 	}
 	e.tick()
 	if got := len(e.ag.nudged); got != 2 {
@@ -1252,10 +1273,10 @@ func TestFailedLogAppendAfterStartKeepsRunning(t *testing.T) {
 		t.Fatal("the tick should fail on the log write")
 	}
 	if len(e.ag.starts) != 1 {
-		t.Fatalf("starts = %d, want the one explore start", len(e.ag.starts))
+		t.Fatalf("starts = %d, want the one questions start", len(e.ag.starts))
 	}
-	if got := e.node("explore").Status; got != store.NodeRunning {
-		t.Fatalf("explore status in round.json = %s, want running", got)
+	if got := e.node("questions").Status; got != store.NodeRunning {
+		t.Fatalf("questions status in round.json = %s, want running", got)
 	}
 }
 
@@ -1263,8 +1284,7 @@ func TestFailedLogAppendAfterStartKeepsRunning(t *testing.T) {
 // The plan of the earlier try is moved aside when the next try starts.
 func TestPlanTryWithoutNewPlanFails(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.writeSpec(specText)
 	e.out("explore", "STATUS: done\n")
 	e.tick()
@@ -1300,7 +1320,7 @@ func TestReviewWithoutCompareFailsTry(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "VERDICT: pass\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nSTATUS: done\n")
 	e.tick()
 	if got := e.node("review").LastError; got != "the review has no COMPARE line" {
 		t.Fatalf("last error = %q, want the missing COMPARE line", got)
@@ -1362,11 +1382,11 @@ func TestPlanCommandAllowedRuns(t *testing.T) {
 func (e *env) mismatchToSecond() {
 	e.config("true")
 	e.toReview()
-	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
 	e.tick()
 	e.out("laws", "STATUS: done\n")
 	e.tick()
-	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 }
 
 // TestSecondMismatchRetryRunsReviewWithHint checks that a coordinator retry for the second mismatch runs the review
@@ -1441,14 +1461,14 @@ func TestResultRetryLimitStopsOnThirdMismatch(t *testing.T) {
 		{Kind: "retry", Hint: "hint two"},
 	}
 	e.tick()
-	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
-	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
 	if got := len(e.co.stopInputs); got != 2 {
 		t.Fatalf("coordinator was asked %d times before the limit, want 2", got)
 	}
-	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
 	r := e.latest()
 	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "the coordinator already sent it back 2 times") {
@@ -1462,8 +1482,7 @@ func TestResultRetryLimitStopsOnThirdMismatch(t *testing.T) {
 // TestNeedsUserRetryRunsLawsAgain checks that a retry for a needs-the-user laws output runs the laws node again with the hint.
 func TestNeedsUserRetryRunsLawsAgain(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.tick()
-	e.tick()
+	e.toExplore()
 	e.writeSpec(specText)
 	e.out("explore", "SUMMARY: spec written\nSTATUS: done\n")
 	e.tick()
@@ -1524,5 +1543,319 @@ func TestWhatChangedSkipsForeignCommit(t *testing.T) {
 	}
 	if !strings.Contains(got, "fix: add the row") || !strings.Contains(got, "x.txt") {
 		t.Fatalf("What changed lacks the round's own commit:\n%s", got)
+	}
+}
+
+// TestZeroFactQuestionsExploreStartsAfterQuestions checks that a questions file with no fact question starts
+// the explore node at once, and that no fact node exists.
+func TestZeroFactQuestionsExploreStartsAfterQuestions(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExplore()
+	want := []string{"questions", "explore"}
+	if got := e.ag.nodesStarted(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("agent starts = %v, want %v", got, want)
+	}
+	for _, n := range e.latest().Nodes {
+		if n.Kind == store.KindFact {
+			t.Fatalf("a fact node %s exists with no fact question", n.ID)
+		}
+	}
+}
+
+// TestMoreFactsRunsRoundTwoThenExploreLast checks that MORE: facts in fact round 1 adds the fact round 2 nodes,
+// and that explore runs again after them with the text of the last fact round.
+func TestMoreFactsRunsRoundTwoThenExploreLast(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExploreWith(questionsTwoFacts)
+	e.factDone(1, 1)
+	e.factDone(1, 2)
+	e.tick()
+	writeTo(t, e.run.QuestionsPath(2), "Q3 [fact]: which test covers the row?\n")
+	e.out("explore", "SUMMARY: more facts needed\nMORE: facts\nSTATUS: done\n")
+	e.tick()
+	if got := e.node("explore").Status; got != store.NodeWaiting {
+		t.Fatalf("explore status = %s, want waiting for fact round 2", got)
+	}
+	if got := e.node("fact-r2-q3").Status; got != store.NodeRunning {
+		t.Fatalf("fact-r2-q3 status = %s, want running", got)
+	}
+	e.factDone(2, 3)
+	e.tick()
+	var first agent.Spec
+	for _, sp := range e.ag.starts {
+		if sp.Node == "explore" {
+			first = sp
+			break
+		}
+	}
+	if !strings.Contains(first.Task, e.run.QuestionsPath(2)) {
+		t.Fatalf("first explore task does not name the round 2 questions:\n%s", first.Task)
+	}
+	last := e.lastStart("explore")
+	if !strings.Contains(last.Task, "This is the last fact round. Write the spec now.") {
+		t.Fatalf("second explore task lacks the last-round text:\n%s", last.Task)
+	}
+	if got := e.node("explore").LastError; got != "" {
+		t.Fatalf("explore failed a try: %q", got)
+	}
+	e.writeSpec(specText)
+	e.out("explore", "SUMMARY: spec written\nSTATUS: done\n")
+	e.tick()
+	e.node("laws")
+}
+
+// TestMoreFactsInRoundTwoFails checks that MORE: facts in fact round 2 is a failed try.
+func TestMoreFactsInRoundTwoFails(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExploreWith(questionsTwoFacts)
+	e.factDone(1, 1)
+	e.factDone(1, 2)
+	e.tick()
+	writeTo(t, e.run.QuestionsPath(2), "Q3 [fact]: which test covers the row?\n")
+	e.out("explore", "MORE: facts\nSTATUS: done\n")
+	e.tick()
+	e.factDone(2, 3)
+	e.tick()
+	e.out("explore", "MORE: facts\nSTATUS: done\n")
+	e.tick()
+	want := "MORE: facts is not accepted in fact round 2, the spec must be written now"
+	if got := e.node("explore").LastError; got != want {
+		t.Fatalf("explore last error = %q, want %q", got, want)
+	}
+}
+
+// TestMoreFactsWithoutRoundTwoQuestionsFails checks that MORE: facts with no questions-r2.md is a failed try.
+func TestMoreFactsWithoutRoundTwoQuestionsFails(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExploreWith(questionsTwoFacts)
+	e.factDone(1, 1)
+	e.factDone(1, 2)
+	e.tick()
+	e.out("explore", "MORE: facts\nSTATUS: done\n")
+	e.tick()
+	if got := e.node("explore").LastError; !strings.HasPrefix(got, "MORE: facts needs ") {
+		t.Fatalf("explore last error = %q, want the MORE: facts needs text", got)
+	}
+}
+
+// TestFactWithoutRefFailsOnlyThatFact checks that a facts file with no REF line fails that fact node,
+// and that the other fact node is not failed and explore waits for both.
+func TestFactWithoutRefFailsOnlyThatFact(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExploreWith(questionsTwoFacts)
+	writeTo(t, e.run.FactPath(1, 1), "ANSWER: the draft file holds the row.\n")
+	e.out("fact-r1-q1", "SUMMARY: found\nSTATUS: done\n")
+	e.factDone(1, 2)
+	e.tick()
+	if got := e.node("fact-r1-q1").LastError; got != "the fact has no REF line" {
+		t.Fatalf("fact-r1-q1 last error = %q, want the missing REF line", got)
+	}
+	if got := e.node("fact-r1-q2"); got.Status != store.NodeDone || got.Tries != 0 || got.LastError != "" {
+		t.Fatalf("fact-r1-q2 = status %s, tries %d, error %q; want done with no failure", got.Status, got.Tries, got.LastError)
+	}
+	if got := e.node("explore").Status; got != store.NodeWaiting {
+		t.Fatalf("explore status = %s, want waiting for fact-r1-q1", got)
+	}
+}
+
+// TestIdleFactGetsReminderInModeMe checks that in mode me an idle fact node gets one reminder.
+func TestIdleFactGetsReminderInModeMe(t *testing.T) {
+	e := newEnv(t, "me")
+	e.toExploreWith(questionsTwoFacts)
+	e.ag.nodeState["fact-r1-q1"] = hc.Idle
+	e.tick()
+	if len(e.ag.nudged) != 1 {
+		t.Fatalf("reminders = %d, want 1 for the idle fact node", len(e.ag.nudged))
+	}
+}
+
+// TestFollowupAtExploreMovesQuestionsAside checks that a follow-up round at EXPLORE moves the questions and the
+// facts of the earlier explore into explore/round-1, and that the round starts with the questions node.
+func TestFollowupAtExploreMovesQuestionsAside(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.finishSimple()
+	writeTo(t, e.run.FactPath(1, 1), "ANSWER: x\nREF: y\n")
+	if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also do Y", Source: "qa"}); err != nil {
+		t.Fatal(err)
+	}
+	e.co.picks = []coord.StartPick{{Step: "explore", Reason: "the spec needs more facts"}}
+	e.tick()
+	e.tick()
+	if r := e.latest(); r.N != 2 || r.Start != store.StepExplore {
+		t.Fatalf("round 2 = %d starting at %s, want explore", r.N, r.Start)
+	}
+	if got := e.lastStart("questions").Node; got != "questions" {
+		t.Fatalf("round 2 did not start with questions")
+	}
+	if !fileExists(filepath.Join(e.run.ExploreDir(), "round-1", "questions-r1.md")) {
+		t.Fatal("the earlier questions file is not moved to explore/round-1")
+	}
+	if !fileExists(filepath.Join(e.run.ExploreDir(), "round-1", "facts", "r1-q1.md")) {
+		t.Fatal("the earlier fact file is not moved to explore/round-1/facts")
+	}
+	if fileExists(e.run.QuestionsPath(1)) {
+		t.Fatal("the earlier questions file is still in explore/")
+	}
+}
+
+// TestRestartInFactRoundTwoAddsNoFactNodes checks that a new driver in the middle of fact round 2 adds no fact
+// node a second time, and starts no fact node that is already running.
+func TestRestartInFactRoundTwoAddsNoFactNodes(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExploreWith(questionsTwoFacts)
+	e.factDone(1, 1)
+	e.factDone(1, 2)
+	e.tick()
+	writeTo(t, e.run.QuestionsPath(2), "Q3 [fact]: which test covers the row?\n")
+	e.out("explore", "MORE: facts\nSTATUS: done\n")
+	e.tick()
+	e.ag = newFakeAgents()
+	e.co = &fakeCoord{}
+	e.d = e.deps()
+	e.tick()
+	count := 0
+	for _, n := range e.latest().Nodes {
+		if n.ID == "fact-r2-q3" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("fact-r2-q3 nodes = %d, want 1", count)
+	}
+	for _, n := range e.ag.nodesStarted() {
+		if n == "fact-r2-q3" {
+			t.Fatal("the new driver started fact-r2-q3 again")
+		}
+	}
+}
+
+// planParallel has T1 and T2 with no common file, and T3 that needs both.
+const planParallel = `## Tasks
+### T1: Add the first row
+Repo: app
+Files: a.txt
+Steps:
+1. Write a.txt
+### T2: Add the second row
+Repo: app
+Files: b.txt
+Steps:
+1. Write b.txt
+### T3: Join the rows
+Repo: app
+Files: c.txt
+After: T1, T2
+Steps:
+1. Write c.txt
+`
+
+// planShared has T1 and T2 with a common file, so T2 waits for T1.
+const planShared = `## Tasks
+### T1: Add the row
+Repo: app
+Files: a.txt
+Steps:
+1. Write a.txt
+### T2: Change the row
+Repo: app
+Files: ./a.txt
+Steps:
+1. Write a.txt again
+`
+
+// TestParallelTasksRunTogetherUntilAfter checks that T1 and T2 run at the same time, that T3 waits for both,
+// and that the tests node waits for every code node.
+func TestParallelTasksRunTogetherUntilAfter(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toCodeWith(planParallel)
+	if e.node("code-t1").Status != store.NodeRunning || e.node("code-t2").Status != store.NodeRunning {
+		t.Fatal("T1 and T2 do not run at the same time")
+	}
+	if got := e.node("code-t3").Status; got != store.NodeWaiting {
+		t.Fatalf("T3 status = %s, want waiting", got)
+	}
+	if got := strings.Join(e.node("tests").Deps, ","); got != "code-t1,code-t2,code-t3" {
+		t.Fatalf("tests deps = %s, want every code node", got)
+	}
+	e.out("code-t1", "SUMMARY: done\nSTATUS: done\n")
+	e.tick()
+	if got := e.node("code-t3").Status; got != store.NodeWaiting {
+		t.Fatalf("T3 status after T1 only = %s, want waiting", got)
+	}
+	e.out("code-t2", "SUMMARY: done\nSTATUS: done\n")
+	e.tick()
+	if got := e.node("code-t3").Status; got != store.NodeRunning {
+		t.Fatalf("T3 status after T1 and T2 = %s, want running", got)
+	}
+}
+
+// TestSharedFileTaskWaitsForEarlier checks that T2 does not start while T1 runs, when both share a file.
+func TestSharedFileTaskWaitsForEarlier(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toCodeWith(planShared)
+	if got := e.node("code-t1").Status; got != store.NodeRunning {
+		t.Fatalf("T1 status = %s, want running", got)
+	}
+	if got := e.node("code-t2").Status; got != store.NodeWaiting {
+		t.Fatalf("T2 status = %s, want waiting for T1", got)
+	}
+}
+
+// TestPlanAfterUnknownTaskFailsPlan checks that an After: line that names a task which the plan does not have
+// is a failed try of the plan.
+func TestPlanAfterUnknownTaskFailsPlan(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExplore()
+	e.writeSpec(specText)
+	e.out("explore", "STATUS: done\n")
+	e.tick()
+	e.writeLaws(noLawsText)
+	e.out("laws", "STATUS: done\n")
+	e.tick()
+	writeTo(t, e.run.PlanPath(e.latest().N), strings.Replace(planText, "Files: x.txt\n", "Files: x.txt\nAfter: T9\n", 1))
+	e.out("plan", "SUMMARY: plan written\nSTATUS: done\n")
+	e.tick()
+	if got := e.node("plan").LastError; !strings.Contains(got, "T9") {
+		t.Fatalf("plan last error = %q, want the unknown task T9", got)
+	}
+}
+
+// TestTestsOutFileWritten checks that the tests node writes out/tests.md with the command, the result, and the output.
+func TestTestsOutFileWritten(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("echo hello-from-tests")
+	e.toReview()
+	got := readFile(t, e.run.TestsOutPath(1))
+	for _, want := range []string{"## app", "Command: echo hello-from-tests", "Result: passed", "hello-from-tests"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("tests.md lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+// TestReviewWithoutSkillsFailsTry checks that a review with no SKILLS line is a failed try.
+func TestReviewWithoutSkillsFailsTry(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toReview()
+	e.out("review", "VERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.tick()
+	if got := e.node("review").LastError; got != "the review has no SKILLS line" {
+		t.Fatalf("review last error = %q, want the missing SKILLS line", got)
+	}
+}
+
+// TestReviewSkillsWithoutCodeReviewFailsTry checks that a SKILLS line without code-review is a failed try.
+func TestReviewSkillsWithoutCodeReviewFailsTry(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toReview()
+	e.out("review", "SKILLS: technical\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.tick()
+	if got := e.node("review").LastError; got != "SKILLS must name code-review, got: technical" {
+		t.Fatalf("review last error = %q, want the code-review rule", got)
 	}
 }

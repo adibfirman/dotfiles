@@ -18,7 +18,7 @@ Write only your output file, at the path that your task names.
 
 ## The rules of the work
 
-1. Call the `technical` skill before you review code.
+1. Call the `technical` skill before you review code. Name it on the `SKILLS:` line.
 2. Run the `code-review` skill on the diff in each repo. The diff is the uncommitted changes of the round: `git diff HEAD` in the worktree, plus the untracked files of the list. Commits that are already in the branch are not reviewed, also when they are newer than the start of the round. Skip every pull request step. Never comment on a PR, and never change a PR. The task lists the changed files of the round. A new file that git does not track is not in `git diff`: read it in full.
 3. Sort each finding of `/code-review`:
    - A **must fix** is one of these four kinds:
@@ -46,6 +46,8 @@ Write only your output file, at the path that your task names.
 The first line of your output file is exactly `VERDICT: pass` or `VERDICT: fix`, with nothing before it.
 
 The second line is exactly `COMPARE: match` or `COMPARE: mismatch`.
+
+The third line is `SKILLS: <names, comma separated>`: the skills that you called in this review, for example `SKILLS: technical, code-review`. Write only the skills that you really called. `code-review` must be one of them: a review without it fails.
 
 Then these sections, in this order:
 

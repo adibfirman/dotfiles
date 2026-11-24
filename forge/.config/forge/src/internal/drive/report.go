@@ -73,6 +73,9 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 	if err := writeJSON(testsPath(*run, r.N), recs); err != nil {
 		return err
 	}
+	if err := writeTestsOut(*run, r.N, names, recs); err != nil {
+		return err
+	}
 	var failing []string
 	for _, name := range sortedKeys(recs) {
 		if recs[name].Ran && !recs[name].OK {
@@ -96,6 +99,62 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 	node.Summary = "the tests passed or did not run"
 	node.Ended = d.stamp()
 	return logLine(run, d, r.N, "tests", "done", node.Title)
+}
+
+// testsOutLines is how many lines of a test output the tests file shows.
+const testsOutLines = 60
+
+// writeTestsOut writes out/tests.md of round n. For each repo with changes it gives the command, the result,
+// and the last lines of the output of the run. With no repo to test, it says so.
+func writeTestsOut(run store.Run, n int, names []string, recs map[string]testRecord) error {
+	if len(names) == 0 {
+		return writeText(run.TestsOutPath(n), "No repo has changes to test.\n")
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Tests of round %d\n", n)
+	for _, name := range names {
+		rec := recs[name]
+		fmt.Fprintf(&b, "\n## %s\n", name)
+		fmt.Fprintf(&b, "Command: %s\n", orNone(rec.Command))
+		fmt.Fprintf(&b, "Result: %s\n", testResultWord(rec))
+		if !rec.Ran {
+			continue
+		}
+		out, err := readOptional(run.TestsPath(n, name))
+		if err != nil {
+			return err
+		}
+		tail := judge.Tail(out, testsOutLines)
+		fence := fenceFor(tail)
+		fmt.Fprintf(&b, "\n%stext\n%s\n%s\n", fence, tail, fence)
+	}
+	return writeText(run.TestsOutPath(n), b.String())
+}
+
+// fenceFor returns a code fence for text: at least 3 backticks, and one more than the longest run of backticks
+// in the text, so a line of the text cannot close the fence.
+func fenceFor(text string) string {
+	longest, run := 0, 0
+	for _, c := range text {
+		if c != '`' {
+			run = 0
+			continue
+		}
+		run++
+		longest = max(longest, run)
+	}
+	return strings.Repeat("`", max(3, longest+1))
+}
+
+// testResultWord returns the result of one repo test run in plain words: passed, failed, or not run with the reason.
+func testResultWord(rec testRecord) string {
+	switch {
+	case rec.Ran && rec.OK:
+		return "passed"
+	case rec.Ran:
+		return "failed"
+	}
+	return "not run: " + rec.Reason
 }
 
 // planBlockedWords are the first words that a plan test command may not have. Each one reaches outside the repo.
