@@ -231,6 +231,10 @@ func tickRound(run *store.Run, d *Deps, r *store.Round) (TickResult, error) {
 		if r.Status != store.RoundRunning {
 			break
 		}
+		// A proof that a laws change stopped earlier in this tick is no longer running. Its old output is not judged.
+		if r.Node(id).Status != store.NodeRunning {
+			continue
+		}
 		c, err := checkNode(run, d, r, id)
 		if err != nil {
 			return TickResult{}, err

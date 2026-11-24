@@ -49,6 +49,8 @@ Answer in this format:
 
 Never give the same hint 2 times. Read the earlier answers first.
 
+A question can name a law that came back with a counterexample 3 times, and say that 3 fixes did not hold. Answer stop when the law needs a decision that the spec does not hold. Otherwise answer retry with a hint that names a different fix from the earlier ones. The hint goes to the laws agent as a fix case.
+
 ## What you cannot do
 
 - Change the spec, a law, a check result, or the step order.

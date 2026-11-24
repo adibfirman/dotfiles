@@ -179,11 +179,25 @@ func TestLaws(t *testing.T) {
 		{
 			name: "fix case gives the law, the result kind, and the use case",
 			mutate: func(in *LawsInput) {
-				in.Fix = &LawFix{Slug: "one-window", Kind: "counterexample", UseCase: "a customer opens two windows"}
+				in.Fixes = []LawFix{{Slug: "one-window", Kind: "counterexample", UseCase: "a customer opens two windows"}}
 			},
 			want: []string{
 				"Law: one-window", "Result: counterexample", "Use case: a customer opens two windows",
-				"Never change a (user) decision",
+				"Never change a (user) decision", "Fix every case in this one run",
+			},
+		},
+		{
+			name: "two fix cases give both laws and both use cases",
+			mutate: func(in *LawsInput) {
+				in.Fixes = []LawFix{
+					{Slug: "one-window", Kind: "counterexample", UseCase: "a customer opens two windows"},
+					{Slug: "draft-keeps-row", Kind: "untestable", UseCase: "a draft is saved twice"},
+				}
+			},
+			want: []string{
+				"Law: one-window", "Use case: a customer opens two windows",
+				"Law: draft-keeps-row", "Result: untestable", "Use case: a draft is saved twice",
+				"one line under `## Changes` for each case",
 			},
 		},
 		{

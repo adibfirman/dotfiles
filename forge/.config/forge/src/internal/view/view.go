@@ -372,6 +372,9 @@ func foldOne(n store.Node, fixes []store.Node) NodeInfo {
 	}
 	sort.SliceStable(decisions, func(i, j int) bool { return decisions[i].At < decisions[j].At })
 	info.Note = noteOf(info, fixing, decisions, errSource.LastError)
+	if n.Gap {
+		info.Note = "proof gap"
+	}
 	return info
 }
 

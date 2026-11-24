@@ -223,7 +223,17 @@ The program names the result. The agent's word is only a claim:
 
 Bend output `SOME PROOFS FAIL` means fail, `ALL PROOFS CHECK` means pass, and anything else is an error. `MODEL.bend` and `LAWS.bend` must not change after the laws node: a changed hash fails the proof node.
 
+When only `MODEL.bend` changed, and `LAWS.bend` and `PROOF.bend` did not, a done proof of the same round is checked by the program again: the same table, against the hashes of the laws node, with the mutant files of the earlier model. When it says proved, the proof stays done, its hashes go to `proved.json`, and no agent runs. Any other result starts an agent for the proof.
+
 A **counterexample** or an **untestable** law means the spec or the law is wrong. The program starts the `laws` node again with the use case. The laws agent changes the rule in `SPEC.md` (it records the change under `## Decisions` with the mark (proof)) or the law, and never a `(user)` decision. Then the changed laws are proved again. When the counterexample is against a `(user)` decision, the run stops for the user.
+
+Each counterexample or untestable law becomes an open fix case of the `laws` node. The laws node runs once for all its open cases, and its task gives each case with its use case. One laws run counts as one try.
+
+When a proof returns a counterexample or an untestable law, every other running proof of the round stops at once and waits again, with no failed try. A proof whose result is already written is judged first, so its result is kept. No proof starts while the laws node waits or runs.
+
+A law that came back 3 times in a round goes to the coordinator, with the reason that 3 fixes did not hold. A retry sends the law to the laws node as a fix case, with the coordinator hint in the task. A stop stops the round with that reason. The retry limit of the cause `counterexample` applies.
+
+`UNVERIFIED` is a valid result and is not a failed try. The first `UNVERIFIED` of a proof runs the proof again, with its `## Blocked` text in the task. A second `UNVERIFIED` makes the law a proof gap: the node is done, the law has no proof, nothing goes to `proved.json`, and the node note says `proof gap`. A proof gap stays a gap for the rest of the round. The plan and the review get the list of gaps, and the report lists them under `## Proof gaps`. A missing `PROOF.bend`, or a changed hash, is a failed try as before.
 
 ### 3. PLAN
 
@@ -420,5 +430,6 @@ The graph has 4 areas from left to right, one per step. A node shows its title a
 
 - A deny rule matches the start of a command. A form such as `git -C <dir> push` or `gh -R <repo> pr create` is not caught.
 - The program checks that the mutant proof passes. It cannot check that the mutant law states the break of the law.
+- After a model change, the program check of an old proof reuses the mutant files of the earlier model. It checks only the def of the invariant that the law uses.
 - The deny list covers the Edit tool for `run.json`, `round.json`, `proved.json`, and `refs/`. A shell command can still write them.
 - A command for the user is refused for an agent by the variable `FORGE_NODE`. An agent that clears the variable inside a shell wrapper is not refused.

@@ -21,8 +21,9 @@ const resultRetryTooMany = "the coordinator already sent it back 2 times"
 
 // Causes of a stop that comes from a result. Each cause has its own retry count in a round.
 const (
-	causeMismatch  = "mismatch"
-	causeNeedsUser = "needs-user"
+	causeMismatch       = "mismatch"
+	causeNeedsUser      = "needs-user"
+	causeCounterexample = "counterexample"
 )
 
 // resultCause is the retry count and the earlier coordinator answers of one cause in a round.
@@ -78,6 +79,13 @@ func saveResultRetries(run store.Run, n int, counts map[string]resultCause) erro
 // be used, stops the round with the program's reason, and the coordinator's reason after it when it gave one.
 // A cause that the coordinator already sent back 2 times stops the round without a question.
 func stopFromResult(run *store.Run, d *Deps, r *store.Round, id, cause, reason string) error {
+	return stopFromResultWith(run, d, r, id, cause, reason, func(hint string) error {
+		return sendBackWithHint(run, d, r, id, reason, hint)
+	})
+}
+
+// stopFromResultWith is stopFromResult with the action of a retry given by the caller. A retry calls retry with the hint.
+func stopFromResultWith(run *store.Run, d *Deps, r *store.Round, id, cause, reason string, retry func(hint string) error) error {
 	counts, err := loadResultRetries(*run, r.N)
 	if err != nil {
 		return err
@@ -119,7 +127,7 @@ func stopFromResult(run *store.Run, d *Deps, r *store.Round, id, cause, reason s
 		if err := saveResultRetries(*run, r.N, counts); err != nil {
 			return err
 		}
-		return sendBackWithHint(run, d, r, id, reason, dec.Hint)
+		return retry(dec.Hint)
 	}
 	entry.Earlier = append(entry.Earlier, "stop: "+dec.Reason)
 	counts[cause] = entry

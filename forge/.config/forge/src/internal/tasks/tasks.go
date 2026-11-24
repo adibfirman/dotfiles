@@ -134,8 +134,8 @@ type LawsInput struct {
 	Files         []string
 	OutputPath    string
 	ExistingSlugs []string
-	Mismatch      string // the mismatch text of the review, when the laws node starts from a review
-	Fix           *LawFix
+	Mismatch      string   // the mismatch text of the review, when the laws node starts from a review
+	Fixes         []LawFix // the open fix cases, in the order they came
 	Followup      *FollowupText
 }
 
@@ -160,7 +160,8 @@ type PlanInput struct {
 	RepoFolders  []string // repo folder names that a task can name, used in a workspace
 	Repos        []RepoCmd
 	Followup     *FollowupText
-	LastPlanPath string // the plan of the earlier round, used in a follow-up round
+	LastPlanPath string   // the plan of the earlier round, used in a follow-up round
+	Gaps         []string // the slugs of the laws that are a proof gap
 }
 
 // CodeInput holds what the code task of one plan task needs.
@@ -199,6 +200,7 @@ type ReviewInput struct {
 	LawsPath   string
 	OutputPath string
 	Tests      TestResult
+	Gaps       []string // the slugs of the laws that are a proof gap
 }
 
 // CommitInput holds what the commit task of one repo needs.
@@ -273,9 +275,12 @@ func Laws(in LawsInput) string {
 		fmt.Fprintf(&b, "\n## Mismatch from the review\n%s\n", in.Mismatch)
 		b.WriteString("Decide the case with the most careful reading. When the rule is wrong, change the rule in SPEC.md with a decision line, or change the law. When the code is wrong and the rule is right, change nothing and add the line `CODE: wrong` to your output.\n")
 	}
-	if in.Fix != nil {
-		fmt.Fprintf(&b, "\n## Fix case\nLaw: %s\nResult: %s\nUse case: %s\n", in.Fix.Slug, in.Fix.Kind, in.Fix.UseCase)
-		b.WriteString("Read the use case and the law. Choose the fix: change the rule in SPEC.md, the law, or the model. Never change a (user) decision. When the counterexample goes against a (user) decision, end with `STATUS: failed: needs the user: <which decision>`.\n")
+	if len(in.Fixes) > 0 {
+		b.WriteString("\n## Fix cases\n")
+		for _, f := range in.Fixes {
+			fmt.Fprintf(&b, "\nLaw: %s\nResult: %s\nUse case: %s\n", f.Slug, f.Kind, f.UseCase)
+		}
+		b.WriteString("\nFix every case in this one run. Read each use case and each law. Choose the fix: change the rule in SPEC.md, the law, or the model. Never change a (user) decision. When a counterexample goes against a (user) decision, end with `STATUS: failed: needs the user: <which decision>`. Write one line under `## Changes` for each case.\n")
 	}
 	if in.Followup != nil {
 		writeFollowup(&b, in.Followup)
@@ -327,8 +332,20 @@ func Plan(in PlanInput) string {
 		fmt.Fprintf(&b, "Last plan: %s\n", in.LastPlanPath)
 		b.WriteString("Change only the tasks that the follow-up needs.\n")
 	}
+	writeProofGaps(&b, in.Gaps)
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
+}
+
+// writeProofGaps lists the laws that have no proof. Each law gets the same instruction, to check its code by hand.
+func writeProofGaps(b *strings.Builder, gaps []string) {
+	if len(gaps) == 0 {
+		return
+	}
+	b.WriteString("\n## Proof gaps\n")
+	for _, slug := range gaps {
+		fmt.Fprintf(b, "- %s: This law has no proof. Read the code that keeps it, line by line, and check it against the rule by hand.\n", slug)
+	}
 }
 
 // Code writes the task text of one code node, which makes one task of the plan.
@@ -404,6 +421,7 @@ func Review(in ReviewInput) string {
 	for _, p := range in.Tests.OutputPaths {
 		fmt.Fprintf(&b, "Test output: %s\n", p)
 	}
+	writeProofGaps(&b, in.Gaps)
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
 }

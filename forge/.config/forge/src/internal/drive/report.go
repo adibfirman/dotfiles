@@ -217,6 +217,10 @@ func buildReport(run store.Run, r store.Round) string {
 	if r.Status == store.RoundStopped {
 		fmt.Fprintf(&b, "## Stopped\n%s\n\n", r.StopReason)
 	}
+	// The proof gaps appear only when the round has one.
+	if gaps := proofGapLines(r); len(gaps) > 0 {
+		writeSection(&b, "Proof gaps", gaps)
+	}
 	// The tests section appears only when a repo was not run.
 	if notRun := testsNotRun(run, r.N); len(notRun) > 0 {
 		writeSection(&b, "Tests not run", notRun)
@@ -244,6 +248,17 @@ func writeSection(b *strings.Builder, title string, items []string) {
 	b.WriteString("\n")
 }
 
+// proofGapLines returns one line for each proof gap of the round: the slug, the title, and the reason.
+func proofGapLines(r store.Round) []string {
+	var out []string
+	for _, n := range r.Nodes {
+		if n.Kind == store.KindProof && n.Gap {
+			out = append(out, fmt.Sprintf("%s, %s: %s", n.Law, n.Title, strings.TrimPrefix(n.Summary, "proof gap: ")))
+		}
+	}
+	return out
+}
+
 // writeCover writes the section ## What the proofs cover. Each law shows the code that the last review
 // of the round names for it. A law with no such line shows "not named", as in a round from before this check.
 func writeCover(b *strings.Builder, run store.Run, r store.Round) {
@@ -262,20 +277,29 @@ func writeCover(b *strings.Builder, run store.Run, r store.Round) {
 			text = ""
 		}
 		rv, _ := judge.ParseReview(text)
+		gaps := map[string]bool{}
+		for _, slug := range proofGapSlugs(r) {
+			gaps[slug] = true
+		}
 		for _, l := range laws {
 			name := l.Slug
 			if l.Sec {
 				name += " (SEC)"
 			}
 			site, ok := rv.Laws[l.Slug]
+			var where string
 			switch {
 			case !ok:
-				fmt.Fprintf(b, "  - %s: not named\n", name)
+				where = "not named"
 			case site.None:
-				fmt.Fprintf(b, "  - %s: none\n", name)
+				where = "none"
 			default:
-				fmt.Fprintf(b, "  - %s: %s:%d\n", name, site.File, site.Line)
+				where = fmt.Sprintf("%s:%d", site.File, site.Line)
 			}
+			if gaps[l.Slug] {
+				where = "proof gap, " + where
+			}
+			fmt.Fprintf(b, "  - %s: %s\n", name, where)
 		}
 	}
 	b.WriteString("- A test line is checked by the tests of the plan, not by a proof.\n")

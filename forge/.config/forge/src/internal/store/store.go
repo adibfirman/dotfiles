@@ -194,8 +194,16 @@ type Node struct {
 	Kind NodeKind `json:"kind"`
 	// Title is a plain sentence that people read in the graph.
 	Title string `json:"title"`
-	// Law is the law slug of a proof node.
+	// Law is the law slug of a proof node. A laws node written before Fixes existed keeps its one fix case here.
 	Law string `json:"law"`
+	// Fixes lists the slugs of the open fix cases of a laws node, in the order they came. No slug is listed twice.
+	Fixes []string `json:"fixes,omitempty"`
+	// Gap is true for a proof node whose law got no proof and no counterexample. The node is done, and the law has no proof.
+	Gap bool `json:"gap,omitempty"`
+	// Unverified counts the unverified results of a proof node in the round. A laws change does not reset it.
+	Unverified int `json:"unverified,omitempty"`
+	// Returns counts how many times the law of a proof node came back with a counterexample or an untestable result in the round.
+	Returns int `json:"returns,omitempty"`
 	// Task is the plan task id, for example T1.
 	Task string `json:"task"`
 	// Repo is the repo name that the node works in.

@@ -314,8 +314,15 @@ func TestJudgeProof(t *testing.T) {
 			result: "VERDICT: UNTESTABLE\nMUTATION: not caught\n\n## Use case\nx\n", setup: addCex, wantUseCase: "x"},
 		{name: "UNTESTABLE with MUTATION not caught and a passing proof", wantKind: "untestable",
 			result: "VERDICT: UNTESTABLE\nMUTATION: not caught\n"},
-		{name: "UNVERIFIED fails", result: "VERDICT: UNVERIFIED\nMUTATION: n/a\n",
-			wantKind: "failed", wantDetail: "could not verify"},
+		{name: "UNVERIFIED with PROOF.bend is unverified", result: "VERDICT: UNVERIFIED\nMUTATION: n/a\n",
+			wantKind: "unverified", wantDetail: "could not verify"},
+		{name: "UNVERIFIED without PROOF.bend is a broken try", result: "VERDICT: UNVERIFIED\nMUTATION: n/a\n",
+			wantKind: "failed", wantDetail: "PROOF.bend is missing",
+			setup: func(t *testing.T, root string) {
+				if err := os.Remove(filepath.Join(root, "no-loss", "PROOF.bend")); err != nil {
+					t.Fatal(err)
+				}
+			}},
 		{name: "no result.md fails", result: "-", wantKind: "failed", wantDetail: "result.md is missing"},
 		{name: "a changed LAWS.bend fails", result: passResult, wantKind: "failed",
 			wantDetail: "LAWS.bend changed after the laws node",

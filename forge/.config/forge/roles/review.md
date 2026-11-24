@@ -85,6 +85,7 @@ Then these sections, in this order:
 - `COMPARE: mismatch` when `## Mismatch` has at least one item. Otherwise `COMPARE: match`.
 - Every item has a file and a line. Write `none` only in the sections that you leave empty.
 - `## Laws in the code` has exactly one line for each law of `laws/laws.md`, with the slug of that law. A line with a file gives the path and the line number of the code that keeps the law. A line with `none` means no code keeps the law.
+- A law that the task lists under `## Proof gaps` has no proof. For each such law, its line under `## Laws in the code` must name the code that keeps the law, with a file and a line. Then write under `## Comments` what you checked by hand, one line for that law, with the file and the line of the code you read: `- <path>:<line>: checked by hand, law <slug>: <what you read, and whether the code matches the rule>`.
 
 The last two lines of the file are:
 

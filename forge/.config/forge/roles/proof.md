@@ -135,7 +135,7 @@ def C.cex_never_open():
 | No proof and no counterexample after the tries | `UNVERIFIED` | `n/a` |
 | The proof passes, but no mutant is caught after 3 tries | `UNTESTABLE` | `not caught` |
 
-- `UNVERIFIED`: you could not prove the law and found no counterexample.
+- `UNVERIFIED`: you could not prove the law and found no counterexample. `UNVERIFIED` is a valid result. The first `UNVERIFIED` of a law gets one more try, with your `## Blocked` text in the task. A second `UNVERIFIED` makes the law a proof gap: the law has no proof, and the review reads its code by hand. So the `## Blocked` text must say what stops the proof and what you tried, for example the size of the search that ran out. Then say in one or two sentences what a person could do to close the gap.
 - `UNTESTABLE`: the proof passes, but the model cannot test the law. Use it only when no mutant is caught.
 - Never write `VERDICT: PASS` with `MUTATION: not caught`. The program rejects that pair.
 

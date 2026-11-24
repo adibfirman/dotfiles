@@ -34,6 +34,10 @@ type Problem struct{ Slug, Text string }
 // Hash holds the sha256 hex of the model, the laws, and the proof of one law. The proof is empty when the file is missing.
 type Hash struct{ Model, Laws, Proof string }
 
+// UnverifiedDetail is the Detail of an unverified result. A proof node written before the unverified count keeps
+// this text in LastError when its last failed try was an unverified result.
+const UnverifiedDetail = "Bend could not verify the law"
+
 // Result is the named outcome of one law proof. Kind is proved, counterexample, untestable, or failed.
 // UseCase holds the text of the "## Use case" section for a counterexample or an untestable law.
 type Result struct {
@@ -161,7 +165,12 @@ func (c Checker) JudgeProof(lawsDir, slug string, atLaws Hash) Result {
 	}
 	switch verdict {
 	case "UNVERIFIED":
-		return failed("Bend could not verify the law")
+		// The agent says Bend could not verify the law. With PROOF.bend in place, that is unverified, not a broken try.
+		// Without PROOF.bend, the files are not in order, so the try is broken.
+		if !exists(filepath.Join(lawDir, "PROOF.bend")) {
+			return failed("PROOF.bend is missing")
+		}
+		return Result{Kind: "unverified", Detail: UnverifiedDetail}
 	case "UNTESTABLE":
 		return c.judgeUntestable(lawDir, mutation, text)
 	case "PASS":

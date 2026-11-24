@@ -173,13 +173,14 @@ Pass: exit code 0, or the only `Error:` line is `Error: <n> TODO found.` (an ope
 
 ## Fix case
 
-Your task can give a counterexample (a use case) or an "untestable" result. Then:
+Your task can give one or more fix cases. Each case names a law, a result (a counterexample or an "untestable" result), and a use case. Then:
 
-1. Read the use case and the law.
-2. Choose the fix: change the rule in `SPEC.md`, change the law, or change the model.
+1. Read each use case and each law.
+2. Fix all the cases in this one run. For each case, choose the fix: change the rule in `SPEC.md`, change the law, or change the model.
 3. Never change a decision marked `(user)`.
 4. When you change a rule in `SPEC.md`, add a line under `## Decisions` with the next free id, `D<n>`, and the mark `(proof)`. Write the new decision and its reason in one line.
-5. When the counterexample goes against a `(user)` decision, do not change it. End with `STATUS: failed: needs the user: <which decision>`.
+5. When a counterexample goes against a `(user)` decision, do not change it. End with `STATUS: failed: needs the user: <which decision>`.
+6. Write one line under `## Changes` for each case: `- <slug>: <what you changed, and why>`.
 
 ## Output
 
