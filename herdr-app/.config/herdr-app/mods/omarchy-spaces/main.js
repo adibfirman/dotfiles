@@ -344,7 +344,6 @@ export default class Spaces extends View {
       if (r && !listedBy.has(r.w.id)) listedBy.set(r.w.id, o);
     }
     const rows = [];
-    const published = [];
     const order = [];
     for (const r of list) {
       if (listedBy.has(r.w.id)) continue;
@@ -357,17 +356,14 @@ export default class Spaces extends View {
       for (const g of this.trees[r.tkey]) {
         const fkey = JSON.stringify([r.tkey, g.repo]);
         const folded = g.repo !== null && this.treeFolded.has(fkey);
-        const openOf = (it) => list.find((x) => listedBy.get(x.w.id) === r && inside(x.at, it.path));
         if (g.repo !== null) rows.push({ kind: "repo", machine, fkey, name: g.repo, count: g.items.length, folded });
-        for (const it of g.items) published.push({ path: it.path, machine, space: openOf(it)?.w.id ?? null });
         if (folded) continue;
         g.items.forEach((it, n) => {
-          const open = openOf(it);
+          const open = list.find((x) => listedBy.get(x.w.id) === r && inside(x.at, it.path));
           rows.push({ kind: "worktree", machine, item: it, deep: g.repo !== null, glyph: n === g.items.length - 1 ? "└─" : "├─", w: open?.w ?? null, i: open?.i ?? -1 });
         });
       }
     }
-    this.publishRows(published);
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const now = sp.map((w) => w.id);
@@ -388,11 +384,6 @@ export default class Spaces extends View {
       this.ordering.machines = [...moved];
     }
     return rows;
-  }
-
-  // Share the worktree rows (path, machine, open space id) with other mods. Write only on a change.
-  publishRows(list) {
-    if (JSON.stringify(list) !== JSON.stringify(shared("spaces.worktreeRows") ?? null)) setShared("spaces.worktreeRows", list);
   }
 
   // A repo inside a folder of repos: its name and how many worktrees it has. Click folds it.

@@ -419,29 +419,83 @@ export function parseWorktrees(text) {
 }
 
 /**
- * The worktree of a PR's head branch as { kind: "worktree", path, branch, space, tooltip }. worktrees is
- * [{ repo, path, branch }] (repo is the repo name). repo is the PR repo (owner/name or name); head is the PR head
- * branch. rows is the shared spaces.worktreeRows: [{ path, machine, space }]. A worktree counts only when rows has a
- * row of this computer (machine null) with the same path. space is the row's space id, or null when the row has
- * none. Returns null when the list, repo, or head is missing, nothing matches both repo and branch, or no row matches.
+ * The worktrees to look a PR head up in: local.worktrees of prs.cache (may be missing), plus the forge run's own
+ * worktree { worktree, branch } when no entry has its path. Each entry is { repo, path, branch }. repo is the PR
+ * repo (owner/name or name) and names the added entry. Works when local has no worktrees at all.
  */
-export function worktreeTarget(worktrees, repo, head, rows) {
+export function worktreeList(local, fr, repo) {
+  const list = [...(Array.isArray(local?.worktrees) ? local.worktrees : [])];
+  if (fr?.worktree && fr?.branch && !list.some((w) => w.path === fr.worktree)) {
+    list.push({ repo: String(repo ?? fr.repoName ?? "").split("/").pop(), path: fr.worktree, branch: fr.branch });
+  }
+  return list;
+}
+
+/**
+ * The space that works in the worktree at path, as { space, tab, pane }. spaceList is spaces() ({ id, folder,
+ * machine, tabs: [{ id }] }); paneList is panes() ({ pane, tab, cwd, status }). Only spaces of this computer
+ * (machine null) count. A space matches when its place (the folder of its first pane with a folder, else its stored
+ * folder) and its work folder are both inside path. The first matching space wins. Its pane is the first pane of
+ * the space with a folder inside path; tab and pane are null when none has one. Returns null when no space
+ * matches or an input is not an array.
+ */
+export function worktreeSpace(spaceList, paneList, path) {
+  if (!Array.isArray(spaceList) || !Array.isArray(paneList) || !path) return null;
+  const inside = (cwd, dir) => cwd === dir || (cwd ?? "").startsWith(dir + "/");
+  const outOfForge = (cwd) => cwd.replace(/\/\.forge(\/.*)?$/, "");
+  const mine = (w) => (w.tabs ?? []).map((t) => t.id);
+  // Copy of workFolder in omarchy-spaces/main.js:34 (its place() fallback is inlined).
+  const workFolder = (w, ps) => {
+    const score = new Map();
+    for (const p of ps) if (p.cwd) {
+      const cwd = outOfForge(p.cwd);
+      score.set(cwd, (score.get(cwd) ?? 0) + (p.status ? 2 : 1));
+    }
+    if (w.folder) score.set(w.folder, (score.get(w.folder) ?? 0) + 0.5);
+    let best = null, top = 0;
+    for (const [folder, n] of score) if (n > top) [best, top] = [folder, n];
+    return best ?? ps.find((p) => p.cwd)?.cwd ?? w.folder;
+  };
+  for (const w of spaceList) {
+    if (w.machine != null) continue;
+    const tabs = new Set(mine(w));
+    const own = paneList.filter((p) => tabs.has(p.tab));
+    const place = own.find((p) => p.cwd)?.cwd || w.folder;
+    if (!inside(place, path) || !inside(workFolder(w, own), path)) continue;
+    const pane = own.find((p) => inside(p.cwd, path));
+    return { space: w.id, tab: pane?.tab ?? null, pane: pane?.pane ?? null };
+  }
+  return null;
+}
+
+/**
+ * The worktree of a PR's head branch as { kind: "worktree", path, branch, space, tab, pane, tooltip, commands }.
+ * worktrees is [{ repo, path, branch }] (repo is the repo name). repo is the PR repo (owner/name or name); head is
+ * the PR head branch. spaceList and paneList are spaces() and panes() (see worktreeSpace). space, tab, and pane
+ * come from the space that works in the worktree, else null. commands are what the click runs: space.select,
+ * tab.select, pane.focus for an open worktree (the tab and pane steps are left out when null), or space.new on the
+ * worktree folder when no space works in it. It never reads forge.runs, so it never carries the owner space.
+ * Returns null when the list, repo, or head is missing, or nothing matches both repo and branch.
+ */
+export function worktreeTarget(worktrees, repo, head, spaceList, paneList) {
   if (!Array.isArray(worktrees) || !repo || !head) return null;
   const name = String(repo).split("/").pop();
   const w = worktrees.find((x) => x.repo === name && x.branch === head);
   if (!w) return null;
-  const row = (Array.isArray(rows) ? rows : []).find((x) => x.path === w.path && x.machine == null);
-  if (!row) return null;
-  return { kind: "worktree", path: w.path, branch: w.branch, space: row.space ?? null, tooltip: `Go to worktree ${w.branch}` };
+  const open = worktreeSpace(spaceList, paneList, w.path);
+  const commands = open
+    ? [["space.select", { id: open.space }], ...(open.tab ? [["tab.select", { id: open.tab }]] : []), ...(open.pane ? [["pane.focus", { pane: open.pane }]] : [])]
+    : [["space.new", { folder: w.path, machine: "" }]];
+  return { kind: "worktree", path: w.path, branch: w.branch, space: open?.space ?? null, tab: open?.tab ?? null, pane: open?.pane ?? null, tooltip: `Go to worktree ${w.branch}`, commands };
 }
 
 /**
- * Where the PR detail header's go link leads: the worktree of the PR's head branch that has a sidebar row in rows
- * (see worktreeTarget), else the run's space (kind "space"), else null.
+ * Where the PR detail header's go link leads: the worktree of the PR's head branch (see worktreeTarget), else the
+ * run's space (kind "space", with its space.select command), else null.
  */
-export function goTarget(runs, spaceList, dir, worktrees, repo, head, rows) {
-  const wt = worktreeTarget(worktrees, repo, head, rows);
+export function goTarget(runs, spaceList, dir, worktrees, repo, head, paneList) {
+  const wt = worktreeTarget(worktrees, repo, head, spaceList, paneList);
   if (wt) return wt;
   const sp = spaceTarget(runs, spaceList, dir);
-  return sp ? { kind: "space", ...sp } : null;
+  return sp ? { kind: "space", ...sp, commands: [["space.select", { id: sp.id }]] } : null;
 }

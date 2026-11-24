@@ -8,8 +8,8 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, run, closeOverlay } from "herdr";
-import { activity, ago, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, timeline } from "./model.js";
+import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
+import { activity, ago, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList } from "./model.js";
 import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -197,13 +197,10 @@ export default class Prs extends View {
 
   // ---------------------------------------------------------------- actions
 
-  // Goes to the PR's worktree row of the sidebar (its space, else a new space), or to the run's space, and closes
-  // the run window like its ×, so cmd-escape reopens it on this tab.
+  // Runs the target's commands (the worktree's space, its tab, its pane; else a new space; else the run's space),
+  // then closes the run window like its ×, so cmd-escape reopens it on this tab.
   goTo(target) {
-    if (target.kind === "worktree") {
-      if (target.space) run("space.select", { id: target.space });
-      else run("space.new", { folder: target.path, machine: "" });
-    } else run("space.select", { id: target.id });
+    for (const [name, args] of target.commands) run(name, args);
     const win = shared("forge.window");
     if (win?.id) {
       try {
@@ -445,7 +442,13 @@ export default class Prs extends View {
     } catch {
       // a failing call hides the Space link
     }
-    const target = goTarget(shared("forge.runs"), spaceList, this.run, l?.worktrees ?? [], pr?.repo ?? null, pr?.head ?? null, shared("spaces.worktreeRows"));
+    let paneList = [];
+    try {
+      paneList = panes();
+    } catch {
+      // a failing call hides the worktree target
+    }
+    const target = goTarget(shared("forge.runs"), spaceList, this.run, worktreeList(l, fr, pr?.repo ?? fr?.repo ?? null), pr?.repo ?? null, pr?.head ?? null, paneList);
     return v_flex().size_full().min_h(0)
       .child(h_flex().h(40).flex_none().px(12).items_center().justify_between().border_b(1).border_color(t.border)
         .child(h_flex().id("prs-back").gap(2).items_center().text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
