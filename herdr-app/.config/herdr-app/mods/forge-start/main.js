@@ -3,7 +3,7 @@
 // Settings show the explore default and the models, read-only.
 // Opened as: openOverlay({ mod: "forge-start", kind: "dialog", props: { spaces: [{ id, name, folder }] } }).
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Popover } from "gpui-base";
 import { props, closeOverlay, theme, exec, home, readTextFile, writeTextFile, notify, setShared, window } from "herdr";
 import * as fs from "fs/promises";
 import { PASTE_SCRIPT, pasteLine, pasteName, requestText, slugOf, canSaveDraft, draftFile, draftRows, saveDraftFile, deleteDraftFile, removeDraftAfterStart, startArgs, startBlocked, parseRefs } from "./model.js";
@@ -34,8 +34,10 @@ export default class ForgeStart extends View {
   init(_props, cx) {
     const p = props() ?? {};
     // Nothing is picked at the start: the run goes to the space you pick, never to the active one on its own.
-    Object.assign(this, { spaces: p.spaces ?? [], space: null, folder: null, overlay: p.overlay, repo: null, workspace: false, childRepos: [], picked: new Set(), runs: [], error: null, busy: null, settings: null, settingsError: null, settingsOpen: false, notRepo: false, explore: "auto", drafts: [], bound: null, boundText: null });
+    Object.assign(this, { spaces: p.spaces ?? [], space: null, folder: null, overlay: p.overlay, repo: null, workspace: false, childRepos: [], picked: new Set(), runs: [], error: null, busy: null, settings: null, settingsError: null, settingsOpen: false, notRepo: false, explore: "auto", drafts: [], bound: null, boundText: null, reposOpen: false });
     this.branchIn = InputState.new({ placeholder: "Branch name, like feat/ABC-123" });
+    // The search box of the repos list (the select under "Repos to add now").
+    this.repoSearch = InputState.new({ placeholder: "Search repos" });
     this.goal = TextareaState.new({ placeholder: "What to build, the rules, and the files it should touch", rows: 5 });
     // References: one per line. forge fetches each one at Start (--ref).
     this.refs = TextareaState.new({ placeholder: "INT-639, a Confluence or GitHub URL, any other URL, or a file path", rows: 3 });
@@ -45,7 +47,7 @@ export default class ForgeStart extends View {
   // A click on a space chip: forget what the last space loaded, then load this one.
   pick(cx, s) {
     if (this.busy || s.id === this.space) return;
-    Object.assign(this, { space: s.id, folder: s.folder ?? null, repo: null, runs: [], error: null, settings: null, settingsError: null, notRepo: false, workspace: false, childRepos: [], picked: new Set(), explore: "auto", drafts: [], bound: null, boundText: null });
+    Object.assign(this, { space: s.id, folder: s.folder ?? null, repo: null, runs: [], error: null, settings: null, settingsError: null, notRepo: false, workspace: false, childRepos: [], picked: new Set(), explore: "auto", drafts: [], bound: null, boundText: null, reposOpen: false });
     cx.notify();
     this.load(cx);
   }
@@ -333,9 +335,9 @@ export default class ForgeStart extends View {
       .child(Input.new(state).h_full().text_size(12));
     const areaField = (state) => div().px(10).py(8).rounded(6).border_1().border_color(t.input).bg(t.background)
       .child(Textarea.new(state).text_size(12));
-    const label = (text, hint) => h_flex().justify_between().items_end().text_size(11.5)
-      .child(div().font_semibold().text_color(t.muted).child(text))
-      .when(Boolean(hint), (e) => e.child(div().text_color(t.dim).child(hint)));
+    const label = (text, hint) => h_flex().gap(8).justify_between().items_end().text_size(11.5)
+      .child(div().flex_none().font_semibold().text_color(t.muted).child(text))
+      .when(Boolean(hint), (e) => e.child(div().min_w(0).truncate().text_color(t.dim).child(hint)));
     const button = (id, text, f, primary = false, enabled = true) => div().id(id).h(28).px(12).flex().flex_none().items_center().rounded(6).text_size(12)
       .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
       .when(!this.busy && enabled, (e) => e.cursor_pointer().hover((x) => x.bg(primary ? t.solid : t.hover)).on_click((_e, cx) => f(cx)))
@@ -346,6 +348,30 @@ export default class ForgeStart extends View {
       .when(!this.busy, (e) => e.cursor_pointer().hover((x) => x.bg(t.hover)).on_click((_e, cx) => f(cx)))
       .child(text);
     const where = this.workspace ? "workspace" : "repo";
+    // The repos select: a trigger with the picked names, and a Popover with a search box and the repo rows.
+    // The Popover is controlled: a press on the trigger reports through on_open_change, and nothing opens while busy.
+    const names = this.childRepos.filter((n) => this.picked.has(n));
+    const q = this.repoSearch.value().trim().toLowerCase();
+    const repoRows = this.childRepos.map((name, i) => ({ name, i })).filter((x) => !q || x.name.toLowerCase().includes(q));
+    const repoSelect = () => Popover.new("fs-repos").anchor("top_left").open(Boolean(this.reposOpen))
+      .on_open_change((o, cx) => {
+        this.reposOpen = o && !this.busy;
+        if (!this.reposOpen) this.repoSearch.set_value("");
+        cx.notify();
+      })
+      .trigger(h_flex().id("fs-repos-trigger").h(32).w_full().px(10).gap(6).items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
+        .cursor_pointer().hover((x) => x.bg(t.hover)).tooltip("Pick the repos to add to the run now")
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(names.length ? t.foreground : t.dim).child(names.length ? names.join(", ") : "none"))
+        .child(div().flex_none().flex().items_center().text_color(t.dim).child(ico("chevron-down", 12))))
+      .content(v_flex().id("fs-repos-menu").w(360).max_h(280).p(4).gap(4).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_md()
+        .child(inputField(this.repoSearch))
+        .child(v_flex().id("fs-repos-list").flex_1().min_h(0).overflow_y_scrollbar().gap(2)
+          .children(repoRows.length
+            ? repoRows.map(({ name, i }) => h_flex().id(`fs-repo-${i}`).h(28).px(8).gap(8).items_center().rounded(5).text_size(12).cursor_pointer().hover((x) => x.bg(t.hover))
+              .on_click((_e, cx) => this.togglePick(cx, name))
+              .child(div().flex_1().min_w(0).truncate().child(name))
+              .when(this.picked.has(name), (x) => x.child(div().flex_none().flex().items_center().text_color(t.accent).child(ico("check", 12)))))
+            : [div().px(8).py(6).text_size(12).text_color(t.dim).child("No repo matches.")])));
     return v_flex().id("forge-start").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
       .on_drop((e, cx) => this.dropped(e.paths ?? [], cx))
       .child(h_flex().h(44).flex_none().px(16).items_center().justify_between().border_b(1).border_color(t.border)
@@ -403,20 +429,19 @@ export default class ForgeStart extends View {
                 .child(div().text_size(11).text_color(t.dim).truncate().child(this.repo?.top ?? this.folder ?? "")))
               .child(label("Branch", this.workspace ? "required in a workspace" : "optional · empty: this branch"))
               .child(inputField(this.branchIn))
-              .when(Boolean(this.workspace), (y) => y.child(label("Repos to add now", "optional")).child(h_flex().flex_wrap().gap(6)
-                .children(this.childRepos.map((name, i) => chip(`fs-repo-${i}`, name, this.picked.has(name), "Add this repo to the run now", (cx) => this.togglePick(cx, name))))))
-              .child(label("Explore", "Auto: agents decide · With me: you answer in the run window"))
-              .child(h_flex().gap(6)
-                .child(chip("fs-explore-auto", "Auto", this.explore === "auto", "Agents ask and decide. The recap lists every decision they made.", (cx) => this.setExplore(cx, "auto")))
-                .child(chip("fs-explore-me", "With me", this.explore === "me", "You answer the questions in the run window.", (cx) => this.setExplore(cx, "me"))))
+              .when(Boolean(this.workspace), (y) => y.child(label("Repos to add now")).child(repoSelect()))
               .child(label("What to build"))
               .child(areaField(this.goal))
-              .child(label("References", "one per line · Jira key, URL, or file path · drop files or paste an image"))
+              .child(label("References", "one per line"))
               .child(areaField(this.refs))
               .when(Boolean(blocked), (y) => y.child(div().p(8).rounded(6).bg(alpha(t.blocked, 0.10)).text_size(11.5).text_color(t.blocked).id("fs-start-why").child(blocked)))
               .child(h_flex().gap(12).items_center().pt(2)
-                .child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child("Agents prove the laws, write the code, and write a report."))
-                .child(h_flex().gap(8)
+                .child(h_flex().flex_none().gap(6).items_center()
+                  .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child("Explore"))
+                  .child(chip("fs-explore-auto", "Auto", this.explore === "auto", "Agents ask and decide. The recap lists every decision they made.", (cx) => this.setExplore(cx, "auto")))
+                  .child(chip("fs-explore-me", "With me", this.explore === "me", "You answer the questions in the run window.", (cx) => this.setExplore(cx, "me"))))
+                .child(div().flex_1().min_w(0))
+                .child(h_flex().flex_none().gap(8)
                   .child(button("fs-save-draft", "Save draft", (cx) => this.saveDraft(cx), false, Boolean(this.space && this.repo)))
                   .child(button("fs-start", "Start", (cx) => this.start(cx), true, canStart))))))
           .child(h_flex().id("fs-settings-toggle").gap(4).items_center().text_size(12).font_semibold().text_color(t.muted).cursor_pointer().hover((x) => x.text_color(t.foreground))
