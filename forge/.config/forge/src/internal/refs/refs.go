@@ -44,7 +44,30 @@ const (
 	KindJira       Kind = "jira"
 	KindURL        Kind = "url"
 	KindFile       Kind = "file"
+	KindNote       Kind = "note"
 )
+
+// noteTitleMax is the most runes of a note line that its title keeps.
+const noteTitleMax = 80
+
+// noteTitle returns the line cut to its first noteTitleMax runes. A cut never splits a character.
+func noteTitle(line string) string {
+	r := []rune(line)
+	if len(r) > noteTitleMax {
+		return string(r[:noteTitleMax])
+	}
+	return line
+}
+
+// hasPathPrefix says whether s starts like a path: "/", "~/", "./", or "../".
+func hasPathPrefix(s string) bool {
+	for _, p := range []string{"/", "~/", "./", "../"} {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
 
 // Item is one stored reference: a line of refs/refs.jsonl and a row of the listing.
 // Ref and Source hold the same value: Ref is the name the listing uses, Source the name of the old format.
@@ -209,16 +232,19 @@ var (
 	blankRe     = regexp.MustCompile(`\n{3,}`)
 )
 
-// classify says what a reference is: a GitHub link, a Confluence page, a Jira issue, another URL, or a local file.
-// The id is the page id or the issue key.
+// classify says what a reference is: github, confluence, jira, url, file (a path with a prefix),
+// or note (all other text). The id is the page id or the issue key.
 func classify(source string, get func(string) string) (Kind, string) {
 	s := strings.TrimSpace(source)
 	if jiraKeyRe.MatchString(s) {
 		return KindJira, s
 	}
+	if hasPathPrefix(s) {
+		return KindFile, ""
+	}
 	u, err := url.Parse(s)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return KindFile, ""
+		return KindNote, ""
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "github.com" {
@@ -671,9 +697,26 @@ func safeSource(s string) string {
 	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", " ", " ", " ", " ").Replace(s)
 }
 
+// fetchNote returns a note line as one text part. It makes no network call and reads no file.
+func (d Deps) fetchNote(source string) []part {
+	return []part{{title: noteTitle(source), text: source, source: source}}
+}
+
 // fetchRef fetches one source once. It does not retry.
+// A line that is not a link, a key, or a path with a prefix is a note, unless it names a file under cwd.
 func (d Deps) fetchRef(source, cwd string) (fetched, error) {
-	kind, id := classify(source, d.Getenv)
+	line := strings.TrimSpace(source)
+	kind, id := classify(line, d.Getenv)
+	if kind == KindNote {
+		if !filepath.IsAbs(line) {
+			if info, serr := os.Stat(filepath.Join(cwd, line)); serr == nil && info.Mode().IsRegular() {
+				parts, err := d.fetchFile(line, cwd)
+				return fetched{source: line, kind: KindFile, parts: parts}, err
+			}
+		}
+		return fetched{source: line, kind: KindNote, parts: d.fetchNote(line)}, nil
+	}
+	source = line
 	var parts []part
 	var err error
 	switch kind {

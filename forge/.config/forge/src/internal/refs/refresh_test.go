@@ -89,3 +89,28 @@ func TestRefreshUnknownNumberIsRefused(t *testing.T) {
 		t.Errorf("an unknown number must not fetch anything, hits = %v", net.hits)
 	}
 }
+
+func TestRefreshOfNoteAddsNewNote(t *testing.T) {
+	run := newRun(t)
+	const text = "remember the milk"
+	d, _ := testDeps(t, &fakeNet{hits: map[string]int{}}, nil)
+	_, err := AddFrom(run, []string{text}, t.TempDir(), d)
+	must(t, err)
+
+	item, err := Refresh(run, 1, d)
+	must(t, err)
+	if item.N != 2 || item.Kind != KindNote || item.Source != text {
+		t.Fatalf("refresh item = %+v, want N 2, kind note, source %q", item, text)
+	}
+
+	list, err := List(run)
+	must(t, err)
+	if len(list) != 2 {
+		t.Fatalf("list = %+v, want 2 items", list)
+	}
+	body, err := os.ReadFile(filepath.Join(run, "refs", item.File))
+	must(t, err)
+	if !strings.Contains(string(body), text) {
+		t.Errorf("new note file = %q, want it to contain %q", body, text)
+	}
+}

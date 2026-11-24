@@ -122,7 +122,7 @@ forge drive --run <dir>            the driver loop (started by forge, in its own
 forge status [--run <dir>] [--round <n>] [--json]
 forge runs [--json]
 forge followup <run> "<text>" [--source qa|pr|user] [--explore me] [--ref <reference>]...
-forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images)
+forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images, or a plain text note)
 forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]          fetch one reference again; the new copy gets a new number
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log

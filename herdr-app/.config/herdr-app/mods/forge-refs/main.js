@@ -1,9 +1,10 @@
 // forge-refs: the References tab of a forge run window (props.run, props.worktree). The top is the list of this run's
 // references (one row each: number, title, kind, size, and a "cut" mark). No row is open at first and none opens on
 // its own. A click on a row shows it below, in a detail panel with a draggable border: a text reference as markdown,
-// a binary one with an Open button. A click on the open row closes it. The bottom bar has an Add button. Add opens one
-// add row as the last row of the list: type or drop a URL, a Confluence page, JIRA-123, or a file or image path, one
-// per line, then Save (or Cancel). A failed save keeps the row and the typed text.
+// a binary one with an Open button. A click on the open row closes it. The Add button is at the top right of the list
+// panel (an old run has none; its bottom bar only says the run is read-only). Add opens one
+// add row as the last row of the list: type or drop a URL, a Confluence page, JIRA-123, a file or image path, or plain
+// text (saved as a note), one per line, then Save (or Cancel). A failed save keeps the row and the typed text.
 // The list and the run are kept in shared "refs.cache" for this run: a reopened panel draws them at once.
 // The pure rules (parsing, splitting, labels) live in ./model.js.
 import { View, div, image } from "gpui-kit";
@@ -37,7 +38,7 @@ export default class Refs extends View {
     this.worktree = given()?.worktree ?? null;
     // An old run (from the earlier forge): its list shows, but it gets no add row and takes no dropped files.
     this.old = given()?.old === true;
-    this.form = TextareaState.new({ placeholder: "A URL, a Confluence page, JIRA-123, or a file or image path (one per line)", rows: 1 });
+    this.form = TextareaState.new({ placeholder: "A URL, a Confluence page, JIRA-123, a file or image path, or plain text saved as a note (one per line)", rows: 1 });
     this.form.set_auto_grow(1, 20);
     this.form.on("paste_other", (_e, cx) => this.pasteImage(cx));
     Object.assign(this, { items: [], sel: null, text: null, img: null, room: 0, wantH: DETAIL_DEFAULT, dragH: null, space: 0, seq: 0, detailError: null, error: null, adding: false, foreign: false, addOpen: false, cacheKey: null });
@@ -328,7 +329,7 @@ export default class Refs extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_drop((e, cx) => this.dropped(e.paths ?? [], cx))
       .child(this.split(t))
-      .child(this.old ? this.readOnly(t) : this.addBar(t));
+      .when(this.old, (e) => e.child(this.readOnly(t)));
   }
 
   // With no open row the list fills the room, with no border. With an open row the list and the detail sit in a
@@ -367,11 +368,13 @@ export default class Refs extends View {
   }
 
   list(t, border) {
-    return v_flex().id("refs-list").size_full().overflow_y_scrollbar()
-      .when(border, (e) => e.border_b(1).border_color(t.border))
-      .when(this.items.length === 0, (e) => e.child(div().p(12).text_color(t.dim).child("No references yet.")))
-      .children(this.items.map((ref) => this.row(t, ref)))
-      .when(this.addOpen && !this.old, (e) => e.child(this.addRow(t)));
+    return v_flex().id("refs-list").size_full().when(border, (e) => e.border_b(1).border_color(t.border))
+      .when(!this.old, (e) => e.child(h_flex().id("refs-head").flex_none().justify_end().px(12).py(6)
+        .child(this.button(t, "refs-add", "Add", (cx) => this.openAdd(cx), true))))
+      .child(v_flex().id("refs-rows").flex_1().min_h(0).overflow_y_scrollbar()
+        .when(this.items.length === 0, (e) => e.child(div().p(12).text_color(t.dim).child("No references yet.")))
+        .children(this.items.map((ref) => this.row(t, ref)))
+        .when(this.addOpen && !this.old, (e) => e.child(this.addRow(t))));
   }
 
   // The add row: the last row of the list. The text box, Save and Cancel, and the error under them.
@@ -416,11 +419,5 @@ export default class Refs extends View {
     }
     if (this.detailError) body.child(div().pt(10).text_size(11).text_color(t.blocked).child(this.detailError));
     return body;
-  }
-
-  // The bottom bar: the Add button. It opens the add row.
-  addBar(t) {
-    return v_flex().id("refs-bar").flex_none().p(12).border_t(1).border_color(t.border)
-      .child(h_flex().child(this.button(t, "refs-add", "Add", (cx) => this.openAdd(cx), true)));
   }
 }

@@ -76,6 +76,8 @@ func newRun(t *testing.T) string {
 	return t.TempDir()
 }
 
+const slackLine = "slack thread: https://sambatechno.slack.com/archives/C06USC16LGL/p1795503358119909"
+
 func TestClassify(t *testing.T) {
 	env := map[string]string{"CONFLUENCE_DOMAIN": "acme.atlassian.net", "JIRA_URL": "https://acme.atlassian.net"}
 	get := func(k string) string { return env[k] }
@@ -89,6 +91,13 @@ func TestClassify(t *testing.T) {
 		"ABC-12":                {KindJira, "ABC-12"},
 		"https://example.com/a": {KindURL, ""},
 		"./docs/x.png":          {KindFile, ""},
+		slackLine:               {KindNote, ""},
+		"mailto:x":              {KindNote, ""},
+		"README.md":             {KindNote, ""},
+		"docs/spec.md":          {KindNote, ""},
+		"/etc/hosts":            {KindFile, ""},
+		"~/a.md":                {KindFile, ""},
+		"../a.md":               {KindFile, ""},
 	}
 	for src, want := range cases {
 		kind, id := classify(src, get)
@@ -204,7 +213,7 @@ func TestLongTextIsCutAndMissingFileRefused(t *testing.T) {
 	if !added[0].Cut {
 		t.Errorf("long text was not cut")
 	}
-	_, err = AddFrom(run, []string{"nope.md"}, cwd, d)
+	_, err = AddFrom(run, []string{"./nope.md"}, cwd, d)
 	if err == nil || !strings.Contains(err.Error(), "not a file") {
 		t.Errorf("missing file: got %v", err)
 	}
@@ -249,7 +258,7 @@ func TestLockIsFreeAfterFailedAdd(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(run, ".lock")); !os.IsNotExist(err) {
 		t.Fatalf("lock folder after add is still there")
 	}
-	if _, err := AddFrom(run, []string{"missing.md"}, cwd, d); err == nil {
+	if _, err := AddFrom(run, []string{"./missing.md"}, cwd, d); err == nil {
 		t.Fatal("missing file: want an error")
 	}
 	if _, err := os.Stat(filepath.Join(run, ".lock")); !os.IsNotExist(err) {
@@ -389,5 +398,109 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNoteLineSavesAsNote(t *testing.T) {
+	net := &fakeNet{hits: map[string]int{}}
+	d, _ := testDeps(t, net, nil)
+	run := newRun(t)
+	added, err := AddFrom(run, []string{slackLine}, t.TempDir(), d)
+	must(t, err)
+	if len(added) != 1 || added[0].Kind != KindNote {
+		t.Fatalf("added = %+v, want one note", added)
+	}
+	if want := string([]rune(slackLine)[:80]); added[0].Title != want {
+		t.Errorf("title = %q, want %q", added[0].Title, want)
+	}
+	if len(net.hits) != 0 {
+		t.Errorf("a note made network calls: %v", net.hits)
+	}
+	body, err := os.ReadFile(filepath.Join(run, "refs", added[0].File))
+	must(t, err)
+	if !strings.Contains(string(body), slackLine) {
+		t.Errorf("note file = %q, want the line text", body)
+	}
+}
+
+func TestNoteTitleCutAt80(t *testing.T) {
+	line := strings.Repeat("a", 78) + "é世" + strings.Repeat("a", 40)
+	d, _ := testDeps(t, nil, nil)
+	added, err := AddFrom(newRun(t), []string{line}, t.TempDir(), d)
+	must(t, err)
+	if len(added) != 1 || added[0].Kind != KindNote {
+		t.Fatalf("added = %+v, want one note", added)
+	}
+	if n := len([]rune(added[0].Title)); n != 80 {
+		t.Errorf("title has %d runes, want 80", n)
+	}
+	if !strings.HasPrefix(line, added[0].Title) {
+		t.Errorf("title %q is not a prefix of the line", added[0].Title)
+	}
+}
+
+func TestSeveralNoteLinesAreSeparateRefs(t *testing.T) {
+	d, _ := testDeps(t, nil, nil)
+	added, err := AddFrom(newRun(t), []string{"one", "two words", "three"}, t.TempDir(), d)
+	must(t, err)
+	if len(added) != 3 {
+		t.Fatalf("added %d items, want 3", len(added))
+	}
+	for i, it := range added {
+		if it.Kind != KindNote || it.N != i+1 {
+			t.Errorf("item %d = %s n=%d, want note n=%d", i, it.Kind, it.N, i+1)
+		}
+	}
+}
+
+func TestBareNameFileOrNote(t *testing.T) {
+	cwd := t.TempDir()
+	d, _ := testDeps(t, nil, nil)
+	must(t, os.WriteFile(filepath.Join(cwd, "README.md"), []byte("hello"), 0o644))
+	added, err := AddFrom(newRun(t), []string{"README.md"}, cwd, d)
+	must(t, err)
+	if len(added) != 1 || added[0].Kind != KindFile {
+		t.Fatalf("existing bare name = %+v, want file", added)
+	}
+	added, err = AddFrom(newRun(t), []string{"missing.md"}, cwd, d)
+	must(t, err)
+	if len(added) != 1 || added[0].Kind != KindNote {
+		t.Fatalf("missing bare name = %+v, want note", added)
+	}
+}
+
+func TestPrefixLineNeverNote(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	d, _ := testDeps(t, nil, map[string]string{"HOME": home})
+	for _, line := range []string{"./nope.md", "../nope.md", "/nonexistent/nope.md", "~/nope-forge-test.md"} {
+		run := newRun(t)
+		_, err := AddFrom(run, []string{line}, cwd, d)
+		if err == nil || !strings.Contains(err.Error(), "not a file") {
+			t.Errorf("%q: want not a file, got %v", line, err)
+		}
+		list, lerr := List(run)
+		must(t, lerr)
+		if len(list) != 0 {
+			t.Errorf("%q: saved %d refs", line, len(list))
+		}
+	}
+	must(t, os.WriteFile(filepath.Join(home, "ok.md"), []byte("fine"), 0o644))
+	added, err := AddFrom(newRun(t), []string{"~/ok.md"}, cwd, d)
+	must(t, err)
+	if len(added) != 1 || added[0].Kind != KindFile {
+		t.Fatalf("~/ok.md = %+v, want file", added)
+	}
+}
+
+func TestFailedLineStoresNothing(t *testing.T) {
+	cwd, run := t.TempDir(), newRun(t)
+	d, _ := testDeps(t, nil, nil)
+	if _, err := AddFrom(run, []string{"a note", "./nope.md"}, cwd, d); err == nil {
+		t.Fatal("want an error")
+	}
+	list, err := List(run)
+	must(t, err)
+	if len(list) != 0 {
+		t.Errorf("a failed add stored %d refs", len(list))
 	}
 }

@@ -323,7 +323,7 @@ The skills of the explore roles: `questions` and `explore` call the user's `brai
 
 ## References
 
-A reference is a GitHub pull request, issue, or file, a Confluence page, a Jira issue, another web page, a local file, or an image or PDF. Forge fetches each one a single time into `refs/` in the run folder, and `refs/INDEX.md` lists them. Agents read these files and never change them. The request file can list references under `refs:` in its front matter, one per line. A relative path starts from the request file's folder. Forge fetches the references before the driver starts. A failed fetch stops the start, and a failed follow-up sends nothing.
+A reference is a GitHub pull request, issue, or file, a Confluence page, a Jira issue, another web page, a local file, an image or PDF, or a plain text note. A line that is not a Jira key, not a URL, and not a path is saved as a note: forge stores the line as text and fetches nothing. A line that starts with `/`, `~/`, `./`, or `../` is always a path and fails with "not a file" when it names no file. A bare name keeps kind file when it names a file under the current folder, and is a note otherwise. Forge fetches each one a single time into `refs/` in the run folder, and `refs/INDEX.md` lists them. Agents read these files and never change them. The request file can list references under `refs:` in its front matter, one per line. A relative path starts from the request file's folder. Forge fetches the references before the driver starts. A failed fetch stops the start, and a failed follow-up sends nothing.
 
 ## Follow-ups
 
@@ -362,7 +362,7 @@ forge drive --run <dir>            the driver loop (started by forge, in its own
 forge status [--run <dir>] [--round <n>] [--json]
 forge runs [--json]
 forge followup <run> "<text>" [--source qa|pr|user] [--explore me] [--ref <reference>]...
-forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images)
+forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images, or a plain text note)
 forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]   fetch one reference again; the new copy gets a new number
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
