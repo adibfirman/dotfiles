@@ -3,7 +3,7 @@
 //             is stopped), and close.
 //   "tabs":   Graph | Pull request. A click writes tab in shared "forge.window"; the sidebar (forge-runs) then reopens
 //             the window with that tab's mod.
-//   "graph":  the graph of the shown round (graph.js). A click on a running box focuses its terminal. Its top left has
+//   "graph":  the graph of the shown round (graph.js). A click on a running box opens its terminal in its own window. Its top left has
 //             the round button ("Round n of total"): a click opens the rounds, newest first. A click on a row writes
 //             round in shared "forge.window". The shown round has a mark.
 //   "agent":  the chat area, when the run has no live chat terminal (forge-runs shows the terminal instead): a centered
@@ -339,7 +339,7 @@ export default class ForgeWindow extends View {
         .child(div().text_color(statusColor(t, a.status)).child(capWord(a.status))));
     }
 
-    // The boxes: the title (at most 2 lines), then the status word and the note. A running box focuses its terminal.
+    // The boxes: the title (at most 2 lines), then the status word and the note. A running box opens its terminal in its own window.
     for (const b of L.boxes) {
       const n = (st.nodes ?? []).find((x) => x.id === b.id);
       const focus = n?.status === "running" && Boolean(n?.terminal);
@@ -347,7 +347,7 @@ export default class ForgeWindow extends View {
       els.push(v_flex().id(`fw-box-${key}-${b.id}`).absolute().left(X(b.x)).top(Y(b.y)).w(b.w * z).h(b.h * z).justify_center()
         .px(8 * z).gap(2 * z).rounded(8 * z).bg(t.background).border(b.status === "running" ? 2 : 1).border_color(color)
         .when(focus, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => { if (!this.dragged) run("terminal.keep", { terminal: n.terminal, place: "right" }); }))
+          .on_click((_e, cx) => { if (!this.dragged) run("terminal.peek", { terminal: n.terminal }); }))
         .children(b.title.split("\n").map((line) => div().min_w(0).truncate().text_size(12.5 * z).font_semibold().text_color(t.foreground).child(line)))
         .child(div().min_w(0).truncate().text_size(10.5 * z).text_color(color).child(subLine(b))));
     }
