@@ -4,9 +4,9 @@
 // Opened as: openOverlay({ mod: "forge-start", kind: "dialog", props: { spaces: [{ id, name, folder }] } }).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { props, closeOverlay, theme, exec, home, readTextFile, writeTextFile, notify, setShared } from "herdr";
+import { props, closeOverlay, theme, exec, home, readTextFile, writeTextFile, notify, setShared, window } from "herdr";
 import * as fs from "fs/promises";
-import { requestText, slugOf, canSaveDraft, draftFile, draftRows, saveDraftFile, deleteDraftFile, removeDraftAfterStart, startArgs, startBlocked, parseRefs } from "./model.js";
+import { PASTE_SCRIPT, pasteLine, pasteName, requestText, slugOf, canSaveDraft, draftFile, draftRows, saveDraftFile, deleteDraftFile, removeDraftAfterStart, startArgs, startBlocked, parseRefs } from "./model.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -39,6 +39,7 @@ export default class ForgeStart extends View {
     this.goal = TextareaState.new({ placeholder: "What to build, the rules, and the files it should touch", rows: 5 });
     // References: one per line. forge fetches each one at Start (--ref).
     this.refs = TextareaState.new({ placeholder: "INT-639, a Confluence or GitHub URL, any other URL, or a file path", rows: 3 });
+    this.refs.on("paste_other", (_e, cx) => this.pasteImage(cx));
   }
 
   // A click on a space chip: forget what the last space loaded, then load this one.
@@ -143,6 +144,51 @@ export default class ForgeStart extends View {
   setExplore(cx, mode) {
     if (this.busy) return;
     this.explore = mode;
+    cx.notify();
+  }
+
+  refList() {
+    return this.refs.value().split("\n").map((x) => x.trim()).filter(Boolean);
+  }
+
+  // Files dropped anywhere on the dialog become references (absolute paths).
+  dropped(paths, cx) {
+    const have = this.refList();
+    this.refs.set_value([...have, ...paths.filter((p) => !have.includes(p))].join("\n"));
+    cx.notify();
+  }
+
+  // A paste with no text (a screenshot, say). Only macOS: osascript writes the clipboard PNG to a new file, and the
+  // file's path goes into the references like a dropped file. The path is added only when osascript exits 0.
+  pasteImage(cx) {
+    if (window()?.platform !== "macos") {
+      this.pasteFailed(cx);
+      return;
+    }
+    cx.spawn(async (cx) => {
+      const dir = `${home()}/.config/herdr-app/data/forge-refs/paste`;
+      const file = `${dir}/${pasteName(new Date())}`;
+      let r;
+      try {
+        await fs.mkdir(dir, { recursive: true });
+        r = await exec("osascript", ["-e", PASTE_SCRIPT, file], { timeout: 30_000 });
+      } catch {
+        r = { code: 1 };
+      }
+      const line = pasteLine(r.code, file);
+      if (line) {
+        this.error = null;
+        this.dropped([line], cx);
+      } else {
+        await fs.unlink(file).catch(() => {});
+        this.pasteFailed(cx);
+      }
+    });
+  }
+
+  // The typed lines stay in the references. Only the error text changes.
+  pasteFailed(cx) {
+    this.error = "Could not read an image from the clipboard. Save it as a file and drop it here.";
     cx.notify();
   }
 
@@ -301,6 +347,7 @@ export default class ForgeStart extends View {
       .child(text);
     const where = this.workspace ? "workspace" : "repo";
     return v_flex().id("forge-start").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
+      .on_drop((e, cx) => this.dropped(e.paths ?? [], cx))
       .child(h_flex().h(44).flex_none().px(16).items_center().justify_between().border_b(1).border_color(t.border)
         .child(div().font_semibold().child(`Forge · ${name}`))
         .child(div().id("fs-close").text_color(t.muted).cursor_pointer().hover((x) => x.text_color(t.foreground)).on_click(() => this.close()).child(ico("x", 14))))
@@ -364,7 +411,7 @@ export default class ForgeStart extends View {
                 .child(chip("fs-explore-me", "With me", this.explore === "me", "You answer the questions in the run window.", (cx) => this.setExplore(cx, "me"))))
               .child(label("What to build"))
               .child(areaField(this.goal))
-              .child(label("References", "one per line · Jira key, URL, or file path"))
+              .child(label("References", "one per line · Jira key, URL, or file path · drop files or paste an image"))
               .child(areaField(this.refs))
               .when(Boolean(blocked), (y) => y.child(div().p(8).rounded(6).bg(alpha(t.blocked, 0.10)).text_size(11.5).text_color(t.blocked).id("fs-start-why").child(blocked)))
               .child(h_flex().gap(12).items_center().pt(2)
