@@ -98,6 +98,27 @@ type AskInput struct {
 	LogTail    string
 }
 
+// StopInput is what the coordinator needs to answer a stop that a result causes.
+type StopInput struct {
+	RunDir     string
+	Node       string
+	Title      string
+	About      string   // what the program is about to do, for example "stop the round, because: <reason>"
+	OutputTail string   // the tail of the output of the node
+	Earlier    []string // the earlier coordinator answers for this cause, each as "retry: <hint>" or "stop: <reason>"
+	SpecPath   string
+}
+
+// StopDecision is the coordinator's answer to a stop that a result causes.
+// Kind is retry or stop. A change answer comes back as retry, with its task text as the hint.
+type StopDecision struct {
+	Kind     string
+	Reason   string
+	Hint     string
+	Fallback bool
+	Raw      string
+}
+
 // Decide asks the coordinator what to do with a failed node. An answer that
 // cannot be used becomes a retry with the error as the hint.
 func (c Coordinator) Decide(ctx context.Context, in FailureInput) Decision {
@@ -124,6 +145,17 @@ func (c Coordinator) Ask(ctx context.Context, in AskInput) (string, error) {
 		return "", fmt.Errorf("ask coordinator: %w", err)
 	}
 	return out, nil
+}
+
+// AskStop asks the coordinator about a stop that the program wants to make because of a result.
+// Its answer is retry with a hint, or stop with a reason. An answer that cannot be used, an error,
+// or a timeout is a stop with Fallback set, so the caller keeps its own reason.
+func (c Coordinator) AskStop(ctx context.Context, in StopInput) StopDecision {
+	out, err := c.call(ctx, in.RunDir, stopPrompt(in))
+	if err != nil {
+		return stopFallback(out, "coordinator call failed: "+err.Error())
+	}
+	return parseStopDecision(out)
 }
 
 // call runs one coordinator call and returns its stdout. The stdout comes back
@@ -435,6 +467,71 @@ When you are not sure, name the earlier step.
 Answer in exactly this format:
 START: explore | prove | plan | execute
 REASON: <one sentence>
+`
+
+// stopFallback is the stop used when the coordinator answer about a result cannot be used.
+func stopFallback(raw, cause string) StopDecision {
+	return StopDecision{Kind: "stop", Reason: cause, Fallback: true, Raw: raw}
+}
+
+// parseStopDecision turns a coordinator answer about a result into a StopDecision. A change answer
+// becomes a retry with its task text as the hint. Any answer that cannot be used is a fallback stop.
+func parseStopDecision(raw string) StopDecision {
+	a := readAnswer(raw)
+	if !a.seen["DECISION"] {
+		return stopFallback(raw, "no DECISION line")
+	}
+	reason := firstLine(a.text("REASON"))
+	switch kind := firstWord(a.text("DECISION")); kind {
+	case "retry":
+		hint := a.text("HINT")
+		if hint == "" {
+			return stopFallback(raw, "retry with no HINT line")
+		}
+		return StopDecision{Kind: "retry", Reason: reason, Hint: hint, Raw: raw}
+	case "change":
+		task := a.text("TASK-BEGIN")
+		if task == "" {
+			return stopFallback(raw, "change with no task")
+		}
+		return StopDecision{Kind: "retry", Reason: reason, Hint: task, Raw: raw}
+	case "stop":
+		return StopDecision{Kind: "stop", Reason: reason, Raw: raw}
+	default:
+		return stopFallback(raw, "unknown DECISION value: "+kind)
+	}
+}
+
+// stopPrompt builds the prompt for a stop that a result causes.
+func stopPrompt(in StopInput) string {
+	var b strings.Builder
+	b.WriteString("You decide whether a forge run goes on after a result that would stop the round. You read and decide. You never edit a file, never run a command, and never ask a person.\n\n")
+	fmt.Fprintf(&b, "Read the spec first: %s\n\n", in.SpecPath)
+	fmt.Fprintf(&b, "Node: %s\nTitle: %s\n\n", in.Node, in.Title)
+	fmt.Fprintf(&b, "What the program is about to do:\n%s\n\n", in.About)
+	fmt.Fprintf(&b, "Tail of the output of the node:\n%s\n\n", in.OutputTail)
+	b.WriteString("Earlier answers for this cause:\n")
+	if len(in.Earlier) == 0 {
+		b.WriteString("none\n")
+	}
+	for _, e := range in.Earlier {
+		fmt.Fprintf(&b, "- %s\n", e)
+	}
+	b.WriteString("\n")
+	b.WriteString(stopFormat)
+	return b.String()
+}
+
+// stopFormat is the rule set and the answer format for a stop that a result causes.
+const stopFormat = `Rules:
+- retry: the output of the node shows that the result comes from something outside this round, or from a misreading. For example, a review that reports a change of a commit that is not part of the round. Give a hint that says exactly what to ignore or what to check, in one or more lines.
+- stop: the result is a real conflict that needs the user.
+Never answer retry with the same hint as an earlier answer.
+
+Answer in exactly this format:
+DECISION: retry | stop
+REASON: <one sentence>
+HINT: <text>                      (retry only)
 `
 
 // askPrompt builds the prompt for a status question.

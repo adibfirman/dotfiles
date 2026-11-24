@@ -56,6 +56,8 @@ type Coordinator interface {
 	Decide(ctx context.Context, in coord.FailureInput) coord.Decision
 	// Start answers which step a follow-up starts from.
 	Start(ctx context.Context, in coord.FollowupInput) coord.StartPick
+	// AskStop answers a stop that a result causes: retry with a hint, or stop.
+	AskStop(ctx context.Context, in coord.StopInput) coord.StopDecision
 }
 
 // Deps holds everything that the driver gets from outside. Defaults builds the real values.

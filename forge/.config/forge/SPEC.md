@@ -1,6 +1,6 @@
 # forge
 
-forge takes a request and turns it into committed code. A Go program moves the work through 4 steps in a fixed order. Agents do the work of each step. The program checks each result. A coordinator (a sonnet call) is asked only when a node fails, when a case has no rule, and when a follow-up arrives.
+forge takes a request and turns it into committed code. A Go program moves the work through 4 steps in a fixed order. Agents do the work of each step. The program checks each result. A coordinator (a sonnet call) is asked only when a node fails, when a result would stop the round, when a case has no rule, and when a follow-up arrives.
 
 This file describes the flow as it is now. It holds no history.
 
@@ -231,8 +231,8 @@ The plan agent never installs packages and never changes code.
    - `COMPARE: match | mismatch`, and a section `## Mismatch` when the code breaks a rule or adds a rule that no law or test line covers.
    - `fix`: a **fix** node gets the findings. Then tests and review run again.
    - `mismatch`, the first time in a round: the program adds the mismatch to `SPEC.md` under `## Follow-ups`, and runs `laws` and the changed proofs one time. A counterexample there starts a fix node. Then tests and review run again.
-   - `mismatch` a second time in the same round: the round stops for the user.
-4. **commit** (sonnet), one node per repo with changes. The agent writes the message in the style of the repo's recent commits and commits every changed file of the round. It writes `PR.md` (a title, `## What`, `## Changes`, `## Tested`). The program then checks: `git status --porcelain` is empty in the worktree, and `HEAD` differs from the round's base commit. An agent never pushes.
+   - `mismatch` a second time in the same round: the coordinator is asked first (see "A stop from a result"). A retry runs the review again with its hint. A stop, or an answer that cannot be read, stops the round for the user.
+4. **commit** (sonnet), one node per repo with changes. The agent writes the message in the style of the repo's recent commits and commits every changed file of the round. It writes `PR.md` (a title, `## What`, `## Changes`, `## Tested`). The program then checks: `git status --porcelain` is empty in the worktree, and `HEAD` differs from the HEAD at the start of the commit node. An agent never pushes.
 5. **report** (program) writes `report.md`, in this order: `## Tests not run`, `## Stopped` (when the round stopped), `## What changed` (commits and files per repo), `## Proofs` (each law and its result), `## Coordinator decisions`, `## Steps for you` (collected from the `## Steps for you` section of every node output).
 
 ### The package manager rule
@@ -258,6 +258,15 @@ A failed try:
 4. An answer that cannot be read, or no answer in 5 minutes: the program uses `retry` with the error as the hint.
 
 A new try is never bare. The coordinator changes only the task text of the failed node. It never changes `SPEC.md`, a law, a check result, or the step order. Every decision is saved on the node and in the log, with its reason.
+
+## A stop from a result
+
+A result can stop the round: a second review mismatch, or a laws output that says `STATUS: failed: needs the user`. The program asks the coordinator first, as for a failed try.
+
+- `retry` with `HINT:`: the node runs again with the hint, and `reproved` stays set. The answer is saved on the node.
+- `stop` with `REASON:`, or an answer that cannot be read: the round stops with the program's reason, and the coordinator's reason after it when it gave one.
+- Each cause (`mismatch`, `needs-user`) gets 2 retries in a round. At the third time the round stops with `the coordinator already sent it back 2 times`, and nothing goes to the coordinator.
+- Not asked: a change of a `(user)` decision (the spec is restored and the round stops), the same tick error 20 times in a row, and `forge stop`.
 
 ## Agents
 

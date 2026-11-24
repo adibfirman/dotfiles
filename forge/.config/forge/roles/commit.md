@@ -34,14 +34,14 @@ Write no other file.
 5. Stage each changed file of the list that is not a secret, one file at a time: `git -C <worktree> add -- <path>`. A deleted file is staged the same way.
 6. Run `git -C <worktree> diff --cached --name-only`.
    - When nothing is staged, no file changed. Write the line `nothing to commit` under `## Commit`. Skip rules 7 to 9. Go to rule 10.
-7. Commit once: `git -C <worktree> commit -m "<subject>"`, and add `-m "<body>"` when the body helps.
+7. Read `git -C <worktree> rev-parse HEAD` and keep it as the HEAD before your commit. Then commit once: `git -C <worktree> commit -m "<subject>"`, and add `-m "<body>"` when the body helps.
    - The subject is in the style of the recent commits (rule 1), and it describes the change for a developer.
    - When the recent commits start with a type and a ticket code, take the type from the branch name: a branch `feat/TEST-1` gives `feat/TEST-1: ...`, not `fix/TEST-1`.
    - No attribution line. No `Co-Authored-By` line.
    - Never mention forge, agents, runs, rounds, or steps in the message.
    - When a commit hook fails: end with `STATUS: failed: commit hook failed: <first line of the error>`. Never use `--no-verify`.
 8. Check the commit:
-   - `git -C <worktree> rev-parse HEAD` differs from the base commit of your task. If it does not, end with `STATUS: failed: no new commit`.
+   - `git -C <worktree> rev-parse HEAD` differs from the HEAD that you kept in rule 7. If it does not, end with `STATUS: failed: no new commit`.
    - `git -C <worktree> status --porcelain` shows only the secret files that you left out. Any other line: end with `STATUS: failed: files left after commit: <paths>`.
 9. Read the commit: `git -C <worktree> log -1 --format=%H` for the hash, and `git -C <worktree> log -1 --format=%B` for the message.
 10. Write `PR.md`:

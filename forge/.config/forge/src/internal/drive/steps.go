@@ -61,7 +61,7 @@ func checkNode(run *store.Run, d *Deps, r *store.Round, id string) (bool, error)
 	}
 	if !done {
 		if strings.HasPrefix(reason, "needs the user") {
-			return true, stopRound(run, d, r, reason)
+			return true, stopFromResult(run, d, r, id, causeNeedsUser, reason)
 		}
 		return true, failTry(run, d, r, id, reason)
 	}
@@ -321,6 +321,24 @@ func commitStartHead(run store.Run, r store.Round, node store.Node) (string, err
 	return strings.TrimSpace(text), nil
 }
 
+// commitAfterHeadPath is the file that holds the HEAD of a commit node after the node is done.
+func commitAfterHeadPath(run store.Run, n int, id string) string {
+	return filepath.Join(run.RoundDir(n), id+".head-after")
+}
+
+// recordHeadAfter saves the HEAD of the repo of a commit node, now that the node is done.
+func recordHeadAfter(run store.Run, r store.Round, node store.Node) error {
+	rp := repoByName(run, node.Repo)
+	if rp == nil {
+		return fmt.Errorf("commit node %s names repo %s, which is not in the run", node.ID, node.Repo)
+	}
+	head, err := gitx.Head(rp.Worktree)
+	if err != nil {
+		return err
+	}
+	return writeText(commitAfterHeadPath(run, r.N, node.ID), head+"\n")
+}
+
 // judgeProof turns the result of a proof into proved, back to the laws node, or a failed try.
 func judgeProof(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	node := r.Node(id)
@@ -396,6 +414,11 @@ func completeNode(run *store.Run, d *Deps, r *store.Round, id, text string) erro
 	if err := clearOverride(*run, r.N, id); err != nil {
 		return err
 	}
+	if node.Kind == store.KindCommit {
+		if err := recordHeadAfter(*run, *r, *node); err != nil {
+			return err
+		}
+	}
 	if err := logLine(run, d, r.N, id, "done", node.Title); err != nil {
 		return err
 	}
@@ -440,7 +463,7 @@ func afterReview(run *store.Run, d *Deps, r *store.Round, text string) error {
 	case rv.Compare == "mismatch" && !r.Reproved:
 		return reproveOnce(run, d, r, rv.Mismatch)
 	case rv.Compare == "mismatch":
-		return stopRound(run, d, r, secondMismatchReason+" after one proof round: "+firstLine(rv.Mismatch))
+		return stopFromResult(run, d, r, "review", causeMismatch, secondMismatchReason+" after one proof round: "+firstLine(rv.Mismatch))
 	}
 	return finishExecute(run, d, r)
 }
@@ -1835,19 +1858,6 @@ func contains(list []string, item string) bool {
 		}
 	}
 	return false
-}
-
-// union returns the items of both lists, once each, in order.
-func union(a, b []string) []string {
-	var out []string
-	for _, list := range [][]string{a, b} {
-		for _, x := range list {
-			if !contains(out, x) {
-				out = append(out, x)
-			}
-		}
-	}
-	return out
 }
 
 // sortedKeys returns the keys of a map in order.

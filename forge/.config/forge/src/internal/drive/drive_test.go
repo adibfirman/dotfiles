@@ -110,9 +110,22 @@ func (f *fakeAgents) nodesStarted() []string {
 
 // fakeCoord answers with scripted decisions. With no script left, it says retry with a fixed hint.
 type fakeCoord struct {
-	decisions []coord.Decision
-	picks     []coord.StartPick
-	inputs    []coord.FailureInput
+	decisions  []coord.Decision
+	picks      []coord.StartPick
+	inputs     []coord.FailureInput
+	stops      []coord.StopDecision
+	stopInputs []coord.StopInput
+}
+
+// AskStop returns the next scripted answer about a result stop, or stop with a fixed reason.
+func (c *fakeCoord) AskStop(ctx context.Context, in coord.StopInput) coord.StopDecision {
+	c.stopInputs = append(c.stopInputs, in)
+	if len(c.stops) == 0 {
+		return coord.StopDecision{Kind: "stop", Reason: "default"}
+	}
+	dec := c.stops[0]
+	c.stops = c.stops[1:]
+	return dec
 }
 
 // Decide returns the next scripted decision.
@@ -1342,5 +1355,174 @@ func TestPlanCommandAllowedRuns(t *testing.T) {
 				t.Fatalf("test record = %+v, want the command run and passed", rec)
 			}
 		})
+	}
+}
+
+// mismatchToSecond runs round 1 to the second review mismatch. The review node is done and the round is running.
+func (e *env) mismatchToSecond() {
+	e.config("true")
+	e.toReview()
+	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
+	e.tick()
+	e.out("laws", "STATUS: done\n")
+	e.tick()
+	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+}
+
+// TestSecondMismatchRetryRunsReviewWithHint checks that a coordinator retry for the second mismatch runs the review
+// again with its hint, and that the round keeps reproved set.
+func TestSecondMismatchRetryRunsReviewWithHint(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.mismatchToSecond()
+	e.co.stops = []coord.StopDecision{{Kind: "retry", Reason: "a commit of another session", Hint: "ignore the commit of another session"}}
+	e.tick()
+	r := e.latest()
+	if r.Status != store.RoundRunning {
+		t.Fatalf("round = %s %q, want running after a retry", r.Status, r.StopReason)
+	}
+	if !r.Reproved {
+		t.Fatal("reproved was cleared by the retry")
+	}
+	last := e.lastStart("review")
+	if !strings.Contains(last.Task, "ignore the commit of another session") {
+		t.Fatalf("review task lacks the hint:\n%s", last.Task)
+	}
+	if got := e.node("review"); got.Status != store.NodeRunning || got.Hint != "ignore the commit of another session" {
+		t.Fatalf("review node = %s hint %q, want running with the hint", got.Status, got.Hint)
+	}
+	if len(e.co.stopInputs) != 1 || !strings.Contains(e.co.stopInputs[0].About, "still differ") {
+		t.Fatalf("coordinator was asked %d times, want once about the stop", len(e.co.stopInputs))
+	}
+	if !strings.Contains(readFile(t, e.run.SpecPath()), "R9 is not covered by a law") {
+		t.Fatal("SPEC.md lost the first mismatch note")
+	}
+	if last := e.node("review").Decisions; len(last) != 1 || last[0].Kind != store.DecisionRetry {
+		t.Fatalf("review decisions = %+v, want one retry", last)
+	}
+}
+
+// TestSecondMismatchCoordinatorStopUsesItsReason checks that a stop answer stops the round with the program's
+// reason and the coordinator's reason, and keeps the prefix that a resume reads.
+func TestSecondMismatchCoordinatorStopUsesItsReason(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.mismatchToSecond()
+	e.co.stops = []coord.StopDecision{{Kind: "stop", Reason: "the spec and the code conflict for R2"}}
+	e.tick()
+	r := e.latest()
+	if r.Status != store.RoundStopped {
+		t.Fatalf("round = %s, want stopped", r.Status)
+	}
+	if !strings.HasPrefix(r.StopReason, secondMismatchReason) || !strings.HasSuffix(r.StopReason, "the spec and the code conflict for R2") {
+		t.Fatalf("stop reason = %q, want the program reason and the coordinator reason", r.StopReason)
+	}
+}
+
+// TestUnreadableStopAnswerStopsWithProgramReason checks that an answer that cannot be used stops the round
+// with the program's own reason, and never retries.
+func TestUnreadableStopAnswerStopsWithProgramReason(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.mismatchToSecond()
+	e.co.stops = []coord.StopDecision{{Kind: "stop", Reason: "no DECISION line", Fallback: true}}
+	e.tick()
+	r := e.latest()
+	want := secondMismatchReason + " after one proof round: still different"
+	if r.Status != store.RoundStopped || r.StopReason != want {
+		t.Fatalf("round = %s %q, want stopped with %q", r.Status, r.StopReason, want)
+	}
+}
+
+// TestResultRetryLimitStopsOnThirdMismatch checks that two retries are used, and that the third time the round
+// stops with the limit text and without asking the coordinator.
+func TestResultRetryLimitStopsOnThirdMismatch(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.mismatchToSecond()
+	e.co.stops = []coord.StopDecision{
+		{Kind: "retry", Hint: "hint one"},
+		{Kind: "retry", Hint: "hint two"},
+	}
+	e.tick()
+	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.tick()
+	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.tick()
+	if got := len(e.co.stopInputs); got != 2 {
+		t.Fatalf("coordinator was asked %d times before the limit, want 2", got)
+	}
+	e.out("review", "VERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.tick()
+	r := e.latest()
+	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "the coordinator already sent it back 2 times") {
+		t.Fatalf("round = %s %q, want stopped with the limit text", r.Status, r.StopReason)
+	}
+	if got := len(e.co.stopInputs); got != 2 {
+		t.Fatalf("coordinator was asked %d times in all, want 2: the third stop must not ask", got)
+	}
+}
+
+// TestNeedsUserRetryRunsLawsAgain checks that a retry for a needs-the-user laws output runs the laws node again with the hint.
+func TestNeedsUserRetryRunsLawsAgain(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.tick()
+	e.tick()
+	e.writeSpec(specText)
+	e.out("explore", "SUMMARY: spec written\nSTATUS: done\n")
+	e.tick()
+	e.out("laws", "STATUS: failed: needs the user to pick the row rule\n")
+	e.co.stops = []coord.StopDecision{{Kind: "retry", Hint: "R1 already answers this, read D1 again"}}
+	e.tick()
+	if r := e.latest(); r.Status != store.RoundRunning {
+		t.Fatalf("round = %s %q, want running after a retry", r.Status, r.StopReason)
+	}
+	last := e.lastStart("laws")
+	if !strings.Contains(last.Task, "R1 already answers this, read D1 again") {
+		t.Fatalf("laws task lacks the hint:\n%s", last.Task)
+	}
+	if len(e.co.stopInputs) != 1 || !strings.Contains(e.co.stopInputs[0].About, "needs the user") {
+		t.Fatalf("coordinator was not asked about the needs-the-user stop: %+v", e.co.stopInputs)
+	}
+}
+
+// TestChangedUserDecisionStopsWithoutCoordinator checks that a laws try that changes a (user) decision stops the
+// round with no coordinator call, even when the output says needs the user.
+func TestChangedUserDecisionStopsWithoutCoordinator(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toLawsFix()
+	e.writeSpec(strings.Replace(specText, "D1: keep the row. (user)", "D1: drop the row. (user)", 1))
+	e.out("laws", "STATUS: failed: needs the user to decide\n")
+	e.tick()
+	r := e.latest()
+	want := "the proof needs a change of a decision of the user: user decision D1 changed"
+	if r.Status != store.RoundStopped || r.StopReason != want {
+		t.Fatalf("round = %s %q, want stopped with %q", r.Status, r.StopReason, want)
+	}
+	if len(e.co.stopInputs) != 0 {
+		t.Fatalf("coordinator was asked %d times, want none", len(e.co.stopInputs))
+	}
+}
+
+// TestWhatChangedSkipsForeignCommit checks that a commit from another session made before the commit node starts
+// is not listed in What changed, and that the round's own commit is.
+func TestWhatChangedSkipsForeignCommit(t *testing.T) {
+	e := newEnv(t, "auto")
+	base := gitOut(t, e.run.Main, "rev-parse", "HEAD")
+	writeTo(t, filepath.Join(e.run.Worktree, "other.txt"), "foreign\n")
+	gitRun(t, e.run.Worktree, "add", "other.txt")
+	gitRun(t, e.run.Worktree, "commit", "-q", "-m", "other session")
+	node := store.Node{ID: "commit-app", Kind: store.KindCommit, Repo: "app", Status: store.NodeRunning}
+	r := store.Round{N: 1, BaseCommits: map[string]string{"app": base}, Nodes: []store.Node{node}}
+	if err := snapshotStart(e.run, 1, node); err != nil {
+		t.Fatal(err)
+	}
+	e.writeCode()
+	e.commitAll()
+	if err := recordHeadAfter(e.run, r, node); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(whatChanged(e.run, r), "\n")
+	if strings.Contains(got, "other session") || strings.Contains(got, "other.txt") {
+		t.Fatalf("What changed lists the foreign commit:\n%s", got)
+	}
+	if !strings.Contains(got, "fix: add the row") || !strings.Contains(got, "x.txt") {
+		t.Fatalf("What changed lacks the round's own commit:\n%s", got)
 	}
 }

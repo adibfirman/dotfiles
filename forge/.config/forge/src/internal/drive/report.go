@@ -199,27 +199,91 @@ func testsNotRun(run store.Run, n int) []string {
 	return out
 }
 
-// whatChanged lists the commits and the changed files of each repo since the round's base commit.
+// whatChanged lists the commits and the changed files of each repo, from the commit nodes of the round.
+// A commit node lists the commits from its start HEAD to its HEAD after it, so a foreign commit made
+// before the node is not listed. A repo with no commit node lists none.
 func whatChanged(run store.Run, r store.Round) []string {
 	var out []string
 	for _, rp := range run.Repos {
-		base := r.BaseCommits[rp.Name]
-		if base == "" {
-			out = append(out, rp.Name+": no base commit")
+		var commits, files []string
+		failed := false
+		for _, n := range r.Nodes {
+			if n.Kind != store.KindCommit || n.Repo != rp.Name {
+				continue
+			}
+			c, f, err := nodeChanges(run, r, rp, n)
+			if err != nil {
+				out = append(out, fmt.Sprintf("%s: could not read the changes: %v", rp.Name, err))
+				failed = true
+				break
+			}
+			commits = append(commits, c...)
+			files = append(files, f...)
+		}
+		if failed {
 			continue
 		}
-		commits, err := gitx.Git(rp.Worktree, "log", "--oneline", base+"..HEAD")
-		if err != nil {
-			out = append(out, fmt.Sprintf("%s: could not read the commits: %v", rp.Name, err))
-			continue
-		}
-		files, err := gitx.ChangedSince(rp.Worktree, base)
-		if err != nil {
-			out = append(out, fmt.Sprintf("%s: could not read the files: %v", rp.Name, err))
-			continue
-		}
-		out = append(out, rp.Name+" commits: "+orNone(strings.ReplaceAll(commits, "\n", "; ")))
+		out = append(out, rp.Name+" commits: "+orNone(strings.Join(commits, "; ")))
 		out = append(out, rp.Name+" files: "+orNone(strings.Join(files, ", ")))
+	}
+	return out
+}
+
+// nodeChanges returns the commit lines and the changed files of one commit node. The range is the start HEAD
+// of the node to its HEAD after it. A round from before the start HEAD file existed uses its base commit.
+// A node that did not finish has no HEAD-after file, so its range ends at the current HEAD.
+func nodeChanges(run store.Run, r store.Round, rp store.Repo, node store.Node) ([]string, []string, error) {
+	start, err := readOptional(commitStartHeadPath(run, r.N, node.ID))
+	if err != nil {
+		return nil, nil, err
+	}
+	start = strings.TrimSpace(start)
+	if start == "" {
+		return baseChanges(rp, r.BaseCommits[rp.Name])
+	}
+	end, err := readOptional(commitAfterHeadPath(run, r.N, node.ID))
+	if err != nil {
+		return nil, nil, err
+	}
+	end = strings.TrimSpace(end)
+	if end == "" {
+		end = "HEAD"
+	}
+	log, err := gitx.Git(rp.Worktree, "log", "--oneline", start+".."+end)
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not read the commits: %w", err)
+	}
+	diff, err := gitx.Git(rp.Worktree, "diff", "--name-only", start, end)
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not read the files: %w", err)
+	}
+	return splitLines(log), splitLines(diff), nil
+}
+
+// baseChanges returns the commits since the base commit and the files changed since it. It is the
+// fallback for a round that has no start HEAD file.
+func baseChanges(rp store.Repo, base string) ([]string, []string, error) {
+	if base == "" {
+		return nil, nil, fmt.Errorf("no base commit")
+	}
+	log, err := gitx.Git(rp.Worktree, "log", "--oneline", base+"..HEAD")
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not read the commits: %w", err)
+	}
+	files, err := gitx.ChangedSince(rp.Worktree, base)
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not read the files: %w", err)
+	}
+	return splitLines(log), files, nil
+}
+
+// splitLines returns the non-empty lines of text, trimmed.
+func splitLines(text string) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
 	}
 	return out
 }
