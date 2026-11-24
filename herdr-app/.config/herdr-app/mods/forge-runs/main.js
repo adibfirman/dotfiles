@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile } from "herdr";
-import { ownedBy, orphans } from "./spaces.js";
+import { ownedBy, orphans, branchText } from "./spaces.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -439,7 +439,7 @@ export default class ForgeRuns extends View {
     const word = statusWord(f);
     const open = shared("forge.window")?.run === f.dir;
     const owner = sp.find((s) => s.id === owners.get(f.dir));
-    const tip = `${f.title || f.ticket} · ${f.branch || "no branch"} · ${word} · ${owner ? `space ${owner.name}` : "no space"}${f.needsUser ? " · needs you: open the run window" : ""}`;
+    const tip = `${f.title || f.ticket} · ${branchText(f, "no branch")} · ${word} · ${owner ? `space ${owner.name}` : "no space"}${f.needsUser ? " · needs you: open the run window" : ""}`;
     if (collapsed) {
       return div().id(`run-${f.dir}`).size(30).flex_none().flex().items_center().justify_center().border(1)
         .border_color(open ? t.accent : t.border).text_color(color).tooltip(tip)
@@ -464,7 +464,7 @@ export default class ForgeRuns extends View {
             .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.renaming = null; cx.notify(); } })
             .child(Input.new(this.renameIn).h_full().text_size(12))
           : div().truncate().child(f.title || f.ticket))
-        .child(div().truncate().text_size(10.5).text_color(t.dim).child(`${f.branch || "no branch"} · ${word}`)))
+        .child(div().truncate().text_size(10.5).text_color(t.dim).child(`${branchText(f, "no branch")} · ${word}`)))
       .children(this.menuItems(f, t));
   }
 

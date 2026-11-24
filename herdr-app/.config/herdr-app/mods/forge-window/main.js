@@ -349,7 +349,7 @@ export default class ForgeWindow extends View {
           .when(on, (e) => e.child(div().flex().items_center().text_color(t.accent).child(ico("circle-dot", 12)))))
         .child(div().text_size(11.5).text_color(t.muted).child(`Starts at ${cap(r.start)}`))
         .when(Boolean(fu), (e) => e.child(div().text_size(11.5).text_color(t.dim)
-          .child(`Follow-up from ${SOURCE_WORD[fu.source] ?? "a source"}: ${cut(text, 60)}`)));
+          .child(fu.source ? `Follow-up from ${SOURCE_WORD[fu.source] ?? "a source"}: ${cut(text, 60)}` : `Follow-up: ${cut(text, 60)}`)));
     });
     const menu = v_flex().id("fw-rounds-menu").w(340).max_h(360).overflow_y_scrollbar().p(4).gap(2).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_md()
       .children(rows.length ? rows : [div().px(8).py(6).text_size(12).text_color(t.dim).child(this.error ?? "No rounds yet.")]);

@@ -3,8 +3,18 @@ import assert from "node:assert/strict";
 import * as spaces from "../spaces.js";
 import {
   LABEL_KEY, labelOf, treeKey, runArgs, addressOf, addrsOf, addTerminal, removeAddr,
-  pruneDead, parseTrees, toLayout, foldersOf, folderOf, ownedBy, orphans,
+  pruneDead, parseTrees, toLayout, foldersOf, folderOf, ownedBy, orphans, branchText,
 } from "../spaces.js";
+
+test("branchText: a run branch wins, a workspace uses its one shared repo branch, else workspace or none", () => {
+  assert.equal(branchText({ branch: "fix/A", mode: "workspace", repos: [{ branch: "x" }] }, "no branch"), "fix/A");
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/B" }] }, "no branch"), "fix/B");
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/C" }] }, "no branch"), "workspace");
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "" }, { branch: "" }] }, "no branch"), "workspace");
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/D" }, { branch: "" }] }, "no branch"), "fix/D");
+  assert.equal(branchText({ branch: "", mode: "repo", repos: [] }, "no branch"), "no branch");
+  assert.equal(branchText({ branch: "", mode: "repo" }, "this branch"), "this branch");
+});
 
 test("runArgs: exact array, no herdr. label, cwd is the folder, labels differ per run", () => {
   assert.deepEqual(runArgs("r1", "/w/a"), [

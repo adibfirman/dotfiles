@@ -6,7 +6,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Popover } from "gpui-base";
 import { props, closeOverlay, theme, exec, home, readTextFile, writeTextFile, notify, setShared, window } from "herdr";
 import * as fs from "fs/promises";
-import { PASTE_SCRIPT, pasteLine, pasteName, requestText, slugOf, canSaveDraft, draftFile, draftRows, saveDraftFile, deleteDraftFile, removeDraftAfterStart, startArgs, startBlocked, parseRefs } from "./model.js";
+import { PASTE_SCRIPT, pasteLine, pasteName, requestText, slugOf, canSaveDraft, draftFile, draftRows, saveDraftFile, deleteDraftFile, removeDraftAfterStart, startArgs, startBlocked, parseRefs, branchText } from "./model.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -403,7 +403,7 @@ export default class ForgeStart extends View {
                   .child(h_flex().gap(8).items_center()
                     .child(v_flex().flex_1().min_w(0)
                       .child(div().font_semibold().truncate().child(r.title || r.ticket))
-                      .child(div().text_size(11.5).text_color(t.dim).truncate().child(`${r.ticket} · ${r.branch || "this branch"}`)))
+                      .child(div().text_size(11.5).text_color(t.dim).truncate().child(`${r.ticket} · ${branchText(r, "this branch")}`)))
                     .child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(color)
                       .when(Boolean(r.needsUser), (x) => x.child(ico("circle-dot", 12)))
                       .child(state)))

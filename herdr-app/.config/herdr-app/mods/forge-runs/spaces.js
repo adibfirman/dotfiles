@@ -170,3 +170,16 @@ export function orphans(terminals, runs) {
     .filter((t) => t.state === "live" && typeof t.labels?.[LABEL_KEY] === "string" && !known.has(t.labels[LABEL_KEY]))
     .map((t) => t.address);
 }
+
+/**
+ * The branch text of a run row. A run branch wins. A workspace run with no run branch shows the one branch that all
+ * its repos with a branch share, else "workspace". Any other run with no branch shows `none`.
+ */
+export function branchText(run, none) {
+  if (run.branch) return run.branch;
+  if (run.mode === "workspace") {
+    const branches = new Set((run.repos ?? []).map((r) => r.branch).filter(Boolean));
+    return branches.size === 1 ? [...branches][0] : "workspace";
+  }
+  return none;
+}
