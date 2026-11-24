@@ -1,8 +1,9 @@
 // forge-window: one part of a forge run window. props.part picks it:
 //   "bar":    the run title, the branch, the status of the shown round in words, the notice, Resume (when the round
 //             is stopped), and close.
-//   "tabs":   Graph | Pull request | References. A click writes tab in shared "forge.window"; the sidebar (forge-runs) then reopens
-//             the window with that tab's mod.
+//   "tabs":   Graph | Pull request | References. A click writes tab (and prReset, for the Pull request tab) in shared "forge.window";
+//             the sidebar (forge-runs) then reopens the window with that tab's mod. The bar and graph keep the last status in
+//             shared "forge.status", so a reopened window shows it at once.
 //   "graph":  the graph of the shown round (graph.js). A click on a running box opens its terminal in its own window. Its top left has
 //             the round button ("Round n of total"): a click opens the rounds, newest first. A click on a row writes
 //             round in shared "forge.window". The shown round has a mark.
@@ -16,6 +17,8 @@ import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Popover, TextView } from "gpui-base";
 import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
 import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutGraph, subLine, statusWords, cap, fenced, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
+import { tabClick } from "./tabs.js";
+import { keptStatus, statusSlot } from "./status.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -84,8 +87,9 @@ async function fetchStatus(dir, round) {
 export default class ForgeWindow extends View {
   init(_p, cx) {
     Object.assign(this, { st: null, error: null, removed: false, loadGen: 0, loadedRound: null, busy: false, chat: null, roundsOpen: false, views: {}, cur: null,
-      size: { width: 640, height: 420 }, zoom: 1, drag: null, dragged: false, lay: null, layFor: null });
+      size: { width: 640, height: 420 }, zoom: 1, drag: null, dragged: false, lay: null, layFor: null, slotKey: null });
     const p = props() ?? {};
+    if (p.run && DATA_PARTS.has(p.part)) this.st = keptStatus(shared("forge.status"), p.run, shownRound(p));
     if (p.part === "output") {
       // The output window reads its file on open and every 8 s while it is open.
       this.out = null;
@@ -114,6 +118,14 @@ export default class ForgeWindow extends View {
       const removed = Boolean(r.error) && (await readTextFile(`${p.run}/run.json`).catch(() => "")) === null;
       const before = JSON.stringify([this.st, this.error, this.removed]);
       if (r.st) this.st = r.st;
+      if (r.st) {
+        const slot = statusSlot(p.run, round, r.st);
+        const k = JSON.stringify(slot);
+        if (k !== this.slotKey) {
+          this.slotKey = k;
+          setShared("forge.status", slot);
+        }
+      }
       this.error = r.error ?? null;
       this.removed = removed;
       if (JSON.stringify([this.st, this.error, this.removed]) !== before) cx.notify();
@@ -295,6 +307,7 @@ export default class ForgeWindow extends View {
           const w = shared("forge.window");
           if (w?.run) setShared("forge.lastWindow", { run: w.run, tab: w.tab ?? "graph" });
           setShared("forge.window", null);
+          setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);
           closeOverlay(p.overlay);
         }).child(ico("x", 14)));
   }
@@ -309,14 +322,16 @@ export default class ForgeWindow extends View {
     const refsLive = Boolean(refsBusy?.at) && Date.now() - refsBusy.at <= 180_000;
     const busy = [shared("prs.busy"), refsLive ? refsBusy : null].find((x) => x?.run === p.run);
     const locked = busy ? busy.label : null;
+    const cache = shared("prs.cache");
+    const prOpen = cache?.run === p.run && Boolean(cache.open);
     const item = (id, label, v) => {
       const on = tab === v;
-      const open = !on && !locked;
+      const patch = tabClick({ tab, v, locked, prOpen });
       return div().id(id).h_full().px(12).flex().items_center().text_size(12.5).border_b(2)
         .border_color(on ? t.accent : t.chrome).text_color(on ? t.foreground : locked ? t.dim : t.muted)
         .when(on, (e) => e.font_semibold())
         .when(!on && Boolean(locked), (e) => e.tooltip(`Wait: ${locked} is running`))
-        .when(open, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { patchWindow(p, { tab: v }); cx.notify(); }))
+        .when(patch !== null, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { patchWindow(p, patch); cx.notify(); }))
         .child(label);
     };
     return h_flex().id("fw-tabs").size_full().px(2).gap(2).items_center().bg(t.chrome)

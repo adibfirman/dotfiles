@@ -499,3 +499,22 @@ export function goTarget(runs, spaceList, dir, worktrees, repo, head, paneList) 
   const sp = spaceTarget(runs, spaceList, dir);
   return sp ? { kind: "space", ...sp, commands: [["space.select", { id: sp.id }]] } : null;
 }
+
+/**
+ * The view to show again from prs.cache when the PR tab opens, as { items, local, at, open, sub, details, actions },
+ * or null when run is missing or the cache belongs to another run. Rows, local, and details always stay, so the list
+ * draws at once. reset true (the user opened the tab) clears open and puts sub back on "overview"; reset false
+ * (a chat reopen) keeps both.
+ */
+export function restoreView(cache, run, reset) {
+  if (!run || cache?.run !== run) return null;
+  return {
+    items: cache.items ?? [],
+    local: cache.local ?? [],
+    at: cache.at ?? null,
+    open: reset ? null : cache.open ?? null,
+    sub: reset ? "overview" : cache.sub ?? "overview",
+    details: cache.details ?? [],
+    actions: cache.actions ?? [],
+  };
+}

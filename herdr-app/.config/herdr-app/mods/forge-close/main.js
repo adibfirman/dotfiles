@@ -17,6 +17,7 @@ export default class ForgeClose extends View {
       }
       setShared("forge.lastWindow", { run: win.run, tab: win.tab ?? "graph" });
       setShared("forge.window", null);
+      setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);
     } else {
       const last = shared("forge.lastWindow");
       if (last?.run) setShared("forge.open", { dir: last.run, tab: last.tab ?? "graph", at: Date.now() });

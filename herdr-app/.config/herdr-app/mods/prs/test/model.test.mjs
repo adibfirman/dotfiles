@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actionStep, activity, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget } from "../model.js";
+import { actionStep, activity, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -386,4 +386,33 @@ test("goTarget: a worktree target never carries the run's owner space", () => {
   const runs = [{ dir: "/runs/a", space: "s1" }];
   const t = goTarget(runs, both, "/runs/a", wts, "sambatechno/backoffice-v2-be", "feat/INT-661", paneList);
   assert.equal(t.space, "s9");
+});
+
+const cached = { run: "/runs/a", items: [{ id: 1 }, { id: 2 }], local: [{ id: "l" }], at: 123, open: "u1", sub: "files", details: [{ id: "d" }], actions: [{ id: "a" }] };
+
+test("restoreView: another run or no run gives null", () => {
+  assert.equal(restoreView(cached, "/runs/b", false), null);
+  assert.equal(restoreView(cached, null, false), null);
+  assert.equal(restoreView(null, "/runs/a", false), null);
+});
+
+test("restoreView: no reset keeps open and sub (chat reopen)", () => {
+  const v = restoreView(cached, "/runs/a", false);
+  assert.equal(v.open, "u1");
+  assert.equal(v.sub, "files");
+});
+
+test("restoreView: reset clears open and keeps the rows, local, and details", () => {
+  const v = restoreView(cached, "/runs/a", true);
+  assert.equal(v.open, null);
+  assert.equal(v.sub, "overview");
+  assert.ok(v.items.length > 0);
+  assert.deepEqual(v.items, cached.items);
+  assert.deepEqual(v.local, cached.local);
+  assert.deepEqual(v.details, cached.details);
+});
+
+test("restoreView: after a reset a cache on files starts on overview", () => {
+  assert.equal(restoreView({ ...cached, sub: "files" }, "/runs/a", true).sub, "overview");
+  assert.equal(restoreView({ run: "/runs/a" }, "/runs/a", false).sub, "overview");
 });

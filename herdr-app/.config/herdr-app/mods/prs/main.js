@@ -9,7 +9,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
-import { activity, ago, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList } from "./model.js";
+import { activity, ago, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList } from "./model.js";
 import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -48,13 +48,15 @@ export default class Prs extends View {
     // The Push or Create PR the user clicked last, per item: { kind, status, cmd, out, result, at }. Shown as a
     // Progress step until a refresh shows the new state (done), or until the next action (failed).
     this.actions = new Map();
-    const c = shared("prs.cache");
-    if (this.run && c?.run === this.run) {
-      Object.assign(this, { items: c.items ?? [], local: new Map(c.local ?? []), at: c.at ?? null, open: c.open ?? null,
-        sub: c.sub ?? "overview", details: new Map(c.details ?? []) });
+    const v = restoreView(shared("prs.cache"), this.run, given()?.reset === true);
+    if (v) {
+      Object.assign(this, { items: v.items, local: new Map(v.local), at: v.at, open: v.open,
+        sub: v.sub, details: new Map(v.details) });
       // A step still "running" in the cache lost its task when the last window closed (a handoff or ×).
-      this.actions = new Map((c.actions ?? []).map(([k, a]) => [k, a.status === "running"
+      this.actions = new Map(v.actions.map(([k, a]) => [k, a.status === "running"
         ? { ...a, status: "failed", out: "The window closed while this ran. Check GitHub, then try again." } : a]));
+      // A reset opens the list: the cache holds open: null at once.
+      if (given()?.reset === true) this.saveCache();
     }
     // A new copy runs no action yet: a lock left by a closed copy goes.
     if (this.run && shared("prs.busy")?.run === this.run) setShared("prs.busy", null);
@@ -63,10 +65,10 @@ export default class Prs extends View {
     this.refresh(cx);
   }
 
-  // The window goes (a tab switch reopens it): keep where you were for the next window of this run.
+  // The window goes (a tab switch reopens it). No save here: every change already saved the cache, and a late
+  // close of the old panel must not write the old open PR over a reset.
   close() {
     if (this.busy) setShared("prs.busy", null);
-    this.saveCache();
   }
 
   // shared "prs.cache": this run's list, details, open row, and sub-tab (one run only). Written only when it changed.
@@ -211,6 +213,7 @@ export default class Prs extends View {
     }
     if (win?.run) setShared("forge.lastWindow", { run: win.run, tab: win.tab ?? "pr" });
     setShared("forge.window", null);
+    setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);
   }
 
   // Open a link from PR data in the browser: https only (a check's link comes from the CI workflow).
