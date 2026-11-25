@@ -4,12 +4,13 @@
 // The run window has the run's chat at the left (its terminal, or a "Start a chat" panel), the bar on top, and at the
 // right the Graph | Pull request | References tabs with the graph, the pull requests, or the references below them at full width. The rounds are a
 // button on the graph (forge-window). A tab click is handled inside the run window (forge-window part `right`) and opens no window; only a chat terminal change opens the window again, by its key.
-// It also posts a notification when a run needs you, ends, or stops, and when a running run shows a notice (once),
-// and publishes the run list in shared "forge.runs".
+// It also posts a notification when a run needs you, ends, or stops, and when a running run shows a notice (once).
+// It also posts node-end and chat-turn alerts with sounds (done, blocked), and publishes the run list in shared "forge.runs".
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile } from "herdr";
+import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile, appHome, playSound } from "herdr";
+import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, toastArgs } from "./alerts.js";
 import { ownedBy, orphans, branchText, branchLines } from "./spaces.js";
 import { openState, runWindowLayout, queueOpen, dropOpen } from "./window.js";
 
@@ -177,6 +178,8 @@ export default class ForgeRuns extends View {
     this.renameIn.on("blur", (_e, cx) => { if (this.renaming) { this.renaming = null; cx.notify(); } });
     this.prev = null; // the last poll's state per run, for the notifications
     this.noticed = new Map(); // per run folder: the notices this mod has shown (or saw on its first poll)
+    this.wasRunning = new Set(); // the runs whose last poll said "running", so a run that just ended still has its last nodes read
+    this.nodePrev = new Map(); // per run folder: the last node statuses
     this.primed = false; // false until the first poll: that poll only records what is there
     this.openAt = shared("forge.open")?.at ?? null; // a request from before this mod loaded is not acted on
     this.loadForge(cx);
@@ -214,6 +217,7 @@ export default class ForgeRuns extends View {
       this.killOrphans(next);
       this.announce(next);
       await this.notices(next);
+      await this.chatAlerts(next);
       this.primed = true;
       this.forge = next;
       this.publish();
@@ -306,10 +310,22 @@ export default class ForgeRuns extends View {
 
   // A click switches to the run's space, else to the active one: every notification needs an action, because
   // agent-notify sends only those to the system (while Herdr is not in front).
-  tell(f, text, level = "info", action = null) {
+  // `sound` is "done" or "blocked": it plays after the toast, unless sounds are off in settings.json.
+  tell(f, text, level = "info", action = null, sound = null) {
     const sp = spaces();
     const space = ownerOf(f, sp, panes()) ?? sp.find((s) => s.active)?.id ?? sp[0]?.id;
-    notify({ title: `${f.title || f.ticket}: ${text}`, level, ...(action ? { action } : space ? { action: { name: "space.select", args: { id: space } } } : {}) });
+    notify(action ? { title: `${f.title || f.ticket}: ${text}`, level, action } : toastArgs(f, text, level, space));
+    if (sound) this.ding(sound);
+  }
+
+  // Plays a sound when settings.json does not turn sounds off. A read or play error is ignored.
+  async ding(sound) {
+    try {
+      const text = await readTextFile(`${appHome()}/settings.json`).catch(() => null);
+      if (soundsEnabled(text)) playSound(sound);
+    } catch {
+      // no sound
+    }
   }
 
   // Compare this poll with the last one. Never on the first poll, and never for a run seen for the first time.
@@ -318,6 +334,7 @@ export default class ForgeRuns extends View {
     // After a reload this.prev is empty: compare with the poll saved in shared state, so no event is lost.
     const saved = shared("forge.lastPoll");
     const prev = this.prev ?? (saved && typeof saved === "object" ? new Map(Object.entries(saved)) : null);
+    this.wasRunning = new Set(prev ? [...prev].filter(([, v]) => v?.status === "running").map(([dir]) => dir) : []);
     this.prev = new Map(next.map((f) => [f.dir, snap(f)]));
     const keep = JSON.stringify(Object.fromEntries(this.prev));
     if (keep !== this.savedPoll) {
@@ -328,9 +345,9 @@ export default class ForgeRuns extends View {
     for (const f of next) {
       const was = prev.get(f.dir), now = this.prev.get(f.dir);
       if (!was) continue;
-      if (now.needs && !was.needs) this.tell(f, "needs you: open the run window", "error");
-      if (now.status === "done" && was.status !== "done") this.tell(f, "done, push and create the PR", "success");
-      if (now.status === "stopped" && was.status !== "stopped") this.tell(f, "stopped", "error");
+      if (now.needs && !was.needs) this.tell(f, "needs you: open the run window", "error", null, "blocked");
+      if (now.status === "done" && was.status !== "done") this.tell(f, "done, push and create the PR", "success", null, "done");
+      if (now.status === "stopped" && was.status !== "stopped") this.tell(f, "stopped", "error", null, "blocked");
     }
   }
 
@@ -339,22 +356,71 @@ export default class ForgeRuns extends View {
   async notices(next) {
     const first = !this.primed;
     for (const f of next) {
-      if (f.status !== "running") continue;
+      if (f.status !== "running" && !this.wasRunning.has(f.dir)) continue;
       const r = await exec(forgeBin(), ["status", "--run", f.dir, "--json"], { timeout: 20000 }).catch(() => null);
       if (r?.code !== 0) continue;
+      let st;
       let text = "";
       try {
-        text = String(JSON.parse(r.stdout).notice ?? "").trim();
+        st = JSON.parse(r.stdout);
+        text = String(st.notice ?? "").trim();
       } catch {
         continue;
       }
-      if (!text) continue;
+      this.nodeAlerts(f, st, first);
+      if (f.status !== "running" || !text) continue;
       const seen = this.noticed.get(f.dir) ?? new Set();
       this.noticed.set(f.dir, seen);
       if (seen.has(text)) continue;
       seen.add(text);
       if (!first) this.tell(f, text, "warning");
     }
+    this.dropGone("forge.nodePoll", next);
+  }
+
+  // Removes the entries of runs that are no longer in `next` from a shared map keyed by run folder.
+  dropGone(key, next) {
+    const saved = shared(key);
+    if (!saved || typeof saved !== "object") return;
+    const dirs = new Set(next.map((x) => x.dir));
+    const kept = Object.fromEntries(Object.entries(saved).filter(([dir]) => dirs.has(dir)));
+    if (Object.keys(kept).length !== Object.keys(saved).length) setShared(key, kept);
+  }
+
+  // Node ends of one run: a toast and a sound when a node went to done or failed since the last poll. The new
+  // snapshot is saved before the toast, so a reload does not show it twice. The first poll with nothing saved only records.
+  nodeAlerts(f, st, first) {
+    const snap = nodeSnapshot(st);
+    const saved = shared("forge.nodePoll") ?? {};
+    const prev = saved[f.dir] ?? this.nodePrev.get(f.dir) ?? null;
+    this.nodePrev.set(f.dir, snap);
+    setShared("forge.nodePoll", { ...saved, [f.dir]: snap });
+    if (first && !saved[f.dir]) return;
+    const ends = nodeEnds(prev, snap);
+    if (!ends.length) return;
+    const { text, level, sound } = nodeToast(ends, (id) => st.nodes.find((n) => n.id === id)?.title || id);
+    this.tell(f, text, level, null, sound);
+  }
+
+  // Chat turns: a toast and a sound when a run's chat terminal goes to done or blocked. A new terminal gives no alert.
+  // The status is saved before the toast, so a reload does not show it twice. The first poll only records.
+  async chatAlerts(next) {
+    for (const f of next) {
+      const addr = await chatTerminal(f);
+      if (!addr) continue;
+      const term = terminals().find((t) => t.address === addr);
+      if (!term) continue;
+      const saved = shared("forge.chatPoll") ?? {};
+      const was = saved[f.dir];
+      const prev = was?.terminal === addr ? was.status : null;
+      setShared("forge.chatPoll", { ...saved, [f.dir]: { terminal: addr, status: term.status } });
+      if (!this.primed) continue;
+      const kind = chatEvent(prev, term.status);
+      if (!kind) continue;
+      const { text, level, sound } = chatToast(kind);
+      this.tell(f, text, level, null, sound);
+    }
+    this.dropGone("forge.chatPoll", next);
   }
 
   // Rename: `forge rename --run <dir> "<title>"` changes only the title this list shows (not the ticket or the folder).
