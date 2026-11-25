@@ -1,11 +1,14 @@
 package drive
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -151,6 +154,11 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 		problems = append(problems, judge.CheckLawLines(rv, slugs)...)
 		problems = append(problems, judge.SkillProblems(text)...)
 		problems = append(problems, lawSiteProblems(*run, rv, slugs)...)
+		keep, err := keptByProblems(*run, rv, slugs)
+		if err != nil {
+			return "", err
+		}
+		problems = append(problems, keep...)
 		return strings.Join(problems, "; "), nil
 	case store.KindCommit:
 		return checkCommit(*run, *r, node)
@@ -182,6 +190,28 @@ func lawSiteProblems(run store.Run, rv judge.Review, slugs []string) []string {
 		}
 	}
 	return problems
+}
+
+// keptByProblems checks each decision id that a law line names with "kept by". Each id must be a decision
+// line of SPEC.md. The program does not check that the decision really keeps the law.
+func keptByProblems(run store.Run, rv judge.Review, slugs []string) ([]string, error) {
+	spec, err := readOptional(run.SpecPath())
+	if err != nil {
+		return nil, err
+	}
+	decisions := map[string]bool{}
+	for _, d := range judge.ParseSpec(spec).Decisions {
+		decisions[d.ID] = true
+	}
+	var problems []string
+	for _, slug := range slugs {
+		for _, id := range rv.Laws[slug].KeptBy {
+			if !decisions[id] {
+				problems = append(problems, fmt.Sprintf("laws in the code: %s names %s, and SPEC.md has no such decision", slug, id))
+			}
+		}
+	}
+	return problems, nil
 }
 
 // lawRoot is a worktree that a law file can be in: a repo of the run. A run with no repo list has one root,
@@ -793,6 +823,8 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 		}
 	case store.KindReview:
 		return afterReview(run, d, r, text)
+	case store.KindFix:
+		return recordFixDone(*run, *r)
 	}
 	return nil
 }
@@ -808,10 +840,242 @@ func codeWrong(run *store.Run, d *Deps, r *store.Round) error {
 	return requeueChecks(run, d, r, "fix-code")
 }
 
+// fixLoopReason starts the stop reason of a round that stopped because the review asks for the same fix again.
+const fixLoopReason = "the review asks for the same fix again"
+
+// fixLoop is the state of the review loop of one round. Fix is the id of the fix node that ran last. Before and
+// After are the fingerprints of the worktrees when that node started and when it was done. LastMust holds the keys
+// of the must fixes of the last review. The file is fix-loop.json in the round folder. A round without it has none.
+type fixLoop struct {
+	Fix      string   `json:"fix,omitempty"`
+	Before   string   `json:"before,omitempty"`
+	After    string   `json:"after,omitempty"`
+	LastMust []string `json:"lastMust,omitempty"`
+}
+
+// fixLoopPath returns the file of the review loop state of round n.
+func fixLoopPath(run store.Run, n int) string {
+	return filepath.Join(run.RoundDir(n), "fix-loop.json")
+}
+
+// loadFixLoop reads the review loop state of round n. A missing file gives an empty state.
+func loadFixLoop(run store.Run, n int) (fixLoop, error) {
+	var st fixLoop
+	text, err := readOptional(fixLoopPath(run, n))
+	if err != nil {
+		return st, err
+	}
+	if strings.TrimSpace(text) == "" {
+		return st, nil
+	}
+	if err := json.Unmarshal([]byte(text), &st); err != nil {
+		return st, fmt.Errorf("read fix-loop.json: %w", err)
+	}
+	return st, nil
+}
+
+// roundFingerprint hashes the uncommitted state of every repo of the run, in repo order.
+func roundFingerprint(run store.Run) (string, error) {
+	h := sha256.New()
+	for _, root := range lawRoots(run) {
+		fp, err := gitx.Fingerprint(root.worktree)
+		if err != nil {
+			return "", fmt.Errorf("fingerprint of %s: %w", root.worktree, err)
+		}
+		fmt.Fprintf(h, "%s %s\n", root.name, fp)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// recordFixStart saves the fingerprint of the worktrees when a fix node starts.
+func recordFixStart(run store.Run, r store.Round, id string) error {
+	fp, err := roundFingerprint(run)
+	if err != nil {
+		return err
+	}
+	st, err := loadFixLoop(run, r.N)
+	if err != nil {
+		return err
+	}
+	st.Fix, st.Before, st.After = id, fp, ""
+	return writeJSON(fixLoopPath(run, r.N), st)
+}
+
+// recordFixDone saves the fingerprint of the worktrees when a fix node is done.
+func recordFixDone(run store.Run, r store.Round) error {
+	fp, err := roundFingerprint(run)
+	if err != nil {
+		return err
+	}
+	st, err := loadFixLoop(run, r.N)
+	if err != nil {
+		return err
+	}
+	st.After = fp
+	return writeJSON(fixLoopPath(run, r.N), st)
+}
+
+// listItemRe reads a line that starts with a list mark, and keeps the text after the mark.
+var listItemRe = regexp.MustCompile(`^(?:[-*+]|\d+\.)\s+(.*)$`)
+
+// reviewLabelLineRe reads the label lines that end a review output: SUMMARY, STATUS, and the labels before the sections.
+var reviewLabelLineRe = regexp.MustCompile(`(?i)^[*_` + "`" + `\s]*(SUMMARY|STATUS|VERDICT|COMPARE|SKILLS)\s*:`)
+
+// mustFixItems returns the items of a must fix section. A line that starts a list mark is a new item, and any
+// other line joins the item before it. A label line is not part of an item. The item none is left out.
+func mustFixItems(body string) []string {
+	var items []string
+	for _, line := range strings.Split(body, "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" || reviewLabelLineRe.MatchString(s) {
+			continue
+		}
+		if m := listItemRe.FindStringSubmatch(s); m != nil {
+			items = append(items, m[1])
+			continue
+		}
+		if len(items) > 0 {
+			items[len(items)-1] += " " + s
+		} else {
+			items = append(items, s)
+		}
+	}
+	var out []string
+	for _, item := range items {
+		if !strings.EqualFold(strings.Trim(strings.TrimSpace(item), ".*_`"), "none") {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// mustFixKey returns the key of a must fix: the text before the first ": " (the file and the line), then the first
+// 8 words after it. Case and spaces do not count.
+func mustFixKey(item string) string {
+	place, text, found := strings.Cut(item, ": ")
+	if !found {
+		place, text = "", item
+	}
+	words := strings.Fields(strings.ToLower(text))
+	if len(words) > 8 {
+		words = words[:8]
+	}
+	return strings.Join(strings.Fields(strings.ToLower(place)), " ") + "|" + strings.Join(words, " ")
+}
+
+// mustFixKeysOf returns the keys of the must fixes of a review.
+func mustFixKeysOf(rv judge.Review) []string {
+	var keys []string
+	for _, item := range mustFixItems(rv.MustFix) {
+		keys = append(keys, mustFixKey(item))
+	}
+	return keys
+}
+
+// fixLoopCause returns why a review that says fix goes to the coordinator, or "" when it goes on as today.
+// Two causes: (a) the fix node that ran since the last review changed nothing, so both fingerprints are equal;
+// (b) a must fix of this review was a must fix of the review before it. The text names the must fix, and the
+// first 300 characters of the Changes and Notes of the fix node.
+func fixLoopCause(run store.Run, r store.Round, st fixLoop, rv judge.Review) (string, error) {
+	var causes []string
+	if st.Fix != "" && st.After != "" && st.Before == st.After {
+		causes = append(causes, "(a) the fix node "+st.Fix+" changed nothing")
+	}
+	items := mustFixItems(rv.MustFix)
+	before := map[string]bool{}
+	for _, k := range st.LastMust {
+		before[k] = true
+	}
+	must := ""
+	if len(items) > 0 {
+		must = items[0]
+	}
+	for _, item := range items {
+		if before[mustFixKey(item)] {
+			causes = append(causes, "(b) a must fix came back from the review before")
+			must = item
+			break
+		}
+	}
+	if len(causes) == 0 {
+		return "", nil
+	}
+	changes, notes, err := fixSections(run, r, st.Fix)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s. Must fix: %s. Fix node Changes: %s. Fix node Notes: %s", strings.Join(causes, "; "), must, changes, notes), nil
+}
+
+// fixSections returns the first 300 characters of the Changes and Notes sections of a fix node.
+// A round with no fix node gives no text.
+func fixSections(run store.Run, r store.Round, id string) (string, string, error) {
+	node := r.Node(id)
+	if id == "" || node == nil {
+		return "no fix node ran", "no fix node ran", nil
+	}
+	text, err := readOptional(outputOf(run, r.N, *node))
+	if err != nil {
+		return "", "", err
+	}
+	changes, _ := judge.Section(text, "Changes")
+	notes, _ := judge.Section(text, "Notes")
+	return firstChars(changes, 300), firstChars(notes, 300), nil
+}
+
+// firstChars returns the first n characters of a text, trimmed at the ends.
+func firstChars(s string, n int) string {
+	rs := []rune(strings.TrimSpace(s))
+	if len(rs) > n {
+		return string(rs[:n])
+	}
+	return string(rs)
+}
+
+// askFixLoop asks the coordinator about a review loop. A retry gives the fix node the hint, and the fix node,
+// the tests, and the review run again. A stop stops the round with the reason.
+func askFixLoop(run *store.Run, d *Deps, r *store.Round, fixID, detail string) error {
+	reason := fixLoopReason + ": " + detail
+	return stopFromResultWith(run, d, r, "review", causeFixLoop, reason, func(hint string) error {
+		fix := r.Node(fixID)
+		if fix == nil {
+			return fmt.Errorf("the review loop has no fix node to run again")
+		}
+		fix.Hint = hint
+		fix.LastError = reason
+		if err := bump(run, d, r, fixID); err != nil {
+			return err
+		}
+		return requeueChecks(run, d, r, fixID)
+	})
+}
+
 // afterReview applies the verdict and the compare result of the review.
 func afterReview(run *store.Run, d *Deps, r *store.Round, text string) error {
 	rv, _ := judge.ParseReview(text)
+	st, err := loadFixLoop(*run, r.N)
+	if err != nil {
+		return err
+	}
+	loop := ""
+	if rv.Verdict == "fix" {
+		loop, err = fixLoopCause(*run, *r, st, rv)
+		if err != nil {
+			return err
+		}
+	}
+	// The fingerprints belong to the fix nodes since the last review. The must fixes of this review are kept for the next one.
+	st.Before, st.After = "", ""
+	st.LastMust = nil
+	if rv.Verdict == "fix" {
+		st.LastMust = mustFixKeysOf(rv)
+	}
+	if err := writeJSON(fixLoopPath(*run, r.N), st); err != nil {
+		return err
+	}
 	switch {
+	case loop != "":
+		return askFixLoop(run, d, r, st.Fix, loop)
 	case rv.Verdict == "fix":
 		if err := addFix(run, d, r, "fix-review", "review", ""); err != nil {
 			return err
@@ -1216,6 +1480,11 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 	cwd, extra, err := folderFor(*run, *r, node)
 	if err != nil {
 		return err
+	}
+	if node.Kind == store.KindFix {
+		if err := recordFixStart(*run, *r, id); err != nil {
+			return err
+		}
 	}
 	try := node.Tries + 1
 	started, err := d.Agent.Start(agent.Spec{
@@ -1759,6 +2028,22 @@ func runAgainAfterStop(run *store.Run, d *Deps, r *store.Round, reason string) e
 	// that sent the case waits for the laws node. No coordinator is asked here: the next counterexample asks again.
 	if laws := r.Node("laws"); laws != nil && laws.Status == store.NodeDone && len(openFixes(*laws)) > 0 {
 		return bump(run, d, r, "laws")
+	}
+	// A round that stopped on the review loop runs the review again. No coordinator is asked at once, so the
+	// must fixes of the last review are forgotten here.
+	if strings.HasPrefix(reason, fixLoopReason) {
+		if r.Node("review") == nil {
+			return fmt.Errorf("the round stopped on the review loop, but it has no review node")
+		}
+		st, err := loadFixLoop(*run, r.N)
+		if err != nil {
+			return err
+		}
+		st.LastMust = nil
+		if err := writeJSON(fixLoopPath(*run, r.N), st); err != nil {
+			return err
+		}
+		return bump(run, d, r, "review")
 	}
 	if strings.HasPrefix(reason, secondMismatchReason) {
 		if r.Node("review") == nil {

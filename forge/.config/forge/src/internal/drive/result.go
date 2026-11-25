@@ -24,6 +24,7 @@ const (
 	causeMismatch       = "mismatch"
 	causeNeedsUser      = "needs-user"
 	causeCounterexample = "counterexample"
+	causeFixLoop        = "fix-loop"
 )
 
 // resultCause is the retry count and the earlier coordinator answers of one cause in a round.

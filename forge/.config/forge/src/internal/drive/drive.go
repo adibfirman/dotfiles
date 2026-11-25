@@ -195,6 +195,18 @@ func Tick(run store.Run, d *Deps) (TickResult, error) {
 		return TickResult{}, fmt.Errorf("load the latest round: %w", err)
 	}
 	if !ok {
+		pending, err := store.PendingFollowups(run)
+		if err != nil {
+			return TickResult{}, fmt.Errorf("list pending follow-ups: %w", err)
+		}
+		// A follow-up that waits before round 1 starts round 1, at explore. The request stays the context.
+		if len(pending) > 0 {
+			first := pending[0]
+			if err := openRound(&run, d, 1, store.StepExplore, &first, "the run had no round, so the follow-up starts it"); err != nil {
+				return TickResult{}, err
+			}
+			return TickResult{Changed: true}, nil
+		}
 		if err := openRound(&run, d, 1, store.StepExplore, nil, "the request starts round 1"); err != nil {
 			return TickResult{}, err
 		}

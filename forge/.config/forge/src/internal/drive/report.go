@@ -291,6 +291,8 @@ func writeCover(b *strings.Builder, run store.Run, r store.Round) {
 			switch {
 			case !ok:
 				where = "not named"
+			case site.None && len(site.KeptBy) > 0:
+				where = "kept by " + strings.Join(site.KeptBy, " and ") + ", not by code"
 			case site.None:
 				where = "none"
 			default:

@@ -5,6 +5,8 @@ package gitx
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -194,6 +196,30 @@ func Dirty(worktree string) ([]string, error) {
 		}
 	}
 	return paths, nil
+}
+
+// Fingerprint returns a hash of the uncommitted state of a worktree: the diff against HEAD, and each untracked
+// file with its content. Two equal fingerprints mean that no change of that state happened between them.
+func Fingerprint(worktree string) (string, error) {
+	diff, err := gitRaw(worktree, "diff", "HEAD", "--binary")
+	if err != nil {
+		return "", err
+	}
+	untracked, err := gitRaw(worktree, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	h.Write([]byte(diff))
+	for _, name := range nulFields(untracked) {
+		data, err := os.ReadFile(filepath.Join(worktree, name))
+		if err != nil {
+			return "", fmt.Errorf("read untracked file %s: %w", name, err)
+		}
+		fmt.Fprintf(h, "\x00untracked %s %d\x00", name, len(data))
+		h.Write(data)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // ChangedSince returns the sorted files that differ from base, committed or not, plus the untracked files.

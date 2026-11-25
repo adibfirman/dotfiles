@@ -52,7 +52,7 @@ func TestParseReviewLawsSection(t *testing.T) {
 	if !r.HasLaws {
 		t.Fatal("HasLaws = false, want true")
 	}
-	if got := r.Laws["one-window"]; got != (LawSite{File: "app/cart.go", Line: 40}) {
+	if got := r.Laws["one-window"]; got.File != "app/cart.go" || got.Line != 40 || got.None || len(got.KeptBy) != 0 {
 		t.Errorf("one-window = %+v, want app/cart.go:40", got)
 	}
 	if !r.Laws["no-double"].None {

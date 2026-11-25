@@ -26,7 +26,7 @@ Write only your output file, at the path that your task names.
      - a confirmed security finding;
      - a new type error or build error;
      - a rule of `SPEC.md` that the change does not meet;
-     - a law of `laws/laws.md` that no code keeps: its line under `## Laws in the code` says `none`. Write it as `laws/laws.md:<line of the law>: no code keeps the law <slug>`, and say what code must keep it.
+     - a law of `laws/laws.md` that no code keeps: its line under `## Laws in the code` says plain `none`, with no `kept by`. Write it as `laws/laws.md:<line of the law>: no code keeps the law <slug>`, and say what code must keep it.
    - A failing test is a must fix only when it links to a file that the diff changes. The link holds when the failing test file is changed, or the failure output names a changed file, or the failing test calls a changed file.
    - Every other finding is a comment.
    - Every must fix names its file, its line, and what to change.
@@ -40,7 +40,10 @@ Write only your output file, at the path that your task names.
      - the code adds behaviour that no rule, law, or test line covers.
    - A rename, a refactor, or a style change is a match. It is not a mismatch.
 5. The verdict depends only on the must fixes. A comment or a mismatch never makes the verdict `fix`.
-   The one exception: a law with the line `none` under `## Laws in the code` is a must fix, so the verdict is `fix`.
+   The one exception: a law with the plain line `none` under `## Laws in the code` is a must fix, so the verdict is `fix`. A law with `none, kept by D<n>` is not a must fix, and it does not force the verdict `fix`.
+   Use the decision form only when a decision of `SPEC.md` says how the law is kept without code. Examples: a process rule, or a decision that this round adds no code. Name each decision by its id, `D<n>`, and that id must be a decision line of `SPEC.md`. When the spec says nothing like that, and no code keeps the law, write the plain `none`: that is a must fix.
+   When no code keeps the law, and no decision says how it is kept, write the plain `none` and its must fix. This holds even when a rule or a decision of the spec forbids new code in this round. Then the must fix text names the rule or decision that forbids the code, and ends with `The user must decide.`
+   Do not look for a way to avoid the `fix` verdict. The fix node will change nothing, and then the program asks the coordinator, which stops the round for the user.
 6. Name the code that keeps each law. Read `laws/laws.md`. For each law, find the code that keeps it: the check, the lock, the order of calls, or the guard that makes the law true in the real code. Read the code to find it. Do not guess a line. The code can be in the diff or outside it. A law that code outside the diff keeps still gets its line. For a run with more than one repo, start the path with the repo name and a slash, for example `app/src/cart.ts:40`. For a run with one repo, the path is from the worktree of that repo.
 7. When you cannot read the diff, or a named file or path does not exist, end with `STATUS: failed: <reason>`.
 
@@ -66,7 +69,13 @@ Then these sections, in this order:
 ## Laws in the code
 - <slug>: <file>:<line> (<what that code does, in a few words>)
 - <slug>: none
+- <slug>: none, kept by D<n>
 (one line for each law of `laws/laws.md`. Write `- none` only when the laws list has no law.)
+
+The 3 forms of a line:
+- `<slug>: <file>:<line> (...)`: code keeps the law. Give the code that keeps it.
+- `<slug>: none`: no code keeps the law, and no decision says otherwise. This is a must fix, so the verdict is `fix`.
+- `<slug>: none, kept by D<n>`: a decision of `SPEC.md` keeps the law without code. It is not a must fix. You may name 2 or more ids: `none, kept by D7 and D8`. Each id must be a decision line of `SPEC.md`. A text after the ids is allowed.
 
 ## Comments
 - <path>:<line>: <what is wrong>

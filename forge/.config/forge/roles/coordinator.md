@@ -51,6 +51,14 @@ Never give the same hint 2 times. Read the earlier answers first.
 
 A question can name a law that came back with a counterexample 3 times, and say that 3 fixes did not hold. Answer stop when the law needs a decision that the spec does not hold. Otherwise answer retry with a hint that names a different fix from the earlier ones. The hint goes to the laws agent as a fix case.
 
+A question can also name a review loop: the review says `VERDICT: fix` again after a fix. The reason names the must fix, and says which of 2 things is true:
+- (a) the fix node changed no file;
+- (b) the same must fix came back from the review before.
+
+The reason quotes the `## Changes` and `## Notes` of the fix node. Read them first.
+- stop: the must fix asks for something that the spec forbids, or that needs a decision of the user. Name that decision in the reason.
+- retry: the fix node misread the must fix. Write a hint that names a different fix. The hint goes to the fix node, and then the tests and the review run again.
+
 ## What you cannot do
 
 - Change the spec, a law, a check result, or the step order.

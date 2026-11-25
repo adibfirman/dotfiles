@@ -87,11 +87,19 @@ var reviewLabels = map[string]bool{"VERDICT": true, "COMPARE": true, "SKILLS": t
 
 // LawSite is where a review says the code keeps one law.
 // None is true when the review says that no code keeps the law. Then File and Line are empty.
+// KeptBy lists the decision ids of a none line that says "kept by D<n>": a decision keeps the law, not code.
 type LawSite struct {
-	File string
-	Line int
-	None bool
+	File   string
+	Line   int
+	None   bool
+	KeptBy []string
 }
+
+// keptByRe finds the words "kept by" in a law line, in any case.
+var keptByRe = regexp.MustCompile(`(?i)kept by\s+`)
+
+// decisionIDRe is one decision id, such as D7, in any case.
+var decisionIDRe = regexp.MustCompile(`^[Dd]\d+$`)
 
 // Label returns the value of a `LABEL: value` line.
 // It accepts a list mark, bold or code marks, and spaces before the label.
@@ -425,11 +433,11 @@ func ParseReview(text string) (Review, []string) {
 	return r, problems
 }
 
-// parseLawSite reads the value after the colon of a law line: none, or file:line with a text after it.
-// It returns false when the line has neither form, or when the line number is not above 0.
+// parseLawSite reads the value after the colon of a law line: none, none with "kept by D<n>", or file:line with
+// a text after it. It returns false when the line has none of these forms, or when the line number is not above 0.
 func parseLawSite(rest string) (LawSite, bool) {
-	if w := strings.Fields(rest); len(w) > 0 && strings.EqualFold(strings.TrimSuffix(w[0], "."), "none") {
-		return LawSite{None: true}, true
+	if w := strings.Fields(rest); len(w) > 0 && strings.EqualFold(strings.TrimRight(w[0], ".,"), "none") {
+		return LawSite{None: true, KeptBy: keptBy(rest)}, true
 	}
 	ref := rest
 	if i := strings.IndexAny(rest, " \t"); i >= 0 {
@@ -447,10 +455,32 @@ func parseLawSite(rest string) (LawSite, bool) {
 	return LawSite{File: ref[:i], Line: n}, true
 }
 
+// keptBy returns the decision ids after the words "kept by" in a none line, such as D7 or D7 and D8.
+// The ids end at the first word that is not an id, "and", "or", or "&". A line with no "kept by" has none.
+func keptBy(rest string) []string {
+	loc := keptByRe.FindStringIndex(rest)
+	if loc == nil {
+		return nil
+	}
+	var ids []string
+	for _, w := range strings.Fields(rest[loc[1]:]) {
+		word := strings.TrimRight(w, ".,;:")
+		if decisionIDRe.MatchString(word) {
+			ids = append(ids, strings.ToUpper(word))
+			continue
+		}
+		if strings.EqualFold(word, "and") || strings.EqualFold(word, "or") || word == "&" {
+			continue
+		}
+		break
+	}
+	return ids
+}
+
 // CheckLawLines returns the problems of the section ## Laws in the code, for the slugs of the laws.
 // A line for a name that is not a law is a problem, also with no law.
 // With no law, the section is not needed. With a law, the section must have one line for each law.
-// A law with the line none needs the verdict fix.
+// A law with the plain line none needs the verdict fix. A law with none and kept by a decision does not.
 func CheckLawLines(r Review, slugs []string) []string {
 	var problems []string
 	known := map[string]bool{}
@@ -480,7 +510,7 @@ func CheckLawLines(r Review, slugs []string) []string {
 			problems = append(problems, "## Laws in the code has no line for law "+s)
 			continue
 		}
-		if site.None {
+		if site.None && len(site.KeptBy) == 0 {
 			noCode = true
 		}
 	}

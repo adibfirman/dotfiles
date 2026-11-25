@@ -276,8 +276,8 @@ The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` ta
    - `VERDICT: pass | fix`, and a section `## Must fix` when the verdict is `fix`.
    - `COMPARE: match | mismatch`, and a section `## Mismatch` when the code breaks a rule or adds a rule that no law or test line covers.
    - `SKILLS: <names, comma separated>`, the skills that the agent called. The program fails the try when the line is missing or does not name `code-review`.
-   - `## Laws in the code`, with one line for each law of `laws/laws.md`: `- <slug>: <file>:<line> (<what the code does>)`, or `- <slug>: none` when no code keeps the law. The file is from the worktree of the repo. With more than one repo in the run, the file starts with the repo name and a slash. The program fails the try when the section is missing while the run has a law, when a law has no line, when a line names a law that is not in the list, when a line has neither form, or when the line number is not above 0. For each file the program checks the repos of the run, not only the repos with changes. A path must not leave the worktree, and symbolic links are resolved before that check. A run with one repo also accepts the file without a leading repo name. A run with more than one repo accepts a file without a repo name when exactly one repo has that file. An absolute path is accepted only inside a worktree of the run. The file must have at least that many lines. A law with `none` needs `VERDICT: fix`: the review writes it as a must fix, `no code keeps the law <slug>`. A law with `none` and `VERDICT: pass` is a failed try. A run with no law needs no section.
-   - `fix`: a **fix** node gets the findings. Then tests and review run again.
+   - `## Laws in the code`, with one line for each law of `laws/laws.md`: `- <slug>: <file>:<line> (<what the code does>)`, or `- <slug>: none` when no code keeps the law. The file is from the worktree of the repo. With more than one repo in the run, the file starts with the repo name and a slash. The program fails the try when the section is missing while the run has a law, when a law has no line, when a line names a law that is not in the list, when a line has neither form, or when the line number is not above 0. For each file the program checks the repos of the run, not only the repos with changes. A path must not leave the worktree, and symbolic links are resolved before that check. A run with one repo also accepts the file without a leading repo name. A run with more than one repo accepts a file without a repo name when exactly one repo has that file. An absolute path is accepted only inside a worktree of the run. The file must have at least that many lines. A law with the plain line `none` needs `VERDICT: fix`: the review writes it as a must fix, `no code keeps the law <slug>`. A law with `none` and `VERDICT: pass` is a failed try. The line `none, kept by D<n>` names decisions of `SPEC.md` that keep the law without code. Each id must be a decision line of `SPEC.md`, or the try fails with `SPEC.md has no such decision`. Such a law is not a must fix, and it needs no `fix` verdict. A plain `none` with no decision that keeps the law is a must fix, even when the spec forbids new code in this round. Its must fix names the rule or decision that forbids the code, and ends with `The user must decide.` The fix node then changes nothing, and the coordinator stops the round for the user. A run with no law needs no section.
+   - `fix`: a **fix** node gets the findings. Then tests and review run again. When the review says `fix` after a fix node, and either the fix node changed no file, or a must fix is the same as a must fix of the review before, the coordinator is asked first (see "A stop from a result"). The fix node changed no file when the fingerprint of the worktrees is the same at its start and at its end. The fingerprint is the diff against HEAD plus the untracked files. A must fix is the same when its file and line are equal, and its first 8 words after them are equal, case and spaces ignored.
    - `mismatch`, the first time in a round: the program adds the mismatch to `SPEC.md` under `## Follow-ups`, and runs `laws` and the changed proofs one time. A counterexample there starts a fix node. Then tests and review run again.
    - `mismatch` a second time in the same round: the coordinator is asked first (see "A stop from a result"). A retry runs the review again with its hint. A stop, or an answer that cannot be read, stops the round for the user.
 4. **commit** (sonnet), one node per repo with changes. The agent writes the message in the style of the repo's recent commits and commits every changed file of the round. It writes `PR.md` (a title, `## What`, `## Changes`, `## Tested`). The program then checks: `git status --porcelain` is empty in the worktree, and `HEAD` differs from the HEAD at the start of the commit node. An agent never pushes.
@@ -309,11 +309,15 @@ A new try is never bare. The coordinator changes only the task text of the faile
 
 ## A stop from a result
 
-A result can stop the round: a second review mismatch, or a laws output that says `STATUS: failed: needs the user`. The program asks the coordinator first, as for a failed try.
+A result can stop the round: a second review mismatch, a review loop, or a laws output that says `STATUS: failed: needs the user`. The program asks the coordinator first, as for a failed try.
 
 - `retry` with `HINT:`: the node runs again with the hint, and `reproved` stays set. The answer is saved on the node.
 - `stop` with `REASON:`, or an answer that cannot be read: the round stops with the program's reason, and the coordinator's reason after it when it gave one.
-- Each cause (`mismatch`, `needs-user`) gets 2 retries in a round. At the third time the round stops with `the coordinator already sent it back 2 times`, and nothing goes to the coordinator.
+- Cause `mismatch`: the second review mismatch in a round.
+- Cause `needs-user`: a laws output that says `STATUS: failed: needs the user`.
+- Cause `counterexample`: a law that came back 3 times in a round.
+- Cause `fix-loop`: a review that says `fix` after a fix node that changed nothing, or after the same must fix came back.
+- Each cause (`mismatch`, `needs-user`, `counterexample`, `fix-loop`) gets 2 retries in a round. At the third time the round stops with `the coordinator already sent it back 2 times`, and nothing goes to the coordinator.
 - Not asked: a change of a `(user)` decision (the spec is restored and the round stops), the same tick error 20 times in a row, and `forge stop`.
 
 ## Agents
@@ -350,7 +354,7 @@ forge followup <run> "<text>" [--start explore|prove] [--explore me] [--ref <ref
 
 1. The follow-up is added to `followups.jsonl` with its start step. `--start explore` is the default. Any other value is refused. `--source` is refused. When a round is running, the follow-up waits until that round ends.
 2. The program adds a dated note with the text to `SPEC.md` under `## Follow-ups`, when the run has a spec.
-3. The start step is `explore` when the run has no `SPEC.md`, or when `laws/laws.md` has no law in the new form. Otherwise it is the start step of the follow-up. No coordinator call is made for a follow-up. The round log gives the reason.
+3. The start step is `explore` when the run has no `SPEC.md`, or when `laws/laws.md` has no law in the new form. Otherwise it is the start step of the follow-up. No coordinator call is made for a follow-up. The round log gives the reason. A run with no round, and a follow-up that waits, starts round 1 with the oldest waiting follow-up at `explore`. The request stays the context of that round.
 4. A new round starts at that step, on the same branch. EXPLORE runs in `auto`, or in `me` with `--explore me`. A decision that the follow-up text states is a `(user)` decision.
 5. A round that starts at PROVE keeps the spec and reads `laws/laws.md`. Its first node is `laws`. The compare in the review step is the guard against a wrong start step.
 
@@ -438,4 +442,6 @@ The graph has 4 areas from left to right, one per step. A node shows its title a
 - The program checks that the mutant proof passes. It cannot check that the mutant law states the break of the law.
 - After a model change, the program check of an old proof reuses the mutant files of the earlier model. It checks only the def of the invariant that the law uses.
 - The deny list covers the Edit tool for `run.json`, `round.json`, `proved.json`, and `refs/`. A shell command can still write them.
+- The program checks that a decision named by `none, kept by D<n>` exists in `SPEC.md`. It does not check that the decision really keeps the law.
+- A fix node that only creates an untracked file counts as a change, so the review loop does not stop on it.
 - A command for the user is refused for an agent by the variable `FORGE_NODE`. An agent that clears the variable inside a shell wrapper is not refused.
