@@ -235,9 +235,15 @@ func tickRound(run *store.Run, d *Deps, r *store.Round) (TickResult, error) {
 		if r.Node(id).Status != store.NodeRunning {
 			continue
 		}
-		c, err := checkNode(run, d, r, id)
+		c, err := cutOverTimeProof(run, d, r, id)
 		if err != nil {
 			return TickResult{}, err
+		}
+		if !c {
+			c, err = checkNode(run, d, r, id)
+			if err != nil {
+				return TickResult{}, err
+			}
 		}
 		if c {
 			changed = true

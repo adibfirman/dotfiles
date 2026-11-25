@@ -465,6 +465,16 @@ func MCPRole(role string) bool {
 	return false
 }
 
+// BareRole reports whether a role starts claude in safe mode: no CLAUDE.md, skills, hooks, or user settings.
+// Such a role gets the rules of its prompt from roles/_bare.md and roles/<role>.md only.
+func BareRole(role string) bool {
+	switch role {
+	case "laws", "proof", "commit":
+		return true
+	}
+	return false
+}
+
 // AgentPath returns the PATH that an agent gets: ~/.bun/bin when it exists, then the login shell PATH,
 // then the PATH of this program. It has no duplicates and no empty entry.
 func AgentPath(loginPath func() []string) string {

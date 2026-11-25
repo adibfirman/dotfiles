@@ -81,8 +81,11 @@ func TestDecideCallArgs(t *testing.T) {
 	if got := valuesAfter(f.args, "--allowedTools"); !slices.Equal(got, []string{"Read", "Grep", "Glob"}) {
 		t.Errorf("--allowedTools values = %q, want Read Grep Glob", got)
 	}
-	if got := valuesAfter(f.args, "--setting-sources"); !slices.Equal(got, []string{"user"}) {
-		t.Errorf("--setting-sources values = %q, want [user]", got)
+	if !slices.Contains(f.args, "--safe-mode") {
+		t.Errorf("args %q: missing --safe-mode", f.args)
+	}
+	if slices.Contains(f.args, "--setting-sources") {
+		t.Errorf("args %q: has --setting-sources, want none in safe mode", f.args)
 	}
 	if !slices.Contains(f.args, "--strict-mcp-config") {
 		t.Errorf("args %q: missing --strict-mcp-config", f.args)

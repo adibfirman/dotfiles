@@ -201,16 +201,22 @@ The program checks: the file exists, `## Rules` has at least one `R<n>` line, an
 - `laws/MODEL.bend`: one shared model. Each invariant is a `def`.
 - `laws/<slug>/LAWS.bend` for each law. It uses the model as `M.<name>`.
 
-A rule gets a law only when it is about order, time, or two actors at the same time. A rule about access always gets a law, also when it is not about order, time, or two actors. Access means: who can call or see something, a boundary between tenants or users, or a rise in rights. Such a law has the mark `SEC`. A spec has at most 6 laws. When more rules qualify, the SEC laws are kept first and the other rules become test lines. Every other rule becomes a line under `## Tests`. A spec can have 0 laws: then PROVE has no proof node. For a SEC law, the model holds the actors and their rights in the state, and an event for a call by an actor without the right. A SEC rule that the model cannot show becomes a test line, and the agent writes the reason under `## Assumptions`.
+The laws, proof, and commit nodes, and the coordinator, start claude with `--safe-mode`. They load no CLAUDE.md, skills, hooks, or user settings. The laws, proof, and commit nodes get the rules of `roles/_bare.md` in their prompt. The other nodes start with the user settings.
+
+A rule gets a law in one of 3 cases: (1) a fault would lose or corrupt money or stored data; (2) the rule is about access, which means who can call or see something, a boundary between tenants or users, or a rise in rights, and it has the mark `SEC`; (3) two actors can act at the same time and the result depends on the order. A rule about what a screen shows, which tab or window is open, a label text, or the clicks of one user in one window is a test line. A spec has at most 3 laws. When more rules qualify, the SEC laws are kept first, then the case 1 laws, then the case 3 laws, and the other rules become test lines.
+
+The laws node has two size limits for the shared model: at most 12 events (the constructors of `Ev`), and at most 250 lines that are not blank and not a comment. A run that had more laws, or a bigger model, before the laws node started keeps that count and may not grow it. The program checks these limits when the laws node ends its try. Every other rule becomes a line under `## Tests`. A spec can have 0 laws: then PROVE has no proof node. For a SEC law, the model holds the actors and their rights in the state, and an event for a call by an actor without the right. A SEC rule that the model cannot show becomes a test line, and the agent writes the reason under `## Assumptions`.
 
 The program checks, with no model involved:
 
 1. Bend accepts each `LAWS.bend`: `bend LAWS.bend` exits 0, or its only `Error:` line is `Error: <n> TODO found.`
 2. Each law uses at least one `M.<name>` (other than `run`, `init`, `step`), comments not counted.
 3. No used invariant is always true: a `def ... -> Bool:` whose body is only `True{}` is refused.
-4. No law of an earlier round is deleted. A law can change.
+4. No proved law of an earlier round is deleted. An unproved law may leave `## Laws` when each of its rules has a line under `## Tests`. A law can change.
 
 **proof-<slug>** (sonnet): one node for each law whose hashes differ from `proved.json`, or that is not in it. The agent writes `PROOF.bend`, the mutant in `mutant/` (`MODEL.bend` with one rule of `step` removed, `LAWS.bend`, `PROOF.bend`), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`.
+
+A proof try has a time limit of 8 minutes. When a proof has no complete result after 8 minutes, the program closes its agent, and its law becomes a proof gap at once. This is not a failed try, and no coordinator call is made. A proof whose result is complete at that moment is judged as usual.
 
 The program names the result. The agent's word is only a claim:
 

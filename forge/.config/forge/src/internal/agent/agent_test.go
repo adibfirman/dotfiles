@@ -51,6 +51,7 @@ func newHome(t *testing.T) string {
 	home := t.TempDir()
 	writeTest(t, filepath.Join(home, "roles", "_common.md"), "COMMON\n")
 	writeTest(t, filepath.Join(home, "roles", "code.md"), "CODE\n")
+	writeTest(t, filepath.Join(home, "roles", "_bare.md"), "BARE\n")
 	writeTest(t, filepath.Join(home, "roles", "laws.md"), "LAWS\n")
 	writeTest(t, filepath.Join(home, "models.md"), "- default: sonnet\n- laws: opus\n")
 	writeTest(t, filepath.Join(home, "deny-floor.json"), `{"permissions":{"deny":["Bash(rm -rf:*)"]}}`)
@@ -118,20 +119,26 @@ func keysCalls(calls []string) []string {
 	return out
 }
 
-// TestClaudeArgsOrder checks the flags and the task position for an MCP role and for a role with no MCP.
+// TestClaudeArgsOrder checks the flags and the task position for an MCP role, a role with no MCP,
+// and a bare role that starts in safe mode.
 func TestClaudeArgsOrder(t *testing.T) {
 	tests := []struct {
 		name       string
 		role       string
 		wantStrict bool
+		wantSafe   bool
 		wantModel  string
 	}{
-		{name: "MCP role loads the MCP servers", role: "code", wantStrict: false, wantModel: "sonnet"},
-		{name: "role with no MCP runs strict", role: "laws", wantStrict: true, wantModel: "opus"},
+		{name: "MCP role loads the MCP servers", role: "code", wantStrict: false, wantSafe: false, wantModel: "sonnet"},
+		{name: "role with no MCP runs strict", role: "review", wantStrict: true, wantSafe: false, wantModel: "sonnet"},
+		{name: "laws starts in safe mode", role: "laws", wantStrict: true, wantSafe: true, wantModel: "opus"},
+		{name: "proof starts in safe mode", role: "proof", wantStrict: true, wantSafe: true, wantModel: "sonnet"},
+		{name: "commit starts in safe mode", role: "commit", wantStrict: true, wantSafe: true, wantModel: "sonnet"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
+			writeTest(t, filepath.Join(f.home, "roles", tt.role+".md"), "ROLE\n")
 			if _, err := f.starter.Start(f.spec(tt.role)); err != nil {
 				t.Fatalf("Start: %v", err)
 			}
@@ -139,7 +146,17 @@ func TestClaudeArgsOrder(t *testing.T) {
 			if argv[0] != "claude" {
 				t.Fatalf("argv[0] = %q, want claude", argv[0])
 			}
-			order := []string{"--setting-sources", "--mcp-config", "--disallowedTools", "--add-dir", "--permission-mode", "--settings", "--append-system-prompt-file", "--model"}
+			first := "--setting-sources"
+			if tt.wantSafe {
+				first = "--safe-mode"
+			}
+			if got := slices.Contains(argv, "--safe-mode"); got != tt.wantSafe {
+				t.Fatalf("--safe-mode present = %v, want %v", got, tt.wantSafe)
+			}
+			if got := slices.Contains(argv, "--setting-sources"); got == tt.wantSafe {
+				t.Fatalf("--setting-sources present = %v, want %v", got, !tt.wantSafe)
+			}
+			order := []string{first, "--mcp-config", "--disallowedTools", "--add-dir", "--permission-mode", "--settings", "--append-system-prompt-file", "--model"}
 			if got := slices.Contains(argv, "--strict-mcp-config"); got != tt.wantStrict {
 				t.Fatalf("--strict-mcp-config present = %v, want %v", got, tt.wantStrict)
 			}
@@ -209,6 +226,25 @@ func TestPromptText(t *testing.T) {
 	}
 	if _, err := f.starter.promptText("nope"); err == nil {
 		t.Error("a missing role file gave no error")
+	}
+}
+
+// TestPromptTextBareRole checks that a bare role gets roles/_bare.md between the common and the role text,
+// and that a bare role with no _bare.md is an error.
+func TestPromptTextBareRole(t *testing.T) {
+	f := newFixture(t)
+	got, err := f.starter.promptText("laws")
+	if err != nil {
+		t.Fatalf("promptText: %v", err)
+	}
+	if want := "COMMON\n\n---\n\nBARE\n\n---\n\nLAWS\n"; got != want {
+		t.Errorf("prompt = %q, want %q", got, want)
+	}
+	if err := os.Remove(filepath.Join(f.home, "roles", "_bare.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.starter.promptText("laws"); err == nil {
+		t.Error("a bare role with no _bare.md gave no error")
 	}
 }
 

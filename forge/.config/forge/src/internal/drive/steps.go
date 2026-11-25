@@ -311,7 +311,7 @@ func checkLaws(run store.Run, d *Deps, r store.Round) (string, error) {
 	if !exists(lawsMdPath(run)) {
 		return "laws/laws.md is missing", nil
 	}
-	laws, problems, err := lawsList(run)
+	laws, tests, problems, err := lawsAndTests(run)
 	if err != nil {
 		return "", err
 	}
@@ -319,19 +319,47 @@ func checkLaws(run store.Run, d *Deps, r store.Round) (string, error) {
 		return strings.Join(problems, "; "), nil
 	}
 	slugs := slugsOf(laws)
-	var issues []string
 	before, err := readLawsBefore(run, r.N)
 	if err != nil {
 		return "", err
 	}
-	for _, s := range before {
-		if !contains(slugs, s) {
-			issues = append(issues, "law "+s+" was deleted")
+	limits, known, err := readLawsLimitsBefore(run, r.N)
+	if err != nil {
+		return "", err
+	}
+	if !known {
+		// A round with no record cannot be checked against its earlier laws. A missing record never fails a try.
+		if err := logLine(&run, d, r.N, "laws", "notice", "the law limits are not checked: this round has no record of the laws before this run"); err != nil {
+			return "", err
+		}
+	} else {
+		// The limits record has one rule list for each law that the laws node started with.
+		if problem := judge.LawCountProblem(len(laws), len(limits.Rules)); problem != "" {
+			return problem, nil
+		}
+		model, err := modelSizeOf(run)
+		if err != nil {
+			return "", err
+		}
+		if problem := judge.ModelProblem(model, limits.Model); problem != "" {
+			return problem, nil
 		}
 	}
 	proved, err := store.LoadProved(run)
 	if err != nil {
 		return "", err
+	}
+	var issues []string
+	for _, s := range before {
+		if contains(slugs, s) {
+			continue
+		}
+		// An unproved law may leave the list when all its rules are now test lines. With no record, it may leave.
+		_, isProved := proved[s]
+		if !isProved && (!known || rulesMoved(limits.Rules[s], tests)) {
+			continue
+		}
+		issues = append(issues, "law "+s+" was deleted")
 	}
 	for _, s := range sortedKeys(proved) {
 		if !contains(slugs, s) {
@@ -626,6 +654,35 @@ func makeProofGap(run *store.Run, d *Deps, r *store.Round, id, blocked string) e
 		return err
 	}
 	return logLine(run, d, r.N, id, "notice", fmt.Sprintf("law %s is a proof gap: no proof and no counterexample after %d tries", node.Law, node.Tries+1))
+}
+
+// proofTimeLimit is how long one try of a proof agent may run before the driver closes it.
+const proofTimeLimit = 8 * time.Minute
+
+// cutOverTimeProof closes a running proof whose try has run for proofTimeLimit. Its law becomes a proof gap at once.
+// This is not a failed try and no coordinator call is made. A proof whose result is already complete is not cut:
+// it returns false, and the normal check judges it. It returns true when the proof was cut.
+func cutOverTimeProof(run *store.Run, d *Deps, r *store.Round, id string) (bool, error) {
+	node := r.Node(id)
+	if node.Kind != store.KindProof || node.Status != store.NodeRunning {
+		return false, nil
+	}
+	started, err := time.Parse(time.RFC3339, node.Started)
+	if err != nil || d.now().Sub(started) < proofTimeLimit {
+		return false, nil
+	}
+	text, err := readOptional(outputOf(*run, r.N, *node))
+	if err != nil {
+		return false, err
+	}
+	_, _, hasStatus := judge.Status(text)
+	if hasStatus || (hasVerdict(text) && d.Agent.State(node.Terminal) != hc.Working) {
+		return false, nil
+	}
+	if err := logLine(run, d, r.N, id, "notice", "time limit: no result after 8 minutes"); err != nil {
+		return false, err
+	}
+	return true, makeProofGap(run, d, r, id, "time limit, no result after 8 minutes")
 }
 
 // proofGapSlugs returns the laws of the round that are a proof gap.
@@ -1135,6 +1192,10 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 	}
 	if node.Kind == store.KindLaws {
 		if err := snapshotLawsSpec(*run, r.N); err != nil {
+			return err
+		}
+		// Every start of a laws node has the record of its limits, also a laws node of an old round.
+		if err := ensureLawsLimitsBefore(*run, r.N); err != nil {
 			return err
 		}
 	}
@@ -1956,12 +2017,47 @@ func testResult(run store.Run, n int) (tasks.TestResult, error) {
 
 // lawsList reads laws.md. It returns the laws, the problems of the file, and an error for a read failure.
 func lawsList(run store.Run) ([]judge.Law, []string, error) {
+	laws, _, problems, err := lawsAndTests(run)
+	return laws, problems, err
+}
+
+// lawsAndTests reads laws.md. It returns the laws, the test lines, the problems of the file, and an error for a read failure.
+func lawsAndTests(run store.Run) ([]judge.Law, []judge.TestLine, []string, error) {
 	text, err := readOptional(lawsMdPath(run))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	laws, _, problems := judge.ParseLaws(text)
-	return laws, problems, nil
+	laws, tests, problems := judge.ParseLaws(text)
+	return laws, tests, problems, nil
+}
+
+// rulesMoved reports whether every rule of a law has a test line. A law with no rule recorded is not moved.
+func rulesMoved(rules []string, tests []judge.TestLine) bool {
+	if len(rules) == 0 {
+		return false
+	}
+	for _, rule := range rules {
+		found := false
+		for _, t := range tests {
+			if t.Rule == rule {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// modelSizeOf measures MODEL.bend of the run. A missing file has size 0.
+func modelSizeOf(run store.Run) (judge.ModelSize, error) {
+	text, err := readOptional(filepath.Join(run.LawsDir(), "MODEL.bend"))
+	if err != nil {
+		return judge.ModelSize{}, err
+	}
+	return judge.MeasureModel(text), nil
 }
 
 // slugsOf returns the slugs of the laws, in list order.
@@ -2003,14 +2099,71 @@ func lawsHashesPath(run store.Run, n int) string {
 	return filepath.Join(run.RoundDir(n), "laws-hashes.json")
 }
 
-// writeLawsBefore saves the law slugs that the laws node starts with.
+// lawsLimits is the size that the laws node starts with: the size of MODEL.bend, and the rules of each law.
+type lawsLimits struct {
+	Model judge.ModelSize     `json:"model"`
+	Rules map[string][]string `json:"rules"`
+}
+
+// lawsLimitsBeforePath returns the file with the size and the rules of the laws node at its start.
+func lawsLimitsBeforePath(run store.Run, n int) string {
+	return filepath.Join(run.RoundDir(n), "laws-limits-before.json")
+}
+
+// writeLawsBefore saves the law slugs, the size of MODEL.bend, and the rules of each law, as the laws node starts.
 func writeLawsBefore(run store.Run, n int) error {
-	laws, _, err := lawsList(run)
+	laws, _, _, err := lawsAndTests(run)
 	if err != nil {
 		return err
 	}
-	slugs := slugsOf(laws)
-	return writeJSON(lawsBeforePath(run, n), slugs)
+	if err := writeJSON(lawsBeforePath(run, n), slugsOf(laws)); err != nil {
+		return err
+	}
+	return writeLawsLimitsBefore(run, n)
+}
+
+// writeLawsLimitsBefore saves the size of MODEL.bend and the rules of each law, as they are on disk now.
+func writeLawsLimitsBefore(run store.Run, n int) error {
+	laws, _, _, err := lawsAndTests(run)
+	if err != nil {
+		return err
+	}
+	model, err := modelSizeOf(run)
+	if err != nil {
+		return err
+	}
+	limits := lawsLimits{Model: model, Rules: map[string][]string{}}
+	for _, l := range laws {
+		limits.Rules[l.Slug] = l.Rules
+	}
+	return writeJSON(lawsLimitsBeforePath(run, n), limits)
+}
+
+// ensureLawsLimitsBefore saves the limits of the laws node when the round has no record of them yet.
+// A round from before the record existed gets its limits from the files on disk when its laws node starts again.
+func ensureLawsLimitsBefore(run store.Run, n int) error {
+	_, known, err := readLawsLimitsBefore(run, n)
+	if err != nil || known {
+		return err
+	}
+	return writeLawsLimitsBefore(run, n)
+}
+
+// readLawsLimitsBefore reads the size and the rules that the laws node saved. The bool is false when the round has
+// no record. A missing record is not an error.
+func readLawsLimitsBefore(run store.Run, n int) (lawsLimits, bool, error) {
+	var limits lawsLimits
+	text, err := readOptional(lawsLimitsBeforePath(run, n))
+	if err != nil {
+		return limits, false, err
+	}
+	if text == "" {
+		return limits, false, nil
+	}
+	if err := json.Unmarshal([]byte(text), &limits); err != nil {
+		return limits, false, fmt.Errorf("parse laws-limits-before.json of round %d: %w", n, err)
+	}
+	return limits, true, nil
 }
 
 // readLawsBefore reads the law slugs from the start of the laws node. A missing file is an empty list.

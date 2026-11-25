@@ -152,11 +152,11 @@ func (c Coordinator) call(ctx context.Context, cwd, prompt string) (string, erro
 	return run(cctx, cwd, prompt, args...)
 }
 
-// args builds the claude flags. The coordinator reads only, and loads no MCP server.
+// args builds the claude flags. The coordinator reads only, loads no MCP server, and starts in safe mode.
 func (c Coordinator) args() ([]string, error) {
 	args := []string{
 		"-p",
-		"--setting-sources", "user",
+		"--safe-mode",
 		"--output-format", "text",
 		"--allowedTools", "Read", "Grep", "Glob",
 		"--disallowedTools",

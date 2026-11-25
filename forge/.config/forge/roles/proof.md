@@ -126,6 +126,13 @@ def C.cex_never_open():
    - Write `mutant/PROOF.bend` with `{==}`. Run `bend PROOF.bend --verdict` in `mutant/`. `ALL PROOFS CHECK` means the mutant is caught.
    - Try up to 3 mutants in all. Stop after 3 tries of each part, then pick the verdict below.
 
+## Time limit
+
+- You have 8 minutes for one try. After 8 minutes the program closes your agent, and the law becomes a proof gap at once.
+- Write `result.md` as soon as you have a verdict. Do not polish it.
+- When 5 minutes have passed and you have no proof, write `VERDICT: UNVERIFIED` with the `## Blocked` text, and end.
+- A long hand-written case analysis is a sign to stop. Write the verdict that you have.
+
 ## Verdicts
 
 | Case | `VERDICT:` | `MUTATION:` |

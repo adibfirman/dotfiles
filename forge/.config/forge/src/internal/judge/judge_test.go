@@ -219,7 +219,7 @@ func TestParseLaws(t *testing.T) {
 		wantTests   int
 		wantProblem string
 	}{
-		{name: "seven laws", text: seven.String(), wantLaws: 7, wantProblem: "7 laws"},
+		{name: "seven laws are read, the count limit is checked by the laws try", text: seven.String(), wantLaws: 7},
 		{name: "bad slug", text: "## Laws\n- Bad_Slug | T | R1\n", wantProblem: "bad law slug"},
 		{name: "duplicate slug", text: "## Laws\n- same | A | R1\n- same | B | R2\n", wantLaws: 1, wantProblem: "duplicate law slug: same"},
 		{

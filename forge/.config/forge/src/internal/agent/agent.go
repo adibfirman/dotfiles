@@ -256,8 +256,9 @@ func (s Starter) sourceDirs(sp Spec) ([]string, error) {
 	return out, nil
 }
 
-// promptText joins roles/_common.md and roles/<role>.md. A missing _common.md is skipped.
-// A missing role file is an error.
+// promptText joins roles/_common.md, roles/_bare.md for a bare role, and roles/<role>.md.
+// A missing _common.md is skipped. A missing _bare.md is an error for a bare role, because a bare role
+// has no user setup. A missing role file is an error.
 func (s Starter) promptText(role string) (string, error) {
 	var parts []string
 	common, err := os.ReadFile(filepath.Join(s.Home, "roles", "_common.md"))
@@ -266,6 +267,13 @@ func (s Starter) promptText(role string) (string, error) {
 		parts = append(parts, strings.TrimSpace(string(common)))
 	case !errors.Is(err, fs.ErrNotExist):
 		return "", fmt.Errorf("read common role prompt: %w", err)
+	}
+	if rules.BareRole(role) {
+		bare, err := os.ReadFile(filepath.Join(s.Home, "roles", "_bare.md"))
+		if err != nil {
+			return "", fmt.Errorf("read bare role prompt for %s: %w", role, err)
+		}
+		parts = append(parts, strings.TrimSpace(string(bare)))
 	}
 	own, err := os.ReadFile(filepath.Join(s.Home, "roles", role+".md"))
 	if err != nil {
@@ -361,6 +369,9 @@ type claudeFiles struct {
 // claudeArgs returns the claude flags in the order that forge uses. The task is added by the caller.
 func claudeArgs(f claudeFiles) []string {
 	args := []string{"--setting-sources", "user", "--mcp-config", f.mcp}
+	if rules.BareRole(f.role) {
+		args = []string{"--safe-mode", "--mcp-config", f.mcp}
+	}
 	if !rules.MCPRole(f.role) {
 		args = append(args, "--strict-mcp-config")
 	}

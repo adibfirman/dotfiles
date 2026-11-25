@@ -36,6 +36,8 @@ Write no other file.
    - When nothing is staged, no file changed. Write the line `nothing to commit` under `## Commit`. Skip rules 7 to 9. Go to rule 10.
 7. Read `git -C <worktree> rev-parse HEAD` and keep it as the HEAD before your commit. Then commit once: `git -C <worktree> commit -m "<subject>"`, and add `-m "<body>"` when the body helps.
    - The subject is in the style of the recent commits (rule 1), and it describes the change for a developer.
+   - When the recent subjects have the form `type(scope): sentence`, use that form, for example `feat(forge): a follow-up names its start step`.
+   - When you add a body, it is a list of lines that start with `- `. No paragraphs.
    - When the recent commits start with a type and a ticket code, take the type from the branch name: a branch `feat/TEST-1` gives `feat/TEST-1: ...`, not `fix/TEST-1`.
    - No attribution line. No `Co-Authored-By` line.
    - Never mention forge, agents, runs, rounds, or steps in the message.

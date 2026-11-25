@@ -250,7 +250,8 @@ func AddFollowupNote(spec, date, text string) string {
 
 // ParseLaws reads the laws and the test lines of a laws.md file.
 // It returns a problem for each bad line, a bad slug, a duplicate slug, a 4th field other than SEC,
-// and more than 6 laws. A 4th field SEC marks an access law. Without it a law line has 3 fields.
+// A 4th field SEC marks an access law. Without it a law line has 3 fields. The limit on the number of laws
+// is checked by the laws try, with LawCountProblem, because an old run may keep more laws than the limit.
 func ParseLaws(text string) ([]Law, []TestLine, []string) {
 	var laws []Law
 	var tests []TestLine
@@ -287,9 +288,6 @@ func ParseLaws(text string) ([]Law, []TestLine, []string) {
 				laws = append(laws, Law{Slug: slug, Title: title, Rules: splitRules(parts[2]), Sec: sec})
 			}
 		}
-	}
-	if len(laws) > 6 {
-		problems = append(problems, fmt.Sprintf("the spec has %d laws, the limit is 6", len(laws)))
 	}
 	if body, ok := maskedSection(text, "Tests"); ok {
 		for _, line := range listLines(body) {
