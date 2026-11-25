@@ -18,8 +18,9 @@ import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Popover, TextView } from "gpui-base";
 import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
 import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutGraph, subLine, statusWords, cap, fenced, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
-import Prs from "../prs/main.js";
-import Refs from "../forge-refs/main.js";
+// Copies of ../prs and ../forge-refs: Herdr loads no file outside the mod folder. Edit the source, then copy (test/copies.test.mjs).
+import Prs from "./prs/main.js";
+import Refs from "./forge-refs/main.js";
 import { tabClick, tabName, rightChange } from "./tabs.js";
 import { chatLabel } from "./chat.js";
 import { keptStatus, statusSlot } from "./status.js";
