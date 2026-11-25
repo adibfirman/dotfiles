@@ -42,6 +42,49 @@ export function fenced(text) {
 /** True for a file name that ends in .md (any case). Other files are shown as code. */
 export const isMarkdown = (file) => /\.md$/i.test(String(file ?? ""));
 
+/** A markdown text where each single line break shows as a line break: a line outside a fenced code block ends with two spaces. */
+export function hardBreaks(text) {
+  const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  let fence = null;
+  let prevBlank = true;
+  let inList = false;
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(l);
+    if (fence) {
+      out.push(l);
+      if (m && m[1][0] === fence.ch && m[1].length >= fence.len && m[2].trim() === "") fence = null;
+      prevBlank = false;
+      continue;
+    }
+    if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
+      fence = { ch: m[1][0], len: m[1].length };
+      out.push(l);
+      prevBlank = false;
+      continue;
+    }
+    if (l.trim() === "") {
+      out.push(l);
+      prevBlank = true;
+      inList = false;
+      continue;
+    }
+    inList = /^\s*([-*+]|\d+[.)])\s/.test(l) || (inList && !prevBlank);
+    const next = lines[i + 1];
+    const keep =
+      /^\s*\|/.test(l) ||
+      /^\s{0,3}#{1,6}(\s|$)/.test(l) ||
+      /( {2}|\\)$/.test(l) ||
+      (prevBlank && !inList && /^( {4}|\t)/.test(l)) ||
+      next === undefined ||
+      next.trim() === "";
+    out.push(keep ? l : `${l}  `);
+    prevBlank = false;
+  }
+  return out.join("\n");
+}
+
 /** True when a box opens its output: a node that is done, failed, or stopped, with an output file, in a run that is not old. */
 export function opensOutput(node, runInfo) {
   return !runInfo?.old && ["done", "failed", "stopped"].includes(node?.status) && Boolean(node?.output);

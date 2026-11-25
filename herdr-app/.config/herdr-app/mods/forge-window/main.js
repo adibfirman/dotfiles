@@ -11,13 +11,13 @@
 //   "agent":  the chat area, when the run has no live chat terminal (forge-runs shows the terminal instead): a centered
 //             "Start a chat" button (`forge chat --open --run <dir>`), for an old run too.
 //   "output": the output file of a finished box (a click on it opens this window): the title and the path, then the file
-//             as text (a .md file as markdown, any other file as a code block). It re-reads the file every 8 s.
+//             as text (a .md file as markdown with each line break kept, any other file as a code block). It re-reads the file every 8 s.
 // The data is `forge status --run <dir> [--round <n>] --json`. It loads on the 8 s timer of the old forge mod, on a
 // change of the run folder, and when the shown round changes. The window does not move: every part stops presses.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Popover, TextView } from "gpui-base";
 import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
-import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutGraph, subLine, statusWords, cap, fenced, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
+import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutGraph, subLine, statusWords, cap, fenced, hardBreaks, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
 // Copies of ../prs and ../forge-refs: Herdr loads no file outside the mod folder. Edit the source, then copy (test/copies.test.mjs).
 import Prs from "./prs/main.js";
 import Refs from "./forge-refs/main.js";
@@ -290,7 +290,7 @@ export default class ForgeWindow extends View {
     else {
       body = v_flex().min_w(0).gap(8)
         .when(o.cut, (e) => e.child(div().text_size(11).text_color(t.blocked).child("This file was cut: only its last 400,000 bytes are shown.")))
-        .child(TextView.markdown("fw-out-md", isMarkdown(file) ? o.text : fenced(o.text)).selectable());
+        .child(TextView.markdown("fw-out-md", isMarkdown(file) ? hardBreaks(o.text) : fenced(o.text)).selectable());
     }
     return v_flex().id("fw-output").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
