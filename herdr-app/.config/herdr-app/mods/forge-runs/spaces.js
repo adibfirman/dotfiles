@@ -172,14 +172,28 @@ export function orphans(terminals, runs) {
 }
 
 /**
- * The branch text of a run row. A run branch wins. A workspace run with no run branch shows the one branch that all
- * its repos with a branch share, else "workspace". Any other run with no branch shows `none`.
+ * The branch text of a run row. A workspace run shows its repos: the one branch they all share, or
+ * `workspace · <n> branches` when they differ, and the run branch only when no repo has one (else `workspace`).
+ * Any other run shows its run branch, or `none` when it has none.
  */
 export function branchText(run, none) {
-  if (run.branch) return run.branch;
-  if (run.mode === "workspace") {
-    const branches = new Set((run.repos ?? []).map((r) => r.branch).filter(Boolean));
-    return branches.size === 1 ? [...branches][0] : "workspace";
-  }
-  return none;
+  if (run.mode !== "workspace") return run.branch || none;
+  const branches = new Set((run.repos ?? []).map((r) => r.branch).filter(Boolean));
+  if (branches.size === 0) return run.branch || "workspace";
+  if (branches.size === 1) return [...branches][0];
+  return `workspace · ${branches.size} branches`;
+}
+
+/**
+ * The tooltip lines for a workspace run whose repos are on 2 or more branches: `<repo>: <branch>` per repo, at most 12
+ * lines and then `+<k> more`. Empty for any other run, and for a workspace whose repos share one branch.
+ */
+export function branchLines(run) {
+  if (run.mode !== "workspace") return [];
+  const repos = run.repos ?? [];
+  const branches = new Set(repos.map((r) => r.branch).filter(Boolean));
+  if (branches.size < 2) return [];
+  const lines = repos.slice(0, 12).map((r) => `${r.name}: ${r.branch || "no branch"}`);
+  if (repos.length > 12) lines.push(`+${repos.length - 12} more`);
+  return lines;
 }

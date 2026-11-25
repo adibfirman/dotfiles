@@ -19,14 +19,30 @@ import {
   branchText,
 } from "../model.js";
 
-test("branchText: a run branch wins, a workspace uses its one shared repo branch, else workspace or none", () => {
-  assert.equal(branchText({ branch: "fix/A", mode: "workspace", repos: [{ branch: "x" }] }, "this branch"), "fix/A");
-  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/B" }] }, "this branch"), "fix/B");
-  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/C" }] }, "this branch"), "workspace");
-  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "" }, { branch: "" }] }, "this branch"), "workspace");
-  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/D" }, { branch: "" }] }, "this branch"), "fix/D");
+test("branchText: a repo run shows its run branch, or the none text", () => {
+  assert.equal(branchText({ branch: "fix/A", mode: "repo", repos: [] }, "this branch"), "fix/A");
   assert.equal(branchText({ branch: "", mode: "repo", repos: [] }, "this branch"), "this branch");
   assert.equal(branchText({ branch: "", mode: "repo" }, "no branch"), "no branch");
+});
+
+test("branchText: a workspace whose repos all share one branch shows it, also when the run branch differs", () => {
+  assert.equal(branchText({ branch: "fix/A", mode: "workspace", repos: [{ branch: "x" }] }, "this branch"), "x");
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/B" }] }, "this branch"), "fix/B");
+});
+
+test("branchText: a workspace with 2 or more repo branches shows the count, also when the run has its own branch", () => {
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/C" }, { branch: "fix/B" }] }, "this branch"), "workspace · 2 branches");
+  assert.equal(branchText({ branch: "fix/A", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/C" }, { branch: "fix/B" }] }, "this branch"), "workspace · 2 branches");
+});
+
+test("branchText: a workspace with one repo branch and one repo with none shows that branch", () => {
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/D" }, { branch: "" }] }, "this branch"), "fix/D");
+});
+
+test("branchText: a workspace with no repo branch shows the run branch, or workspace when there is none", () => {
+  assert.equal(branchText({ branch: "fix/A", mode: "workspace", repos: [{ branch: "" }, { branch: "" }] }, "this branch"), "fix/A");
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "" }, { branch: "" }] }, "this branch"), "workspace");
+  assert.equal(branchText({ branch: "", mode: "workspace" }, "this branch"), "workspace");
 });
 
 /** An in-memory io. Options: failMkdir, failRm (rm rejects), keepOnRm (rm resolves but the file stays), dropWrite (write resolves but stores nothing). */

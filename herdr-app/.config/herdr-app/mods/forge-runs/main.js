@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile } from "herdr";
-import { ownedBy, orphans, branchText } from "./spaces.js";
+import { ownedBy, orphans, branchText, branchLines } from "./spaces.js";
 import { openState, runWindowLayout, queueOpen, dropOpen } from "./window.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -421,7 +421,9 @@ export default class ForgeRuns extends View {
     const word = statusWord(f);
     const open = shared("forge.window")?.run === f.dir;
     const owner = sp.find((s) => s.id === owners.get(f.dir));
-    const tip = `${f.title || f.ticket} · ${branchText(f, "no branch")} · ${word} · ${owner ? `space ${owner.name}` : "no space"}${f.needsUser ? " · needs you: open the run window" : ""}`;
+    const head = `${f.title || f.ticket} · ${branchText(f, "no branch")} · ${word} · ${owner ? `space ${owner.name}` : "no space"}${f.needsUser ? " · needs you: open the run window" : ""}`;
+    // A workspace whose repos are on 2 or more branches lists each repo's branch on its own line (omarchy-tabs also uses \n in a tooltip).
+    const tip = [head, ...branchLines(f)].join("\n");
     if (collapsed) {
       return div().id(`run-${f.dir}`).size(30).flex_none().flex().items_center().justify_center().border(1)
         .border_color(open ? t.accent : t.border).text_color(color).tooltip(tip)

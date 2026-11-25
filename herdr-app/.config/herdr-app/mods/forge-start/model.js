@@ -153,15 +153,15 @@ export function startBlocked({ workspace = false, branch = "" }) {
 }
 
 /**
- * The branch text of a run row. A run branch wins. A workspace run with no run branch shows the one branch that all
- * its repos with a branch share, else "workspace". Any other run with no branch shows `none`.
+ * The branch text of a run row. A workspace run shows its repos: the one branch they all share, or
+ * `workspace · <n> branches` when they differ, and the run branch only when no repo has one (else `workspace`).
+ * Any other run shows its run branch, or `none` when it has none.
  * A copy of forge-runs/spaces.js branchText: forge-start does not import from ../forge-runs/.
  */
 export function branchText(run, none) {
-  if (run.branch) return run.branch;
-  if (run.mode === "workspace") {
-    const branches = new Set((run.repos ?? []).map((r) => r.branch).filter(Boolean));
-    return branches.size === 1 ? [...branches][0] : "workspace";
-  }
-  return none;
+  if (run.mode !== "workspace") return run.branch || none;
+  const branches = new Set((run.repos ?? []).map((r) => r.branch).filter(Boolean));
+  if (branches.size === 0) return run.branch || "workspace";
+  if (branches.size === 1) return [...branches][0];
+  return `workspace · ${branches.size} branches`;
 }

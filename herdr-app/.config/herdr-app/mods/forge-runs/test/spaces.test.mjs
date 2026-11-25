@@ -3,17 +3,52 @@ import assert from "node:assert/strict";
 import * as spaces from "../spaces.js";
 import {
   LABEL_KEY, labelOf, treeKey, runArgs, addressOf, addrsOf, addTerminal, removeAddr,
-  pruneDead, parseTrees, toLayout, foldersOf, folderOf, ownedBy, orphans, branchText,
+  pruneDead, parseTrees, toLayout, foldersOf, folderOf, ownedBy, orphans, branchText, branchLines,
 } from "../spaces.js";
 
-test("branchText: a run branch wins, a workspace uses its one shared repo branch, else workspace or none", () => {
-  assert.equal(branchText({ branch: "fix/A", mode: "workspace", repos: [{ branch: "x" }] }, "no branch"), "fix/A");
-  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/B" }] }, "no branch"), "fix/B");
-  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/C" }] }, "no branch"), "workspace");
-  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "" }, { branch: "" }] }, "no branch"), "workspace");
-  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/D" }, { branch: "" }] }, "no branch"), "fix/D");
+test("branchText: a repo run shows its run branch, or the none text", () => {
+  assert.equal(branchText({ branch: "fix/A", mode: "repo", repos: [] }, "no branch"), "fix/A");
   assert.equal(branchText({ branch: "", mode: "repo", repos: [] }, "no branch"), "no branch");
   assert.equal(branchText({ branch: "", mode: "repo" }, "this branch"), "this branch");
+});
+
+test("branchText: a workspace whose repos all share one branch shows it, also when the run branch differs", () => {
+  assert.equal(branchText({ branch: "fix/A", mode: "workspace", repos: [{ branch: "x" }] }, "no branch"), "x");
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/B" }] }, "no branch"), "fix/B");
+});
+
+test("branchText: a workspace with 2 or more repo branches shows the count, also when the run has its own branch", () => {
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/C" }, { branch: "fix/B" }] }, "no branch"), "workspace · 2 branches");
+  assert.equal(branchText({ branch: "fix/A", mode: "workspace", repos: [{ branch: "fix/B" }, { branch: "fix/C" }, { branch: "fix/B" }] }, "no branch"), "workspace · 2 branches");
+});
+
+test("branchText: a workspace with one repo branch and one repo with none shows that branch", () => {
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "fix/D" }, { branch: "" }] }, "no branch"), "fix/D");
+});
+
+test("branchText: a workspace with no repo branch shows the run branch, or workspace when there is none", () => {
+  assert.equal(branchText({ branch: "fix/A", mode: "workspace", repos: [{ branch: "" }, { branch: "" }] }, "no branch"), "fix/A");
+  assert.equal(branchText({ branch: "", mode: "workspace", repos: [{ branch: "" }, { branch: "" }] }, "no branch"), "workspace");
+  assert.equal(branchText({ branch: "", mode: "workspace" }, "no branch"), "workspace");
+});
+
+test("branchLines: 2 repos on 2 branches, one repo with no branch, 14 repos cut at 12 with +2 more, one shared branch gives []", () => {
+  assert.deepEqual(
+    branchLines({ mode: "workspace", repos: [{ name: "api", branch: "fix/A" }, { name: "web", branch: "fix/B" }] }),
+    ["api: fix/A", "web: fix/B"],
+  );
+  assert.deepEqual(
+    branchLines({ mode: "workspace", repos: [{ name: "api", branch: "fix/A" }, { name: "web", branch: "" }, { name: "cli", branch: "fix/B" }] }),
+    ["api: fix/A", "web: no branch", "cli: fix/B"],
+  );
+  const many = Array.from({ length: 14 }, (_, i) => ({ name: "r" + i, branch: i === 0 ? "fix/A" : "fix/B" }));
+  const lines = branchLines({ mode: "workspace", repos: many });
+  assert.equal(lines.length, 13);
+  assert.equal(lines[0], "r0: fix/A");
+  assert.equal(lines[11], "r11: fix/B");
+  assert.equal(lines[12], "+2 more");
+  assert.deepEqual(branchLines({ mode: "workspace", repos: [{ name: "api", branch: "fix/A" }, { name: "web", branch: "fix/A" }] }), []);
+  assert.deepEqual(branchLines({ mode: "repo", repos: [] }), []);
 });
 
 test("runArgs: exact array, no herdr. label, cwd is the folder, labels differ per run", () => {
