@@ -33,11 +33,13 @@ end try
 end run`;
 
 export default class Refs extends View {
-  init(_props, cx) {
-    this.run = given()?.run ?? null;
-    this.worktree = given()?.worktree ?? null;
+  // A tab click releases this view, and close() may not run for a nested view: load and the add flow call saveCache() themselves.
+  init(props0, cx) {
+    const given0 = props0 ?? given() ?? {};
+    this.run = given0.run ?? null;
+    this.worktree = given0.worktree ?? null;
     // An old run (from the earlier forge): its list shows, but it gets no add row and takes no dropped files.
-    this.old = given()?.old === true;
+    this.old = given0.old === true;
     this.form = TextareaState.new({ placeholder: "A URL, a Confluence page, JIRA-123, a file or image path, or plain text saved as a note (one per line)", rows: 1 });
     this.form.set_auto_grow(1, 20);
     this.form.on("paste_other", (_e, cx) => this.pasteImage(cx));
@@ -86,7 +88,7 @@ export default class Refs extends View {
     });
   }
 
-  // The panel goes (a tab switch reopens it): keep the list for the next panel of this run.
+  // The panel goes: keep the list for the next panel of this run. A tab click releases this view and may skip close(), so load and the add flow also call saveCache().
   close() {
     this.saveCache();
   }

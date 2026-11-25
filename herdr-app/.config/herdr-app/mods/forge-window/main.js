@@ -1,9 +1,10 @@
 // forge-window: one part of a forge run window. props.part picks it:
 //   "bar":    the run title, the branch, the status of the shown round in words, the notice, Resume (when the round
 //             is stopped), and close.
-//   "tabs":   Graph | Pull request | References. A click writes tab (and prReset, for the Pull request tab) in shared "forge.window";
-//             the sidebar (forge-runs) then reopens the window with that tab's mod. The bar and graph keep the last status in
-//             shared "forge.status", so a reopened window shows it at once.
+//   "right":  the tabs row (Graph | Pull request | References) and, below it, the view of the shown tab as a nested view
+//             (graph, Prs or Refs). A tab click switches the nested view in place and opens no window. The first tab
+//             comes from the layout prop tab. The bar and graph keep the last status in shared "forge.status", so a
+//             reopened window shows it at once. The chat state lives in shared "forge.chat".
 //   "graph":  the graph of the shown round (graph.js). A click on a running box opens its terminal in its own window. Its top left has
 //             the round button ("Round n of total"): a click opens the rounds, newest first. A click on a row writes
 //             round in shared "forge.window". The shown round has a mark.
@@ -17,7 +18,10 @@ import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Popover, TextView } from "gpui-base";
 import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
 import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutGraph, subLine, statusWords, cap, fenced, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
-import { tabClick } from "./tabs.js";
+import Prs from "../prs/main.js";
+import Refs from "../forge-refs/main.js";
+import { tabClick, tabName, rightChange } from "./tabs.js";
+import { chatLabel } from "./chat.js";
 import { keptStatus, statusSlot } from "./status.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -86,9 +90,15 @@ async function fetchStatus(dir, round) {
 
 export default class ForgeWindow extends View {
   init(_p, cx) {
-    Object.assign(this, { st: null, error: null, removed: false, loadGen: 0, loadedRound: null, busy: false, chat: null, roundsOpen: false, views: {}, cur: null,
+    this.own = _p ?? props() ?? {};
+    Object.assign(this, { st: null, error: null, removed: false, loadGen: 0, loadedRound: null, busy: false, roundsOpen: false, views: {}, cur: null,
       size: { width: 640, height: 420 }, zoom: 1, drag: null, dragged: false, lay: null, layFor: null, slotKey: null });
-    const p = props() ?? {};
+    const p = this.given();
+    if (p.part === "right") {
+      this.tab = tabName(p.tab);
+      this.entity = this.make(cx, this.tab, false);
+      return;
+    }
     if (p.run && DATA_PARTS.has(p.part)) this.st = keptStatus(shared("forge.status"), p.run, shownRound(p));
     if (p.part === "output") {
       // The output window reads its file on open and every 8 s while it is open.
@@ -103,10 +113,44 @@ export default class ForgeWindow extends View {
     this.watch(cx);
   }
 
+  // The props of this view: the ones init got (a nested view has no props() of its own), else the window props.
+  given() {
+    return this.own ?? props() ?? {};
+  }
+
+  // The nested view of one tab. reset asks the Pull request view to start clean.
+  make(cx, tab, reset) {
+    const p = this.given();
+    let Class;
+    let args;
+    if (tab === "pr") {
+      Class = Prs;
+      args = { run: p.run, ...(reset ? { reset: true } : {}) };
+    } else if (tab === "refs") {
+      Class = Refs;
+      args = { run: p.run, worktree: p.worktree, ...(p.old ? { old: true } : {}) };
+    } else {
+      Class = ForgeWindow;
+      args = { part: "graph", run: p.run };
+    }
+    return cx.new(Class, args);
+  }
+
+  // A tab click: swap the nested view in place. No window opens or closes.
+  switchTab(cx, patch) {
+    const ch = rightChange(this.tab, patch);
+    if (!ch) return;
+    try { this.entity.release(); } catch {}
+    this.tab = ch.tab;
+    this.entity = this.make(cx, ch.tab, ch.reset);
+    patchWindow(this.given(), { tab: ch.tab });
+    cx.notify();
+  }
+
   // ---------------------------------------------------------------- data
 
   load(cx) {
-    const p = props() ?? {};
+    const p = this.given();
     if (!p.run) return;
     const round = shownRound(p);
     const g = ++this.loadGen;
@@ -134,7 +178,7 @@ export default class ForgeWindow extends View {
 
   // One watch per part: a change under the run folder reloads the status at once.
   watch(cx) {
-    const dir = (props() ?? {}).run;
+    const dir = this.given().run;
     cx.spawn(async (cx) => {
       for (;;) {
         try {
@@ -150,7 +194,7 @@ export default class ForgeWindow extends View {
   // The output file: read on open and every 8 s. The end of the file is read (tail), so a big file shows its end, and
   // wc tells whether it was cut. A file that cannot be read (tail fails) is shown as missing. Only a change is drawn.
   async loadFile(cx) {
-    const file = String((props() ?? {}).file ?? "");
+    const file = String(this.given().file ?? "");
     let next = { missing: true };
     if (file) {
       const tail = await exec("/usr/bin/tail", ["-c", String(OUTPUT_MAX), file], { timeout: 15_000 }).catch(() => null);
@@ -178,7 +222,7 @@ export default class ForgeWindow extends View {
 
   // Resume the stopped run: forge resume --run <dir>.
   resume(cx) {
-    const p = props() ?? {};
+    const p = this.given();
     if (this.busy || !p.run) return;
     this.busy = true;
     cx.notify();
@@ -194,14 +238,19 @@ export default class ForgeWindow extends View {
 
   // Start (or reuse) the run chat: forge chat --open --run <dir>. forge-runs shows its terminal once chat.json names it.
   openChat(cx) {
-    const p = props() ?? {};
-    if (this.chat === "opening" || !p.run) return;
-    this.chat = "opening";
+    const p = this.given();
+    if (!p.run || chatLabel(shared("forge.chat"), p.run, Date.now()).opening) return;
+    const at = Date.now();
+    setShared("forge.chat", { run: p.run, state: "opening", at });
     cx.notify();
     cx.spawn(async (cx) => {
       const r = await exec(forgeBin(), ["chat", "--open", "--run", p.run], { timeout: 60_000 }).catch((e) => ({ code: 1, stderr: String(e) }));
-      this.chat = r.code === 0 ? null : `error: ${(r.stderr || r.stdout || "").trim().slice(0, 200)}`;
-      cx.notify();
+      const cur = shared("forge.chat");
+      if (cur?.run === p.run && cur.at === at) {
+        setShared("forge.chat", { run: p.run, state: r.code === 0 ? null : `error: ${(r.stderr || r.stdout || "").trim().slice(0, 200)}`, at });
+      }
+      // The area that started the command can be gone after a reopen.
+      try { cx.notify(); } catch {}
     });
   }
 
@@ -210,9 +259,9 @@ export default class ForgeWindow extends View {
   render(cx) {
     const t = theme();
     this.zoom = zoomOf(settings());
-    const p = props() ?? {};
-    if (p.part === "tabs") return this.tabs(t, p);
-    if (p.part === "agent") return this.agent(t);
+    const p = this.given();
+    if (p.part === "right") return this.right(t, p);
+    if (p.part === "agent") return this.agent(t, p);
     if (p.part === "output") return this.output(t, p);
     if (!p.run || !DATA_PARTS.has(p.part)) return div();
     // A click on another round (shared "forge.window".round) loads that round's status.
@@ -261,9 +310,10 @@ export default class ForgeWindow extends View {
   }
 
   // The chat area, shown where the chat terminal would be (no live chat): the Start a chat button, also for an old run.
-  agent(t) {
-    const opening = this.chat === "opening";
-    const failed = String(this.chat ?? "").startsWith("error");
+  agent(t, p) {
+    const c = chatLabel(shared("forge.chat"), p.run, Date.now());
+    const opening = c.opening;
+    const failed = Boolean(c.error);
     return v_flex().id("fw-agent").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(h_flex().h(30).flex_none().px(12).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border).text_size(11.5).text_color(t.muted)
@@ -274,7 +324,7 @@ export default class ForgeWindow extends View {
           .bg(t.solid).text_color(t.solid_foreground).when(!opening, (x) => x.cursor_pointer().hover((s) => s.opacity(0.9)).on_click((_e, cx) => this.openChat(cx)))
           .child(opening ? "Starting…" : "Start a chat"))
         .child(div().max_w(420).text_size(11.5).text_color(failed ? t.blocked : t.dim).text_center()
-          .child(failed ? this.chat : "Your own Claude, with this run as context. Ask about it, change code, or send a follow-up.")));
+          .child(failed ? c.error : "Your own Claude, with this run as context. Ask about it, change code, or send a follow-up.")));
   }
 
   // The bar: the run title, the branch, the status in words, the stop reason or the notice (one line each, the full text
@@ -315,9 +365,14 @@ export default class ForgeWindow extends View {
   // The three tabs. A Push or Create PR (shared "prs.busy") or an Add reference (shared "refs.busy") of this run locks the
   // switch: a switch would close it mid-way. Only a busy job of this run counts. A refs.busy older than 180 s (or with
   // no time, from before the time was kept) is a lock left by a quit app, so it does not count.
+  right(t, p) {
+    return v_flex().id("fw-right").size_full().min_h(0).gap(6)
+      .child(div().h(32).flex_none().child(this.tabs(t, p)))
+      .child(div().id("fw-panel").flex_1().min_h(0).rounded(8).border_1().border_color(t.border).bg(t.background).overflow_hidden().child(this.entity));
+  }
+
   tabs(t, p) {
-    const win = shared("forge.window");
-    const tab = win?.run === p.run && (win?.tab === "pr" || win?.tab === "refs") ? win.tab : "graph";
+    const tab = this.tab;
     const refsBusy = shared("refs.busy");
     const refsLive = Boolean(refsBusy?.at) && Date.now() - refsBusy.at <= 180_000;
     const busy = [shared("prs.busy"), refsLive ? refsBusy : null].find((x) => x?.run === p.run);
@@ -331,7 +386,7 @@ export default class ForgeWindow extends View {
         .border_color(on ? t.accent : t.chrome).text_color(on ? t.foreground : locked ? t.dim : t.muted)
         .when(on, (e) => e.font_semibold())
         .when(!on && Boolean(locked), (e) => e.tooltip(`Wait: ${locked} is running`))
-        .when(patch !== null, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { patchWindow(p, patch); cx.notify(); }))
+        .when(patch !== null, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.switchTab(cx, patch)))
         .child(label);
     };
     return h_flex().id("fw-tabs").size_full().px(2).gap(2).items_center().bg(t.chrome)

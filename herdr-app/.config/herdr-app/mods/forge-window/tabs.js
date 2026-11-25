@@ -8,3 +8,18 @@ export function tabClick({ tab, v, locked, prOpen }) {
   if (v === "pr" && prOpen) return { tab: "pr", prReset: true };
   return null;
 }
+
+// Maps any value to a tab name: "pr", "refs", else "graph".
+export function tabName(x) {
+  if (x === "pr") return "pr";
+  if (x === "refs") return "refs";
+  return "graph";
+}
+
+// cur: the tab the right view shows. patch: the result of tabClick.
+// Returns { tab, reset } to apply to the right view, or null for no change.
+export function rightChange(cur, patch) {
+  if (!patch) return null;
+  if (patch.tab === cur && patch.prReset !== true) return null;
+  return { tab: patch.tab, reset: patch.prReset === true };
+}

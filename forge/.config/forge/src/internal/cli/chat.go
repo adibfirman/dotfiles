@@ -198,12 +198,13 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, message 
 	if err != nil {
 		return "", refusef("start the chat: %v", err)
 	}
-	// The folders that claude adds can each ask a dialog first. A dialog that forge does not answer stays on
-	// the terminal, where the user sees it.
-	agent.New(e.Hc).AcceptTrust(terminal, dirs)
 	if err := writeChatFile(place, chatFile{Terminal: terminal, Session: session}); err != nil {
 		return "", err
 	}
+	// The folders that claude adds can each ask a dialog first. The address is already in chat.json, so
+	// herdr-app shows the terminal while the trust dialogs are answered. A dialog that forge does not answer
+	// stays on the terminal, where the user sees it.
+	agent.New(e.Hc).AcceptTrust(terminal, dirs)
 	return terminal, nil
 }
 

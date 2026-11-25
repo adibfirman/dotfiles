@@ -2,7 +2,8 @@
 // repo (a workspace run has several), any state, and a row for a repo with no PR yet. A row opens its detail:
 // Overview (the Checks, Comments, and Approvals box, every check on a click, then the activity list), Commits, and
 // Files changed.
-// The window mounts this mod only while its Pull request tab shows, so the list loads when the tab opens. The detail
+// The window makes this view when the Pull request tab is clicked and releases it when another tab is clicked, so the
+// list loads when the tab opens. The detail
 // data (commits, files, check times, required checks, reviewers asked) loads when a row opens. The last list, the
 // details, and where you were live in shared "prs.cache" for this run: a reopened window draws them at once.
 import { View, div, svg } from "gpui-kit";
@@ -39,8 +40,9 @@ const shimmer = (t, w, h = 12) => div().h(h).flex_none().relative().overflow_hid
   .child(div().absolute().top(0).h(h).w(80).bg(alpha(t.foreground, 0.14)).loop("left", { from: -80, to: 520, period: 1600, easing: "linear" }));
 
 export default class Prs extends View {
-  init(_props, cx) {
-    this.run = given()?.run ?? null;
+  init(props0, cx) {
+    const given0 = props0 ?? given() ?? {};
+    this.run = given0.run ?? null;
     Object.assign(this, { items: [], local: new Map(), error: null, loading: false, at: null, open: null, sub: "overview",
       details: new Map(), detailLoading: null, detailError: null, busy: null, config: {},
       // The checks list (closed at first), and the opened folds of the activity list (resolved threads, older commits).
@@ -48,7 +50,7 @@ export default class Prs extends View {
     // The Push or Create PR the user clicked last, per item: { kind, status, cmd, out, result, at }. Shown as a
     // Progress step until a refresh shows the new state (done), or until the next action (failed).
     this.actions = new Map();
-    const v = restoreView(shared("prs.cache"), this.run, given()?.reset === true);
+    const v = restoreView(shared("prs.cache"), this.run, given0.reset === true);
     if (v) {
       Object.assign(this, { items: v.items, local: new Map(v.local), at: v.at, open: v.open,
         sub: v.sub, details: new Map(v.details) });
@@ -56,7 +58,7 @@ export default class Prs extends View {
       this.actions = new Map(v.actions.map(([k, a]) => [k, a.status === "running"
         ? { ...a, status: "failed", out: "The window closed while this ran. Check GitHub, then try again." } : a]));
       // A reset opens the list: the cache holds open: null at once.
-      if (given()?.reset === true) this.saveCache();
+      if (given0.reset === true) this.saveCache();
     }
     // A new copy runs no action yet: a lock left by a closed copy goes.
     if (this.run && shared("prs.busy")?.run === this.run) setShared("prs.busy", null);

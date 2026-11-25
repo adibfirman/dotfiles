@@ -3,7 +3,7 @@
 // offers Rename and Remove; the "+" in the header opens the Start dialog, where you pick the space.
 // The run window has the run's chat at the left (its terminal, or a "Start a chat" panel), the bar on top, and at the
 // right the Graph | Pull request | References tabs with the graph, the pull requests, or the references below them at full width. The rounds are a
-// button on the graph (forge-window). A tab click (shared "forge.window".tab) opens the window again by its key, in place, with the other tab.
+// button on the graph (forge-window). A tab click is handled inside the run window (forge-window part `right`) and opens no window; only a chat terminal change opens the window again, by its key.
 // It also posts a notification when a run needs you, ends, or stops, and when a running run shows a notice (once),
 // and publishes the run list in shared "forge.runs".
 
@@ -11,7 +11,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile } from "herdr";
 import { ownedBy, orphans, branchText } from "./spaces.js";
-import { tabOf, needsReopen, openState, runWindowLayout, queueOpen, dropOpen } from "./window.js";
+import { openState, runWindowLayout, queueOpen, dropOpen } from "./window.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -54,8 +54,8 @@ async function chatTerminal(f) {
 }
 
 // A forge run opens in one floating window (not a tab). shared "forge.window" tells this list which run is open,
-// which terminal its left side shows (terminal), which tab it shows (tab), the round the window shows (round, null
-// for the newest), and the tab it shows now (shownTab). Nothing here waits on a shell call: the window shows at once,
+// which terminal its left side shows (terminal), which tab it shows (tab), and the round the window shows (round, null
+// for the newest). A tab click is handled inside the run window and opens no window. Nothing here waits on a shell call: the window shows at once,
 // and each mod in it loads its own data.
 // Only one window opens at a time. A call that comes while one is opening is kept (a timer job never replaces a waiting
 // job, a user job does). Each job carries the close mark of its request: a window closed since then drops it.
@@ -86,16 +86,18 @@ async function openRunWindowNow(job) {
   const { f } = job;
   const win0 = shared("forge.window");
   if (dropOpen(job, shared("forge.closed"), win0)) return;
-  const { tb, round, prReset } = openState(win0, f.dir, job.tab);
+  let { tb, round } = openState(win0, f.dir, job.tab);
   const title = f.title || f.ticket;
   // Left: the run's live chat terminal, else the chat area (forge-window part agent).
   const term = await chatTerminal(f);
   // A close during the wait above drops this open.
   if (dropOpen({ mark: job.mark }, shared("forge.closed"), null)) return;
-  const win = runWindowLayout({ f, tb, term, prReset, title });
-  // Herdr replaces a window with the same key in its place, so a tab click or a chat change needs no close first.
+  // A round click or a tab click made during the wait is kept: read the window again.
+  ({ tb, round } = openState(shared("forge.window"), f.dir, job.tab));
+  const win = runWindowLayout({ f, tb, term, title });
+  // Herdr replaces a window with the same key in its place, so a chat change needs no close first.
   const id = openOverlay({ kind: "window", key: "forge-run-window", width: 0.9, height: 0.88, layout: win });
-  setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round, shownTab: tb });
+  setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round });
 }
 
 // Closes the run window like its ×: forge.lastWindow keeps the run and the tab, and a cleared forge.window stops
@@ -300,10 +302,6 @@ export default class ForgeRuns extends View {
       }
       return;
     }
-    const w = shared("forge.window");
-    if (!needsReopen(w)) return;
-    const f = this.forge.find((x) => x.dir === w.run);
-    if (f) openRunWindow(f, w.tab);
   }
 
   // A click switches to the run's space, else to the active one: every notification needs an action, because

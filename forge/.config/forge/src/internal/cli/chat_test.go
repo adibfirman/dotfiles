@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -137,6 +138,47 @@ func TestChatStartsTerminalInWorktree(t *testing.T) {
 	}
 	if want := "chat started: " + chatName(run) + "\n"; out != want {
 		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+}
+
+// readHookHC reads chat.json on its first Read call, which is the first step of the trust wait.
+type readHookHC struct {
+	*chatHC
+	path   string
+	text   string
+	hooked bool
+}
+
+// Read stores the text of chat.json on the first call, then answers from the embedded chatHC.
+func (r *readHookHC) Read(terminal string, lines int) (string, error) {
+	if !r.hooked {
+		r.hooked = true
+		data, err := os.ReadFile(r.path)
+		if err == nil {
+			r.text = string(data)
+		}
+	}
+	return r.chatHC.Read(terminal, lines)
+}
+
+// TestChatWritesTerminalBeforeTrustWait checks that chat.json names the terminal while the trust wait runs.
+func TestChatWritesTerminalBeforeTrustWait(t *testing.T) {
+	e, h, run := chatSetup(t)
+	t.Setenv("FORGE_TRUST_WAIT_MS", "200")
+	hook := &readHookHC{chatHC: h, path: filepath.Join(run.Dir, "chat.json")}
+	e.Hc = hook
+	if code, _, errOut := runCmd(e, "chat", "--open"); code != 0 {
+		t.Fatalf("chat exit %d: %s", code, errOut)
+	}
+	if !hook.hooked {
+		t.Fatal("the trust wait made no Read call")
+	}
+	var saved chatFile
+	if err := json.Unmarshal([]byte(hook.text), &saved); err != nil {
+		t.Fatalf("chat.json at the first Read = %q: %v", hook.text, err)
+	}
+	if saved.Terminal != h.runs[0].Name {
+		t.Fatalf("terminal in chat.json at the first Read = %q, want %q", saved.Terminal, h.runs[0].Name)
 	}
 }
 
