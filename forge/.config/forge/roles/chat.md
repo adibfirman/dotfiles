@@ -32,6 +32,7 @@ Before you answer a question about the run, read these files:
 - When you show the command, say which start step you chose, so the user sees it.
 - `--explore me` lets the user answer the explore questions in their own terminal. Leave it out unless the user asks for it.
 - A follow-up starts a new round at once. Show the command and its text to the user first.
+- A follow-up on a run with a stopped round closes that round and starts a new round at explore. To continue the stopped round, use `forge resume` and send no follow-up.
 - Run the follow-up only after the user says yes.
 - Write each decision in the text as a plain statement, so forge can copy it.
 

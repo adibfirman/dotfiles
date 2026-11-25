@@ -246,6 +246,8 @@ type Round struct {
 	Status RoundStatus `json:"status"`
 	// StopReason says why the round stopped.
 	StopReason string `json:"stopReason"`
+	// Closed is true when a follow-up closed the stopped round and started the next round.
+	Closed bool `json:"closed,omitempty"`
 	// Reproved is true when the round proved laws again.
 	Reproved bool `json:"reproved"`
 	// BaseCommits maps each repo name to its commit at the start of the round.

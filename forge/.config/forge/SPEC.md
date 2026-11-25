@@ -302,7 +302,7 @@ A failed try:
 3. The coordinator answers one of:
    - `DECISION: retry` with `HINT:`. The new try gets the same task, the error of the last try, what was tried before, and the hint.
    - `DECISION: change` with a new task text between `TASK-BEGIN` and `TASK-END`. The new try gets that text. The text stays inside `SPEC.md`.
-   - `DECISION: stop` with `REASON:`. The round stops for the user. `forge resume` continues it.
+   - `DECISION: stop` with `REASON:`. The round stops for the user. `forge resume` continues it. A follow-up closes the stopped round instead (see "Follow-ups").
 4. An answer that cannot be read, or no answer in 5 minutes: the program uses `retry` with the error as the hint.
 
 A new try is never bare. The coordinator changes only the task text of the failed node. It never changes `SPEC.md`, a law, a check result, or the step order. Every decision is saved on the node and in the log, with its reason.
@@ -352,11 +352,13 @@ A reference is a GitHub pull request, issue, or file, a Confluence page, a Jira 
 forge followup <run> "<text>" [--start explore|prove] [--explore me] [--ref <reference>]...
 ```
 
-1. The follow-up is added to `followups.jsonl` with its start step. `--start explore` is the default. Any other value is refused. `--source` is refused. When a round is running, the follow-up waits until that round ends.
+1. The follow-up is added to `followups.jsonl` with its start step. `--start explore` is the default. Any other value is refused. `--source` is refused. When a round is running, the follow-up waits until that round ends or stops.
 2. The program adds a dated note with the text to `SPEC.md` under `## Follow-ups`, when the run has a spec.
 3. The start step is `explore` when the run has no `SPEC.md`, or when `laws/laws.md` has no law in the new form. Otherwise it is the start step of the follow-up. No coordinator call is made for a follow-up. The round log gives the reason. A run with no round, and a follow-up that waits, starts round 1 with the oldest waiting follow-up at `explore`. The request stays the context of that round.
 4. A new round starts at that step, on the same branch. EXPLORE runs in `auto`, or in `me` with `--explore me`. A decision that the follow-up text states is a `(user)` decision.
 5. A round that starts at PROVE keeps the spec and reads `laws/laws.md`. Its first node is `laws`. The compare in the review step is the guard against a wrong start step.
+6. A follow-up on a run whose newest round is stopped closes that round. The driver sets `closed` on the round, and its status stays `stopped`. Its stop reason becomes `closed by a follow-up: <the old stop reason>`, or `closed by a follow-up` when the old reason is empty. Each node keeps its state, and a terminal that a node still records is closed. The log of the closed round says `round <n> is closed: a follow-up starts round <n+1>`. The follow-up starts round n+1 at explore, whatever its start step is. The round log gives the reason, and the questions and explore tasks of round n+1 say that round n is closed and that its uncommitted changes are still in the worktree. A closed round cannot resume.
+7. A stopped round with no pending follow-up is not closed. The driver ends, and `forge resume` continues the round.
 
 ## The chat
 

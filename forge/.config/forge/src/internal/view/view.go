@@ -45,6 +45,8 @@ type RoundInfo struct {
 	Start    string          `json:"start"`
 	Status   string          `json:"status"`
 	Followup *store.Followup `json:"followup"`
+	// StopReason is set only for a closed round, so the list says why a stopped round was closed.
+	StopReason string `json:"stopReason,omitempty"`
 }
 
 // StepInfo is the state of one of the four steps.
@@ -268,7 +270,11 @@ func pickIndex(numbers []int, pick int) int {
 func roundInfos(sorted []store.Round) []RoundInfo {
 	out := make([]RoundInfo, 0, len(sorted))
 	for _, r := range sorted {
-		out = append(out, RoundInfo{N: r.N, Start: string(r.Start), Status: string(r.Status), Followup: r.Followup})
+		info := RoundInfo{N: r.N, Start: string(r.Start), Status: string(r.Status), Followup: r.Followup}
+		if r.Closed {
+			info.StopReason = r.StopReason
+		}
+		out = append(out, info)
 	}
 	return out
 }

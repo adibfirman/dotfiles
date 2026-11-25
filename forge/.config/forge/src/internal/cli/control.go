@@ -69,11 +69,19 @@ func (e Env) addFollowup(run store.Run, text, start, explore string, out io.Writ
 	if err != nil {
 		return err
 	}
+	// The newest round is read before the driver starts, because the driver may close it.
+	latest, ok, err := store.LatestRound(run)
+	if err != nil {
+		return err
+	}
 	started, err := e.startDriver(run)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "follow-up %d saved\n", saved.ID)
+	if ok && latest.Status == store.RoundStopped {
+		fmt.Fprintf(out, "round %d is stopped: this follow-up closes it and starts round %d at explore\n", latest.N, latest.N+1)
+	}
 	writeDriverLine(out, started)
 	return nil
 }

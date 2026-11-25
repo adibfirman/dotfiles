@@ -214,11 +214,57 @@ func Tick(run store.Run, d *Deps) (TickResult, error) {
 	}
 	switch latest.Status {
 	case store.RoundStopped:
-		return TickResult{Finished: true}, nil
+		return stoppedTick(&run, d, &latest)
 	case store.RoundDone:
 		return openNextRound(&run, d, latest.N+1)
 	}
 	return tickRound(&run, d, &latest)
+}
+
+// stoppedTick handles a tick when the newest round is stopped. With no pending follow-up the driver ends,
+// and a resume continues the round. With a pending follow-up, the round is closed and the follow-up starts the next round at explore.
+func stoppedTick(run *store.Run, d *Deps, r *store.Round) (TickResult, error) {
+	pending, err := store.PendingFollowups(*run)
+	if err != nil {
+		return TickResult{}, fmt.Errorf("list pending follow-ups: %w", err)
+	}
+	if len(pending) == 0 {
+		return TickResult{Finished: true}, nil
+	}
+	if !r.Closed {
+		if err := closeRound(run, d, r); err != nil {
+			return TickResult{}, err
+		}
+	}
+	if err := openClosedFollowup(run, d, r.N+1, pending[0], r.N); err != nil {
+		return TickResult{}, err
+	}
+	return TickResult{Changed: true}, nil
+}
+
+// closeRound marks a stopped round as closed by a follow-up. It closes any terminal that a node still records,
+// and adds the prefix to the stop reason. The other nodes keep their state.
+func closeRound(run *store.Run, d *Deps, r *store.Round) error {
+	for i := range r.Nodes {
+		n := &r.Nodes[i]
+		if n.Terminal == "" {
+			continue
+		}
+		if err := d.Agent.Close(*run, r.N, n.ID, n.Tries+1, n.Terminal); err != nil {
+			return fmt.Errorf("close %s when the round closes: %w", n.ID, err)
+		}
+		n.Terminal = ""
+	}
+	r.Closed = true
+	if r.StopReason == "" {
+		r.StopReason = "closed by a follow-up"
+	} else {
+		r.StopReason = "closed by a follow-up: " + r.StopReason
+	}
+	if err := logLine(run, d, r.N, "", "stop", fmt.Sprintf("round %d is closed: a follow-up starts round %d", r.N, r.N+1)); err != nil {
+		return err
+	}
+	return store.SaveRound(*run, *r)
 }
 
 // openNextRound opens round n for the oldest pending follow-up. With none pending, the run is finished.
@@ -359,6 +405,9 @@ func Resume(run store.Run) error {
 	}
 	if !ok || r.Status != store.RoundStopped {
 		return fmt.Errorf("the run has no stopped round to resume")
+	}
+	if r.Closed {
+		return fmt.Errorf("a closed round cannot resume: send a follow-up")
 	}
 	reason := r.StopReason
 	r.Status = store.RoundRunning
@@ -550,15 +599,8 @@ func firstNodes(start store.Step) []store.Node {
 // openFollowup opens round n for a follow-up. The follow-up names its start step, explore or prove.
 // It adds the note to SPEC.md first, when the run has a spec.
 func openFollowup(run *store.Run, d *Deps, n int, f store.Followup) error {
-	if exists(run.SpecPath()) {
-		spec, err := readOptional(run.SpecPath())
-		if err != nil {
-			return err
-		}
-		date := d.now().Format("2006-01-02")
-		if err := writeText(run.SpecPath(), judge.AddFollowupNote(spec, date, f.Text)); err != nil {
-			return err
-		}
+	if err := addFollowupNote(run, d, f); err != nil {
+		return err
 	}
 	start, reason, err := followupStart(*run, f)
 	if err != nil {
@@ -566,6 +608,30 @@ func openFollowup(run *store.Run, d *Deps, n int, f store.Followup) error {
 	}
 	followup := f
 	return openRound(run, d, n, start, &followup, reason)
+}
+
+// openClosedFollowup opens round n for a follow-up that closed round closed. It always starts at explore,
+// because a stopped round can leave the spec, the laws, or the code in a half state, and explore reads the real state.
+func openClosedFollowup(run *store.Run, d *Deps, n int, f store.Followup, closed int) error {
+	if err := addFollowupNote(run, d, f); err != nil {
+		return err
+	}
+	followup := f
+	reason := fmt.Sprintf("round %d was stopped and is closed, so the round starts at explore", closed)
+	return openRound(run, d, n, store.StepExplore, &followup, reason)
+}
+
+// addFollowupNote adds the note of a follow-up to SPEC.md, when the run has a spec.
+func addFollowupNote(run *store.Run, d *Deps, f store.Followup) error {
+	if !exists(run.SpecPath()) {
+		return nil
+	}
+	spec, err := readOptional(run.SpecPath())
+	if err != nil {
+		return err
+	}
+	date := d.now().Format("2006-01-02")
+	return writeText(run.SpecPath(), judge.AddFollowupNote(spec, date, f.Text))
 }
 
 // followupStart picks the start step of a follow-up round, and the reason that the round log gives.

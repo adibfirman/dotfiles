@@ -1571,7 +1571,7 @@ func earlierTasks(run store.Run, n int, node store.Node) ([]tasks.Earlier, error
 func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string, error) {
 	switch node.Kind {
 	case store.KindQuestions:
-		return buildQuestions(*run, r, node), nil
+		return buildQuestions(*run, r, node)
 	case store.KindFact:
 		return buildFact(*run, r, node)
 	case store.KindExplore:

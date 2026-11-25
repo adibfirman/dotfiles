@@ -32,6 +32,7 @@ func Questions(in QuestionsInput) string {
 		writeFollowup(&b, in.Followup)
 		b.WriteString("In this follow-up round, ask only what the follow-up opens.\n")
 	}
+	writeAfterClosed(&b, in.AfterClosed)
 	fmt.Fprintf(&b, "\nQuestions file to write: %s\n", in.QuestionsPath)
 	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
 	b.WriteString("List the questions. Answer none of them. The fact nodes find the facts.\n")

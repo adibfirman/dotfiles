@@ -77,6 +77,7 @@ type ExploreInput struct {
 	Repos       []RepoRef
 	OldSpecPath string // empty when the run has no earlier spec
 	Followup    *FollowupText
+	AfterClosed int // the number of the stopped round that this round follows and closed, 0 when none
 	Workspace   bool
 	Root        string   // the workspace root, used in a workspace
 	RepoFolders []string // repo folder names of the workspace, used in a workspace
@@ -104,6 +105,7 @@ type QuestionsInput struct {
 	RepoFolders   []string // repo folder names of the workspace, used in a workspace
 	QuestionsPath string   // the questions file to write
 	Followup      *FollowupText
+	AfterClosed   int    // the number of the stopped round that this round follows and closed, 0 when none
 	OldSpecPath   string // empty when the run has no earlier spec
 	OutputPath    string
 }
@@ -254,6 +256,7 @@ func Explore(in ExploreInput) string {
 		writeFollowup(&b, in.Followup)
 		b.WriteString("The program already added this note under `## Follow-ups` in the spec. Read the notes there first.\n")
 	}
+	writeAfterClosed(&b, in.AfterClosed)
 	if len(in.QuestionsPaths) > 0 {
 		exploreFacts(&b, in)
 	}
@@ -555,6 +558,14 @@ func packageLine(cmd, worktree string) string {
 // writeFollowup writes the text of a follow-up.
 func writeFollowup(b *strings.Builder, f *FollowupText) {
 	fmt.Fprintf(b, "\n## Follow-up\nText: %s\n", f.Text)
+}
+
+// writeAfterClosed writes the note of a round that follows a closed round. With n 0 it writes nothing.
+func writeAfterClosed(b *strings.Builder, n int) {
+	if n == 0 {
+		return
+	}
+	fmt.Fprintf(b, "Round %d was stopped and is closed. Its uncommitted changes, if any, are still in the worktree: read the real state of the branches and the worktree first, and say in the spec what this round keeps and what it replaces.\n", n)
 }
 
 // repoLines writes one line for each repo with its worktree and main checkout.

@@ -252,10 +252,14 @@ func newestQuestionsRound(run store.Run, n int) (int, error) {
 }
 
 // buildQuestions builds the task of the questions node.
-func buildQuestions(run store.Run, r store.Round, node store.Node) string {
+func buildQuestions(run store.Run, r store.Round, node store.Node) (string, error) {
 	var folders []string
 	if run.Mode == "workspace" {
 		folders = gitx.WorkspaceRepos(run.Main)
+	}
+	closed, err := afterClosed(run, r)
+	if err != nil {
+		return "", err
 	}
 	return tasks.Questions(tasks.QuestionsInput{
 		Mode:          exploreMode(run, r),
@@ -267,9 +271,25 @@ func buildQuestions(run store.Run, r store.Round, node store.Node) string {
 		RepoFolders:   folders,
 		QuestionsPath: run.QuestionsPath(1),
 		Followup:      followupText(r),
+		AfterClosed:   closed,
 		OldSpecPath:   oldSpecPath(run),
 		OutputPath:    run.OutPath(r.N, node.ID),
-	})
+	}), nil
+}
+
+// afterClosed returns the number of the closed round that round r follows, or 0 when round r does not follow one.
+func afterClosed(run store.Run, r store.Round) (int, error) {
+	if r.N < 2 {
+		return 0, nil
+	}
+	prev, err := store.LoadRound(run, r.N-1)
+	if err != nil {
+		return 0, err
+	}
+	if prev.Closed {
+		return prev.N, nil
+	}
+	return 0, nil
 }
 
 // buildFact builds the task of one fact node. The fact round and the question number come from the node id.
@@ -309,6 +329,10 @@ func buildExplore(run store.Run, r store.Round, node store.Node) (string, error)
 	if run.Mode == "workspace" {
 		folders = gitx.WorkspaceRepos(run.Main)
 	}
+	closed, err := afterClosed(run, r)
+	if err != nil {
+		return "", err
+	}
 	in := tasks.ExploreInput{
 		Mode:              exploreMode(run, r),
 		RequestPath:       run.RequestPath(),
@@ -318,6 +342,7 @@ func buildExplore(run store.Run, r store.Round, node store.Node) (string, error)
 		Repos:             repoRefs(run),
 		OldSpecPath:       oldSpecPath(run),
 		Followup:          followupText(r),
+		AfterClosed:       closed,
 		Workspace:         run.Mode == "workspace",
 		Root:              run.Main,
 		RepoFolders:       folders,
