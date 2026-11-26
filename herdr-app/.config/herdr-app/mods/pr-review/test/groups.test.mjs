@@ -97,7 +97,7 @@ test("R13: railCount counts only Needs you cards", () => {
   assert.equal(railCount([]), 0);
 });
 
-test("R4: headerText shows `reviews N`", () => {
-  assert.equal(headerText(5), "reviews 5");
-  assert.equal(headerText(0), "reviews 0");
+test("R4 R82 R85: headerText shows \`Reviews N\`", () => {
+  assert.equal(headerText(5), "Reviews 5");
+  assert.equal(headerText(0), "Reviews 0");
 });

@@ -51,7 +51,7 @@ export function visibleGroups(groups) {
 }
 
 export function headerText(n) {
-  return `reviews ${n}`;
+  return `Reviews ${n}`;
 }
 
 export function groupTitle(group) {

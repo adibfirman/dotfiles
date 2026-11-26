@@ -654,7 +654,8 @@ export default class Agents extends View {
                 .items_center()
                 .gap(6)
                 .child(svg(`mods/omarchy-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim))
-                .child(div().text_size(11).text_color(t.dim).child(`agents ${headerCount(list, forgeGroups)}`)),
+                .child(svg("mods/omarchy-chrome/terminal.svg").size(14).flex_none().text_color(t.dim))
+                .child(div().text_size(11).text_color(t.dim).child(`Agents ${headerCount(list, forgeGroups)}`)),
             )
             .child(
               div()
