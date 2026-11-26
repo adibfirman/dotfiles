@@ -48,7 +48,7 @@ export default class ForgePicker extends View {
     if (!f) return;
     this.closed = true;
     this.close();
-    setShared("forge.open", { dir: f.dir, focus: "chat", at: Date.now() });
+    setShared("forge.open", { dir: f.dir, at: Date.now() });
   }
 
   render() {

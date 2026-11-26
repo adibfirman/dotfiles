@@ -36,12 +36,6 @@ export function dropOpen(job, closedNow, shown) {
   return Boolean(job.onlyRun) && shown?.run !== job.onlyRun;
 }
 
-// The focus a picker open asks for, read from the shared value forge.open: "chat" or null.
-export const openFocus = (o) => (o?.focus === "chat" ? "chat" : null);
-
-// The terminal to focus after a window open: only a picker job (focus "chat", not a follow timer) with a live terminal.
-export const focusTarget = (job, term) => (job?.focus === "chat" && job.timer !== true && term ? term : null);
-
 // How long an open may stay busy before a new open takes over its slot, in milliseconds.
 export const OPEN_LIMIT_MS = 10_000;
 
@@ -60,5 +54,3 @@ export function releaseOpen(slot, gen) {
   return { busy: false, gen: slot.gen, at: null };
 }
 
-// True when the shown window still holds this run and this terminal, so a focus call may go on.
-export const focusStillValid = (win, dir, term) => Boolean(term) && win?.run === dir && win.terminal === term;

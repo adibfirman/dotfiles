@@ -2,16 +2,19 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
-const main = readFileSync(new URL("../main.js", import.meta.url), "utf8");
+const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
+const main = read("main.js");
 const calls = main.split("\n").filter((l) => l.includes("openRunWindow(") && !l.includes("function openRunWindow"));
 
-test("R132 R138 R154 main.js focuses the chat from focusLater, after the window shows", () => {
-  assert.ok(main.includes("focusTarget(job, term)"));
-  assert.ok(main.includes("focusLater(f.dir, ft)"));
-  assert.ok(main.includes('run("pane.focus", { terminal })'));
-  assert.ok(main.includes('focusStillValid(shared("forge.window"), dir, terminal)'));
-  assert.ok(main.indexOf("focusLater(f.dir, ft)") > main.indexOf('setShared("forge.window"'));
-  assert.ok(main.indexOf("focusStillValid(") < main.indexOf('run("pane.focus"'));
+test("R134 R170 R171 no forge-runs file calls pane.focus or agent.focus", () => {
+  const needles = ['run("pane' + '.focus"', 'run("agent' + '.focus"'];
+  for (const name of ["main.js", "window.js", "mark.js"]) {
+    const text = read(name);
+    for (const n of needles) assert.ok(!text.includes(n), `${name} holds ${n}`);
+  }
+  for (const word of ["focusLater", "focusTarget", "openFocus", "focusStillValid", "viewCx"]) {
+    assert.ok(!main.includes(word), `main.js holds ${word}`);
+  }
 });
 
 test("R156 R157 runJob uses the open slot", () => {
@@ -21,20 +24,26 @@ test("R156 R157 runJob uses the open slot", () => {
   assert.ok(!main.includes("let opening"));
 });
 
-test("R139 R140 only the forge.open handlers pass a focus", () => {
-  const withFocus = calls.filter((l) => l.includes("focus:"));
-  assert.equal(withFocus.length, 2);
-  for (const l of withFocus) assert.ok(l.includes("openFocus(o)"));
-  const timer = calls.filter((l) => l.includes("timer: true"));
-  assert.equal(timer.length, 1);
-  assert.ok(!timer[0].includes("focus"));
-  const plain = calls.filter((l) => l.includes("openRunWindow(f)"));
-  assert.equal(plain.length, 2);
-  for (const l of plain) assert.ok(!l.includes("focus"));
+test("R139 R140 R172 the open calls pass no focus", () => {
+  for (const l of calls) assert.ok(!l.includes("focus"), l);
+  assert.equal(calls.filter((l) => l.includes("timer: true")).length, 1);
+  assert.equal(calls.filter((l) => l.includes("openRunWindow(f)")).length, 2);
+  const opens = calls.filter((l) => l.includes('o.tab ?? "graph"'));
+  assert.equal(opens.length, 2);
 });
 
-test('R141 the picker open keeps the o.tab ?? "graph" default', () => {
-  const withFocus = calls.filter((l) => l.includes("focus:"));
-  assert.ok(withFocus.length > 0);
-  for (const l of withFocus) assert.ok(l.includes('o.tab ?? "graph"'));
+test("R174 R183 row uses rowMark and the key holds the chat state", () => {
+  assert.ok(main.includes("rowMark(f, this.working.has(f.dir), t)"));
+  assert.ok(main.includes("this.working = working"));
+  const key = main.split("\n").find((l) => l.includes("JSON.stringify(next.map"));
+  assert.ok(key.includes("this.working.has(f.dir)]"));
+  const fn = main.slice(main.indexOf("async chatAlerts"));
+  assert.ok(fn.indexOf("chatWorking(term.status)") > fn.indexOf("const term = terminals().find"));
+});
+
+test("R175 R177 R178 both rows turn the spinner", () => {
+  const spin = ".when(spin, (e) => e.spin(900))";
+  assert.equal(main.split(spin).length - 1, 2);
+  assert.ok(main.includes(`ico(mark, 14)${spin}`));
+  assert.ok(main.includes(`ico(mark, 12)${spin}`));
 });

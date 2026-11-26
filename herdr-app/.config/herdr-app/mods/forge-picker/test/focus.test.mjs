@@ -4,12 +4,14 @@ import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 
-test("R132 R133 go writes focus chat in forge.open", () => {
+test("R170 go writes dir and at in forge.open and no focus field", () => {
   const line = src.split("\n").find((l) => l.includes('setShared("forge.open"'));
   assert.ok(line, "setShared forge.open line exists");
-  assert.ok(line.includes('focus: "chat"'));
   assert.ok(line.includes("dir: f.dir"));
   assert.ok(line.includes("at: Date.now()"));
+  assert.ok(!line.includes("focus"));
+  assert.ok(!src.includes("pane" + ".focus"));
+  assert.ok(!src.includes("agent" + ".focus"));
 });
 
 test("R132 R133 submit and row click both call go", () => {

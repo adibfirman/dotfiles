@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tabOf, openState, runWindowLayout, queueOpen, dropOpen, focusTarget, openFocus, OPEN_LIMIT_MS, claimOpen, isCurrentOpen, releaseOpen, focusStillValid } from "../window.js";
+import { tabOf, openState, runWindowLayout, queueOpen, dropOpen, OPEN_LIMIT_MS, claimOpen, isCurrentOpen, releaseOpen } from "../window.js";
 
 const f = { dir: "/runs/a", worktree: "/wt", old: false };
 // The right block of a layout: column > row > right block.
@@ -86,44 +86,6 @@ test("dropOpen: a timer job for another run drops, for the shown run it stays (R
   assert.equal(dropOpen({ mark: 0, onlyRun: "/runs/a" }, 0, { run: "/runs/a" }), false);
 });
 
-test("R142 R132 R133 focusTarget: a picker job with a live terminal asks to focus it", () => {
-  assert.equal(focusTarget({ focus: "chat", timer: false }, "t7"), "t7");
-});
-
-test("R143 R139 focusTarget: a job with no focus asks for none", () => {
-  assert.equal(focusTarget({ focus: null, timer: false }, "t7"), null);
-  assert.equal(focusTarget({}, "t7"), null);
-});
-
-test("R143 R136 R137 focusTarget: no live terminal asks for none", () => {
-  assert.equal(focusTarget({ focus: "chat" }, null), null);
-  assert.equal(focusTarget({ focus: "chat" }, undefined), null);
-  assert.equal(focusTarget({ focus: "chat" }, ""), null);
-});
-
-test("R143 R140 focusTarget: a follow timer job asks for none", () => {
-  assert.equal(focusTarget({ focus: "chat", timer: true }, "t7"), null);
-});
-
-test("R138 focusTarget: it does not look at the shown window", () => {
-  assert.equal(focusTarget({ focus: "chat", onlyRun: "/runs/a", tab: "pr" }, "t7"), "t7");
-  assert.equal(focusTarget({ focus: "chat", onlyRun: "/runs/b", tab: "refs" }, "t7"), "t7");
-  assert.equal(focusTarget({ focus: null, onlyRun: "/runs/a", tab: "pr" }, "t7"), null);
-});
-
-test("R139 openFocus: only focus chat counts", () => {
-  assert.equal(openFocus({ dir: "/runs/a", at: 1, focus: "chat" }), "chat");
-  assert.equal(openFocus({ dir: "/runs/a", at: 1 }), null);
-  assert.equal(openFocus({ focus: "x" }), null);
-  assert.equal(openFocus(null), null);
-  assert.equal(openFocus(undefined), null);
-});
-
-test("R135 focusTarget returns the given terminal only", () => {
-  assert.equal(focusTarget({ focus: "chat" }, "t7"), "t7");
-  assert.equal(focusTarget({ focus: "chat" }, "t1g"), "t1g");
-});
-
 test("R156 R158 claimOpen: a fresh slot is claimed", () => {
   const r = claimOpen({ busy: false, gen: 0, at: null }, 1000);
   assert.equal(r.go, true);
@@ -160,11 +122,3 @@ test("R155 releaseOpen: a normal finish frees the slot", () => {
   assert.equal(claimOpen(freed, 1001).go, true);
 });
 
-test("R154 focusStillValid", () => {
-  const win = { run: "/runs/a", terminal: "t7" };
-  assert.equal(focusStillValid(win, "/runs/a", "t7"), true);
-  assert.equal(focusStillValid(win, "/runs/b", "t7"), false);
-  assert.equal(focusStillValid(win, "/runs/a", "t8"), false);
-  assert.equal(focusStillValid(null, "/runs/a", "t7"), false);
-  assert.equal(focusStillValid(win, "/runs/a", null), false);
-});

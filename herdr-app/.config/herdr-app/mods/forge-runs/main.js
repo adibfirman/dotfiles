@@ -12,7 +12,8 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile, appHome, playSound } from "herdr";
 import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, toastArgs } from "./alerts.js";
 import { orphans, branchText, branchLines } from "./spaces.js";
-import { openState, runWindowLayout, queueOpen, dropOpen, openFocus, focusTarget, claimOpen, isCurrentOpen, releaseOpen, focusStillValid } from "./window.js";
+import { openState, runWindowLayout, queueOpen, dropOpen, claimOpen, isCurrentOpen, releaseOpen } from "./window.js";
+import { rowMark, chatWorking } from "./mark.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -29,15 +30,6 @@ function statusWord(f) {
   if (f.status === "done") return "Done";
   if (f.status === "stopped") return "Stopped";
   return STEP_WORD[f.step] ?? "Running";
-}
-
-// What a run's row shows: its mark and colour. needsUser first: the run waits for you.
-function runState(f, t) {
-  if (f.needsUser) return { mark: "circle-alert", color: t.blocked };
-  if (f.old) return { mark: "circle", color: t.dim };
-  if (f.status === "done") return { mark: "check", color: t.done };
-  if (f.status === "stopped") return { mark: "circle", color: t.blocked };
-  return { mark: "circle-dot", color: t.working };
 }
 
 // The run's chat terminal, when its chat record names one that is live. The record is the path in the run's `chat`
@@ -62,11 +54,10 @@ async function chatTerminal(f) {
 // job, a user job does). An open that has not finished after 10 s no longer blocks later opens (R156).
 // Each job carries the close mark of its request: a window closed since then drops it.
 let slot = { busy: false, gen: 0, at: null };
-let viewCx = null;
 let pendingOpen = null;
 
 function openRunWindow(f, tab, opts = {}) {
-  return runJob({ f, tab, timer: opts.timer === true, onlyRun: opts.onlyRun ?? null, focus: opts.focus ?? null, mark: shared("forge.closed") ?? 0 });
+  return runJob({ f, tab, timer: opts.timer === true, onlyRun: opts.onlyRun ?? null, mark: shared("forge.closed") ?? 0 });
 }
 
 async function runJob(job) {
@@ -90,21 +81,6 @@ async function runJob(job) {
   }
 }
 
-// The window block shows only after openOverlay returns, so the focus waits a short time and runs only when
-// forge.window still shows the picked run and terminal (D77, R150 R154).
-function focusLater(dir, terminal) {
-  const go = () => {
-    if (!focusStillValid(shared("forge.window"), dir, terminal)) return;
-    try {
-      run("pane.focus", { terminal });
-    } catch {
-      // a host error must not reach the open flow
-    }
-  };
-  if (viewCx) viewCx.timer.after(300, go);
-  else go();
-}
-
 async function openRunWindowNow(job, gen) {
   const { f } = job;
   const win0 = shared("forge.window");
@@ -123,7 +99,6 @@ async function openRunWindowNow(job, gen) {
   // Herdr replaces a window with the same key in its place, so a chat change needs no close first.
   const id = openOverlay({ kind: "window", key: "forge-run-window", width: 0.9, height: 0.88, layout: win });
   setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round });
-  const ft = focusTarget(job, term); if (ft) focusLater(f.dir, ft);
 }
 
 // Closes the run window like its ×: forge.lastWindow keeps the run and the tab, and a cleared forge.window stops
@@ -196,7 +171,6 @@ const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
 export default class ForgeRuns extends View {
   init(_props, cx) {
-    viewCx = cx;
     this.forge = [];
     this.renaming = null; // the run folder whose row shows the title box (Rename)
     this.renameIn = InputState.new({ placeholder: "Title" });
@@ -208,6 +182,7 @@ export default class ForgeRuns extends View {
     this.nodePrev = new Map(); // per run folder: the last node statuses
     this.primed = false; // false until the first poll: that poll only records what is there
     this.openAt = shared("forge.open")?.at ?? null; // a request from before this mod loaded is not acted on
+    this.working = new Set();
     this.loadForge(cx);
     cx.timer.every(8000, (cx) => this.loadForge(cx));
     this.runsAgain = shared("forge.runsAgain") ?? null; // the remove-run popup bumps it after it removes a run
@@ -257,7 +232,7 @@ export default class ForgeRuns extends View {
       this.primed = true;
       this.forge = next;
       this.publish();
-      const key = JSON.stringify(next.map((f) => [f.dir, f.title, f.status, f.step, f.round, f.needsUser, f.branch]));
+      const key = JSON.stringify(next.map((f) => [f.dir, f.title, f.status, f.step, f.round, f.needsUser, f.branch, this.working.has(f.dir)]));
       if (key === this.forgeKey) return;
       this.forgeKey = key;
       cx.notify();
@@ -309,8 +284,7 @@ export default class ForgeRuns extends View {
     setShared("forge.runs", list);
   }
 
-  // shared "forge.open" = {dir, tab, focus, at}: another mod (the PR panel, the agents list, cmd-escape) asks for a run window.
-  // focus: "chat" (only the forge picker sets it) moves the keyboard to the run's live chat terminal after the window opens.
+  // shared "forge.open" = {dir, tab, at}: another mod (the PR panel, the agents list, cmd-escape) asks for a run window.
   openRequested(cx) {
     const o = shared("forge.open");
     if (!o?.at || o.at === this.openAt) return;
@@ -325,7 +299,7 @@ export default class ForgeRuns extends View {
     }
     this.openAt = o.at;
     this.openWaiting = false;
-    if (f) openRunWindow(f, o.tab ?? "graph", { focus: openFocus(o) });
+    if (f) openRunWindow(f, o.tab ?? "graph");
   }
 
   // setShared re-renders every mod, so render calls this: a request in "forge.open" (the agents list, the PR panel,
@@ -339,7 +313,7 @@ export default class ForgeRuns extends View {
       const f = this.forge.find((x) => x.dir === o.dir);
       if (f) {
         this.openAt = o.at;
-        openRunWindow(f, o.tab ?? "graph", { focus: openFocus(o) });
+        openRunWindow(f, o.tab ?? "graph");
       }
       return;
     }
@@ -442,11 +416,13 @@ export default class ForgeRuns extends View {
   // Chat turns: a toast and a sound when a run's chat terminal goes to done or blocked. A new terminal gives no alert.
   // The status is saved before the toast, so a reload does not show it twice. The first poll only records.
   async chatAlerts(next) {
+    const working = new Set();
     for (const f of next) {
       const addr = await chatTerminal(f);
       if (!addr) continue;
       const term = terminals().find((t) => t.address === addr);
       if (!term) continue;
+      if (chatWorking(term.status)) working.add(f.dir);
       const saved = shared("forge.chatPoll") ?? {};
       const was = saved[f.dir];
       const prev = was?.terminal === addr ? was.status : null;
@@ -457,6 +433,7 @@ export default class ForgeRuns extends View {
       const { text, level, sound } = chatToast(kind);
       this.tell(f, text, level, null, sound);
     }
+    this.working = working;
     this.dropGone("forge.chatPoll", next);
   }
 
@@ -488,7 +465,7 @@ export default class ForgeRuns extends View {
   }
 
   row(f, t, owners, sp, collapsed) {
-    const { mark, color } = runState(f, t);
+    const { mark, color, spin } = rowMark(f, this.working.has(f.dir), t);
     const word = statusWord(f);
     const open = shared("forge.window")?.run === f.dir;
     const owner = sp.find((s) => s.id === owners.get(f.dir));
@@ -498,7 +475,7 @@ export default class ForgeRuns extends View {
     if (collapsed) {
       return div().id(`run-${f.dir}`).size(30).flex_none().flex().items_center().justify_center().border(1)
         .border_color(open ? t.accent : t.border).text_color(color).tooltip(tip)
-        .hover((s) => s.bg(t.foreground + "14")).on_click(() => openRunWindow(f)).child(ico(mark, 14));
+        .hover((s) => s.bg(t.foreground + "14")).on_click(() => openRunWindow(f)).child(ico(mark, 14).when(spin, (e) => e.spin(900)));
     }
     return h_flex().id(`run-${f.dir}`).h(36).flex_none().px(8).gap(7).items_center().text_size(12)
       .text_color(open ? t.foreground : t.muted).when(open, (e) => e.bg(t.accent + "26").border_l(2).border_color(t.accent))
@@ -512,7 +489,7 @@ export default class ForgeRuns extends View {
       })
       // Right-click: Rename and Remove, at the row's right end.
       .on_mouse_down("right", (_e, cx) => { this.menuFor = this.menuFor === f.dir ? null : f.dir; cx.notify(); })
-      .child(div().flex_none().flex().items_center().text_color(color).child(ico(mark, 12)))
+      .child(div().flex_none().flex().items_center().text_color(color).child(ico(mark, 12).when(spin, (e) => e.spin(900))))
       .child(v_flex().flex_1().min_w(0)
         .child(this.renaming === f.dir
           ? div().h(20).px(4).flex().items_center().rounded(4).border_1().border_color(t.accent).bg(t.background)
