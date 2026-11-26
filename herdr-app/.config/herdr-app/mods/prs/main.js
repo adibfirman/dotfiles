@@ -10,7 +10,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
-import { activity, ago, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
+import { activity, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
 import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -423,10 +423,13 @@ export default class Prs extends View {
     const canCreate = !pr && Boolean(fr?.repo) && l?.forge?.status === "done" && !onBase;
     const canPush = Boolean(l) && (pr ? pr.state === "OPEN" : Boolean(fr?.repo)) && l.ahead !== 0;
     const icon = pr ? stateIcon(pr) : null;
+    const counts = d ? annotationCounts(d.files, d.annotations ?? []) : { failure: 0, warning: 0 };
     const head = v_flex().flex_none().gap(4).px(14).pt(12).pb(8)
       .child(div().text_size(15).font_semibold().child(pr?.title ?? (fr.title || fr.ticket)))
       .child(h_flex().gap(8).items_center().min_w(0).text_size(11.5).text_color(t.dim)
         .when(Boolean(icon), (e) => e.child(h_flex().flex_none().gap(4).items_center().text_color(this.color(t, icon.kind)).child(ico(icon.icon, 12)).child(icon.label)))
+        .when(counts.failure > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center().text_color(this.levelColor(t, "failure")).child(ico("x", 12)).child(String(counts.failure))))
+        .when(counts.warning > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center().text_color(this.levelColor(t, "warning")).child(ico("triangle-alert", 12)).child(String(counts.warning))))
         .child(div().truncate().child(pr ? `${pr.repo} #${pr.number}${pr.author ? ` · ${pr.author}` : ""} · ${pr.head} → ${pr.base}` : `${fr.repo ?? "no GitHub remote"} · ${fr.branch ?? "?"}`))
         .when(Boolean(ticket), (e) => e.child(div().flex_none().child("·")).child(div().id("prs-ticket").flex_none()
           .text_color(ticketUrl ? t.accent : t.muted).when(Boolean(ticketUrl), (x) => x.cursor_pointer().on_click(() => this.openUrl(ticketUrl))).child(ticket)))
@@ -641,11 +644,11 @@ export default class Prs extends View {
     if (!d) return this.pending(t, body, key);
     // A cache from before annotations existed has no `annotations`.
     const anns = d.annotations ?? [];
-    const { groups, other } = annotationGroups(d.files, anns);
+    const { groups, shown } = annotationGroups(d.files, anns);
     body.child(h_flex().gap(8).text_size(11.5)
         .child(div().text_color(t.dim).child(`${d.fileCount} file${d.fileCount === 1 ? "" : "s"}`))
         .child(div().text_color(t.done).child(`+${pr.additions}`)).child(div().text_color(t.blocked).child(`−${pr.deletions}`))
-        .when(anns.length > 0, (e) => e.child(div().text_color(t.dim).child(`${anns.length} annotation${anns.length === 1 ? "" : "s"}`))))
+        .when(shown.length > 0, (e) => e.child(div().text_color(t.dim).child(`${shown.length} annotation${shown.length === 1 ? "" : "s"}`))))
       .children(d.files.map((f, i) => {
         const list = groups.get(f.path);
         return v_flex().id(`file-${i}`).min_w(0)
@@ -655,10 +658,6 @@ export default class Prs extends View {
             .child(div().text_color(t.done).child(`+${f.additions}`)).child(div().text_color(t.blocked).child(`−${f.deletions}`)))
           .when(Boolean(list), (e) => e.child(v_flex().gap(6).pb(6).children(list.map((a, j) => this.annotationBox(t, a, `file-${i}-ann-${j}`)))));
       }))
-      .when(other.length > 0, (e) => e.child(div().pt(6).text_size(11.5).text_color(t.dim).child("Other annotations"))
-        .children(other.map(({ path, items }, i) => v_flex().id(`other-${i}`).gap(6).min_w(0)
-          .child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(path))
-          .children(items.map((a, j) => this.annotationBox(t, a, `other-${i}-ann-${j}`))))))
       .when(d.fileCount > d.files.length, (e) => e.child(div().text_size(11).text_color(t.dim).child(`Showing ${d.files.length} of ${d.fileCount}. The rest are on GitHub.`)));
   }
 

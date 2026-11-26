@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { actionStep, activity, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget } from "../model.js";
+import { actionStep, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -464,19 +464,50 @@ test("detailOf: the output is the same after a JSON round trip", () => {
   assert.deepEqual(JSON.parse(JSON.stringify(d)), d);
 });
 
-test("annotationGroups: sorts by start line and puts unknown paths in other", () => {
+test("annotationGroups: sorts by start line and drops paths that are not in files", () => {
   const { annotations } = detailOf(annNode([annRun]));
-  const { groups, other } = annotationGroups([{ path: "src/a.go" }], annotations);
+  const { groups, shown } = annotationGroups([{ path: "src/a.go" }], annotations);
   assert.deepEqual(groups.get("src/a.go").map((a) => a.startLine), [5, 20]);
-  assert.deepEqual(other.map((o) => [o.path, o.items.length]), [["src/gone.go", 1]]);
+  assert.equal(shown.length, 2);
 });
 
-test("annotationGroups: other groups by path in first-seen order, sorted by line", () => {
+test("annotationGroups: with no files the result is empty and has no other key", () => {
   const mk = (path, startLine) => ({ path, startLine, endLine: startLine, level: "notice" });
-  const { groups, other } = annotationGroups([], [mk("z", 9), mk("b", 3), mk("z", 2)]);
-  assert.equal(groups.size, 0);
-  assert.deepEqual(other.map((o) => o.path), ["z", "b"]);
-  assert.deepEqual(other[0].items.map((a) => a.startLine), [2, 9]);
+  const result = annotationGroups([], [mk("z", 9), mk("b", 3), mk("z", 2)]);
+  assert.equal(result.groups.size, 0);
+  assert.deepEqual(result.shown, []);
+  assert.equal("other" in result, false);
+});
+
+const lv = (path, level, startLine = 1) => ({ path, startLine, endLine: startLine, level });
+
+test("annotationCounts: counts failures and warnings, notices add to neither", () => {
+  const annotations = [
+    lv("a", "failure"), lv("a", "failure", 2), lv("a", "warning", 3), lv("a", "notice", 4), lv("a", null, 5),
+    lv(".github/x", "failure"), lv(".github/x", "warning"),
+  ];
+  assert.deepEqual(annotationCounts([{ path: "a" }], annotations), { failure: 2, warning: 1, shown: 5 });
+});
+
+test("annotationCounts: annotations only outside the files give shown 0", () => {
+  const counts = annotationCounts([{ path: "a" }], [lv("b", "failure"), lv("c", "warning")]);
+  assert.deepEqual(counts, { failure: 0, warning: 0, shown: 0 });
+});
+
+test("annotationCounts: an empty list and undefined annotations give all 0", () => {
+  const zero = { failure: 0, warning: 0, shown: 0 };
+  assert.deepEqual(annotationCounts([{ path: "a" }], []), zero);
+  assert.deepEqual(annotationCounts([{ path: "a" }], undefined), zero);
+});
+
+test("annotationCounts: header counts come from a detail that went through JSON", () => {
+  const d = JSON.parse(JSON.stringify(detailOf(annNode([annRun, ctxRun]))));
+  assert.deepEqual(annotationCounts([{ path: "src/a.go" }], d.annotations), { failure: 1, warning: 0, shown: 2 });
+});
+
+test("annotationCounts: a detail with no annotations key gives all 0", () => {
+  const d = { files: [{ path: "a" }] };
+  assert.deepEqual(annotationCounts(d.files, d.annotations), { failure: 0, warning: 0, shown: 0 });
 });
 
 test("annotationHeading: three levels, one line and a line range", () => {

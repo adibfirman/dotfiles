@@ -304,23 +304,33 @@ export function annotationHeading(a) {
 }
 
 /**
- * Annotations split by file: { groups, other }. groups is Map<path, annotation[]> for the paths in files
- * ([{ path }]). other is [{ path, items }] for the other paths, in first-seen order. Every list is sorted by
- * startLine, ascending.
+ * Annotations of the files of the pull request: { groups, shown }. groups is Map<path, annotation[]> for the
+ * paths in files ([{ path }]), each list sorted by startLine, ascending. shown is the flat array of all
+ * annotations in groups, in group order. Annotations of any other path are dropped.
  */
 export function annotationGroups(files, annotations) {
   const known = new Set((files ?? []).map((f) => f.path));
-  const byLine = (a, b) => a.startLine - b.startLine;
   const groups = new Map();
-  const rest = new Map();
   for (const a of annotations ?? []) {
-    const into = known.has(a.path) ? groups : rest;
-    if (!into.has(a.path)) into.set(a.path, []);
-    into.get(a.path).push(a);
+    if (!known.has(a.path)) continue;
+    if (!groups.has(a.path)) groups.set(a.path, []);
+    groups.get(a.path).push(a);
   }
-  for (const list of groups.values()) list.sort(byLine);
-  const other = [...rest].map(([path, items]) => ({ path, items: items.sort(byLine) }));
-  return { groups, other };
+  for (const list of groups.values()) list.sort((a, b) => a.startLine - b.startLine);
+  return { groups, shown: [...groups.values()].flat() };
+}
+
+/**
+ * The counts of the header: { failure, warning, shown }. shown is the number of annotations of the files.
+ * failure and warning count the shown annotations of that level. A notice adds to neither.
+ */
+export function annotationCounts(files, annotations) {
+  const { shown } = annotationGroups(files, annotations);
+  return {
+    failure: shown.filter((a) => a.level === "failure").length,
+    warning: shown.filter((a) => a.level === "warning").length,
+    shown: shown.length,
+  };
 }
 
 /** The most severe level of annotations: "failure", else "warning", else "notice". */
