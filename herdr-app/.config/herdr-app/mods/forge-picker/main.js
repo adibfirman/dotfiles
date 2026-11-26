@@ -12,6 +12,7 @@ const ROW_H = 32;
 
 export default class ForgePicker extends View {
   init(_props, cx) {
+    this.closed = false;
     this.filter = "";
     this.runs = [];
     this.loaded = false;
@@ -26,7 +27,7 @@ export default class ForgePicker extends View {
     });
     this.input.on("submit", (_e, cx) => this.go(this.shown()[this.at], cx));
     this.input.focus();
-    cx.timer.after(600, () => this.input.focus());
+    cx.timer.after(600, () => { if (!this.closed) this.input.focus(); });
     cx.spawn(async (cx) => {
       const r = await exec(`${home()}/.local/bin/forge`, ["runs", "--json"], { timeout: 20000 }).catch(() => null);
       if (r?.code === 0) this.runs = parseRuns(r.stdout);
@@ -45,8 +46,9 @@ export default class ForgePicker extends View {
 
   go(f, _cx) {
     if (!f) return;
+    this.closed = true;
     this.close();
-    setShared("forge.open", { dir: f.dir, at: Date.now() });
+    setShared("forge.open", { dir: f.dir, focus: "chat", at: Date.now() });
   }
 
   render() {

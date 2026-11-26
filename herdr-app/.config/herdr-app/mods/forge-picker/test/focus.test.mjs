@@ -1,0 +1,30 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const src = readFileSync(new URL("../main.js", import.meta.url), "utf8");
+
+test("R132 R133 go writes focus chat in forge.open", () => {
+  const line = src.split("\n").find((l) => l.includes('setShared("forge.open"'));
+  assert.ok(line, "setShared forge.open line exists");
+  assert.ok(line.includes('focus: "chat"'));
+  assert.ok(line.includes("dir: f.dir"));
+  assert.ok(line.includes("at: Date.now()"));
+});
+
+test("R132 R133 submit and row click both call go", () => {
+  const submit = src.split("\n").find((l) => l.includes('this.input.on("submit"'));
+  const click = src.split("\n").find((l) => l.includes(".on_click("));
+  assert.ok(submit && submit.includes("this.go("));
+  assert.ok(click && click.includes("this.go("));
+});
+
+test("R112 R113 close does not write forge.open", () => {
+  const m = src.match(/\n  close\(\) \{([\s\S]*?)\n  \}/);
+  assert.ok(m, "close() body found");
+  assert.ok(!m[1].includes("setShared"));
+});
+
+test("R101 the late input focus is skipped after a pick", () => {
+  assert.ok(src.includes("if (!this.closed) this.input.focus()"));
+});

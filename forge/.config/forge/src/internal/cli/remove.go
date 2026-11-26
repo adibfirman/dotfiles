@@ -54,15 +54,15 @@ func cmdRemove(e Env, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if f.flag("plan") && f.flag("yes") {
-		return usagef("--plan changes nothing, so it cannot go with --yes")
-	}
 	run, old, err := e.findRun(f.get("run"))
 	if err != nil {
 		return err
 	}
 	if old {
 		return refusef("an old run is read-only: delete its folder by hand")
+	}
+	if f.flag("plan") && f.flag("yes") {
+		return usagef("--plan changes nothing, so it cannot go with --yes")
 	}
 	plan, err := e.buildRemovePlan(run)
 	if err != nil {

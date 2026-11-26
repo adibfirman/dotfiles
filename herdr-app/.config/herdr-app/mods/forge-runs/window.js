@@ -35,3 +35,9 @@ export function dropOpen(job, closedNow, shown) {
   if ((job.mark ?? 0) !== (closedNow ?? 0)) return true;
   return Boolean(job.onlyRun) && shown?.run !== job.onlyRun;
 }
+
+// The focus a picker open asks for, read from the shared value forge.open: "chat" or null.
+export const openFocus = (o) => (o?.focus === "chat" ? "chat" : null);
+
+// The terminal to focus after a window open: only a picker job (focus "chat", not a follow timer) with a live terminal.
+export const focusTarget = (job, term) => (job?.focus === "chat" && job.timer !== true && term ? term : null);

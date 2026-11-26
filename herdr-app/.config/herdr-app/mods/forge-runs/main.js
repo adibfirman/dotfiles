@@ -12,7 +12,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile, appHome, playSound } from "herdr";
 import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, toastArgs } from "./alerts.js";
 import { orphans, branchText, branchLines } from "./spaces.js";
-import { openState, runWindowLayout, queueOpen, dropOpen } from "./window.js";
+import { openState, runWindowLayout, queueOpen, dropOpen, openFocus, focusTarget } from "./window.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -64,7 +64,7 @@ let opening = false;
 let pendingOpen = null;
 
 function openRunWindow(f, tab, opts = {}) {
-  return runJob({ f, tab, timer: opts.timer === true, onlyRun: opts.onlyRun ?? null, mark: shared("forge.closed") ?? 0 });
+  return runJob({ f, tab, timer: opts.timer === true, onlyRun: opts.onlyRun ?? null, focus: opts.focus ?? null, mark: shared("forge.closed") ?? 0 });
 }
 
 async function runJob(job) {
@@ -99,6 +99,8 @@ async function openRunWindowNow(job) {
   // Herdr replaces a window with the same key in its place, so a chat change needs no close first.
   const id = openOverlay({ kind: "window", key: "forge-run-window", width: 0.9, height: 0.88, layout: win });
   setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round });
+  // The chat terminal is a host block: pane.focus is the API that moves the keyboard to it.
+  const ft = focusTarget(job, term); if (ft) run("pane.focus", { terminal: ft });
 }
 
 // Closes the run window like its ×: forge.lastWindow keeps the run and the tab, and a cleared forge.window stops
@@ -283,7 +285,8 @@ export default class ForgeRuns extends View {
     setShared("forge.runs", list);
   }
 
-  // shared "forge.open" = {dir, tab, at}: another mod (the PR panel, the agents list, cmd-escape) asks for a run window.
+  // shared "forge.open" = {dir, tab, focus, at}: another mod (the PR panel, the agents list, cmd-escape) asks for a run window.
+  // focus: "chat" (only the forge picker sets it) moves the keyboard to the run's live chat terminal after the window opens.
   openRequested(cx) {
     const o = shared("forge.open");
     if (!o?.at || o.at === this.openAt) return;
@@ -298,7 +301,7 @@ export default class ForgeRuns extends View {
     }
     this.openAt = o.at;
     this.openWaiting = false;
-    if (f) openRunWindow(f, o.tab ?? "graph");
+    if (f) openRunWindow(f, o.tab ?? "graph", { focus: openFocus(o) });
   }
 
   // setShared re-renders every mod, so render calls this: a request in "forge.open" (the agents list, the PR panel,
@@ -312,7 +315,7 @@ export default class ForgeRuns extends View {
       const f = this.forge.find((x) => x.dir === o.dir);
       if (f) {
         this.openAt = o.at;
-        openRunWindow(f, o.tab ?? "graph");
+        openRunWindow(f, o.tab ?? "graph", { focus: openFocus(o) });
       }
       return;
     }
