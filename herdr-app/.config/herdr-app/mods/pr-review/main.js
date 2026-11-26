@@ -93,20 +93,30 @@ export default class PrReview extends View {
     const collapsed = narrow();
     const cards = currentBoard().cards;
     const groups = visibleGroups(groupCards(cards));
+    const st = shared("sidebar.folded") ?? {};
+    const folded = !collapsed && st.reviews === true;
+    const toggleFold = () => {
+      const next = { ...st };
+      if (folded) delete next.reviews;
+      else next.reviews = true;
+      setShared("sidebar.folded", next);
+    };
     const review = h_flex().id("reviews-open").h(26).items_center().gap(6).cursor_pointer().text_size(11).text_color(t.dim)
-      .hover((s) => s.text_color(t.foreground)).tooltip("Open the review board").on_click(() => this.openBoard())
+      .hover((s) => s.text_color(t.foreground)).tooltip("Open the review board").on_click((_e, cx) => { cx.stop_propagation(); this.openBoard(); })
       .child(ico("git-pull-request", 14))
       .child(collapsed ? String(railCount(cards)) : headerText(cards.length));
     const settingsBtn = div().id("reviews-settings").size(22).flex_none().flex().items_center().justify_center().rounded(0)
       .border(1).border_color(t.foreground + "00")
       .hover((s) => s.bg(t.foreground + "14").border_color(t.foreground + "40").text_color(t.foreground))
-      .tooltip("Review settings").on_click(() => this.openSettings())
+      .tooltip("Review settings").on_click((_e, cx) => { cx.stop_propagation(); this.openSettings(); })
       .child(ico("settings", 14));
     return v_flex().size_full().min_h(0).bg(t.chrome).pt(10).text_size(12)
-      .child(h_flex().h(26).flex_none().when(collapsed, (el) => el.justify_center()).when(!collapsed, (el) => el.pl(18).pr(10).justify_between()).items_center().text_size(11).text_color(t.dim)
-        .child(review)
+      .child(h_flex().id("reviews-head").h(26).flex_none().when(collapsed, (el) => el.justify_center()).when(!collapsed, (el) => el.pl(18).pr(10).justify_between().cursor_pointer().on_click(toggleFold)).items_center().text_size(11).text_color(t.dim)
+        .child(h_flex().items_center().gap(6)
+          .when(!collapsed, (el) => el.child(ico(`chevron-${folded ? "right" : "down"}`, 11)))
+          .child(review))
         .when(!collapsed, (el) => el.child(settingsBtn)))
-      .when(!collapsed, (el) => el.child(v_flex().id("reviews-list").flex_1().min_h(0).px(10).pt(6).pb(10).gap(2).overflow_y_scrollbar().mode("always")
+      .when(!collapsed && !folded, (el) => el.child(v_flex().id("reviews-list").flex_1().min_h(0).px(10).pt(6).pb(10).gap(2).overflow_y_scrollbar().mode("always")
         .when(!cards.length, (e) => e.child(div().px(8).text_size(12).text_color(t.dim).child(EMPTY_TEXT)))
         .children(groups.map((g) => v_flex().gap(2).mb(6)
           .child(div().px(8).py(2).text_size(11).font_semibold().text_color(t.muted).child(groupTitle(g)))

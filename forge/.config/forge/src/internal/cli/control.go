@@ -298,32 +298,6 @@ func cmdResume(e Env, args []string, out io.Writer) error {
 	return nil
 }
 
-// cmdRemove stops a run and deletes its folder. Branches and worktrees stay.
-func cmdRemove(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"run"}, nil)
-	if err != nil {
-		return err
-	}
-	run, old, err := e.findRun(f.get("run"))
-	if err != nil {
-		return err
-	}
-	if old {
-		return refusef("an old run is read-only: delete its folder by hand")
-	}
-	if err := e.stopRun(run, out); err != nil {
-		return err
-	}
-	if err := store.Unregister(run.Dir); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(run.Dir); err != nil {
-		return fmt.Errorf("delete the run folder: %w", err)
-	}
-	fmt.Fprintf(out, "removed run %s\n", run.ID)
-	return nil
-}
-
 // cmdDrive runs the driver loop of a run. forge starts it in its own terminal.
 func cmdDrive(e Env, args []string, out io.Writer) error {
 	f, err := parseArgs(args, []string{"run"}, nil)

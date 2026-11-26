@@ -1,6 +1,6 @@
 // forge-runs: the "projects" section of the sidebar. Every forge run on this machine, one row each (its tooltip
 // names the space it belongs to). Click opens the run window (a popup over the main area); right-click
-// offers Rename and Remove; the "+" in the header opens the Start dialog, where you pick the space.
+// offers Rename and Remove (Remove opens the remove-run popup, which asks first and deletes the run's worktrees too); the "+" in the header opens the Start dialog, where you pick the space.
 // The run window has the run's chat at the left (its terminal, or a "Start a chat" panel), the bar on top, and at the
 // right the Graph | Pull request | References tabs with the graph, the pull requests, or the references below them at full width. The rounds are a
 // button on the graph (forge-window). A tab click is handled inside the run window (forge-window part `right`) and opens no window; only a chat terminal change opens the window again, by its key.
@@ -11,7 +11,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile, appHome, playSound } from "herdr";
 import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, toastArgs } from "./alerts.js";
-import { ownedBy, orphans, branchText, branchLines } from "./spaces.js";
+import { orphans, branchText, branchLines } from "./spaces.js";
 import { openState, runWindowLayout, queueOpen, dropOpen } from "./window.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -184,7 +184,17 @@ export default class ForgeRuns extends View {
     this.openAt = shared("forge.open")?.at ?? null; // a request from before this mod loaded is not acted on
     this.loadForge(cx);
     cx.timer.every(8000, (cx) => this.loadForge(cx));
-    cx.timer.every(2000, (cx) => { this.openRequested(cx); this.followWindow(cx); });
+    this.runsAgain = shared("forge.runsAgain") ?? null; // the remove-run popup bumps it after it removes a run
+    cx.timer.every(2000, (cx) => {
+      this.openRequested(cx);
+      this.followWindow(cx);
+      const again = shared("forge.runsAgain") ?? null;
+      if (again !== this.runsAgain) {
+        this.runsAgain = again;
+        this.forgeKey = null;
+        this.loadForge(cx);
+      }
+    });
     // "forge-runs.close": ctrl-s then escape, sent by the which-key popup. One press closes a peek and the run
     // window: overlay.close closes the top dialog or popup (a peek is one), and it cannot tell if one was open.
     // The short wait lets the which-key popup close first, so overlay.close does not take that popup.
@@ -442,38 +452,6 @@ export default class ForgeRuns extends View {
     });
   }
 
-  // Remove a run: `forge remove` stops its driver and agents, and deletes the run folder (context, spec, history).
-  // The branches and worktrees stay. It cannot be brought back.
-  removeRun(f, cx) {
-    this.confirm = null;
-    this.menuFor = null;
-    cx.spawn(async (cx) => {
-      const r = await exec(forgeBin(), ["remove", "--run", f.dir], { timeout: 60000 }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
-      if (r.code !== 0) {
-        notify({ title: "Forge: remove failed", body: String(r.stderr || r.stdout || "").trim().slice(0, 300), level: "error" });
-        return;
-      }
-      for (const a of ownedBy(terminals(), f.dir)) await hc(["kill", a]).catch(() => {});
-      const win = shared("forge.window");
-      if (win?.run === f.dir) {
-        try {
-          closeOverlay(win.id);
-        } catch {
-          // already closed
-        }
-        setShared("forge.window", null);
-        setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);
-      }
-      if (shared("forge.lastWindow")?.run === f.dir) setShared("forge.lastWindow", null);
-      const owners = { ...(shared("forge.spaces") ?? {}) };
-      delete owners[f.dir];
-      setShared("forge.spaces", owners);
-      notify({ title: "Forge: run removed", body: `${f.ticket}: its run folder is deleted. The branches and worktrees stay.`, level: "success" });
-      this.forgeKey = null;
-      this.loadForge(cx);
-    });
-  }
-
   // The header's "+": the Start dialog. You pick the space there, then open a run or start one in it. Each space
   // comes with its work folder.
   start() {
@@ -502,11 +480,11 @@ export default class ForgeRuns extends View {
       .on_click((_e, cx) => {
         cx.stop_propagation();
         // With the menu open, a click closes it; otherwise it opens the run window.
-        if (this.menuFor === f.dir || this.confirm === f.dir) { this.menuFor = null; this.confirm = null; cx.notify(); return; }
+        if (this.menuFor === f.dir) { this.menuFor = null; cx.notify(); return; }
         if (this.renaming !== f.dir) openRunWindow(f);
       })
       // Right-click: Rename and Remove, at the row's right end.
-      .on_mouse_down("right", (_e, cx) => { this.menuFor = this.menuFor === f.dir ? null : f.dir; this.confirm = null; cx.notify(); })
+      .on_mouse_down("right", (_e, cx) => { this.menuFor = this.menuFor === f.dir ? null : f.dir; cx.notify(); })
       .child(div().flex_none().flex().items_center().text_color(color).child(ico(mark, 12)))
       .child(v_flex().flex_1().min_w(0)
         .child(this.renaming === f.dir
@@ -518,16 +496,12 @@ export default class ForgeRuns extends View {
       .children(this.menuItems(f, t));
   }
 
-  // The row's right end: empty, or (after a right-click) Rename and Remove, then remove/keep to confirm. The row
-  // icon and the tooltip show the state.
+  // The row's right end: empty, or (after a right-click) Rename and Remove (Remove opens the
+  // remove-run popup). The row icon and the tooltip show the state.
   menuItems(f, t) {
     const link = (id, text, color, tip, act) => div().id(id).flex_none().px(4).rounded(4).text_size(10.5).text_color(color)
       .hover((s) => s.bg(t.foreground + "14").text_color(t.foreground)).tooltip(tip)
       .on_click((_e, cx) => { cx.stop_propagation(); act(cx); }).child(text);
-    if (this.confirm === f.dir) return [
-      link(`run-rm-yes-${f.dir}`, "remove", t.blocked, "Stops its driver and agents, and deletes the run folder (context, spec, history). This cannot be undone. The branches and worktrees stay.", (cx) => this.removeRun(f, cx)),
-      link(`run-rm-no-${f.dir}`, "keep", t.dim, "Keep this run", (cx) => { this.confirm = null; this.menuFor = null; cx.notify(); }),
-    ];
     if (this.menuFor === f.dir) return [
       link(`run-rename-${f.dir}`, "rename", t.muted, "Change the title this list shows", (cx) => {
         this.menuFor = null;
@@ -536,7 +510,11 @@ export default class ForgeRuns extends View {
         this.renameIn.focus();
         cx.notify();
       }),
-      link(`run-remove-${f.dir}`, "remove", t.blocked, "Remove this run (asks again)", (cx) => { this.confirm = f.dir; cx.notify(); }),
+      link(`run-remove-${f.dir}`, "remove", t.blocked, "Remove this run (asks first)", (cx) => {
+        this.menuFor = null;
+        cx.notify();
+        openOverlay({ mod: "remove-run", kind: "dialog", width: 560, height: 480, props: { dir: f.dir, ticket: f.ticket } });
+      }),
     ];
     return [];
   }
@@ -548,15 +526,25 @@ export default class ForgeRuns extends View {
     const sp = spaces(), ps = panes();
     const owners = new Map(this.forge.map((f) => [f.dir, ownerOf(f, sp, ps)]));
     const plus = div().id("runs-new").size(22).flex_none().flex().items_center().justify_center().rounded(0).border(1).border_color(t.foreground + "00")
-      .hover((s) => s.bg(t.foreground + "14").border_color(t.foreground + "40").text_color(t.foreground)).on_click(() => this.start())
+      .hover((s) => s.bg(t.foreground + "14").border_color(t.foreground + "40").text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); this.start(); })
       .tooltip("Forge: start a run (pick the space in the dialog)")
       .child(svg("mods/omarchy-chrome/plus.svg").size(14));
+    const st = shared("sidebar.folded") ?? {};
+    const folded = !collapsed && st.runs === true;
+    const flip = () => {
+      const next = { ...st };
+      if (folded) delete next.runs;
+      else next.runs = true;
+      setShared("sidebar.folded", next);
+    };
     return v_flex().size_full().min_h(0).bg(t.chrome).pt(10).text_size(12)
-      .child(h_flex().h(26).flex_none().when(collapsed, (el) => el.justify_center()).when(!collapsed, (el) => el.pl(18).pr(10).justify_between()).items_center().text_size(11).text_color(t.dim)
-        .when(!collapsed, (el) => el.child(`projects ${this.forge.length}`))
+      .child(h_flex().id("runs-head").h(26).flex_none().when(collapsed, (el) => el.justify_center()).when(!collapsed, (el) => el.pl(18).pr(10).justify_between().cursor_pointer().on_click(flip)).items_center().text_size(11).text_color(t.dim)
+        .when(!collapsed, (el) => el.child(h_flex().items_center().gap(6)
+          .child(ico(folded ? "chevron-right" : "chevron-down", 11))
+          .child(`projects ${this.forge.length}`)))
         .child(plus))
-      .child(v_flex().id("runs-list").flex_1().min_h(0).px(collapsed ? 0 : 10).pt(6).pb(10).gap(collapsed ? 6 : 2).when(collapsed, (el) => el.items_center()).overflow_y_scrollbar().mode("always")
+      .when(!folded, (el) => el.child(v_flex().id("runs-list").flex_1().min_h(0).px(collapsed ? 0 : 10).pt(6).pb(10).gap(collapsed ? 6 : 2).when(collapsed, (el) => el.items_center()).overflow_y_scrollbar().mode("always")
         .when(!this.forge.length && !collapsed, (el) => el.child(div().px(8).text_size(12).text_color(t.dim).child("No runs. Use + to start one.")))
-        .children(this.forge.map((f) => this.row(f, t, owners, sp, collapsed))));
+        .children(this.forge.map((f) => this.row(f, t, owners, sp, collapsed)))));
   }
 }

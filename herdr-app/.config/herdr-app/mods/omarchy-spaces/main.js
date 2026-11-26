@@ -670,13 +670,24 @@ export default class Spaces extends View {
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
+    const st = shared("sidebar.folded") ?? {};
+    const folded = !collapsed && st.spaces === true;
+    const flip = () => {
+      const next = { ...st };
+      if (folded) delete next.spaces;
+      else next.spaces = true;
+      setShared("sidebar.folded", next);
+    };
+    const head = h_flex().id("spaces-head").h(26).flex_none().when(collapsed, el => el.justify_center()).when(!collapsed, el => el.pl(18).pr(10).justify_between().cursor_pointer().on_click(flip)).items_center().text_size(11).text_color(t.dim)
+      .when(!collapsed, el => el.child(h_flex().items_center().gap(6)
+        .child(svg(`mods/omarchy-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none())
+        .child(`spaces ${sp.length}`)))
+      .child(div().id("space-new").size(22).flex_none().flex().items_center().justify_center().rounded(0).border(1).border_color(t.foreground + "00").hover(s => s.bg(t.foreground + "14").border_color(t.foreground + "40").text_color(t.foreground))
+        .on_click((_e, cx) => { cx.stop_propagation(); run("space.new"); }).child(svg("mods/omarchy-chrome/plus.svg").size(14)));
     return v_flex().size_full().min_h(0).bg(t.chrome).pt(10).text_size(12)
-      .child(h_flex().h(26).flex_none().when(collapsed, el => el.justify_center()).when(!collapsed, el => el.pl(18).pr(10).justify_between()).items_center().text_size(11).text_color(t.dim)
-        .when(!collapsed, el => el.child(`spaces ${sp.length}`))
-        .child(div().id("space-new").size(22).flex_none().flex().items_center().justify_center().rounded(0).border(1).border_color(t.foreground + "00").hover(s => s.bg(t.foreground + "14").border_color(t.foreground + "40").text_color(t.foreground))
-          .on_click(() => run("space.new")).child(svg("mods/omarchy-chrome/plus.svg").size(14))))
-      .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 10).pt(6).pb(10).gap(collapsed ? 6 : 2).when(collapsed, el => el.items_center()).overflow_y_scrollbar().mode("always")
+      .child(head)
+      .when(!folded, el => el.child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 10).pt(6).pb(10).gap(collapsed ? 6 : 2).when(collapsed, el => el.items_center()).overflow_y_scrollbar().mode("always")
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
-        .children(this.grouped(t, collapsed)));
+        .children(this.grouped(t, collapsed))));
   }
 }

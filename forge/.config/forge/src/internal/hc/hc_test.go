@@ -82,6 +82,37 @@ func TestOtherMethodArgv(t *testing.T) {
 	}
 }
 
+// TestTerminals checks that labels and cwd come back and that a non-live terminal gets no hc get call.
+func TestTerminals(t *testing.T) {
+	var calls [][]string
+	run := func(args ...string) (int, string, string) {
+		calls = append(calls, args)
+		switch strings.Join(args, " ") {
+		case "ls --json":
+			return 0, `{"terminals":[{"address":"t1","cwd":"/w","state":"live"},{"address":"t2","cwd":"/x","state":"exited"},{"address":"t3","cwd":"/y","state":"live"}]}`, ""
+		case "get t1 --json":
+			return 0, `{"state":"live","labels":{"forge":"r/1/n"}}`, ""
+		}
+		return 1, "", "boom"
+	}
+	got, err := New(run).Terminals()
+	if err != nil {
+		t.Fatalf("Terminals: %v", err)
+	}
+	if len(got) != 1 || got[0].Address != "t1" || got[0].Cwd != "/w" || got[0].State != "live" || got[0].Labels["forge"] != "r/1/n" {
+		t.Fatalf("Terminals = %+v, want only t1 with cwd /w and label forge=r/1/n", got)
+	}
+	want := [][]string{{"ls", "--json"}, {"get", "t1", "--json"}, {"get", "t3", "--json"}}
+	if len(calls) != len(want) {
+		t.Fatalf("calls = %q, want %q", calls, want)
+	}
+	for i := range want {
+		if !slices.Equal(calls[i], want[i]) {
+			t.Fatalf("call %d = %q, want %q", i, calls[i], want[i])
+		}
+	}
+}
+
 // TestRunAddressFallback checks the order id, terminal, address, then the name.
 func TestRunAddressFallback(t *testing.T) {
 	tests := []struct {

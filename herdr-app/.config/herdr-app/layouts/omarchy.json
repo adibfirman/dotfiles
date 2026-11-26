@@ -77,7 +77,7 @@
               "size": {
                 "weight": 2
               },
-              "min": 90,
+              "min": 40,
               "background": "chrome",
               "border": {
                 "width": 2,
@@ -93,7 +93,7 @@
               "size": {
                 "weight": 1
               },
-              "min": 60,
+              "min": 40,
               "background": "chrome",
               "border": {
                 "width": 2,
@@ -109,7 +109,7 @@
               "size": {
                 "weight": 1
               },
-              "min": 60,
+              "min": 40,
               "background": "chrome",
               "border": {
                 "width": 2,
@@ -125,7 +125,7 @@
               "size": {
                 "weight": 2
               },
-              "min": 90,
+              "min": 40,
               "background": "chrome",
               "border": {
                 "width": 2,

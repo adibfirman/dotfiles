@@ -170,6 +170,83 @@ func CreateRunWorktree(main, branch, base string, run func(name string, args ...
 	return path, nil
 }
 
+// IsLinkedWorktree reports whether path is a linked worktree, not the main checkout.
+// A linked worktree has a git dir that differs from the common git dir.
+func IsLinkedWorktree(path string) bool {
+	dir, err := Git(path, "rev-parse", "--path-format=absolute", "--git-dir")
+	if err != nil {
+		return false
+	}
+	common, err := Git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return false
+	}
+	return dir != common
+}
+
+// RemoveWorktree removes the worktree at path of repo, like the worktree-delete mod.
+// When herdr lists an open workspace for the path, herdr removes it. Otherwise git removes it.
+// A nil herdr runs the real herdr binary, which is FORGE_HERDR or "herdr". The branch stays.
+func RemoveWorktree(repo, path string, force bool, herdr func(name string, args ...string) (string, error)) error {
+	if herdr == nil {
+		herdr = execRun
+	}
+	name := os.Getenv("FORGE_HERDR")
+	if name == "" {
+		name = "herdr"
+	}
+	flag := []string{}
+	if force {
+		flag = append(flag, "--force")
+	}
+	ws := ""
+	if out, err := herdr(name, "worktree", "list", "--cwd", repo, "--json"); err == nil {
+		ws = openWorkspaceID(out, path)
+	}
+	if ws != "" {
+		args := append([]string{"worktree", "remove", "--workspace", ws}, flag...)
+		if _, err := herdr(name, args...); err != nil {
+			return fmt.Errorf("remove the worktree %s: %w", path, err)
+		}
+		return nil
+	}
+	args := append(append([]string{"worktree", "remove"}, flag...), path)
+	if _, err := Git(repo, args...); err != nil {
+		return fmt.Errorf("remove the worktree %s: %w", path, err)
+	}
+	return nil
+}
+
+// openWorkspaceID reads the open_workspace_id of the entry with path from the JSON of herdr worktree list.
+// It returns an empty string when the entry or the id is missing.
+func openWorkspaceID(listJSON, path string) string {
+	var doc struct {
+		Result struct {
+			Worktrees []struct {
+				Path            string `json:"path"`
+				OpenWorkspaceID string `json:"open_workspace_id"`
+			} `json:"worktrees"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(listJSON), &doc); err != nil {
+		return ""
+	}
+	for _, w := range doc.Result.Worktrees {
+		if w.Path == path {
+			return w.OpenWorkspaceID
+		}
+	}
+	return ""
+}
+
+// PruneWorktrees drops the git records of worktrees whose folder is already gone.
+func PruneWorktrees(repo string) error {
+	if _, err := Git(repo, "worktree", "prune"); err != nil {
+		return fmt.Errorf("prune worktrees: %w", err)
+	}
+	return nil
+}
+
 // execRun runs a program and returns its trimmed stdout.
 func execRun(name string, args ...string) (string, error) {
 	out, err := runCmd(exec.Command(name, args...))

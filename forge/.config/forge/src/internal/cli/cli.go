@@ -61,6 +61,10 @@ type Env struct {
 	Refs *refs.Deps
 	// LoginPath reads the login shell PATH. Nil uses rules.LoginShellPath.
 	LoginPath func() []string
+	// Stdin is where the commands read an answer. Nil means no input.
+	Stdin io.Reader
+	// IsTerminal tells if Stdin is a terminal. Nil means it is not.
+	IsTerminal func() bool
 }
 
 // exitError ends a command with an exit code. An empty message prints nothing.
@@ -130,7 +134,7 @@ forge chat [--run <dir>] [--open] [--message <text>]   your own Claude in a term
 forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>]         start the driver again. A stopped round continues.
-forge remove [--run <dir>]         stop, then delete the run folder. Branches and worktrees stay.
+forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it, then delete the run folder. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
 forge doctor                       check hc, claude, bend, git, herdr
 forge models
@@ -163,7 +167,15 @@ func DefaultEnv() (Env, error) {
 		Executable: exe,
 		Home:       rules.Home(),
 		Hc:         hc.New(nil),
+		Stdin:      os.Stdin,
+		IsTerminal: stdinIsTerminal,
 	}, nil
+}
+
+// stdinIsTerminal reports whether the standard input is a terminal.
+func stdinIsTerminal() bool {
+	info, err := os.Stdin.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 // Run runs one command and returns its exit code.

@@ -38,8 +38,18 @@ type Info struct {
 	Status   string // status.state, for example "working", "idle", or "done"
 }
 
+// Terminal is one live terminal that hc lists, with the labels that hc get reports.
+type Terminal struct {
+	Address string
+	State   string
+	Cwd     string
+	Labels  map[string]string
+}
+
 // Client is the set of hc calls that forge makes.
 type Client interface {
+	// Terminals lists the live terminals with their labels and folders.
+	Terminals() ([]Terminal, error)
 	// Run starts a terminal and returns its address and the raw JSON answer.
 	Run(opts RunOptions) (terminal string, raw map[string]any, err error)
 	// Read returns the last lines of the terminal screen. Zero lines means the whole screen.
@@ -180,6 +190,47 @@ func (c *CLI) Get(terminal string) (Info, error) {
 	return Info{State: got.State, ExitCode: got.ExitCode, Turn: got.Turn, Status: got.Status.State}, nil
 }
 
+// hcList is the JSON shape of hc ls --json. Only the fields forge reads are listed.
+type hcList struct {
+	Terminals []struct {
+		Address string `json:"address"`
+		Cwd     string `json:"cwd"`
+		State   string `json:"state"`
+	} `json:"terminals"`
+}
+
+// Terminals lists terminals with hc ls --json.
+// hc ls has no labels, so each live terminal also runs hc get --json to read them.
+// A terminal whose hc get fails is skipped.
+func (c *CLI) Terminals() ([]Terminal, error) {
+	out, err := c.call("ls", "--json")
+	if err != nil {
+		return nil, err
+	}
+	var list hcList
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		return nil, fmt.Errorf("hc ls: answer is not JSON: %w", err)
+	}
+	var terms []Terminal
+	for _, t := range list.Terminals {
+		if t.State != "live" {
+			continue
+		}
+		got, err := c.call("get", t.Address, "--json")
+		if err != nil {
+			continue
+		}
+		var info struct {
+			Labels map[string]string `json:"labels"`
+		}
+		if err := json.Unmarshal([]byte(got), &info); err != nil {
+			continue
+		}
+		terms = append(terms, Terminal{Address: t.Address, State: t.State, Cwd: t.Cwd, Labels: info.Labels})
+	}
+	return terms, nil
+}
+
 // Kill ends a terminal with hc kill.
 func (c *CLI) Kill(terminal string) error {
 	_, err := c.call("kill", terminal)
@@ -289,10 +340,21 @@ type Fake struct {
 	Screens map[string][]string
 	// Infos holds the answer of Get for each terminal. A terminal with no entry has an empty Info.
 	Infos map[string]Info
-	// Errs makes a method return the error for it. Keys are "Run", "Read", "Keys", "Send", "Get", "Kill", and "Focus".
+	// Errs makes a method return the error for it. Keys are "Run", "Read", "Keys", "Send", "Get", "Kill", "Focus", and "Terminals".
 	Errs map[string]error
 	// RunAnswer is the raw JSON answer that Run returns.
 	RunAnswer map[string]any
+	// Terms is the list that Terminals returns.
+	Terms []Terminal
+}
+
+// Terminals records the call and returns the scripted terminals.
+func (f *Fake) Terminals() ([]Terminal, error) {
+	f.Calls = append(f.Calls, "Terminals")
+	if err := f.Errs["Terminals"]; err != nil {
+		return nil, err
+	}
+	return f.Terms, nil
 }
 
 // Run records the call and returns the name as the terminal address.

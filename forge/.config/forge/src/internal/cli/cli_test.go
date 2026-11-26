@@ -21,6 +21,13 @@ import (
 type recHC struct {
 	runs []hc.RunOptions
 	err  error
+	// terms is what Terminals returns.
+	terms []hc.Terminal
+	// killed lists the addresses that Kill got, in order.
+	killed []string
+	// calls counts the Terminals calls. onTerms, when set, runs on each call with the new count.
+	calls   int
+	onTerms func(call int)
 }
 
 // Run records the options and returns the name as the terminal address.
@@ -44,8 +51,20 @@ func (r *recHC) Send(string, string) error { return nil }
 // Get returns an empty state.
 func (r *recHC) Get(string) (hc.Info, error) { return hc.Info{}, nil }
 
-// Kill does nothing.
-func (r *recHC) Kill(string) error { return nil }
+// Terminals returns the terminals that the test set. It counts the call and runs the hook.
+func (r *recHC) Terminals() ([]hc.Terminal, error) {
+	r.calls++
+	if r.onTerms != nil {
+		r.onTerms(r.calls)
+	}
+	return r.terms, nil
+}
+
+// Kill records the address.
+func (r *recHC) Kill(address string) error {
+	r.killed = append(r.killed, address)
+	return nil
+}
 
 // Focus does nothing.
 func (r *recHC) Focus(string) error { return nil }
@@ -64,6 +83,8 @@ func testEnv(t *testing.T, cwd string, vars map[string]string) (Env, *recHC) {
 		Hc:         h,
 		NewDeps:    func(string) drive.Deps { return drive.Deps{} },
 		LoginPath:  func() []string { return nil },
+		Stdin:      strings.NewReader(""),
+		IsTerminal: func() bool { return false },
 	}, h
 }
 
@@ -550,7 +571,7 @@ func TestRemoveDeletesNewRunAndRefusesOld(t *testing.T) {
 	repo := newRepo(t)
 	e, _ := testEnv(t, repo, nil)
 	dir := startNoDrive(t, e, "# Remove me\n")
-	if code, _, errOut := runCmd(e, "remove", "--run", dir); code != 0 {
+	if code, _, errOut := runCmd(e, "remove", "--run", dir, "--yes"); code != 0 {
 		t.Fatalf("remove exit %d: %s", code, errOut)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {

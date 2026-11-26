@@ -1,6 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, props, window, shared, setShared, updates, layout } from "herdr";
+import { FOLD_KEY, heightOps } from "./fold.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -15,6 +16,18 @@ function find(node, id) {
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
+function syncFolds() {
+  if (!props()?.footer) return;
+  const sizes = {};
+  for (const id of ["spaces", "runs", "reviews", "agents"]) {
+    const node = find(layout(), id);
+    if (node) sizes[id] = node.size;
+  }
+  for (const op of heightOps(sizes, shared(FOLD_KEY), narrow())) {
+    if (sizes[op.id]) run("layout.resize", op);
+  }
+}
+
 function toggleSidebar() {
   const width = find(layout(), "sidebar")?.size?.px, expanding = narrow();
   if (!expanding) setShared("sidebar.width", width);
@@ -44,6 +57,7 @@ export default class WorkspaceChrome extends View {
     });
   }
   render(cx) {
+    Promise.resolve().then(() => syncFolds());
     const t = theme();
     const collapsed = narrow();
     if (props()?.footer) {

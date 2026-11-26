@@ -618,6 +618,15 @@ export default class Agents extends View {
       ? [...list, ...forgeGroups].flatMap(withKids)
       : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
 
+    const st = shared("sidebar.folded") ?? {};
+    const folded = !collapsed && st.agents === true;
+    const flip = () => {
+      const next = { ...st };
+      if (folded) delete next.agents;
+      else next.agents = true;
+      setShared("sidebar.folded", next);
+    };
+
     return v_flex()
       .size_full()
       .min_h(0)
@@ -627,13 +636,22 @@ export default class Agents extends View {
       .when(!collapsed, (el) =>
         el.child(
           h_flex()
+            .id("agents-head")
             .pl(18)
             .pr(10)
             .h(26)
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(11).text_color(t.dim).child(`agents ${list.length}`))
+            .cursor_pointer()
+            .on_click(flip)
+            .child(
+              h_flex()
+                .items_center()
+                .gap(6)
+                .child(svg(`mods/omarchy-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim))
+                .child(div().text_size(11).text_color(t.dim).child(`agents ${list.length}`)),
+            )
             .child(
               div()
                 .id("ag-sort")
@@ -642,16 +660,19 @@ export default class Agents extends View {
                 .rounded(0)
                 .text_color(t.dim)
                 .hover((s) => s.bg(t.foreground + "14").text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "omarchy-agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
+                .on_click((_e, cx) => {
+                  cx.stop_propagation();
+                  openOverlay({ mod: "omarchy-agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } });
+                })
                 .tooltip(`Sort agents: ${sort.label}`)
                 .child(svg(`mods/omarchy-chrome/${sort.icon}.svg`).size(14)),
             ),
         ),
       )
-      .when(list.length === 0 && !forgeGroups.length && !collapsed, (el) =>
+      .when(list.length === 0 && !forgeGroups.length && !collapsed && !folded, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
-      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 10).when(collapsed, (el) => el.pt(10).gap(6).items_center()).pb(10).overflow_y_scrollbar().mode("always").children(rows))
+      .when(!folded, (el) => el.child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 10).when(collapsed, (el) => el.pt(10).gap(6).items_center()).pb(10).overflow_y_scrollbar().mode("always").children(rows)))
       .when(collapsed, (el) =>
         el.child(
           h_flex()
