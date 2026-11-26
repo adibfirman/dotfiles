@@ -10,8 +10,10 @@ test("R170 go writes dir and at in forge.open and no focus field", () => {
   assert.ok(line.includes("dir: f.dir"));
   assert.ok(line.includes("at: Date.now()"));
   assert.ok(!line.includes("focus"));
-  assert.ok(!src.includes("pane" + ".focus"));
-  assert.ok(!src.includes("agent" + ".focus"));
+  const paneFocus = "pane" + ".focus";
+  const agentFocus = "agent" + ".focus";
+  assert.ok(!src.includes(paneFocus), "no pane focus call");
+  assert.ok(!src.includes(agentFocus), "no agent focus call");
 });
 
 test("R132 R133 submit and row click both call go", () => {

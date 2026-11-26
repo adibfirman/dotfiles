@@ -1,15 +1,15 @@
-import test from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { statusWord, runTitle, parseRuns, filterRuns, EMPTY_TEXT } from "../runs.js";
 
-test("R103 runTitle uses the title, else the ticket", () => {
-  assert.equal(runTitle({ title: "Sidebar", ticket: "INTR-1", id: "x" }), "Sidebar");
-  assert.equal(runTitle({ ticket: "INTR-1", id: "x" }), "INTR-1");
-  assert.equal(runTitle({ id: "x" }), "x");
+test("R103 title, else ticket", () => {
+  assert.equal(runTitle({ title: "T", ticket: "K" }), "T");
+  assert.equal(runTitle({ ticket: "K" }), "K");
+  assert.equal(runTitle({ id: "r1" }), "r1");
   assert.equal(runTitle({}), "");
 });
 
-test("R104 statusWord gives the words of the forge-runs mod", () => {
+test("R104 status words", () => {
   assert.equal(statusWord({ old: true, status: "done" }), "Old");
   assert.equal(statusWord({ status: "done" }), "Done");
   assert.equal(statusWord({ status: "stopped" }), "Stopped");
@@ -21,32 +21,33 @@ test("R104 statusWord gives the words of the forge-runs mod", () => {
 });
 
 const runs = [
-  { id: "a", title: "Fix Sidebar Counts" },
-  { id: "b", title: "Add remove command" },
-  { id: "c", title: "Other", ticket: "INTR-9" },
+  { id: "a", title: "Fix Login Bug", ticket: "INTR-1" },
+  { id: "b", title: "Add sidebar", ticket: "INTR-2" },
+  { id: "c", ticket: "INTR-3" },
 ];
 
-test("R105 filterRuns is case insensitive and matches the middle of a title", () => {
-  assert.deepEqual(filterRuns(runs, "sidebar").map((f) => f.id), ["a"]);
-  assert.deepEqual(filterRuns(runs, "REMOVE").map((f) => f.id), ["b"]);
-  assert.deepEqual(filterRuns(runs, "bar c").map((f) => f.id), ["a"]);
+test("R105 filter is case insensitive and matches the middle of a title", () => {
+  assert.deepEqual(filterRuns(runs, "login").map((f) => f.id), ["a"]);
+  assert.deepEqual(filterRuns(runs, "LOGIN").map((f) => f.id), ["a"]);
+  assert.deepEqual(filterRuns(runs, "BAR").map((f) => f.id), ["b"]);
 });
 
-test("R106 empty text returns every run in the same order", () => {
-  assert.deepEqual(filterRuns(runs, ""), runs);
+test("R106 empty text returns all runs in the same order", () => {
+  assert.deepEqual(filterRuns(runs, "").map((f) => f.id), ["a", "b", "c"]);
 });
 
 test("R102 parseRuns keeps order and drops a non-array", () => {
-  assert.deepEqual(parseRuns(JSON.stringify(runs)), runs);
+  assert.deepEqual(parseRuns(JSON.stringify(runs)).map((f) => f.id), ["a", "b", "c"]);
   assert.deepEqual(parseRuns('{"a":1}'), []);
   assert.deepEqual(parseRuns("null"), []);
 });
 
-test("R114 no match gives an empty list", () => {
+test("R114 no match gives []", () => {
   assert.deepEqual(filterRuns(runs, "zzz"), []);
   assert.equal(EMPTY_TEXT, "No forge runs");
 });
 
-test("a run matches by its title, not by its ticket", () => {
-  assert.deepEqual(filterRuns(runs, "INTR-9"), []);
+test("a run with a ticket but a different title matches only by title", () => {
+  assert.deepEqual(filterRuns(runs, "INTR-1"), []);
+  assert.deepEqual(filterRuns(runs, "intr-3").map((f) => f.id), ["c"]);
 });

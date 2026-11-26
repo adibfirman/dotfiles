@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile, appHome, playSound } from "herdr";
-import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, toastArgs } from "./alerts.js";
+import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, runToast, toastArgs } from "./alerts.js";
 import { orphans, branchText, branchLines } from "./spaces.js";
 import { openState, runWindowLayout, queueOpen, dropOpen, claimOpen, isCurrentOpen, releaseOpen } from "./window.js";
 import { rowMark, chatWorking } from "./mark.js";
@@ -319,14 +319,16 @@ export default class ForgeRuns extends View {
     }
   }
 
+  // `ev` is an event from alerts.js: { title, extra, level, sound }. The toast has the event title and a body with the repos and the run title.
   // A click switches to the run's space, else to the active one: every notification needs an action, because
-  // agent-notify sends only those to the system (while Herdr is not in front).
-  // `sound` is "done" or "blocked": it plays after the toast, unless sounds are off in settings.json.
-  tell(f, text, level = "info", action = null, sound = null) {
+  // agent-notify sends only those to the system (while Herdr is not in front). An `action` argument replaces that click.
+  // `ev.sound` is "done" or "blocked": it plays after the toast, unless sounds are off in settings.json.
+  tell(f, ev, action = null) {
     const sp = spaces();
     const space = ownerOf(f, sp, panes()) ?? sp.find((s) => s.active)?.id ?? sp[0]?.id;
-    notify(action ? { title: `${f.title || f.ticket}: ${text}`, level, action } : toastArgs(f, text, level, space));
-    if (sound) this.ding(sound);
+    const args = toastArgs(f, ev, ev.level, space);
+    notify(action ? { ...args, action } : args);
+    if (ev.sound) this.ding(ev.sound);
   }
 
   // Plays a sound when settings.json does not turn sounds off. A read or play error is ignored.
@@ -356,9 +358,9 @@ export default class ForgeRuns extends View {
     for (const f of next) {
       const was = prev.get(f.dir), now = this.prev.get(f.dir);
       if (!was) continue;
-      if (now.needs && !was.needs) this.tell(f, "needs you: open the run window", "error", null, "blocked");
-      if (now.status === "done" && was.status !== "done") this.tell(f, "done, push and create the PR", "success", null, "done");
-      if (now.status === "stopped" && was.status !== "stopped") this.tell(f, "stopped", "error", null, "blocked");
+      if (now.needs && !was.needs) this.tell(f, runToast("needs"));
+      if (now.status === "done" && was.status !== "done") this.tell(f, runToast("done"));
+      if (now.status === "stopped" && was.status !== "stopped") this.tell(f, runToast("stopped"));
     }
   }
 
@@ -384,7 +386,7 @@ export default class ForgeRuns extends View {
       this.noticed.set(f.dir, seen);
       if (seen.has(text)) continue;
       seen.add(text);
-      if (!first) this.tell(f, text, "warning");
+      if (!first) this.tell(f, runToast("notice", text));
     }
     this.dropGone("forge.nodePoll", next);
   }
@@ -409,8 +411,8 @@ export default class ForgeRuns extends View {
     if (first && !saved[f.dir]) return;
     const ends = nodeEnds(prev, snap);
     if (!ends.length) return;
-    const { text, level, sound } = nodeToast(ends, (id) => st.nodes.find((n) => n.id === id)?.title || id);
-    this.tell(f, text, level, null, sound);
+    const ev = nodeToast(ends, (id) => st.nodes.find((n) => n.id === id)?.title || id);
+    this.tell(f, ev);
   }
 
   // Chat turns: a toast and a sound when a run's chat terminal goes to done or blocked. A new terminal gives no alert.
@@ -430,8 +432,7 @@ export default class ForgeRuns extends View {
       if (!this.primed) continue;
       const kind = chatEvent(prev, term.status);
       if (!kind) continue;
-      const { text, level, sound } = chatToast(kind);
-      this.tell(f, text, level, null, sound);
+      this.tell(f, chatToast(kind));
     }
     this.working = working;
     this.dropGone("forge.chatPoll", next);

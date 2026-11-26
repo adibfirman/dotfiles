@@ -1,6 +1,4 @@
-// Pure helpers for the forge picker run list. No imports.
-
-export const EMPTY_TEXT = "No forge runs";
+// forge-picker: pure helpers for the run list. No imports.
 
 // The step names of forge runs, in words for a row.
 // A mod cannot import another mod, so this copy must match `forge-runs/main.js` `statusWord` (R104).
@@ -14,17 +12,22 @@ export function statusWord(f) {
   return STEP_WORD[f.step] ?? "Running";
 }
 
-// The title of a run (R103). The third part only guards an empty value.
-export const runTitle = (f) => f.title || f.ticket || f.id || "";
+// The title of a run row (R103). The projects row shows `f.title || f.ticket`; the third part only guards an empty value.
+export function runTitle(f) {
+  return f.title || f.ticket || f.id || "";
+}
 
-// The runs from the stdout of `forge runs --json`, in the same order (R102).
+// The runs from the stdout of `forge runs --json`, in the same order; `[]` when the text is not an array (R102).
 export function parseRuns(stdout) {
   const runs = JSON.parse(stdout);
   return Array.isArray(runs) ? runs : [];
 }
 
-// The runs whose title has the text, ignoring case. Empty text keeps every run, in order (R105 R106).
+// The runs whose title has the text, in any case; an empty text keeps every run, in order (R105 R106).
 export function filterRuns(runs, text) {
   const needle = text.toLowerCase();
   return runs.filter((f) => runTitle(f).toLowerCase().includes(needle));
 }
+
+// The text of the empty list (R114).
+export const EMPTY_TEXT = "No forge runs";

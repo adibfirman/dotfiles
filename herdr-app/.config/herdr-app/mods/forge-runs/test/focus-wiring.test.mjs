@@ -26,24 +26,27 @@ test("R156 R157 runJob uses the open slot", () => {
 
 test("R139 R140 R172 the open calls pass no focus", () => {
   for (const l of calls) assert.ok(!l.includes("focus"), l);
-  assert.equal(calls.filter((l) => l.includes("timer: true")).length, 1);
-  assert.equal(calls.filter((l) => l.includes("openRunWindow(f)")).length, 2);
-  const opens = calls.filter((l) => l.includes('o.tab ?? "graph"'));
-  assert.equal(opens.length, 2);
+  const timer = calls.filter((l) => l.includes("timer: true"));
+  assert.equal(timer.length, 1);
+  const rows = calls.filter((l) => l.includes("openRunWindow(f)"));
+  assert.equal(rows.length, 2);
+  const picked = calls.filter((l) => l.includes("forge.open") || l.includes("o.tab"));
+  assert.equal(picked.length, 2);
+  for (const l of picked) assert.ok(l.includes('o.tab ?? "graph"'));
 });
 
 test("R174 R183 row uses rowMark and the key holds the chat state", () => {
   assert.ok(main.includes("rowMark(f, this.working.has(f.dir), t)"));
   assert.ok(main.includes("this.working = working"));
-  const key = main.split("\n").find((l) => l.includes("JSON.stringify(next.map"));
-  assert.ok(key.includes("this.working.has(f.dir)]"));
-  const fn = main.slice(main.indexOf("async chatAlerts"));
-  assert.ok(fn.indexOf("chatWorking(term.status)") > fn.indexOf("const term = terminals().find"));
+  const keyLine = main.split("\n").find((l) => l.includes("JSON.stringify(next.map("));
+  assert.ok(keyLine?.includes("this.working.has(f.dir)]"));
+  const chat = main.slice(main.indexOf("async chatAlerts("));
+  assert.ok(chat.indexOf("chatWorking(term.status)") > chat.indexOf("const term = terminals().find"));
 });
 
 test("R175 R177 R178 both rows turn the spinner", () => {
-  const spin = ".when(spin, (e) => e.spin(900))";
-  assert.equal(main.split(spin).length - 1, 2);
-  assert.ok(main.includes(`ico(mark, 14)${spin}`));
-  assert.ok(main.includes(`ico(mark, 12)${spin}`));
+  const turn = ".when(spin, (e) => e.spin(900))";
+  assert.ok(main.includes(`ico(mark, 14)${turn}`));
+  assert.ok(main.includes(`ico(mark, 12)${turn}`));
+  assert.equal(main.split(turn).length - 1, 2);
 });

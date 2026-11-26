@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  nodeEnds, nodeToast, chatEvent, chatToast, toastArgs, soundsEnabled,
+  nodeEnds, nodeToast, chatEvent, chatToast, runToast, toastArgs, soundsEnabled,
+  alertBody, runTitle,
 } from "../alerts.js";
 
 const titleOf = (id) => ({ a: "Alpha", b: "Beta", c: "Gamma" })[id];
@@ -41,28 +42,36 @@ test("nodeEnds: the same snapshot twice gives no end the second time", () => {
   assert.deepEqual(nodeEnds(now, now), []);
 });
 
-test("nodeToast: one done node gives a success toast with the done sound and the node name", () => {
-  const t = nodeToast([{ id: "a", status: "done" }], titleOf);
+test("R189 R197 nodeToast: done gives title Forge done, success, done sound, extra holds the done names", () => {
+  const t = nodeToast([{ id: "a", status: "done" }, { id: "c", status: "done" }], titleOf);
+  assert.equal(t.title, "Forge done");
   assert.equal(t.level, "success");
   assert.equal(t.sound, "done");
-  assert.ok(t.text.includes("Alpha"));
+  assert.equal(t.extra, "Alpha, Gamma");
 });
 
-test("nodeToast: one failed node gives an error toast with the blocked sound", () => {
+test("R190 R198 nodeToast: failed only gives title Forge failed and the failed names as extra", () => {
   const t = nodeToast([{ id: "b", status: "failed" }], titleOf);
+  assert.equal(t.title, "Forge failed");
   assert.equal(t.level, "error");
   assert.equal(t.sound, "blocked");
-  assert.ok(t.text.includes("Beta"));
+  assert.equal(t.extra, "Beta");
 });
 
-test("nodeToast: a mix gives an error toast with the blocked sound and every name", () => {
+test('R199 nodeToast: a mix gives Forge failed and extra "Beta; done: Alpha, Gamma"', () => {
   const t = nodeToast(
     [{ id: "a", status: "done" }, { id: "b", status: "failed" }, { id: "c", status: "done" }],
     titleOf,
   );
+  assert.equal(t.title, "Forge failed");
   assert.equal(t.level, "error");
   assert.equal(t.sound, "blocked");
-  for (const name of ["Alpha", "Beta", "Gamma"]) assert.ok(t.text.includes(name), name);
+  assert.equal(t.extra, "Beta; done: Alpha, Gamma");
+});
+
+test("R201 nodeToast: a node with no title uses its id", () => {
+  const t = nodeToast([{ id: "zz", status: "done" }], titleOf);
+  assert.equal(t.extra, "zz");
 });
 
 test("chatEvent: working to done gives done", () => {
@@ -85,23 +94,77 @@ test("chatEvent: a null prev gives null", () => {
   assert.equal(chatEvent(null, "done"), null);
 });
 
-test("chatToast: done gives the done sound", () => {
-  const t = chatToast("done");
-  assert.equal(t.sound, "done");
-  assert.equal(t.level, "success");
+test("R187 R188 chatToast: exact titles with the old level and sound", () => {
+  const d = chatToast("done");
+  assert.equal(d.title, "Forge chat finished");
+  assert.equal(d.extra, "");
+  assert.equal(d.sound, "done");
+  assert.equal(d.level, "success");
+  const b = chatToast("blocked");
+  assert.equal(b.title, "Forge chat needs you");
+  assert.equal(b.level, "error");
+  assert.equal(b.sound, "blocked");
+  assert.equal(chatToast("idle"), null);
 });
 
-test("chatToast: blocked gives an error toast with the blocked sound", () => {
-  const t = chatToast("blocked");
-  assert.equal(t.level, "error");
-  assert.equal(t.sound, "blocked");
+test("R191 R192 R193 R194 R200 runToast: exact title, level, sound, and extra for each kind", () => {
+  assert.deepEqual(runToast("needs"), { title: "Forge needs you", extra: "", level: "error", sound: "blocked" });
+  assert.deepEqual(runToast("done"), { title: "Forge run done", extra: "", level: "success", sound: "done" });
+  assert.deepEqual(runToast("stopped"), { title: "Forge run stopped", extra: "", level: "error", sound: "blocked" });
+  assert.deepEqual(runToast("notice", "disk full"), {
+    title: "Forge notice", extra: "disk full", level: "warning", sound: null,
+  });
+  assert.equal(runToast("other"), null);
 });
 
-test("toastArgs: the action selects the space and the title starts with the run title", () => {
-  const args = toastArgs({ title: "My run", ticket: "T-1" }, "done: Alpha", "success", "space-7");
+test("R214 R195 no title holds the run title", () => {
+  const f = { title: "My run", repos: [{ name: "dotfiles" }] };
+  const evs = [
+    nodeToast([{ id: "a", status: "done" }], titleOf),
+    nodeToast([{ id: "b", status: "failed" }], titleOf),
+    chatToast("done"),
+    chatToast("blocked"),
+    runToast("needs"),
+    runToast("done"),
+    runToast("stopped"),
+    runToast("notice", "x"),
+  ];
+  for (const ev of evs) {
+    const args = toastArgs(f, ev, ev.level, "s1");
+    assert.ok(!args.title.includes("My run"), args.title);
+    assert.ok(args.body.includes("My run"), args.body);
+  }
+});
+
+test("R202 R203 R204 R215 alertBody: repo names, in order, none without a name", () => {
+  assert.equal(alertBody({ title: "My run", repos: [{ name: "dotfiles" }] }), "dotfiles / My run");
+  assert.equal(alertBody({ title: "My run", repos: [{ name: "a" }, { name: "b" }] }), "a, b / My run");
+  assert.equal(alertBody({ title: "My run" }), "My run");
+  assert.equal(alertBody({ title: "My run", repos: [] }), "My run");
+  assert.equal(alertBody({ title: "My run", repos: [{ name: "" }] }), "My run");
+});
+
+test("R205 R216 runTitle: title wins, else ticket, else id", () => {
+  assert.equal(runTitle({ title: "T", ticket: "K", id: "I" }), "T");
+  assert.equal(runTitle({ ticket: "K", id: "I" }), "K");
+  assert.equal(runTitle({ id: "I" }), "I");
+});
+
+test("R196 R197 R200 body forms: extra follows the run title after a colon", () => {
+  const f = { title: "My run", repos: [{ name: "dotfiles" }] };
+  assert.equal(alertBody(f, "Alpha"), "dotfiles / My run: Alpha");
+});
+
+test("R209 R210 R211 toastArgs: the action selects the space, and the body is the alertBody", () => {
+  const f = { title: "My run", ticket: "T-1", repos: [{ name: "dotfiles" }] };
+  const ev = { title: "Forge done", extra: "Alpha" };
+  const args = toastArgs(f, ev, "success", "space-7");
   assert.equal(args.action.name, "space.select");
   assert.equal(args.action.args.id, "space-7");
-  assert.ok(args.title.startsWith("My run"));
+  assert.equal(args.title, "Forge done");
+  assert.equal(args.level, "success");
+  assert.equal(args.body, alertBody(f, "Alpha"));
+  assert.equal("action" in toastArgs(f, ev, "success", ""), false);
 });
 
 test("soundsEnabled: only sounds.enabled false turns sounds off", () => {
