@@ -277,19 +277,74 @@ export function lineRange(th) {
   return start != null && start !== end ? `Lines ${start}-${end}` : `Line ${end}`;
 }
 
+const LEVELS = { FAILURE: "failure", WARNING: "warning" };
+
+/**
+ * One check annotation as { path, startLine, endLine, level, title, message, check, url }. level is "failure",
+ * "warning", or "notice" (null and unknown values give "notice"). check and url are the check run's name and link.
+ */
+export function annotationOf(a, checkName, checkUrl) {
+  const startLine = a.location?.start?.line ?? 0;
+  return {
+    path: a.path ?? "",
+    startLine,
+    endLine: a.location?.end?.line ?? startLine,
+    level: LEVELS[a.annotationLevel] ?? "notice",
+    title: a.title ?? "",
+    message: a.message ?? "",
+    check: checkName,
+    url: checkUrl,
+  };
+}
+
+/** An annotation's heading: "Check failure on line 5" or "Check warning on lines 5–9". */
+export function annotationHeading(a) {
+  const word = a.level === "failure" ? "failure" : a.level === "warning" ? "warning" : "notice";
+  return `Check ${word} on ${a.startLine === a.endLine ? `line ${a.startLine}` : `lines ${a.startLine}\u2013${a.endLine}`}`;
+}
+
+/**
+ * Annotations split by file: { groups, other }. groups is Map<path, annotation[]> for the paths in files
+ * ([{ path }]). other is [{ path, items }] for the other paths, in first-seen order. Every list is sorted by
+ * startLine, ascending.
+ */
+export function annotationGroups(files, annotations) {
+  const known = new Set((files ?? []).map((f) => f.path));
+  const byLine = (a, b) => a.startLine - b.startLine;
+  const groups = new Map();
+  const rest = new Map();
+  for (const a of annotations ?? []) {
+    const into = known.has(a.path) ? groups : rest;
+    if (!into.has(a.path)) into.set(a.path, []);
+    into.get(a.path).push(a);
+  }
+  for (const list of groups.values()) list.sort(byLine);
+  const other = [...rest].map(([path, items]) => ({ path, items: items.sort(byLine) }));
+  return { groups, other };
+}
+
+/** The most severe level of annotations: "failure", else "warning", else "notice". */
+export function worstLevel(items) {
+  if (items.some((a) => a.level === "failure")) return "failure";
+  return items.some((a) => a.level === "warning") ? "warning" : "notice";
+}
+
 // A GraphQL actor as { author, bot }.
 const person = (a) => ({ author: a?.login ?? "someone", bot: a?.__typename === "Bot" });
 
 /**
- * The detail query's pullRequest node as { checks, commits, commitCount, files, fileCount, pendingReviewers,
- * comments, reviews, threads }. checks carry required and seconds. commits are [{ oid, title, at, author }],
+ * The detail query's pullRequest node as { checks, annotations, commits, commitCount, files, fileCount,
+ * pendingReviewers, comments, reviews, threads }. checks carry required and seconds. annotations are the
+ * annotationOf objects of every check run, in check order. commits are [{ oid, title, at, author }],
  * oldest first. comments are [{ author, bot, at, body }]; reviews add state; threads are
  * [{ path, lines, resolved, hunk, comments }].
  */
 export function detailOf(node) {
   const contexts = node.head?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? [];
+  const annotations = contexts.flatMap((c) => (c.annotations?.nodes ?? []).map((a) => annotationOf(a, c.name, c.detailsUrl ?? null)));
   return {
     checks: contexts.map(check),
+    annotations,
     commits: (node.commitList?.nodes ?? []).map((n) => ({
       oid: n.commit?.oid ?? "", title: n.commit?.messageHeadline ?? "", at: n.commit?.committedDate ?? null,
       author: n.commit?.author?.user?.login ?? n.commit?.author?.name ?? "someone",

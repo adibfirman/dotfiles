@@ -46,7 +46,7 @@ export async function fetchRunPrs(runs) {
 }
 
 /**
- * The detail view's data for one PR: commits, files, checks with run time and the required flag, reviewers asked,
+ * The detail view's data for one PR: commits, files, checks with run time, the required flag, and their annotations, reviewers asked,
  * and the comments, reviews, and code threads of the activity list.
  */
 export async function fetchPrDetail(pr) {
@@ -67,7 +67,8 @@ const DETAIL = `query($owner: String!, $name: String!, $number: Int!) { reposito
   files(first: 100) { nodes { path additions deletions } }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
   head: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
-    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt isRequired(pullRequestNumber: $number) }
+    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt isRequired(pullRequestNumber: $number)
+      annotations(first: 100) { nodes { path location { start { line } end { line } } annotationLevel title message } } }
     ... on StatusContext { context state targetUrl isRequired(pullRequestNumber: $number) }
   } } } } } }
 } } }`;

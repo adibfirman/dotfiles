@@ -1,6 +1,7 @@
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { actionStep, activity, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget } from "../model.js";
+import { actionStep, activity, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -415,4 +416,89 @@ test("restoreView: reset clears open and keeps the rows, local, and details", ()
 test("restoreView: after a reset a cache on files starts on overview", () => {
   assert.equal(restoreView({ ...cached, sub: "files" }, "/runs/a", true).sub, "overview");
   assert.equal(restoreView({ run: "/runs/a" }, "/runs/a", false).sub, "overview");
+});
+
+const rawAnn = (path, level, start, end, extra = {}) => ({
+  path, annotationLevel: level, title: `t${start}`, message: `m${start}`,
+  location: { start: { line: start }, end: { line: end } }, ...extra,
+});
+const annNode = (runs) => ({ head: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: runs } } } }] } });
+const annRun = {
+  name: "sonar", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://sonar.example/run/1",
+  annotations: { nodes: [rawAnn("src/a.go", "FAILURE", 20, 20), rawAnn("src/a.go", null, 5, 8), rawAnn("src/gone.go", "WARNING", 9, 9)] },
+};
+const ctxRun = { context: "ci/status", state: "SUCCESS", targetUrl: "https://ci.example/1" };
+
+test("detailOf: maps the annotations of a check run with the fields of R2", () => {
+  const d = detailOf(annNode([annRun, ctxRun]));
+  assert.equal(d.annotations.length, 3);
+  assert.deepEqual(d.annotations[0], {
+    path: "src/a.go", startLine: 20, endLine: 20, level: "failure", title: "t20", message: "m20",
+    check: "sonar", url: "https://sonar.example/run/1",
+  });
+  assert.equal(d.annotations[2].level, "warning");
+  assert.equal(d.annotations[1].endLine, 8);
+  assert.equal(d.checks.length, 2);
+});
+
+test("annotationOf: a null or unknown level is a notice, a missing field gets a default", () => {
+  assert.equal(detailOf(annNode([annRun])).annotations[1].level, "notice");
+  assert.equal(annotationOf({ annotationLevel: "SOMETHING" }, "c", null).level, "notice");
+  assert.deepEqual(annotationOf({}, "c", null), {
+    path: "", startLine: 0, endLine: 0, level: "notice", title: "", message: "", check: "c", url: null,
+  });
+});
+
+test("detailOf: 100 annotations of one check run all come through", () => {
+  const nodes = Array.from({ length: 100 }, (_, i) => rawAnn("src/a.go", "NOTICE", i + 1, i + 1));
+  assert.equal(detailOf(annNode([{ name: "big", annotations: { nodes } }])).annotations.length, 100);
+});
+
+test("detailOf: a node with no annotations gives an empty list", () => {
+  assert.deepEqual(detailOf(annNode([ctxRun, { name: "unit", conclusion: "SUCCESS" }])).annotations, []);
+  assert.deepEqual(detailOf({}).annotations, []);
+});
+
+test("detailOf: the output is the same after a JSON round trip", () => {
+  const d = detailOf(annNode([annRun, ctxRun]));
+  assert.deepEqual(JSON.parse(JSON.stringify(d)), d);
+});
+
+test("annotationGroups: sorts by start line and puts unknown paths in other", () => {
+  const { annotations } = detailOf(annNode([annRun]));
+  const { groups, other } = annotationGroups([{ path: "src/a.go" }], annotations);
+  assert.deepEqual(groups.get("src/a.go").map((a) => a.startLine), [5, 20]);
+  assert.deepEqual(other.map((o) => [o.path, o.items.length]), [["src/gone.go", 1]]);
+});
+
+test("annotationGroups: other groups by path in first-seen order, sorted by line", () => {
+  const mk = (path, startLine) => ({ path, startLine, endLine: startLine, level: "notice" });
+  const { groups, other } = annotationGroups([], [mk("z", 9), mk("b", 3), mk("z", 2)]);
+  assert.equal(groups.size, 0);
+  assert.deepEqual(other.map((o) => o.path), ["z", "b"]);
+  assert.deepEqual(other[0].items.map((a) => a.startLine), [2, 9]);
+});
+
+test("annotationHeading: three levels, one line and a line range", () => {
+  const h = (level, startLine, endLine) => annotationHeading({ level, startLine, endLine });
+  assert.equal(h("failure", 5, 5), "Check failure on line 5");
+  assert.equal(h("warning", 5, 9), "Check warning on lines 5\u20139");
+  assert.equal(h("notice", 1, 1), "Check notice on line 1");
+});
+
+test("worstLevel: failure beats warning beats notice", () => {
+  const l = (...levels) => levels.map((level) => ({ level }));
+  assert.equal(worstLevel(l("notice", "warning", "failure")), "failure");
+  assert.equal(worstLevel(l("notice", "warning")), "warning");
+  assert.equal(worstLevel(l("notice")), "notice");
+});
+
+test("github.js: annotations only in the detail query, and no new GraphQL call", () => {
+  const src = readFileSync(new URL("../github.js", import.meta.url), "utf8");
+  const fragment = src.slice(src.indexOf("const FRAGMENT"), src.indexOf("async function gh"));
+  assert.ok(fragment.length > 0);
+  assert.ok(!fragment.includes("annotations"));
+  const detail = src.slice(src.indexOf("const DETAIL"));
+  assert.equal(detail.split("annotations(first: 100)").length - 1, 1);
+  assert.equal(src.split('"api", "graphql"').length - 1, 3);
 });

@@ -10,7 +10,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
-import { activity, ago, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList } from "./model.js";
+import { activity, ago, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
 import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -639,13 +639,44 @@ export default class Prs extends View {
 
   files(t, body, pr, d, key) {
     if (!d) return this.pending(t, body, key);
+    // A cache from before annotations existed has no `annotations`.
+    const anns = d.annotations ?? [];
+    const { groups, other } = annotationGroups(d.files, anns);
     body.child(h_flex().gap(8).text_size(11.5)
         .child(div().text_color(t.dim).child(`${d.fileCount} file${d.fileCount === 1 ? "" : "s"}`))
-        .child(div().text_color(t.done).child(`+${pr.additions}`)).child(div().text_color(t.blocked).child(`−${pr.deletions}`)))
-      .children(d.files.map((f, i) => h_flex().id(`file-${i}`).gap(6).py(2).text_size(11.5)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(f.path))
-        .child(div().text_color(t.done).child(`+${f.additions}`)).child(div().text_color(t.blocked).child(`−${f.deletions}`))))
+        .child(div().text_color(t.done).child(`+${pr.additions}`)).child(div().text_color(t.blocked).child(`−${pr.deletions}`))
+        .when(anns.length > 0, (e) => e.child(div().text_color(t.dim).child(`${anns.length} annotation${anns.length === 1 ? "" : "s"}`))))
+      .children(d.files.map((f, i) => {
+        const list = groups.get(f.path);
+        return v_flex().id(`file-${i}`).min_w(0)
+          .child(h_flex().gap(6).py(2).text_size(11.5)
+            .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(f.path))
+            .when(Boolean(list), (e) => e.child(div().flex_none().text_color(this.levelColor(t, worstLevel(list))).child(String(list.length))))
+            .child(div().text_color(t.done).child(`+${f.additions}`)).child(div().text_color(t.blocked).child(`−${f.deletions}`)))
+          .when(Boolean(list), (e) => e.child(v_flex().gap(6).pb(6).children(list.map((a, j) => this.annotationBox(t, a, `file-${i}-ann-${j}`)))));
+      }))
+      .when(other.length > 0, (e) => e.child(div().pt(6).text_size(11.5).text_color(t.dim).child("Other annotations"))
+        .children(other.map(({ path, items }, i) => v_flex().id(`other-${i}`).gap(6).min_w(0)
+          .child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(path))
+          .children(items.map((a, j) => this.annotationBox(t, a, `other-${i}-ann-${j}`))))))
       .when(d.fileCount > d.files.length, (e) => e.child(div().text_size(11).text_color(t.dim).child(`Showing ${d.files.length} of ${d.fileCount}. The rest are on GitHub.`)));
+  }
+
+  levelColor(t, level) {
+    return level === "failure" ? t.blocked : level === "warning" ? t.working : t.dim;
+  }
+
+  // One check annotation: its heading, title, full message (plain text, wrapped), the check name, and a link to the
+  // check run (https only).
+  annotationBox(t, a, id) {
+    const c = this.levelColor(t, a.level);
+    return v_flex().id(id).min_w(0).gap(4).p(8).rounded(4).border_1().border_color(c).text_size(11.5)
+      .child(div().font_semibold().text_color(c).child(annotationHeading(a)))
+      .when(Boolean(a.title), (e) => e.child(div().font_semibold().child(a.title)))
+      .child(div().min_w(0).whitespace_normal().child(a.message))
+      .child(div().text_size(11).text_color(t.dim).child(a.check))
+      .when(/^https:\/\//i.test(a.url ?? ""), (e) => e.child(div().id(`${id}-details`).text_size(11).text_color(t.accent).cursor_pointer()
+        .on_click(() => this.openUrl(a.url)).child("View details")));
   }
 
   // Progress, only before a PR: the push and the draft PR to come. A clicked Push or Create PR shows as its step
