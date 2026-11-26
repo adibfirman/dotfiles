@@ -5,11 +5,20 @@ import assert from "node:assert/strict";
 const main = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 const calls = main.split("\n").filter((l) => l.includes("openRunWindow(") && !l.includes("function openRunWindow"));
 
-test("R132 R138 main.js calls pane.focus with the focus target after setShared forge.window", () => {
+test("R132 R138 R154 main.js focuses the chat from focusLater, after the window shows", () => {
   assert.ok(main.includes("focusTarget(job, term)"));
-  const call = 'run("pane.focus", { terminal: ft })';
-  assert.ok(main.includes(call));
-  assert.ok(main.indexOf(call) > main.indexOf('setShared("forge.window"'));
+  assert.ok(main.includes("focusLater(f.dir, ft)"));
+  assert.ok(main.includes('run("pane.focus", { terminal })'));
+  assert.ok(main.includes('focusStillValid(shared("forge.window"), dir, terminal)'));
+  assert.ok(main.indexOf("focusLater(f.dir, ft)") > main.indexOf('setShared("forge.window"'));
+  assert.ok(main.indexOf("focusStillValid(") < main.indexOf('run("pane.focus"'));
+});
+
+test("R156 R157 runJob uses the open slot", () => {
+  assert.ok(main.includes("claimOpen(slot"));
+  assert.ok(main.includes("releaseOpen(slot, gen)"));
+  assert.ok(main.includes("isCurrentOpen(slot, gen)"));
+  assert.ok(!main.includes("let opening"));
 });
 
 test("R139 R140 only the forge.open handlers pass a focus", () => {

@@ -18,7 +18,7 @@ for (const file of files) {
 }
 
 test("R98 mod.json overlay equals omarchy-picker", () => {
-  const read = (dir) =>
-    JSON.parse(fs.readFileSync(path.join(mods, dir, "mod.json"), "utf8"));
+  const read = (name) =>
+    JSON.parse(fs.readFileSync(path.join(mods, name, "mod.json"), "utf8"));
   assert.deepEqual(read("forge-picker").overlay, read("omarchy-picker").overlay);
 });

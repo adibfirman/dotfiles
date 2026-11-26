@@ -41,3 +41,24 @@ export const openFocus = (o) => (o?.focus === "chat" ? "chat" : null);
 
 // The terminal to focus after a window open: only a picker job (focus "chat", not a follow timer) with a live terminal.
 export const focusTarget = (job, term) => (job?.focus === "chat" && job.timer !== true && term ? term : null);
+
+// How long an open may stay busy before a new open takes over its slot, in milliseconds.
+export const OPEN_LIMIT_MS = 10_000;
+
+// Claim the open slot. A free slot, or a slot busy for longer than OPEN_LIMIT_MS, is claimed with a new generation.
+export function claimOpen(slot, now) {
+  if (!slot.busy || (slot.at != null && now - slot.at > OPEN_LIMIT_MS)) return { slot: { busy: true, gen: slot.gen + 1, at: now }, go: true };
+  return { slot, go: false };
+}
+
+// True when the open with this generation still owns the slot.
+export const isCurrentOpen = (slot, gen) => slot.gen === gen;
+
+// Free the slot at the end of an open. A late finish of an older generation frees nothing.
+export function releaseOpen(slot, gen) {
+  if (gen !== slot.gen) return slot;
+  return { busy: false, gen: slot.gen, at: null };
+}
+
+// True when the shown window still holds this run and this terminal, so a focus call may go on.
+export const focusStillValid = (win, dir, term) => Boolean(term) && win?.run === dir && win.terminal === term;

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { actionStep, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget } from "../model.js";
+import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, actionStep, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -578,4 +578,25 @@ test("github.js: annotations only in the detail query, and no new GraphQL call",
   const detail = src.slice(src.indexOf("const DETAIL"));
   assert.equal(detail.split("annotations(first: 100)").length - 1, 1);
   assert.equal(src.split('"api", "graphql"').length - 1, 3);
+});
+
+test("R159 R169 busyLive: no time field is not a lock", () => {
+  assert.equal(busyLive({ run: "/r", label: "push" }, 5000), false);
+  assert.equal(busyLive(null), false);
+});
+
+test("R160 R169 busyLive: a fresh lock is live", () => {
+  assert.equal(busyLive({ run: "/r", label: "push", at: 1000 }, 1000 + BUSY_STALE_MS), true);
+});
+
+test("R162 R169 busyLive: an older lock is released", () => {
+  assert.equal(busyLive({ run: "/r", label: "push", at: 1000 }, 1000 + BUSY_STALE_MS + 1), false);
+});
+
+test("R165 R169 busyLive: the check ignores the run, so the caller compares run", () => {
+  assert.equal(busyLive({ run: "/other", label: "push", at: 1000 }, 2000), true);
+});
+
+test("R162 beat is shorter than stale", () => {
+  assert.ok(BUSY_BEAT_MS * 2 < BUSY_STALE_MS);
 });

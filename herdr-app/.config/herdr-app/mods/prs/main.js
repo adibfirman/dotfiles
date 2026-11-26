@@ -10,7 +10,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
-import { activity, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
+import { BUSY_BEAT_MS, activity, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
 import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -64,6 +64,7 @@ export default class Prs extends View {
     if (this.run && shared("prs.busy")?.run === this.run) setShared("prs.busy", null);
     if (!this.run) return;
     cx.timer.every(REFRESH_MS, (cx) => this.refresh(cx));
+    cx.timer.every(BUSY_BEAT_MS, () => this.beat());
     this.refresh(cx);
   }
 
@@ -224,12 +225,18 @@ export default class Prs extends View {
     exec(host().platform === "linux" ? "xdg-open" : "open", [url]);
   }
 
-  // One action at a time. shared "prs.busy" = { run, label } while it runs: the window's tabs lock, because a tab
+  // A running task writes `at` again, so the forge window can tell a live lock from one left by a cancelled task.
+  beat() {
+    if (!this.busy) return;
+    setShared("prs.busy", { run: this.run, label: this.busy, at: Date.now() });
+  }
+
+  // One action at a time. shared "prs.busy" = { run, label, at } while it runs: the window's tabs lock, because a tab
   // switch closes this copy, and herdr cancels a closed copy's unfinished task (a Create PR could stop after the push).
   task(cx, label, work) {
     if (this.busy) return;
     this.busy = label;
-    setShared("prs.busy", { run: this.run, label });
+    setShared("prs.busy", { run: this.run, label, at: Date.now() });
     cx.notify();
     cx.spawn(async (cx) => {
       let res;

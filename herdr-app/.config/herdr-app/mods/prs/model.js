@@ -1,6 +1,16 @@
 // Pure PR logic for the prs mod: no herdr imports, so `node --test` can load it.
 // The state rules follow herdr/.config/herdr/scripts/sync-all-pr-worktree-labels.
 
+// The running view writes `at` of `prs.busy` again every BUSY_BEAT_MS. A lock with no `at`, or older than
+// BUSY_STALE_MS, counts as released. Both values are below the 15 s of R162 and R163, so the shared value clears in time.
+export const BUSY_BEAT_MS = 4000;
+export const BUSY_STALE_MS = 10_000;
+
+/** True when the `prs.busy` value is a live lock: it has a number `at` that is not older than BUSY_STALE_MS. */
+export function busyLive(busy, now = Date.now()) {
+  return Boolean(busy) && typeof busy.at === "number" && now - busy.at <= BUSY_STALE_MS;
+}
+
 // CANCELLED is not a failure: a newer run often cancels the old one.
 const FAILED_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"]);
 const FAILED_STATES = new Set(["FAILURE", "ERROR"]);

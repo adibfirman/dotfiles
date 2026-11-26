@@ -12,7 +12,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile, appHome, playSound } from "herdr";
 import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, toastArgs } from "./alerts.js";
 import { orphans, branchText, branchLines } from "./spaces.js";
-import { openState, runWindowLayout, queueOpen, dropOpen, openFocus, focusTarget } from "./window.js";
+import { openState, runWindowLayout, queueOpen, dropOpen, openFocus, focusTarget, claimOpen, isCurrentOpen, releaseOpen, focusStillValid } from "./window.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -59,8 +59,10 @@ async function chatTerminal(f) {
 // for the newest). A tab click is handled inside the run window and opens no window. Nothing here waits on a shell call: the window shows at once,
 // and each mod in it loads its own data.
 // Only one window opens at a time. A call that comes while one is opening is kept (a timer job never replaces a waiting
-// job, a user job does). Each job carries the close mark of its request: a window closed since then drops it.
-let opening = false;
+// job, a user job does). An open that has not finished after 10 s no longer blocks later opens (R156).
+// Each job carries the close mark of its request: a window closed since then drops it.
+let slot = { busy: false, gen: 0, at: null };
+let viewCx = null;
 let pendingOpen = null;
 
 function openRunWindow(f, tab, opts = {}) {
@@ -68,22 +70,42 @@ function openRunWindow(f, tab, opts = {}) {
 }
 
 async function runJob(job) {
-  if (opening) {
+  const c = claimOpen(slot, Date.now());
+  if (!c.go) {
     pendingOpen = queueOpen(pendingOpen, job);
     return;
   }
-  opening = true;
+  slot = c.slot;
+  const gen = slot.gen;
   try {
-    await openRunWindowNow(job);
+    await openRunWindowNow(job, gen);
   } finally {
-    opening = false;
-    const next = pendingOpen;
-    pendingOpen = null;
-    if (next) runJob(next);
+    // A stuck open that finishes late was taken over: it frees nothing (R157).
+    if (isCurrentOpen(slot, gen)) {
+      slot = releaseOpen(slot, gen);
+      const next = pendingOpen;
+      pendingOpen = null;
+      if (next) runJob(next);
+    }
   }
 }
 
-async function openRunWindowNow(job) {
+// The window block shows only after openOverlay returns, so the focus waits a short time and runs only when
+// forge.window still shows the picked run and terminal (D77, R150 R154).
+function focusLater(dir, terminal) {
+  const go = () => {
+    if (!focusStillValid(shared("forge.window"), dir, terminal)) return;
+    try {
+      run("pane.focus", { terminal });
+    } catch {
+      // a host error must not reach the open flow
+    }
+  };
+  if (viewCx) viewCx.timer.after(300, go);
+  else go();
+}
+
+async function openRunWindowNow(job, gen) {
   const { f } = job;
   const win0 = shared("forge.window");
   if (dropOpen(job, shared("forge.closed"), win0)) return;
@@ -93,14 +115,15 @@ async function openRunWindowNow(job) {
   const term = await chatTerminal(f);
   // A close during the wait above drops this open.
   if (dropOpen({ mark: job.mark }, shared("forge.closed"), null)) return;
+  // a stuck open that finishes late must not open a window (R157)
+  if (!isCurrentOpen(slot, gen)) return;
   // A round click or a tab click made during the wait is kept: read the window again.
   ({ tb, round } = openState(shared("forge.window"), f.dir, job.tab));
   const win = runWindowLayout({ f, tb, term, title });
   // Herdr replaces a window with the same key in its place, so a chat change needs no close first.
   const id = openOverlay({ kind: "window", key: "forge-run-window", width: 0.9, height: 0.88, layout: win });
   setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round });
-  // The chat terminal is a host block: pane.focus is the API that moves the keyboard to it.
-  const ft = focusTarget(job, term); if (ft) run("pane.focus", { terminal: ft });
+  const ft = focusTarget(job, term); if (ft) focusLater(f.dir, ft);
 }
 
 // Closes the run window like its ×: forge.lastWindow keeps the run and the tab, and a cleared forge.window stops
@@ -173,6 +196,7 @@ const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
 export default class ForgeRuns extends View {
   init(_props, cx) {
+    viewCx = cx;
     this.forge = [];
     this.renaming = null; // the run folder whose row shows the title box (Rename)
     this.renameIn = InputState.new({ placeholder: "Title" });

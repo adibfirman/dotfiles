@@ -20,6 +20,7 @@ import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared,
 import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutGraph, subLine, statusWords, cap, fenced, hardBreaks, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
 // Copies of ../prs and ../forge-refs: Herdr loads no file outside the mod folder. Edit the source, then copy (test/copies.test.mjs).
 import Prs from "./prs/main.js";
+import { busyLive } from "./prs/model.js";
 import Refs from "./forge-refs/main.js";
 import { tabClick, tabName, rightChange } from "./tabs.js";
 import { chatLabel } from "./chat.js";
@@ -98,6 +99,8 @@ export default class ForgeWindow extends View {
     if (p.part === "right") {
       this.tab = tabName(p.tab);
       this.entity = this.make(cx, this.tab, false);
+      this.releaseStaleLock(p.run);
+      cx.timer.every(4000, (cx) => { this.releaseStaleLock(p.run); cx.notify(); });
       return;
     }
     if (p.run && DATA_PARTS.has(p.part)) this.st = keptStatus(shared("forge.status"), p.run, shownRound(p));
@@ -365,18 +368,25 @@ export default class ForgeWindow extends View {
 
   // The three tabs. A Push or Create PR (shared "prs.busy") or an Add reference (shared "refs.busy") of this run locks the
   // switch: a switch would close it mid-way. Only a busy job of this run counts. A refs.busy older than 180 s (or with
-  // no time, from before the time was kept) is a lock left by a quit app, so it does not count.
+  // no time, from before the time was kept) is a lock left by a quit app, so it does not count. A prs.busy with no `at`
+  // or older than 10 s is a lock left by a cancelled task, so it does not count either.
   right(t, p) {
     return v_flex().id("fw-right").size_full().min_h(0).gap(6)
       .child(div().h(32).flex_none().child(this.tabs(t, p)))
       .child(div().id("fw-panel").flex_1().min_h(0).rounded(8).border_1().border_color(t.border).bg(t.background).overflow_hidden().child(this.entity));
   }
 
+  // D83: the shared value goes, not only the tab check. It touches only the lock of its own run.
+  releaseStaleLock(run) {
+    const cur = shared("prs.busy");
+    if (cur && cur.run === run && !busyLive(cur, Date.now())) setShared("prs.busy", null);
+  }
+
   tabs(t, p) {
     const tab = this.tab;
     const refsBusy = shared("refs.busy");
     const refsLive = Boolean(refsBusy?.at) && Date.now() - refsBusy.at <= 180_000;
-    const busy = [shared("prs.busy"), refsLive ? refsBusy : null].find((x) => x?.run === p.run);
+    const busy = [busyLive(shared("prs.busy"), Date.now()) ? shared("prs.busy") : null, refsLive ? refsBusy : null].find((x) => x?.run === p.run);
     const locked = busy ? busy.label : null;
     const cache = shared("prs.cache");
     const prOpen = cache?.run === p.run && Boolean(cache.open);

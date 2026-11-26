@@ -4,9 +4,6 @@ export const EMPTY_TEXT = "No forge runs";
 
 // The step names of forge runs, in words for a row.
 // A mod cannot import another mod, so this copy must match `forge-runs/main.js` `statusWord` (R104).
-// A mod cannot import another mod, so this copy must match statusWord in forge-runs/main.js (R104).
-// A mod cannot import another mod, so STEP_WORD and statusWord are a copy.
-// They must match statusWord in forge-runs/main.js (R104).
 export const STEP_WORD = { explore: "Explore", prove: "Prove", plan: "Plan", execute: "Execute" };
 
 // The status in words for a row: Old for an old run, the step while it runs, Done, Stopped.

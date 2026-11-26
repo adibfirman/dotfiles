@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tabOf, openState, runWindowLayout, queueOpen, dropOpen, focusTarget, openFocus } from "../window.js";
+import { tabOf, openState, runWindowLayout, queueOpen, dropOpen, focusTarget, openFocus, OPEN_LIMIT_MS, claimOpen, isCurrentOpen, releaseOpen, focusStillValid } from "../window.js";
 
 const f = { dir: "/runs/a", worktree: "/wt", old: false };
 // The right block of a layout: column > row > right block.
@@ -122,4 +122,49 @@ test("R139 openFocus: only focus chat counts", () => {
 test("R135 focusTarget returns the given terminal only", () => {
   assert.equal(focusTarget({ focus: "chat" }, "t7"), "t7");
   assert.equal(focusTarget({ focus: "chat" }, "t1g"), "t1g");
+});
+
+test("R156 R158 claimOpen: a fresh slot is claimed", () => {
+  const r = claimOpen({ busy: false, gen: 0, at: null }, 1000);
+  assert.equal(r.go, true);
+  assert.equal(r.slot.gen, 1);
+  assert.equal(r.slot.busy, true);
+});
+
+test("R156 claimOpen: a busy slot under 10 s is not claimed", () => {
+  const slot = { busy: true, gen: 1, at: 1000 };
+  const r = claimOpen(slot, 1000 + OPEN_LIMIT_MS);
+  assert.equal(r.go, false);
+  assert.equal(r.slot, slot);
+});
+
+test("R156 R158 claimOpen: a busy slot over 10 s is taken over", () => {
+  const r = claimOpen({ busy: true, gen: 1, at: 1000 }, 1000 + OPEN_LIMIT_MS + 1);
+  assert.equal(r.go, true);
+  assert.equal(r.slot.gen, 2);
+});
+
+test("R157 R158 releaseOpen: the late finish of a stuck open frees nothing", () => {
+  const { slot } = claimOpen({ busy: true, gen: 1, at: 1000 }, 1000 + OPEN_LIMIT_MS + 1);
+  assert.equal(releaseOpen(slot, 1), slot);
+  assert.equal(releaseOpen(slot, 1).busy, true);
+  assert.equal(isCurrentOpen(slot, 1), false);
+  assert.equal(isCurrentOpen(slot, 2), true);
+  assert.equal(releaseOpen(slot, 2).busy, false);
+});
+
+test("R155 releaseOpen: a normal finish frees the slot", () => {
+  const { slot } = claimOpen({ busy: false, gen: 0, at: null }, 1000);
+  const freed = releaseOpen(slot, 1);
+  assert.equal(freed.busy, false);
+  assert.equal(claimOpen(freed, 1001).go, true);
+});
+
+test("R154 focusStillValid", () => {
+  const win = { run: "/runs/a", terminal: "t7" };
+  assert.equal(focusStillValid(win, "/runs/a", "t7"), true);
+  assert.equal(focusStillValid(win, "/runs/b", "t7"), false);
+  assert.equal(focusStillValid(win, "/runs/a", "t8"), false);
+  assert.equal(focusStillValid(null, "/runs/a", "t7"), false);
+  assert.equal(focusStillValid(win, "/runs/a", null), false);
 });
