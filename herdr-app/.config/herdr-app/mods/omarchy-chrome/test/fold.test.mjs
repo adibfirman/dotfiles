@@ -49,3 +49,7 @@ test("R12 narrow gives restore ops for folded blocks", () => {
   const sizes = { ...open, spaces: { px: FOLDED_PX } };
   assert.deepEqual(heightOps(sizes, { spaces: true }, true), [{ id: "spaces", weight: 2 }]);
 });
+
+test("R57 folded height leaves equal space above and below the header row", () => {
+  assert.equal(FOLDED_PX, 2 + 10 + 26 + 10 + 2);
+});

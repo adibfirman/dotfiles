@@ -531,11 +531,14 @@ export default class ForgeRuns extends View {
       .child(svg("mods/omarchy-chrome/plus.svg").size(14));
     const st = shared("sidebar.folded") ?? {};
     const folded = !collapsed && st.runs === true;
-    const flip = () => {
+    const flip = (_e, cx) => {
       const next = { ...st };
       if (folded) delete next.runs;
       else next.runs = true;
       setShared("sidebar.folded", next);
+      // Resize the runs pane now, with the same sizes that omarchy-chrome/fold.js uses, so the click redraws at once.
+      run("layout.resize", next.runs ? { id: "runs", px: 50 } : { id: "runs", weight: 1 });
+      cx?.notify();
     };
     return v_flex().size_full().min_h(0).bg(t.chrome).pt(10).text_size(12)
       .child(h_flex().id("runs-head").h(26).flex_none().when(collapsed, (el) => el.justify_center()).when(!collapsed, (el) => el.pl(18).pr(10).justify_between().cursor_pointer().on_click(flip)).items_center().text_size(11).text_color(t.dim)

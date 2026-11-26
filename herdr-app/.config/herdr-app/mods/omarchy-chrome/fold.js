@@ -2,7 +2,7 @@
 
 export const FOLD_KEY = "sidebar.folded";
 export const SECTIONS = { spaces: 2, runs: 1, reviews: 1, agents: 2 };
-export const FOLDED_PX = 40;
+export const FOLDED_PX = 50;
 
 export const isFolded = (state, id, narrow) => !narrow && state?.[id] === true;
 

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -306,5 +305,3 @@ func (e Env) executeRemove(run store.Run, plan removePlan, force bool, out io.Wr
 	fmt.Fprintf(out, "removed run %s\n", run.ID)
 	return nil
 }
-
-var _ = json.Marshal

@@ -672,11 +672,14 @@ export default class Spaces extends View {
     if (changed) setShared("space.colors", kept);
     const st = shared("sidebar.folded") ?? {};
     const folded = !collapsed && st.spaces === true;
-    const flip = () => {
+    const flip = (_e, cx) => {
       const next = { ...st };
       if (folded) delete next.spaces;
       else next.spaces = true;
       setShared("sidebar.folded", next);
+      // Same values as FOLDED_PX and SECTIONS.spaces in omarchy-chrome/fold.js (mods do not import across folders).
+      run("layout.resize", next.spaces ? { id: "spaces", px: 50 } : { id: "spaces", weight: 2 });
+      cx?.notify();
     };
     const head = h_flex().id("spaces-head").h(26).flex_none().when(collapsed, el => el.justify_center()).when(!collapsed, el => el.pl(18).pr(10).justify_between().cursor_pointer().on_click(flip)).items_center().text_size(11).text_color(t.dim)
       .when(!collapsed, el => el.child(h_flex().items_center().gap(6)

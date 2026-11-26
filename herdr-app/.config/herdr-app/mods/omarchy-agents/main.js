@@ -4,6 +4,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, home } from "herdr";
+import { headerCount } from "./count.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -620,11 +621,14 @@ export default class Agents extends View {
 
     const st = shared("sidebar.folded") ?? {};
     const folded = !collapsed && st.agents === true;
-    const flip = () => {
+    const flip = (_e, cx) => {
       const next = { ...st };
       if (folded) delete next.agents;
       else next.agents = true;
       setShared("sidebar.folded", next);
+      // Same sizes as syncFolds in omarchy-chrome/fold.js, sent now so the click redraws at once.
+      run("layout.resize", next.agents ? { id: "agents", px: 50 } : { id: "agents", weight: 2 });
+      cx?.notify();
     };
 
     return v_flex()
@@ -650,7 +654,7 @@ export default class Agents extends View {
                 .items_center()
                 .gap(6)
                 .child(svg(`mods/omarchy-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim))
-                .child(div().text_size(11).text_color(t.dim).child(`agents ${list.length}`)),
+                .child(div().text_size(11).text_color(t.dim).child(`agents ${headerCount(list, forgeGroups)}`)),
             )
             .child(
               div()

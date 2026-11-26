@@ -6,7 +6,7 @@
 // The sidebar and the window read one value, currentBoard().
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, openOverlay, shared, setShared, layout, props } from "herdr";
+import { theme, openOverlay, run, shared, setShared, layout, props } from "herdr";
 import { BoardView } from "./board-view.js";
 import { SettingsView } from "./settings-view.js";
 import { startEngine } from "./engine.js";
@@ -95,11 +95,14 @@ export default class PrReview extends View {
     const groups = visibleGroups(groupCards(cards));
     const st = shared("sidebar.folded") ?? {};
     const folded = !collapsed && st.reviews === true;
-    const toggleFold = () => {
+    const toggleFold = (_e, cx) => {
       const next = { ...st };
       if (folded) delete next.reviews;
       else next.reviews = true;
       setShared("sidebar.folded", next);
+      // Resize the Reviews section at once, as omarchy-chrome/fold.js does for the other sections.
+      run("layout.resize", next.reviews ? { id: "reviews", px: 50 } : { id: "reviews", weight: 1 });
+      cx?.notify();
     };
     const review = h_flex().id("reviews-open").h(26).items_center().gap(6).cursor_pointer().text_size(11).text_color(t.dim)
       .hover((s) => s.text_color(t.foreground)).tooltip("Open the review board").on_click((_e, cx) => { cx.stop_propagation(); this.openBoard(); })
