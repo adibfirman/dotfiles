@@ -7,6 +7,6 @@
   "minimum_contrast": 1,
   "font_size": 12,
   "font": "Kode Mono SemiBold",
-  "follow_desktop_wallpaper": false,
+  "follow_desktop_wallpaper": true,
   "ui_font": "CaskaydiaCove Nerd Font Mono"
 }

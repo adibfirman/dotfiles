@@ -75,7 +75,7 @@
                 "mod": "omarchy-spaces"
               },
               "size": {
-                "weight": 2
+                "px": 50
               },
               "min": 40,
               "background": "chrome",
@@ -91,7 +91,7 @@
                 "mod": "forge-runs"
               },
               "size": {
-                "weight": 1
+                "px": 50
               },
               "min": 40,
               "background": "chrome",
@@ -107,7 +107,7 @@
                 "mod": "pr-review"
               },
               "size": {
-                "weight": 1
+                "px": 40
               },
               "min": 40,
               "background": "chrome",
@@ -123,7 +123,7 @@
                 "mod": "omarchy-agents"
               },
               "size": {
-                "weight": 2
+                "px": 50
               },
               "min": 40,
               "background": "chrome",
@@ -152,7 +152,7 @@
             }
           ],
           "size": {
-            "px": 365
+            "px": 316
           },
           "min": 44,
           "max": 480,
@@ -270,6 +270,7 @@
                   },
                   "min": 280,
                   "max": 900,
+                  "hidden": true,
                   "background": "chrome",
                   "border": {
                     "width": 2,
@@ -300,12 +301,12 @@
     }
   ],
   "background": {
-    "image": "backgrounds/omarchy/catppuccin-frappe/1-totoro.webp",
+    "image": "backgrounds/desktop/current-c3f1cd94d74f57715470e6a0fb94aa47952c45d0508b9654f666b6a1555b3a5a.png",
     "fit": "cover"
   },
   "theme": {
     "light": "catppuccin-latte",
-    "dark": "catppuccin-frappe"
+    "dark": "atom-one-dark"
   },
   "terminal_padding": [
     6,
