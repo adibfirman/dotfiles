@@ -456,7 +456,7 @@ export default class Prs extends View {
     } catch {
       // a failing call hides the worktree target
     }
-    const target = goTarget(shared("forge.runs"), spaceList, this.run, worktreeList(l, fr, pr?.repo ?? fr?.repo ?? null), pr?.repo ?? null, pr?.head ?? null, paneList);
+    const target = goTarget(shared("forge.runs"), spaceList, this.run, worktreeList(l, fr, pr?.repo ?? fr?.repo ?? null), pr?.repo ?? null, pr?.head ?? null, paneList, pr ? null : (fr?.worktree ? { path: fr.worktree, branch: fr.branch ?? null } : null));
     return v_flex().size_full().min_h(0)
       .child(h_flex().h(40).flex_none().px(12).items_center().justify_between().border_b(1).border_color(t.border)
         .child(h_flex().id("prs-back").gap(2).items_center().text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))

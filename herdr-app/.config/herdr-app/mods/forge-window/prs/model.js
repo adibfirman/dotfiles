@@ -533,6 +533,24 @@ export function worktreeSpace(spaceList, paneList, path) {
   return null;
 }
 
+/** The commands a click on a worktree runs: select the open space (then tab, pane), else a new space on path. */
+function worktreeCommands(open, path) {
+  return open
+    ? [["space.select", { id: open.space }], ...(open.tab ? [["tab.select", { id: open.tab }]] : []), ...(open.pane ? [["pane.focus", { pane: open.pane }]] : [])]
+    : [["space.new", { folder: path, machine: "" }]];
+}
+
+/**
+ * The worktree target of a folder path, as { kind: "worktree", path, branch, space, tab, pane, tooltip, commands }
+ * (see worktreeTarget). branch only names the tooltip (null when missing; the tooltip then shows the last path
+ * part). It reads no repo, no head, and no forge.runs. Returns null when path is empty.
+ */
+export function pathTarget(path, branch, spaceList, paneList) {
+  if (!path) return null;
+  const open = worktreeSpace(spaceList, paneList, path);
+  return { kind: "worktree", path, branch: branch ?? null, space: open?.space ?? null, tab: open?.tab ?? null, pane: open?.pane ?? null, tooltip: "Go to worktree " + (branch || path.split("/").filter(Boolean).pop()), commands: worktreeCommands(open, path) };
+}
+
 /**
  * The worktree of a PR's head branch as { kind: "worktree", path, branch, space, tab, pane, tooltip, commands }.
  * worktrees is [{ repo, path, branch }] (repo is the repo name). repo is the PR repo (owner/name or name); head is
@@ -548,19 +566,18 @@ export function worktreeTarget(worktrees, repo, head, spaceList, paneList) {
   const w = worktrees.find((x) => x.repo === name && x.branch === head);
   if (!w) return null;
   const open = worktreeSpace(spaceList, paneList, w.path);
-  const commands = open
-    ? [["space.select", { id: open.space }], ...(open.tab ? [["tab.select", { id: open.tab }]] : []), ...(open.pane ? [["pane.focus", { pane: open.pane }]] : [])]
-    : [["space.new", { folder: w.path, machine: "" }]];
-  return { kind: "worktree", path: w.path, branch: w.branch, space: open?.space ?? null, tab: open?.tab ?? null, pane: open?.pane ?? null, tooltip: `Go to worktree ${w.branch}`, commands };
+  return { kind: "worktree", path: w.path, branch: w.branch, space: open?.space ?? null, tab: open?.tab ?? null, pane: open?.pane ?? null, tooltip: `Go to worktree ${w.branch}`, commands: worktreeCommands(open, w.path) };
 }
 
 /**
  * Where the PR detail header's go link leads: the worktree of the PR's head branch (see worktreeTarget), else the
- * run's space (kind "space", with its space.select command), else null.
+ * worktree of local ({ path, branch } or null, see pathTarget) when it has a path, else the run's space (kind
+ * "space", with its space.select command), else null.
  */
-export function goTarget(runs, spaceList, dir, worktrees, repo, head, paneList) {
+export function goTarget(runs, spaceList, dir, worktrees, repo, head, paneList, local) {
   const wt = worktreeTarget(worktrees, repo, head, spaceList, paneList);
   if (wt) return wt;
+  if (local?.path) return pathTarget(local.path, local.branch, spaceList, paneList);
   const sp = spaceTarget(runs, spaceList, dir);
   return sp ? { kind: "space", ...sp, commands: [["space.select", { id: sp.id }]] } : null;
 }

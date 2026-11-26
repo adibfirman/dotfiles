@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { actionStep, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget } from "../model.js";
+import { actionStep, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -387,6 +387,52 @@ test("goTarget: a worktree target never carries the run's owner space", () => {
   const runs = [{ dir: "/runs/a", space: "s1" }];
   const t = goTarget(runs, both, "/runs/a", wts, "sambatechno/backoffice-v2-be", "feat/INT-661", paneList);
   assert.equal(t.space, "s9");
+});
+
+const localRuns = [{ dir: "/runs/a", space: "s1" }];
+const localWt = { path: "/w/INT-661", branch: "feat/x" };
+
+test("R118 R119 R130 goTarget: no PR and an open worktree space selects space, tab, and pane", () => {
+  const t = goTarget(localRuns, both, "/runs/a", [], null, null, paneList, localWt);
+  assert.equal(t.kind, "worktree");
+  assert.equal(t.space, "s9");
+  assert.notEqual(t.space, "s1");
+  assert.deepEqual(t.commands, [["space.select", { id: "s9" }], ["tab.select", { id: "t2" }], ["pane.focus", { pane: "p2" }]]);
+});
+
+test("R120 pathTarget: no space works in the path gives space.new", () => {
+  const t = pathTarget("/w/none", "feat/y", both, paneList);
+  assert.deepEqual(t.commands, [["space.new", { folder: "/w/none", machine: "" }]]);
+  assert.equal(t.space, null);
+});
+
+test("R125 pathTarget tooltip: the branch, else the last part of the path", () => {
+  assert.equal(pathTarget("/w/runs/a/repo", "feat/x", [], []).tooltip, "Go to worktree feat/x");
+  assert.equal(pathTarget("/w/runs/a/repo", null, [], []).tooltip, "Go to worktree repo");
+});
+
+test("R122 R123 goTarget: no local path still gives the owner space, and null with no run", () => {
+  assert.deepEqual(goTarget(localRuns, both, "/runs/a", [], null, null, paneList, null), alpha);
+  assert.deepEqual(goTarget(localRuns, both, "/runs/a", [], null, null, paneList, { path: "" }), alpha);
+  assert.equal(goTarget(null, both, "/runs/a", [], null, null, paneList, null), null);
+});
+
+test("R126 goTarget: the PR worktree wins over local", () => {
+  const t = goTarget(localRuns, both, "/runs/a", wts, "sambatechno/backoffice-v2-be", "feat/INT-661", paneList, { path: "/w/other", branch: "feat/z" });
+  assert.deepEqual(t, openTarget);
+});
+
+test("R124 goTarget: two local paths give two different targets", () => {
+  const a = goTarget(localRuns, both, "/runs/a", [], null, null, paneList, localWt);
+  const b = goTarget(localRuns, both, "/runs/a", [], null, null, paneList, { path: "/w/other", branch: "feat/z" });
+  assert.equal(a.path, "/w/INT-661");
+  assert.equal(b.path, "/w/other");
+  assert.notDeepEqual(a, b);
+});
+
+test("pathTarget: an empty path gives null", () => {
+  assert.equal(pathTarget("", "feat/x", both, paneList), null);
+  assert.equal(pathTarget(null, "feat/x", both, paneList), null);
 });
 
 const cached = { run: "/runs/a", items: [{ id: 1 }, { id: 2 }], local: [{ id: "l" }], at: 123, open: "u1", sub: "files", details: [{ id: "d" }], actions: [{ id: "a" }] };
