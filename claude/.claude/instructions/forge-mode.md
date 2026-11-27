@@ -21,6 +21,7 @@ In forge mode no person reads the chat. The forge role prompt gives the task. Th
 - Context7 before code that uses a third-party library, when you have the tool.
 - The `technical` skill before you read, write, or review code.
 - Never start the dev server.
+- A command that exits with code 75 and a `heavy-lock:` message waited too long in the machine-wide forge queue. Run it again later or in the background. Never write a retry loop.
 - Databases: SELECT only, with a filter and a LIMIT.
 - The work rules: branch and commit names, and the read commands of SonarQube and Grafana.
 - What forge denies stays denied. Never look for a way around a denied command or tool.
