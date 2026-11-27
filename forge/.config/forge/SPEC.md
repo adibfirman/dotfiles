@@ -255,8 +255,6 @@ After: T1, T2                  (the tasks this task needs; the line is left out 
 Steps:
 1. ...
 Tests: <the rules and the laws.md test lines that this task covers>
-## Test commands
-- <repo name>: <command>      or      - <repo name>: none: <reason>
 ```
 
 The program checks: at least one task, each task has `Repo:` and `Files:`, and each repo name is a repo of the run or a git repo folder in the workspace root. For a repo that is new to the run, the program creates the worktree and the branch before EXECUTE. The `After:` ids name tasks of the plan. A task that names itself, an unknown id, or a circle is a plan problem, and the plan fails its try.
@@ -267,12 +265,15 @@ The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` ta
 
 ### 4. EXECUTE
 
-1. **code-<task>** (sonnet), one node per task. A node starts when its deps are done. The deps are set by the plan rule in "3. PLAN": tasks that share no file and need nothing from each other run at the same time, and at most 4 agent nodes run at a time. Working folder: the worktree of the task's repo. The agent writes the code and the tests of the task. It runs only the tests of its own files. When other tasks run at the same time, the task text says so. The agent then touches only the files of its task, and it writes a test of another file that fails under `## Notes`.
-2. **tests** (program). For each repo with changed files, the program runs the test command one time and saves the output in `tests/<repo>.txt`.
-   - The command comes from `<main>/.forge/config.json` (`test`), else from the plan's `## Test commands`, else from the package manager rule below.
+1. **setup** (program), one node before the code nodes. For each repo that a task names, the program asks the coordinator for the setup command: install the packages with the lock file as it is, make the code that git ignores and the build needs, or none. The command passes the command check (see "The command check"), takes a heavy slot of the queue, and runs in the worktree. Its output goes to `setup/<repo>.txt`, and the result to `setup.json`. In a forge worktree, a setup that changes a file in git is undone: a file in git gets its git version, and a new file is removed. In a worktree that forge did not make, such as the main checkout (`--here`) or the user's own linked worktree, the program puts nothing back. Each repo of the run records whether forge made its worktree (`ownWorktree` in `run.json`); a run from before this field puts nothing back. Either way, the coordinator is asked once more with the reason. A setup command that ran and failed stays failed, even when the second answer is none. A refused or failed command also gets one more ask. A setup that still fails never stops the round: the tests of that repo are "not run" with the reason. A round that already has code nodes, such as a round from before this step, gets no setup node.
+2. **code-<task>** (sonnet), one node per task. A node starts when its deps are done. The deps are set by the plan rule in "3. PLAN": tasks that share no file and need nothing from each other run at the same time, and at most 4 agent nodes run at a time. Working folder: the worktree of the task's repo. The agent writes the code and the tests of the task. It runs only the tests of its own files. When other tasks run at the same time, the task text says so. The agent then touches only the files of its task, and it writes a test of another file that fails under `## Notes`.
+3. **tests** (program). For each repo with changed files, the program runs the test command one time and saves the output in `tests/<repo>.txt`.
+   - The command comes from `<main>/.forge/config.json` (`test`). Else the coordinator names it, with the changed files, and with the `## Test commands` line of an old plan as a hint. The command passes the command check. A refused answer goes back to the coordinator once. When the coordinator gives no usable answer, the plan line or the package manager rule below applies.
+   - The test run takes a ci slot of the queue first. Its time limit starts after the slot is granted.
+   - A repo whose setup failed is "not run" with the setup reason.
    - `none`, or no command found: the report starts with `## Tests not run` and the reason. The round continues.
    - A failed run starts a **fix** node (sonnet) with the failing output, then the tests run again.
-3. **review** (sonnet) runs `/code-review` on the uncommitted changes of the round (`git diff HEAD` and the untracked files), in each repo. It also compares the diff with `SPEC.md` and the laws. Its output has:
+4. **review** (sonnet) runs `/code-review` on the uncommitted changes of the round (`git diff HEAD` and the untracked files), in each repo. It also compares the diff with `SPEC.md` and the laws. Its output has:
    - `VERDICT: pass | fix`, and a section `## Must fix` when the verdict is `fix`.
    - `COMPARE: match | mismatch`, and a section `## Mismatch` when the code breaks a rule or adds a rule that no law or test line covers.
    - `SKILLS: <names, comma separated>`, the skills that the agent called. The program fails the try when the line is missing or does not name `code-review`.
@@ -280,12 +281,16 @@ The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` ta
    - `fix`: a **fix** node gets the findings. Then tests and review run again. When the review says `fix` after a fix node, and either the fix node changed no file, or a must fix is the same as a must fix of the review before, the coordinator is asked first (see "A stop from a result"). The fix node changed no file when the fingerprint of the worktrees is the same at its start and at its end. The fingerprint is the diff against HEAD plus the untracked files. A must fix is the same when its file and line are equal, and its first 8 words after them are equal, case and spaces ignored.
    - `mismatch`, the first time in a round: the program adds the mismatch to `SPEC.md` under `## Follow-ups`, and runs `laws` and the changed proofs one time. A counterexample there starts a fix node. Then tests and review run again.
    - `mismatch` a second time in the same round: the coordinator is asked first (see "A stop from a result"). A retry runs the review again with its hint. A stop, or an answer that cannot be read, stops the round for the user.
-4. **commit** (sonnet), one node per repo with changes. The agent writes the message in the style of the repo's recent commits and commits every changed file of the round. It writes `PR.md` (a title, `## What`, `## Changes`, `## Tested`). The program then checks: `git status --porcelain` is empty in the worktree, and `HEAD` differs from the HEAD at the start of the commit node. An agent never pushes.
-5. **report** (program) writes `report.md`, in this order: `## Tests not run`, `## Stopped` (when the round stopped), `## What changed` (commits and files per repo), `## Proofs` (each law and its result), `## What the proofs cover` (the limits of a proof, and for each law the code that the last review of the round names for it, or `not named`; with a SEC law the slug has the mark `(SEC)`), `## Coordinator decisions`, `## Steps for you` (collected from the `## Steps for you` section of every node output).
+5. **commit** (sonnet), one node per repo with changes. The agent writes the message in the style of the repo's recent commits and commits every changed file of the round. It writes `PR.md` (a title, `## What`, `## Changes`, `## Tested`). The program then checks: `git status --porcelain` is empty in the worktree, and `HEAD` differs from the HEAD at the start of the commit node. An agent never pushes.
+6. **report** (program) writes `report.md`, in this order: `## Tests not run`, `## Stopped` (when the round stopped), `## What changed` (commits and files per repo), `## Proofs` (each law and its result), `## What the proofs cover` (the limits of a proof, and for each law the code that the last review of the round names for it, or `not named`; with a SEC law the slug has the mark `(SEC)`), `## Coordinator decisions`, `## Steps for you` (collected from the `## Steps for you` section of every node output).
 
 ### The package manager rule
 
-The command is `pm` when `pm` is on the agent PATH. Else it is chosen by the lockfile that **git tracks** in the worktree, in the order `bun.lock`, `bun.lockb`, `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`. A lockfile that git does not track does not count. With no `package.json`, the repo has no test command. forge never installs packages. When `node_modules` is missing, the tests are "not run" with that reason.
+The command is `pm` when `pm` is on the agent PATH. Else it is chosen by the lockfile that **git tracks** in the worktree, in the order `bun.lock`, `bun.lockb`, `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`. A lockfile that git does not track does not count. With no `package.json`, the repo has no test command. The setup node installs the packages. The code role may install a package when its task needs it. No other role installs. When `node_modules` is still missing, the tests are "not run" with that reason.
+
+### The command check
+
+A setup or test command from the plan or the coordinator is split at `&&`. Each part must have no shell operator (`;`, a single `&` or `|`, a backtick, `>`, `<`, `$(`, or a line break), no blocked first word (`forge`, `hc`, `herdr`, `git`, `gh`, `curl`, `wget`, `sudo`, `rm`, `env`), and no deny rule of the code role. A refusal names the exact characters or the word. The config command is the user's own and runs as written.
 
 ## A node, from start to end
 
@@ -393,6 +398,8 @@ forge bend <dir> | forge bend --laws <dir>
 forge doctor                       check hc, claude, bend, git, herdr
 forge models
 forge settings [--main <dir>] [--json]   the explore default, the models, and the test command
+forge slot run [--class light|medium|heavy|ci | --tool <name>] [--label <text>] [--max-wait <duration>] -- <command>...   run a heavy command in the machine-wide queue
+forge slot report                  the peak memory of each class, and why jobs waited
 ```
 
 `<run>` is a run folder or a run id. With no `--run`, forge takes the run of the current folder.
@@ -426,7 +433,20 @@ The driver terminal shows a live log. It has a header with the run and the log f
 
 A click on a finished node in the graph shows its `output` file. Old runs have `""` for every node.
 
-The graph order of the nodes is: `questions`, the fact nodes (by round, then by number), `explore`, `laws`, the proofs, `plan`, the code nodes (in the order of the plan), `tests`, `review`, the commits, `report`. The arrows: `questions` to each fact node; each fact node to `explore`; `explore` to `laws`. `plan` to each code node with no code dep; each code dep to its node; each code node that no other code node depends on to `tests`. Without any fact node, `questions` goes to `explore`.
+The graph order of the nodes is: `questions`, the fact nodes (by round, then by number), `explore`, `laws`, the proofs, `plan`, `setup`, the code nodes (in the order of the plan), `tests`, `review`, the commits, `report`. The arrows: `questions` to each fact node; each fact node to `explore`; `explore` to `laws`. `plan` to `setup`; `setup` to each code node with no code dep; each code dep to its node; each code node that no other code node depends on to `tests`. Without any fact node, `questions` goes to `explore`.
+
+## The machine-wide queue
+
+Parallel agents must not run the machine out of memory together. Every heavy command waits in one queue for the whole machine, not one queue per run.
+
+- **Shims.** `~/.config/forge/shims` comes first in PATH (set in `zshrc/.zshrc`). It holds `pnpm`, `npm`, `npx`, `bun`, `yarn`, `go`, and `docker`. Each one calls `forge slot run --tool <name> -- <real tool> <args>`. `pm` needs no shim, because it calls the real tool by name. When the forge binary is missing, or older than the shim (it may not know `forge slot`; `forge build` fixes that), the shim runs the real tool. A `go` call other than build, install, test, vet, generate, and mod skips forge, so editor tools stay fast. The forge launcher builds with `FORGE_SLOT=off`.
+- **Classes.** `forge slot` names the class of a command from the tool and its words: light 1500 MB (go build, test, vet), medium 2500 MB (tests, lint, typecheck), heavy 4000 MB (installs, builds), ci 4000 MB (the driver test run). A command that may never exit, such as a dev server or `go run`, gets no slot. Arguments such as `--watch`, `watch`, and `show-report` give no slot either. A short `-w` counts as watch only for a tool binary, because npm and pnpm use `-w` for a workspace. A test or check command in an interactive terminal gets no slot, because a test runner there may watch the files.
+- **Admission.** A job starts at once when no job runs. Else it needs: fewer than 3 jobs, the reserved memory plus its own cost at most 7000 MB, normal memory pressure, at least 2 GB free memory after its cost, and at least 10 GB free disk after the reserved disk and its own. A waiter older than 120 seconds goes first. A job older than 45 minutes no longer reserves anything. A waiter that did not touch its file for 30 seconds, for example a process stopped with Ctrl-Z, is left out. The admit lock waits at most 10 seconds; after that the job runs with no slot.
+- **Slots.** Each waiting or running job holds an flock on its own file in `~/.local/state/forge/slots`. A file with no flock belongs to a dead process and is removed. The admit check runs under one shared lock file.
+- **Wait limit.** Inside a Claude Bash call (`CLAUDECODE=1`), a job waits at most 90 seconds. Then it exits with code 75 and a `heavy-lock: queued behind '<label>' <n>s (<reason>)` message. Outside Claude, and for the driver, there is no limit.
+- **Skips.** `FORGE_SLOT=off` skips the queue for one command. A command inside a slot gets `FORGE_SLOT_HELD=1`, so a nested call does not wait again.
+- **Log.** Every wait, admit, done, and give-up is one JSON line in `~/.local/state/forge/slots.jsonl`. `done` has the peak memory of the process tree. `forge slot report` prints, per class, the jobs done, the cost, the p50 and max peak, the jobs that gave up, and why jobs waited.
+- **Bash guard.** The Claude hook `bash-guard.sh` denies a dev-server start, and a tool run from `node_modules/.bin` by path. It only denies, so it runs next to the RTK rewrite hook.
 
 ## Windows
 
@@ -440,6 +460,7 @@ The graph has 4 areas from left to right, one per step. A node shows its title a
 
 ## Known limits
 
+- The command check reads only the start of each part between `&&`. A form such as `(git push)`, `/usr/bin/git push`, or `sh -c '...'` is not caught. Agents have the same limit, because their deny rules also match the start of a command.
 - A deny rule matches the start of a command. A form such as `git -C <dir> push` or `gh -R <repo> pr create` is not caught.
 - The program checks that the mutant proof passes. It cannot check that the mutant law states the break of the law.
 - After a model change, the program check of an old proof reuses the mutant files of the earlier model. It checks only the def of the invariant that the law uses.

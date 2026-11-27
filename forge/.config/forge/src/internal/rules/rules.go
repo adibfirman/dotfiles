@@ -333,6 +333,32 @@ func ShellUnsafe(command string) bool {
 	return strings.ContainsAny(command, ";&|`><\n") || strings.Contains(command, "$(")
 }
 
+// shellOperators are the characters and pairs that let a command chain or redirect another command.
+var shellOperators = []string{";", "&", "|", "`", ">", "<", "$(", "\n"}
+
+// CommandParts splits a command at "&&" and checks each part. It returns the trimmed parts, or the reason
+// in plain words when a part is empty or has a shell operator. The reason names the exact characters.
+func CommandParts(command string) ([]string, string) {
+	var parts []string
+	for _, p := range strings.Split(command, "&&") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return nil, "a part next to && is empty"
+		}
+		var found []string
+		for _, op := range shellOperators {
+			if strings.Contains(p, op) {
+				found = append(found, fmt.Sprintf("%q", op))
+			}
+		}
+		if len(found) > 0 {
+			return nil, "the command has " + strings.Join(found, " and ")
+		}
+		parts = append(parts, p)
+	}
+	return parts, ""
+}
+
 // StateDenies returns edit rules for the state files of a run, so an agent cannot change them.
 // The rule paths are absolute, with the first slash doubled as Claude Code expects.
 func StateDenies(runDir, main string) []string {

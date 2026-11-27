@@ -122,3 +122,39 @@ func TestBuildCodeEdgesFollowDeps(t *testing.T) {
 		t.Errorf("edges = %v, want %v", st.Edges, wantEdges)
 	}
 }
+
+// TestBuildSetupEdges checks that a round with a setup node draws plan → setup → code, and puts the setup
+// node before the code node.
+func TestBuildSetupEdges(t *testing.T) {
+	round := store.Round{N: 1, Start: store.StepExplore, Status: store.RoundRunning, Step: store.StepExecute, Nodes: []store.Node{
+		mkNode("explore", store.StepExplore, store.KindExplore, store.NodeDone, 1),
+		mkNode("laws", store.StepProve, store.KindLaws, store.NodeDone, 1),
+		mkNode("plan", store.StepPlan, store.KindPlan, store.NodeDone, 1),
+		{ID: "code-T1", Step: store.StepExecute, Kind: store.KindCode, Title: "Code: T1", Task: "T1", Status: store.NodeWaiting, Deps: []string{"setup"}},
+		{ID: "setup", Step: store.StepExecute, Kind: store.KindSetup, Title: "Get the worktrees ready", Status: store.NodeDone, Deps: []string{"plan"}},
+		mkNode("tests", store.StepExecute, store.KindTests, store.NodeWaiting, 0),
+	}}
+
+	st := Build(store.Run{ID: "run-1"}, []store.Round{round}, 0, "")
+
+	wantEdges := [][2]string{
+		{"explore", "laws"}, {"laws", "plan"},
+		{"plan", "setup"}, {"setup", "code-T1"},
+		{"code-T1", "tests"},
+	}
+	if !reflect.DeepEqual(st.Edges, wantEdges) {
+		t.Errorf("edges = %v, want %v", st.Edges, wantEdges)
+	}
+	setupAt, codeAt := -1, -1
+	for i, n := range st.Nodes {
+		switch n.ID {
+		case "setup":
+			setupAt = i
+		case "code-T1":
+			codeAt = i
+		}
+	}
+	if setupAt < 0 || codeAt < 0 || setupAt > codeAt {
+		t.Errorf("node order: setup at %d, code-T1 at %d, want setup first", setupAt, codeAt)
+	}
+}

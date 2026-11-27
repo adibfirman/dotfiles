@@ -465,6 +465,8 @@ func addRepo(run *store.Run, d *Deps, r *store.Round, name string) (string, erro
 		return "cannot tell the base branch of repo " + name, nil
 	}
 	wt := filepath.Join(run.Main, "worktrees", run.ID, name)
+	// A branch that already has a worktree keeps it, so forge did not make that worktree.
+	_, already := gitx.WorktreeOf(path, run.Branch)
 	if err := gitx.AddRepoWorktree(path, wt, run.Branch, base, d.Fetch); err != nil {
 		return err.Error(), nil
 	}
@@ -473,7 +475,7 @@ func addRepo(run *store.Run, d *Deps, r *store.Round, name string) (string, erro
 		return err.Error(), nil
 	}
 	run.Repos = append(run.Repos, store.Repo{
-		Name: name, Path: path, Worktree: wt, Branch: run.Branch, Base: base, BaseCommit: head,
+		Name: name, Path: path, Worktree: wt, Branch: run.Branch, Base: base, BaseCommit: head, OwnWorktree: !already,
 	})
 	if r.BaseCommits == nil {
 		r.BaseCommits = map[string]string{}
@@ -1190,6 +1192,8 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		changed = changed || c
 	}
 	if p := r.Node("plan"); p != nil && p.Status == store.NodeDone && !hasKind(*r, store.KindCode) {
+		// The setup node comes with the code nodes, so a round that already has code nodes never gets one.
+		r.Upsert(newNode("setup", store.StepExecute, store.KindSetup, []string{"plan"}))
 		if err := addCodeNodes(*run, r); err != nil {
 			return false, err
 		}
@@ -1298,7 +1302,7 @@ func oldProofHolds(run *store.Run, d *Deps, r *store.Round, slug string, proved 
 }
 
 // addCodeNodes adds one code node for each task of the plan. A code node waits for the code nodes that
-// judge.CodeDeps names for its task. A task with no such dep waits for the plan.
+// judge.CodeDeps names for its task. A task with no such dep waits for the setup node.
 func addCodeNodes(run store.Run, r *store.Round) error {
 	text, err := readOptional(run.PlanPath(r.N))
 	if err != nil {
@@ -1315,7 +1319,7 @@ func addCodeNodes(run store.Run, r *store.Round) error {
 			needs = append(needs, codeID(d))
 		}
 		if len(needs) == 0 {
-			needs = []string{"plan"}
+			needs = []string{"setup"}
 		}
 		n := newNode(codeID(t.ID), store.StepExecute, store.KindCode, needs)
 		n.Repo = t.Repo
@@ -2136,12 +2140,15 @@ func anyNotDone(r store.Round, step store.Step) bool {
 
 // runningKindOK reports whether a node kind can be started by the driver as an agent.
 func isProgram(kind store.NodeKind) bool {
-	return kind == store.KindTests || kind == store.KindReport
+	return kind == store.KindSetup || kind == store.KindTests || kind == store.KindReport
 }
 
-// runProgram runs a program node to its end: the tests or the report.
+// runProgram runs a program node to its end: the setup, the tests, or the report.
 func runProgram(run *store.Run, d *Deps, r *store.Round, id string) error {
-	if r.Node(id).Kind == store.KindTests {
+	switch r.Node(id).Kind {
+	case store.KindSetup:
+		return runSetup(run, d, r)
+	case store.KindTests:
 		return runTests(run, d, r)
 	}
 	return runReport(run, d, r)

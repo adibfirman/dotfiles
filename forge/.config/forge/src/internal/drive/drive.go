@@ -57,6 +57,8 @@ type Coordinator interface {
 	Decide(ctx context.Context, in coord.FailureInput) coord.Decision
 	// AskStop answers a stop that a result causes: retry with a hint, or stop.
 	AskStop(ctx context.Context, in coord.StopInput) coord.StopDecision
+	// Command answers the setup or the test command of one repo.
+	Command(ctx context.Context, in coord.CommandInput) coord.CommandAnswer
 }
 
 // Deps holds everything that the driver gets from outside. Defaults builds the real values.

@@ -112,6 +112,7 @@ func init() {
 		"build":    cmdBuild,
 		"help":     cmdHelp,
 		"refs":     cmdRefs,
+		"slot":     cmdSlot,
 	}
 }
 
@@ -139,6 +140,8 @@ forge bend <dir> | forge bend --laws <dir>
 forge doctor                       check hc, claude, bend, git, herdr
 forge models
 forge settings [--main <dir>] [--json]   the explore default, the models, and the test command
+forge slot run [--class light|medium|heavy|ci | --tool <name>] [--label <text>] [--max-wait <duration>] -- <command>...   run a heavy command in the machine-wide queue
+forge slot report                  the peak memory of each class, and why jobs waited
 `
 
 // Main runs the command with the real outside parts and returns the exit code.

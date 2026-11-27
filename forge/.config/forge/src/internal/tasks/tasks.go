@@ -479,6 +479,8 @@ func Title(kind string, law string, lawTitle string, taskID string, taskTitle st
 			name = taskID
 		}
 		return "Code: " + name
+	case "setup":
+		return "Get the worktrees ready"
 	case "tests":
 		return "Run the tests"
 	case "review":

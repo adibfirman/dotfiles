@@ -456,3 +456,27 @@ func TestShellUnsafe(t *testing.T) {
 		}
 	}
 }
+
+// TestCommandParts checks the split at && and the reason that names the exact characters.
+func TestCommandParts(t *testing.T) {
+	tests := []struct {
+		command    string
+		wantParts  []string
+		wantReason string
+	}{
+		{command: "go build ./... && go test ./...", wantParts: []string{"go build ./...", "go test ./..."}},
+		{command: "pnpm test", wantParts: []string{"pnpm test"}},
+		{command: "go test $(go list ./... | grep -v mocks)", wantReason: `the command has "|" and "$("`},
+		{command: "go vet ./... ; go test ./...", wantReason: `the command has ";"`},
+		{command: "pnpm test 2>&1", wantReason: `the command has "&" and ">"`},
+		{command: "go test ./... &&", wantReason: "a part next to && is empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.command, func(t *testing.T) {
+			parts, reason := CommandParts(tt.command)
+			if reason != tt.wantReason || !slices.Equal(parts, tt.wantParts) {
+				t.Errorf("CommandParts(%q) = %q, %q, want %q, %q", tt.command, parts, reason, tt.wantParts, tt.wantReason)
+			}
+		})
+	}
+}

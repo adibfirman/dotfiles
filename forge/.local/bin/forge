@@ -30,7 +30,8 @@ find_go() {
 build() {
   GO=$(find_go) || { echo "forge: go is not installed"; exit 1; }
   mkdir -p "$FORGE_HOME/bin"
-  (cd "$FORGE_HOME/src" && "$GO" build -o "$FORGE_HOME/bin/forge.new" ./cmd/forge) || exit 1
+  # FORGE_SLOT=off: the go shim must not call the forge binary that this build replaces.
+  (cd "$FORGE_HOME/src" && FORGE_SLOT=off "$GO" build -o "$FORGE_HOME/bin/forge.new" ./cmd/forge) || exit 1
   mv "$FORGE_HOME/bin/forge.new" "$BIN"
 }
 

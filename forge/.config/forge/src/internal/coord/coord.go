@@ -465,3 +465,182 @@ func askPrompt(in AskInput) string {
 	fmt.Fprintf(&b, "Question: %s\n\nAnswer in plain English, in a few short sentences.\n", in.Question)
 	return b.String()
 }
+
+// CommandInput is what the coordinator needs to choose the setup or the test command of one repo.
+type CommandInput struct {
+	// Kind is "setup" or "test".
+	Kind string
+	// Repo is the name of the repo.
+	Repo string
+	// Worktree is the folder of the repo. The coordinator works there and reads the repo files.
+	Worktree string
+	// PlanPath is the plan of the round.
+	PlanPath string
+	// Hint is the test line of the plan, when the plan has one.
+	Hint string
+	// Changed lists the changed files of the repo, for a test command.
+	Changed []string
+	// Refused is the reason the program refused the last answer. It is empty on the first ask.
+	Refused string
+	// Last is the last answer, when it was refused.
+	Last string
+}
+
+// CommandAnswer is the coordinator's command for one repo. An empty Command means none.
+type CommandAnswer struct {
+	Command  string
+	Reason   string
+	Fallback bool
+	Raw      string
+}
+
+// Command asks the coordinator for the setup or the test command of one repo. The call works in the worktree.
+// An answer that cannot be used, an error, or a timeout gives Fallback with no command.
+func (c Coordinator) Command(ctx context.Context, in CommandInput) CommandAnswer {
+	out, err := c.call(ctx, in.Worktree, commandPrompt(in))
+	if err != nil {
+		return CommandAnswer{Reason: "coordinator call failed: " + err.Error(), Fallback: true, Raw: out}
+	}
+	return parseCommandAnswer(out)
+}
+
+// parseCommandAnswer reads the COMMAND and REASON lines. A code fence around the command is skipped.
+// A command that starts with the word none, in any case, gives an empty command.
+func parseCommandAnswer(raw string) CommandAnswer {
+	text, seen := commandSection(raw)
+	if !seen {
+		return CommandAnswer{Reason: "no COMMAND line", Fallback: true, Raw: raw}
+	}
+	command := commandLine(text)
+	reason := firstLine(readAnswer(raw).text("REASON"))
+	if noneAnswer(command) {
+		return CommandAnswer{Reason: reason, Raw: raw}
+	}
+	return CommandAnswer{Command: command, Reason: reason, Raw: raw}
+}
+
+// commandSection returns the text of the COMMAND label: the rest of its line and the lines below it, up to the
+// next REASON line. It returns false when no line starts with COMMAND. The text keeps its own marks, such as
+// the ** of a glob. Only the command answer has this label, so other answers keep their "Command:" lines.
+func commandSection(raw string) (string, bool) {
+	var lines []string
+	in, seen := false, false
+	for _, line := range strings.Split(raw, "\n") {
+		key, value, ok := commandLabel(line)
+		switch {
+		case ok && key == "COMMAND" && !seen:
+			in, seen = true, true
+			if value != "" {
+				lines = append(lines, value)
+			}
+		case ok && key == "REASON":
+			in = false
+		case in:
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n"), seen
+}
+
+// commandLabel reads a COMMAND or REASON label at the start of a line. It skips a list mark and the bold marks
+// around the label, and it ignores case. The value after the colon keeps its marks.
+func commandLabel(line string) (key, value string, ok bool) {
+	s := strings.TrimPrefix(stripListMark(strings.TrimSpace(line)), "**")
+	for _, k := range []string{"COMMAND", "REASON"} {
+		if len(s) <= len(k) || !strings.EqualFold(s[:len(k)], k) {
+			continue
+		}
+		rest := strings.TrimPrefix(s[len(k):], "**")
+		if !strings.HasPrefix(rest, ":") {
+			continue
+		}
+		return k, strings.TrimSpace(strings.TrimPrefix(rest[1:], "**")), true
+	}
+	return "", "", false
+}
+
+// commandLine returns the first line of text that is not empty and not a code fence, with backticks trimmed.
+func commandLine(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "```") {
+			// A fence with the command inside it on one line, such as ```pnpm install```, keeps the command.
+			// An opening or closing fence line, such as ```sh, is skipped.
+			if inner := strings.TrimSpace(strings.Trim(line, "`")); len(line) > 6 && strings.HasSuffix(line, "```") && inner != "" {
+				return inner
+			}
+			continue
+		}
+		return strings.TrimSpace(strings.Trim(line, "`"))
+	}
+	return ""
+}
+
+// noneAnswer reports whether a command line means none: an empty line, or the word none first, in any case,
+// with or without punctuation or a note after it.
+func noneAnswer(command string) bool {
+	words := strings.Fields(strings.ToLower(command))
+	return len(words) == 0 || strings.Trim(words[0], ".,;:()") == "none"
+}
+
+// commandPrompt builds the prompt for the setup or the test command of one repo.
+func commandPrompt(in CommandInput) string {
+	var b strings.Builder
+	b.WriteString("You choose one shell command for a repo of a forge run. You read and answer only. You never edit a file, never run a command, and never ask a person.\n\n")
+	fmt.Fprintf(&b, "Repo: %s\nRepo folder (your working folder): %s\nPlan of the round: %s\n\n", in.Repo, in.Worktree, in.PlanPath)
+	if in.Kind == "setup" {
+		b.WriteString(setupRules)
+	} else {
+		b.WriteString(testRules)
+		b.WriteString("Changed files:\n")
+		if len(in.Changed) == 0 {
+			b.WriteString("none\n")
+		}
+		for _, f := range in.Changed {
+			fmt.Fprintf(&b, "- %s\n", f)
+		}
+		b.WriteString("\n")
+		if in.Hint != "" {
+			fmt.Fprintf(&b, "The plan names this test line. Use it when it keeps the rules, else fix it:\n%s\n\n", in.Hint)
+		}
+	}
+	if in.Refused != "" {
+		fmt.Fprintf(&b, "The program refused your last answer.\nLast answer: %s\nReason: %s\nGive a command that keeps the rules.\n\n", in.Last, in.Refused)
+	}
+	b.WriteString(commandFormat)
+	return b.String()
+}
+
+// setupRules tell the coordinator how to choose the setup command.
+const setupRules = `Task: choose the setup command. Setup gets a new git worktree ready, so the code agents and the tests can run. It runs once, before any code changes.
+- Install the packages with the lock file as it is, for example pnpm install --frozen-lockfile, npm ci, yarn install --immutable, bun install --frozen-lockfile, or cargo fetch --locked.
+- Make the code that git ignores and the build needs, for example a protobuf or sqlc step, when the scripts, the Makefile, the README, or CLAUDE.md of the repo name one.
+- Answer none when the repo needs nothing, for example a Go repo with no generated code. Go fetches its modules on its own.
+- The setup must not change any file that git tracks.
+- Read the repo files to choose: the lock files, package.json, the Makefile, go.mod, the README, CLAUDE.md, and the CI files.
+
+`
+
+// testRules tell the coordinator how to choose the test command.
+const testRules = `Task: choose the test command. It runs the tests of the code that the changed files touch, the same way the CI of the repo runs them.
+- Prefer the test script of the repo or the test step of its CI.
+- Test only the packages or folders of the changed files when the tool allows it, for example go test ./packages/ga4/...
+- Name only packages that build in a new worktree after the setup.
+- Answer none when the repo has no tests.
+
+`
+
+// commandFormat is the command rule set and the answer format.
+const commandFormat = `Command rules:
+- One line. Join steps with && only.
+- No ;, no single & or |, no backtick, no > or <, no $(, and no line break.
+- The first word of each step is not forge, hc, herdr, git, gh, curl, wget, sudo, rm, or env.
+- No step leaves the repo folder.
+
+Answer in exactly this format:
+COMMAND: <the command, or none>
+REASON: <one sentence>
+`

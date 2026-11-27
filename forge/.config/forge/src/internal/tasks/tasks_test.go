@@ -439,6 +439,7 @@ func TestTitle(t *testing.T) {
 		{name: "plan", kind: "plan", want: "Plan the work"},
 		{name: "code with a task title", kind: "code", taskID: "T1", taskTitle: "Add the notice", want: "Code: Add the notice"},
 		{name: "code without a task title uses the id", kind: "code", taskID: "T2", want: "Code: T2"},
+		{name: "setup", kind: "setup", want: "Get the worktrees ready"},
 		{name: "tests", kind: "tests", want: "Run the tests"},
 		{name: "review", kind: "review", want: "Review the changes"},
 		{name: "commit with a repo", kind: "commit", repo: "api", want: "Commit api"},

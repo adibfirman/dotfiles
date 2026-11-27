@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"forge/internal/slot"
 )
 
 // Git runs git in dir with the given arguments and returns the trimmed stdout.
@@ -460,10 +462,15 @@ func ConfigTestCommand(main, repo string) string {
 	return cfg.Test.Command
 }
 
-// RunTests runs command with /bin/sh in the worktree, with PATH set to path and CI=1.
-// Stdout and stderr go to outFile. It returns ok for exit code 0. A timeout is a failed run.
-// The error is only for a command that could not start.
+// RunTests runs a test command with a ci slot of the machine-wide queue. See RunCommand.
 func RunTests(worktree, command, path, outFile string, timeout time.Duration) (bool, error) {
+	return RunCommand(worktree, command, path, outFile, timeout, slot.ClassCI, "forge tests: "+command)
+}
+
+// RunCommand runs command with /bin/sh in the worktree, with PATH set to path and CI=1, after it gets a slot
+// of the class in the machine-wide queue. Stdout and stderr go to outFile. It returns ok for exit code 0.
+// A timeout is a failed run. The error is only for a command that could not start.
+func RunCommand(worktree, command, path, outFile string, timeout time.Duration, class slot.Class, label string) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(outFile), 0o755); err != nil {
 		return false, fmt.Errorf("create the folder of %s: %w", outFile, err)
 	}
@@ -473,12 +480,16 @@ func RunTests(worktree, command, path, outFile string, timeout time.Duration) (b
 	}
 	defer out.Close()
 
+	// The test run takes a ci slot of the machine-wide queue first. The timeout starts after the slot is granted.
+	release := holdSlot(class, label, out)
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
 	cmd.Dir = worktree
 	// FORGE_NODE=tests marks the command as a test run, so a forge command in it is refused.
-	cmd.Env = append(withoutEnv(os.Environ(), "FORGE_NODE"), "PATH="+path, "CI=1", "FORGE_NODE=tests")
+	// FORGE_SLOT_HELD=1 tells the shims inside that this run already holds a slot.
+	cmd.Env = append(withoutEnv(os.Environ(), "FORGE_NODE"), "PATH="+path, "CI=1", "FORGE_NODE=tests", "FORGE_SLOT_HELD=1")
 	cmd.Stdout = out
 	cmd.Stderr = out
 	// The command gets its own process group, so a timeout kills its children too.
@@ -499,6 +510,28 @@ func RunTests(worktree, command, path, outFile string, timeout time.Duration) (b
 		return false, nil
 	}
 	return false, fmt.Errorf("start the command %q: %w", command, runErr)
+}
+
+// holdSlot waits for a slot of the class in the machine-wide queue and returns the function that frees it.
+// It skips the queue when FORGE_SLOT is off, or when this process already runs inside a slot.
+// A queue error lets the command run with no slot, and the reason goes to the output file.
+func holdSlot(class slot.Class, label string, out *os.File) func() {
+	if os.Getenv("FORGE_SLOT") == "off" || os.Getenv("FORGE_SLOT_HELD") != "" {
+		return func() {}
+	}
+	if len(label) > 60 {
+		label = label[:57] + "..."
+	}
+	release, ok, err := slot.Acquire(slot.RunInput{Dir: slot.Dir(os.Getenv), Class: class, Label: label, Stderr: out})
+	if err != nil {
+		fmt.Fprintf(out, "forge: the command runs with no slot: %v\n", err)
+		return func() {}
+	}
+	if !ok {
+		fmt.Fprintln(out, "forge: the command runs with no slot: the wait for a slot ended")
+		return func() {}
+	}
+	return release
 }
 
 // withoutEnv returns env without the entries of the variable name.

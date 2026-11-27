@@ -397,3 +397,23 @@ func TestMainCheckoutFromLinkedWorktree(t *testing.T) {
 		t.Fatalf("MainCheckout(linked) = %q, want %q", got, main)
 	}
 }
+
+// TestRunTestsHoldsACISlot checks that a test run holds a ci slot of the queue while it runs,
+// tells the command with FORGE_SLOT_HELD=1, and frees the slot at the end.
+func TestRunTestsHoldsACISlot(t *testing.T) {
+	slots := filepath.Join(t.TempDir(), "slots")
+	t.Setenv("FORGE_SLOT_DIR", slots)
+	t.Setenv("FORGE_SLOT_HELD", "")
+	t.Setenv("FORGE_SLOT", "")
+	wt := t.TempDir()
+	out := filepath.Join(t.TempDir(), "out.txt")
+	cmd := `test "$FORGE_SLOT_HELD" = 1 && ls "$FORGE_SLOT_DIR"/run-*.json`
+	ok, err := RunTests(wt, cmd, os.Getenv("PATH"), out, time.Minute)
+	if err != nil || !ok {
+		data, _ := os.ReadFile(out)
+		t.Fatalf("RunTests = %v, %v, want ok; output:\n%s", ok, err, data)
+	}
+	if left, _ := filepath.Glob(filepath.Join(slots, "run-*.json")); len(left) != 0 {
+		t.Errorf("slot files left after the run: %q", left)
+	}
+}

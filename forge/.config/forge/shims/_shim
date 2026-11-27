@@ -1,0 +1,46 @@
+#!/bin/sh
+# A forge shim. It sends a heavy command through the machine-wide forge queue (`forge slot run`).
+# The links in this folder (pnpm, npm, npx, bun, yarn, go, docker) all point to this file.
+# FORGE_SLOT=off skips the queue for one command. FORGE_SLOT_HELD is set inside a queued command,
+# so a nested call does not wait for a second slot. When the forge binary is missing, or older than
+# this file (it may not know `forge slot`), the real tool runs.
+
+name=$(basename "$0")
+shim_dir=$(dirname "$0")
+
+# Find the real tool: the first one on PATH that is not this shim. -ef compares the files, so a PATH
+# entry with a trailing slash or a linked folder still counts as this shim.
+real=""
+set -f
+old_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+  [ -n "$dir" ] || continue
+  candidate="$dir/$name"
+  if [ -x "$candidate" ] && [ ! -d "$candidate" ] && ! [ "$candidate" -ef "$0" ]; then
+    real="$candidate"
+    break
+  fi
+done
+IFS=$old_ifs
+set +f
+
+if [ -z "$real" ]; then
+  echo "forge shim: $name is not installed" >&2
+  exit 127
+fi
+
+# go: only these subcommands can be heavy. Every other go call (go list, go env, go version) skips forge,
+# so editor tools stay fast.
+if [ "$name" = go ]; then
+  case "${1:-}" in
+    build|install|test|vet|generate|mod) ;;
+    *) exec "$real" "$@" ;;
+  esac
+fi
+
+forge_bin="${FORGE_HOME:-$HOME/.config/forge}/bin/forge"
+if [ "${FORGE_SLOT:-}" = "off" ] || [ -n "${FORGE_SLOT_HELD:-}" ] || [ ! -x "$forge_bin" ] || ! [ "$forge_bin" -nt "$shim_dir/_shim" ]; then
+  exec "$real" "$@"
+fi
+exec "$forge_bin" slot run --tool "$name" -- "$real" "$@"

@@ -72,8 +72,8 @@ type NodeInfo struct {
 
 // kindOrder is the order of the node kinds in the picture. Kinds not listed go last.
 var kindOrder = map[string]int{
-	"questions": 0, "fact": 1, "explore": 2, "laws": 3, "proof": 4, "plan": 5, "code": 6,
-	"tests": 7, "review": 8, "commit": 9, "report": 10,
+	"questions": 0, "fact": 1, "explore": 2, "laws": 3, "proof": 4, "plan": 5, "setup": 6, "code": 7,
+	"tests": 8, "review": 9, "commit": 10, "report": 11,
 }
 
 // factIDRe reads the round and the number of a fact node id, such as fact-r1-q3.
@@ -552,7 +552,7 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 	}
 	questions, facts := group("questions"), group("fact")
 	explore, laws, proofs := group("explore"), group("laws"), group("proof")
-	plan, code, tests := group("plan"), group("code"), group("tests")
+	plan, setup, code, tests := group("plan"), group("setup"), group("code"), group("tests")
 	reviews, commits, report := group("review"), group("commit"), group("report")
 
 	var edges [][2]string
@@ -594,9 +594,15 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 			edges = append(edges, [2]string{d, c.ID})
 		}
 	}
+	// A round with a setup node goes plan → setup → code. An old round goes plan → code.
+	firstCode := plan
+	if len(setup) > 0 {
+		pairs(plan, setup)
+		firstCode = setup
+	}
 	for _, c := range code {
 		if !hasCodeDep[c.ID] {
-			pairs(plan, []NodeInfo{c})
+			pairs(firstCode, []NodeInfo{c})
 		}
 	}
 	for _, c := range code {

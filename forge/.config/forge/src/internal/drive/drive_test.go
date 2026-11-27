@@ -114,10 +114,12 @@ func (f *fakeAgents) nodesStarted() []string {
 
 // fakeCoord answers with scripted decisions. With no script left, it says retry with a fixed hint.
 type fakeCoord struct {
-	decisions  []coord.Decision
-	inputs     []coord.FailureInput
-	stops      []coord.StopDecision
-	stopInputs []coord.StopInput
+	decisions     []coord.Decision
+	inputs        []coord.FailureInput
+	stops         []coord.StopDecision
+	stopInputs    []coord.StopInput
+	commands      []coord.CommandAnswer
+	commandInputs []coord.CommandInput
 }
 
 // AskStop returns the next scripted answer about a result stop, or stop with a fixed reason.
@@ -140,6 +142,21 @@ func (c *fakeCoord) Decide(ctx context.Context, in coord.FailureInput) coord.Dec
 	dec := c.decisions[0]
 	c.decisions = c.decisions[1:]
 	return dec
+}
+
+// Command returns the next scripted command answer. With no script left, it answers the hint of the plan:
+// a plan test line runs as before, a plan line "none: <reason>" gives none with that reason, and a setup gets none.
+func (c *fakeCoord) Command(ctx context.Context, in coord.CommandInput) coord.CommandAnswer {
+	c.commandInputs = append(c.commandInputs, in)
+	if len(c.commands) > 0 {
+		a := c.commands[0]
+		c.commands = c.commands[1:]
+		return a
+	}
+	if lower := strings.ToLower(in.Hint); lower == "none" || strings.HasPrefix(lower, "none:") {
+		return coord.CommandAnswer{Reason: strings.TrimSpace(strings.TrimPrefix(in.Hint[len("none"):], ":"))}
+	}
+	return coord.CommandAnswer{Command: in.Hint}
 }
 
 // fakeBend passes every Bend run: PROOF.bend --verdict prints ALL PROOFS CHECK, and LAWS.bend is accepted.
@@ -1365,8 +1382,8 @@ func TestPlanCommandNotAllowedIsNotRun(t *testing.T) {
 			e := newEnv(t, "auto")
 			e.toReviewWith(planWithCommand(cmd))
 			report := buildReport(e.run, e.latest())
-			want := "## Tests not run\n- app: the plan's test command is not allowed: " + cmd + "\n"
-			if !strings.HasPrefix(report, want) {
+			want := "## Tests not run\n- app: the test command was refused ("
+			if !strings.HasPrefix(report, want) || !strings.Contains(report, "): "+cmd+"\n") {
 				t.Fatalf("report does not start with the not-run section:\n%s", report)
 			}
 		})

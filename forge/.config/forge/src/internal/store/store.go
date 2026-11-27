@@ -56,6 +56,8 @@ const (
 	KindPlan NodeKind = "plan"
 	// KindCode writes the code of one task.
 	KindCode NodeKind = "code"
+	// KindSetup gets the worktrees ready before the code nodes: it installs the packages or makes the generated code.
+	KindSetup NodeKind = "setup"
 	// KindTests runs the test command of a repo.
 	KindTests NodeKind = "tests"
 	// KindFix repairs a failed check.
@@ -122,6 +124,9 @@ type Repo struct {
 	Base string `json:"base"`
 	// BaseCommit is the commit at the start of the run.
 	BaseCommit string `json:"baseCommit"`
+	// OwnWorktree is true when forge made the worktree for this run. Only then may the setup put back files
+	// that it changed. A run from before this field reads false, so its setup never puts files back.
+	OwnWorktree bool `json:"ownWorktree,omitempty"`
 }
 
 // Run is the record of one request. It is stored in run.json.
@@ -389,6 +394,11 @@ func (r Run) SpawnDir(n int) string { return filepath.Join(r.RoundDir(n), "spawn
 
 // PlanPath returns the path of the plan of round n.
 func (r Run) PlanPath(n int) string { return filepath.Join(r.RoundDir(n), "plan.impl.md") }
+
+// SetupPath returns the path of the setup output of one repo in round n.
+func (r Run) SetupPath(n int, repo string) string {
+	return filepath.Join(r.RoundDir(n), "setup", repo+".txt")
+}
 
 // TestsPath returns the path of the test output of one repo in round n.
 func (r Run) TestsPath(n int, repo string) string {

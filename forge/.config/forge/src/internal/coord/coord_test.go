@@ -242,3 +242,59 @@ func TestEnvWithPath(t *testing.T) {
 		t.Errorf("envWithPath with empty path = %q, want the env unchanged", kept)
 	}
 }
+
+// TestCommandAnswer checks a command answer: a command, backticks and marks, none, and a missing COMMAND line.
+func TestCommandAnswer(t *testing.T) {
+	tests := []struct {
+		name         string
+		out          string
+		wantCommand  string
+		wantFallback bool
+	}{
+		{name: "command", out: "COMMAND: go test ./packages/ga4/...\nREASON: the CI runs go test", wantCommand: "go test ./packages/ga4/..."},
+		{name: "backticks", out: "- **COMMAND:** `pnpm install --frozen-lockfile`\nREASON: pnpm lock file", wantCommand: "pnpm install --frozen-lockfile"},
+		{name: "none", out: "COMMAND: none\nREASON: no generated code"},
+		{name: "no command line", out: "I think you should run the tests.", wantFallback: true},
+		{name: "fenced command", out: "COMMAND:\n```sh\ngo test ./packages/ga4/...\n```\nREASON: the CI runs go test", wantCommand: "go test ./packages/ga4/..."},
+		{name: "none with a period", out: "COMMAND: None.\nREASON: no tests"},
+		{name: "none with a note", out: "COMMAND: none (no tests in this repo)\nREASON: no tests"},
+		{name: "glob in the command", out: "COMMAND: pnpm exec eslint 'src/**/*.ts'\nREASON: lint", wantCommand: "pnpm exec eslint 'src/**/*.ts'"},
+		{name: "one-line fence", out: "COMMAND: ```pnpm install --frozen-lockfile```\nREASON: lock file", wantCommand: "pnpm install --frozen-lockfile"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeExec{out: tt.out}
+			c := Coordinator{Exec: f.run}
+			got := c.Command(context.Background(), CommandInput{Kind: "setup", Repo: "app", Worktree: "/wt/app"})
+			if got.Command != tt.wantCommand || got.Fallback != tt.wantFallback {
+				t.Errorf("Command = %+v, want command %q and fallback %v", got, tt.wantCommand, tt.wantFallback)
+			}
+			if f.cwd != "/wt/app" {
+				t.Errorf("cwd = %q, want the worktree /wt/app", f.cwd)
+			}
+		})
+	}
+}
+
+// TestCommandPromptOnRetry checks that a test question lists the changed files and the plan line,
+// and that a retry shows the refused answer and its reason.
+func TestCommandPromptOnRetry(t *testing.T) {
+	p := commandPrompt(CommandInput{
+		Kind: "test", Repo: "app", Worktree: "/wt/app", Hint: "go test ./...", Changed: []string{"a/b.go"},
+		Refused: `the command has "$("`, Last: "go test $(go list ./...)",
+	})
+	for _, want := range []string{"choose the test command", "- a/b.go", "go test ./...", `Reason: the command has "$("`, "Last answer: go test $(go list ./...)", "COMMAND: <the command, or none>"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt has no %q:\n%s", want, p)
+		}
+	}
+}
+
+// TestDecisionTaskKeepsACommandLine checks that a change task with a line that starts with "Command:" keeps that
+// line and the lines after it. The COMMAND label belongs only to the command answer.
+func TestDecisionTaskKeepsACommandLine(t *testing.T) {
+	d := parseDecision("DECISION: change\nREASON: the task was unclear\nTASK-BEGIN\nEdit a.go.\nCommand: go test ./...\nThen commit.\nTASK-END\n", "err")
+	if want := "Edit a.go.\nCommand: go test ./...\nThen commit."; d.Task != want {
+		t.Errorf("task = %q, want %q", d.Task, want)
+	}
+}

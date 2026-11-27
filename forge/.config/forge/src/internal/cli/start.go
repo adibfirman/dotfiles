@@ -247,6 +247,7 @@ func (e Env) setupRepoRun(run *store.Run, base string, here bool, wts *[]madeWT)
 		return fmt.Errorf("find the top folder of the repo: %w", err)
 	}
 	top = strings.TrimSpace(top)
+	owned := false
 	if run.Branch == "" || here {
 		current, err := gitx.CurrentBranch(top)
 		if err != nil {
@@ -259,11 +260,14 @@ func (e Env) setupRepoRun(run *store.Run, base string, here bool, wts *[]madeWT)
 		run.Worktree, run.Branch = top, current
 	} else {
 		base = firstOf(base, gitx.DefaultBase(run.Main), "main")
+		// CreateRunWorktree gives back the worktree that the branch already has. forge made only a new one.
+		_, already := gitx.WorktreeOf(run.Main, run.Branch)
 		wt, err := gitx.CreateRunWorktree(run.Main, run.Branch, base, e.Herdr)
 		if err != nil {
 			return err
 		}
 		run.Worktree = wt
+		owned = !already
 		*wts = append(*wts, madeWT{herdr: true, path: wt})
 	}
 	head, err := gitx.Head(run.Worktree)
@@ -272,7 +276,7 @@ func (e Env) setupRepoRun(run *store.Run, base string, here bool, wts *[]madeWT)
 	}
 	run.Repos = []store.Repo{{
 		Name: filepath.Base(run.Main), Path: run.Main, Worktree: run.Worktree,
-		Branch: run.Branch, Base: base, BaseCommit: strings.TrimSpace(head),
+		Branch: run.Branch, Base: base, BaseCommit: strings.TrimSpace(head), OwnWorktree: owned,
 	}}
 	return nil
 }
@@ -308,7 +312,7 @@ func (e Env) setupWorkspaceRun(run *store.Run, specs []string, base string, wts 
 		}
 		run.Repos = append(run.Repos, store.Repo{
 			Name: name, Path: repoPath, Worktree: wt, Branch: run.Branch,
-			Base: b, BaseCommit: strings.TrimSpace(head),
+			Base: b, BaseCommit: strings.TrimSpace(head), OwnWorktree: !already,
 		})
 	}
 	return nil

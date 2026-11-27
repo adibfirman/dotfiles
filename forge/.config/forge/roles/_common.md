@@ -42,7 +42,7 @@ You are one agent in a forge run. The forge program gave you one task. Do that t
 
 ## Rules
 
-- Never install anything. That includes `npm install`, `npm ci`, `pnpm install`, `yarn install`, `bun install`, and `pm install`.
+- Never install anything, unless your role allows it. That includes `npm install`, `npm ci`, `pnpm install`, `yarn install`, `bun install`, and `pm install`. Only the code role allows it.
 - Never push. Never open a pull request. Never post anywhere.
 - Never run a command that changes something outside this machine: a deploy, a migration, a database write, a cloud change, or a ticket change. Reading is fine when your task needs it.
 - Never start a dev server.

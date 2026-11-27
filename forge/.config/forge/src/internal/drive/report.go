@@ -7,7 +7,6 @@ import (
 
 	"forge/internal/gitx"
 	"forge/internal/judge"
-	"forge/internal/rules"
 	"forge/internal/store"
 )
 
@@ -39,28 +38,18 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 	recs := map[string]testRecord{}
 	for _, name := range names {
 		rp := repoByName(*run, name)
-		configCmd := gitx.ConfigTestCommand(run.Main, name)
-		planCmd := strings.TrimSpace(plan.TestCommands[name])
-		cmd, reason := gitx.TestCommand(gitx.TestInput{
-			Worktree:      rp.Worktree,
-			ConfigCommand: configCmd,
-			PlanCommand:   planCmd,
-			PmOnPath:      d.PmOnPath,
-		})
-		if cmd == "" {
-			recs[name] = testRecord{Reason: reason}
+		if why := setupFailure(*run, r.N, name); why != "" {
+			recs[name] = testRecord{Reason: "setup failed: " + why}
 			continue
 		}
-		// A command that the plan wrote is checked first. The config command is the user's own and runs as written.
-		if configCmd == "" && planCmd != "" && !strings.HasPrefix(planCmd, "none") {
-			allowed, err := planCommandAllowed(*run, d, *rp, cmd)
-			if err != nil {
-				if err := logLine(run, d, r.N, "tests", "notice", "could not build the deny list: "+err.Error()); err != nil {
-					return err
-				}
-			}
-			if !allowed {
-				recs[name] = testRecord{Reason: "the plan's test command is not allowed: " + cmd}
+		// The config command is the user's own and runs as written. Else the coordinator names the command,
+		// with the plan line as a hint, and the program checks it.
+		cmd := gitx.ConfigTestCommand(run.Main, name)
+		if cmd == "" {
+			var reason string
+			cmd, reason = testCommandFor(*run, d, r.N, *rp, strings.TrimSpace(plan.TestCommands[name]))
+			if cmd == "" {
+				recs[name] = testRecord{Reason: reason}
 				continue
 			}
 		}
@@ -161,31 +150,6 @@ func testResultWord(rec testRecord) string {
 var planBlockedWords = map[string]bool{
 	"forge": true, "hc": true, "herdr": true, "git": true, "gh": true,
 	"curl": true, "wget": true, "sudo": true, "rm": true, "env": true,
-}
-
-// planCommandAllowed reports whether a test command written by the plan may run. A command with a shell
-// operator, a blocked first word, or a deny rule of the code role does not run. An error means the deny list
-// could not be built, and the command does not run then.
-func planCommandAllowed(run store.Run, d *Deps, rp store.Repo, cmd string) (bool, error) {
-	if rules.ShellUnsafe(cmd) {
-		return false, nil
-	}
-	if fields := strings.Fields(cmd); len(fields) > 0 && planBlockedWords[fields[0]] {
-		return false, nil
-	}
-	deny, err := rules.Deny(rules.DenyInput{
-		Home:        d.Home,
-		Main:        run.Main,
-		RunDir:      run.Dir,
-		RunWorktree: run.Worktree,
-		Cwd:         rp.Worktree,
-		Role:        "code",
-	})
-	if err != nil {
-		return false, err
-	}
-	_, denied := rules.CommandDenied(cmd, deny)
-	return !denied, nil
 }
 
 // runReport writes report.md, marks the report done, and ends the round.
