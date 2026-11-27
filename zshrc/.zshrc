@@ -126,3 +126,7 @@ export PATH="$BUN_INSTALL/bin:$PATH"
 
 # Added by sonarqube-cli 
 export PATH="$HOME/.local/share/sonarqube-cli/bin:$PATH"
+
+# forge shims: heavy commands (installs, builds, tests) wait in the machine-wide forge queue.
+# Keep this line last, so the shims come first in PATH.
+export PATH="$HOME/.config/forge/shims:$PATH"
