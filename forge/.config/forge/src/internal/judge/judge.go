@@ -413,8 +413,10 @@ func ParseReview(text string) (Review, []string) {
 	body, hasLaws := maskedSection(text, "Laws in the code")
 	r.HasLaws = hasLaws
 	for _, line := range listLines(body) {
-		slug, rest, found := strings.Cut(plainTitle(line), ":")
-		slug, rest = strings.TrimSpace(slug), strings.TrimSpace(rest)
+		// Only the slug loses its markdown marks. The rest keeps them, because "_" is part of many file names.
+		rawSlug, rawRest, found := strings.Cut(line, ":")
+		slug := plainTitle(rawSlug)
+		rest := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(rawRest), "*"))
 		// The last lines SUMMARY and STATUS come after the last section, so they can sit in its body.
 		if reviewLabels[strings.ToUpper(slug)] {
 			continue
@@ -436,14 +438,14 @@ func ParseReview(text string) (Review, []string) {
 // parseLawSite reads the value after the colon of a law line: none, none with "kept by D<n>", or file:line with
 // a text after it. It returns false when the line has none of these forms, or when the line number is not above 0.
 func parseLawSite(rest string) (LawSite, bool) {
-	if w := strings.Fields(rest); len(w) > 0 && strings.EqualFold(strings.TrimRight(w[0], ".,"), "none") {
+	if w := strings.Fields(rest); len(w) > 0 && strings.EqualFold(strings.Trim(w[0], ".,*`_"), "none") {
 		return LawSite{None: true, KeptBy: keptBy(rest)}, true
 	}
 	ref := rest
 	if i := strings.IndexAny(rest, " \t"); i >= 0 {
 		ref = rest[:i]
 	}
-	ref = strings.Trim(ref, "`")
+	ref = strings.Trim(ref, "`*")
 	i := strings.LastIndex(ref, ":")
 	if i <= 0 || i == len(ref)-1 {
 		return LawSite{}, false
@@ -464,7 +466,7 @@ func keptBy(rest string) []string {
 	}
 	var ids []string
 	for _, w := range strings.Fields(rest[loc[1]:]) {
-		word := strings.TrimRight(w, ".,;:")
+		word := strings.Trim(w, ".,;:*`_")
 		if decisionIDRe.MatchString(word) {
 			ids = append(ids, strings.ToUpper(word))
 			continue

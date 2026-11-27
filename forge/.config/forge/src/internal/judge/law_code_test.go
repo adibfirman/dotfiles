@@ -1,6 +1,7 @@
 package judge
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -117,5 +118,34 @@ func TestParseReviewSummaryAfterLawsSection(t *testing.T) {
 	_, problems := ParseReview("VERDICT: pass\nCOMPARE: match\n## Laws in the code\n- one-window: x.go:1 (x)\nSUMMARY: ok\nSTATUS: done\n")
 	if strings.Contains(strings.Join(problems, ";"), "bad line") {
 		t.Errorf("SUMMARY or STATUS read as a law line: %q", problems)
+	}
+}
+
+// TestParseReviewLawsSectionKeepsPathMarks checks that a law line keeps "_" in its file path,
+// and that markdown marks around the slug, the path, or none are still read.
+func TestParseReviewLawsSectionKeepsPathMarks(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+		want LawSite
+	}{
+		{name: "underscore in the file name", line: "- secret-not-in-log: service/H2HService/ga4_publish.go:101 (the log call)", want: LawSite{File: "service/H2HService/ga4_publish.go", Line: 101}},
+		{name: "test file in backticks", line: "- secret-not-in-log: `packages/ga4/client_test.go:12` (x)", want: LawSite{File: "packages/ga4/client_test.go", Line: 12}},
+		{name: "bold slug", line: "- **secret-not-in-log**: app/my_cart.go:3 (x)", want: LawSite{File: "app/my_cart.go", Line: 3}},
+		{name: "bold slug with the colon inside", line: "- **secret-not-in-log:** app/my_cart.go:3 (x)", want: LawSite{File: "app/my_cart.go", Line: 3}},
+		{name: "bold none", line: "- secret-not-in-log: **none**", want: LawSite{None: true}},
+		{name: "italic none", line: "- secret-not-in-log: _none_", want: LawSite{None: true}},
+		{name: "bold decision id", line: "- secret-not-in-log: none, kept by **D7**", want: LawSite{None: true, KeptBy: []string{"D7"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, problems := ParseReview("VERDICT: pass\nCOMPARE: match\n## Laws in the code\n" + tt.line + "\n")
+			if len(problems) != 0 {
+				t.Fatalf("got problems %q, want none", problems)
+			}
+			if got := r.Laws["secret-not-in-log"]; !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("secret-not-in-log = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }
