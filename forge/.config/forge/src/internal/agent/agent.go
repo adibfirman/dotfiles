@@ -100,13 +100,14 @@ func New(client hc.Client) Starter {
 		Sleep:       time.Sleep,
 		Now:         time.Now,
 		LoginPath:   rules.LoginShellPath,
-		MCPRegistry: defaultRegistry(),
+		MCPRegistry: DefaultRegistry(),
 		TrustWait:   defaultTrustWaitFromEnv(),
 	}
 }
 
-// defaultRegistry returns $FORGE_MCP_REGISTRY, else ~/.claude/mcp-servers.json.
-func defaultRegistry() string {
+// DefaultRegistry returns $FORGE_MCP_REGISTRY, else ~/.claude/mcp-servers.json.
+// The forge agents and the chat read their MCP servers from this file.
+func DefaultRegistry() string {
 	if p := os.Getenv("FORGE_MCP_REGISTRY"); p != "" {
 		return p
 	}

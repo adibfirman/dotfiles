@@ -174,7 +174,11 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, message 
 		return "", fmt.Errorf("write %s: %w", settingsPath, err)
 	}
 	dirs := chatDirs(run, cwd)
-	argv := []string{"claude"}
+	// The same flags as the user's `claude` alias: no repo CLAUDE.md, and the user's own MCP servers.
+	argv := []string{"claude", "--setting-sources", "user"}
+	if registry := agent.DefaultRegistry(); exists(registry) {
+		argv = append(argv, "--mcp-config", registry)
+	}
 	if resume {
 		argv = append(argv, "--resume", session)
 	} else {

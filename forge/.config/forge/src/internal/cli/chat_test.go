@@ -77,6 +77,11 @@ func argAfter(argv []string, flag string) string {
 // TestChatStartsTerminalInWorktree checks the first chat: one terminal in the worktree, the prompt file,
 // the settings file, the argv, and chat.json.
 func TestChatStartsTerminalInWorktree(t *testing.T) {
+	registry := filepath.Join(t.TempDir(), "mcp-servers.json")
+	if err := os.WriteFile(registry, []byte(`{"mcpServers":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FORGE_MCP_REGISTRY", registry)
 	e, h, run := chatSetup(t)
 	code, out, errOut := runCmd(e, "chat")
 	if code != 0 {
@@ -93,10 +98,16 @@ func TestChatStartsTerminalInWorktree(t *testing.T) {
 	if argv[0] != "claude" {
 		t.Fatalf("argv[0] = %q, want claude", argv[0])
 	}
-	for _, banned := range []string{"--permission-mode", "--disallowedTools", "--setting-sources"} {
+	for _, banned := range []string{"--permission-mode", "--disallowedTools"} {
 		if slices.Contains(argv, banned) {
 			t.Fatalf("argv has %s: the chat is not a forge agent", banned)
 		}
+	}
+	if got := argAfter(argv, "--setting-sources"); got != "user" {
+		t.Fatalf("--setting-sources = %q, want user, the same as the user's claude alias", got)
+	}
+	if got := argAfter(argv, "--mcp-config"); got != registry {
+		t.Fatalf("--mcp-config = %q, want %q", got, registry)
 	}
 	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
 	if got := argAfter(argv, "--append-system-prompt-file"); got != promptPath {
