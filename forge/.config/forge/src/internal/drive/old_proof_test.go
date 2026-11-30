@@ -43,7 +43,7 @@ func proveThenCounterexample(t *testing.T, e *env) {
 	}
 }
 
-// changeModel writes a model with one more def. The def of draft_keeps stays the same, as the mutant expects.
+// changeModel writes a model with one more def. The mutant model of the proof stays as it was.
 func (e *env) changeModel() {
 	writeTo(e.t, filepath.Join(e.run.LawsDir(), "MODEL.bend"), "def draft_keeps(s) -> Bool:\n  s.row == 1\n\ndef extra(s) -> Bool:\n  s.row == 3\n")
 }
@@ -83,12 +83,12 @@ func TestModelChangeKeepsDoneProofWhenCheckPasses(t *testing.T) {
 }
 
 // TestModelChangeStartsAgentWhenCheckFails checks that a model change starts an agent when the program check fails.
-// Here the mutant proof file is gone, so the check cannot pass.
+// Here the mutant model is gone, so the check cannot pass.
 func TestModelChangeStartsAgentWhenCheckFails(t *testing.T) {
 	e := newEnv(t, "auto")
 	proveThenCounterexample(t, e)
 	e.changeModel()
-	if err := os.Remove(filepath.Join(e.run.LawDir("draft-keeps-row"), "mutant", "PROOF.bend")); err != nil {
+	if err := os.Remove(filepath.Join(e.run.LawDir("draft-keeps-row"), "mutant", "MODEL.bend")); err != nil {
 		t.Fatal(err)
 	}
 	e.out("laws", "STATUS: done\n")

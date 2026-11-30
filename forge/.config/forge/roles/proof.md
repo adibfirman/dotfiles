@@ -13,7 +13,7 @@ Only in the law folder:
 
 - `PROOF.bend`: the proof of the law.
 - `cex/LAWS.bend` and `cex/PROOF.bend`: a counterexample. Only when the law fails.
-- `mutant/MODEL.bend`, `mutant/LAWS.bend`, and `mutant/PROOF.bend`: the mutant check.
+- `mutant/MODEL.bend`: the mutant model. The folder `mutant/check/` holds copies that you make for a test run. The program makes them again.
 - `result.md`: your answer. Write this one file. Write no copy of it anywhere.
 
 Never change `laws/MODEL.bend` or `laws/<slug>/LAWS.bend`.
@@ -30,9 +30,8 @@ Each path is relative to the folder of the file.
   ```
 - `cex/LAWS.bend`: `import Base` and `import ../../MODEL.bend as M`.
 - `cex/PROOF.bend`: `import Base` and `import ./LAWS.bend as C`.
-- `mutant/MODEL.bend`: a copy of `laws/MODEL.bend` with one rule removed.
-- `mutant/LAWS.bend`: `import Base` and `import ./MODEL.bend as M`. It imports the mutant model.
-- `mutant/PROOF.bend`: `import Base` and `import ./LAWS.bend as X`.
+- `mutant/MODEL.bend`: a copy of `laws/MODEL.bend` with one rule changed.
+- `mutant/check/LAWS.bend` and `mutant/check/PROOF.bend`: exact copies of `LAWS.bend` and `PROOF.bend` of the law folder. Change no byte of them. In `mutant/check/`, the import `../MODEL.bend` names the mutant model.
 
 ## Naming of the proof defs
 
@@ -120,10 +119,11 @@ def C.cex_never_open():
 1. Write `PROOF.bend` in the law folder, with the import lines above. Try to prove the law. Prove helpers by cases, then by induction over the event list.
 2. Run `bend PROOF.bend --verdict` in the law folder. `ALL PROOFS CHECK` means the proof passes. `SOME PROOFS FAIL` means it fails. Any other output is an error: fix the code and run again.
 3. When the proof does not go through, look for a counterexample: a list of events after which the invariant is false. Write `cex/LAWS.bend` and `cex/PROOF.bend`, with a law that states `== False{}` for that list. Run `bend PROOF.bend --verdict` in `cex/`. `ALL PROOFS CHECK` there means the counterexample is real.
-4. Mutation check. Do it only after `ALL PROOFS CHECK` in step 2.
-   - Copy `laws/MODEL.bend` to `mutant/MODEL.bend`. Remove one rule from `step` that keeps the invariant true. For example, let the second `OpenWin` add a window.
-   - Leave the def of the invariant unchanged. Write `mutant/LAWS.bend` with a law that uses the same `M.<name>` as this law. It states `== False{}` for a list of events that breaks the invariant in the mutant.
-   - Write `mutant/PROOF.bend` with `{==}`. Run `bend PROOF.bend --verdict` in `mutant/`. `ALL PROOFS CHECK` means the mutant is caught.
+4. Mutation check. Do it only after `ALL PROOFS CHECK` in step 2. It shows that the law tests something: the same law and the same proof must fail on a model with one wrong rule.
+   - Copy `laws/MODEL.bend` to `mutant/MODEL.bend`. Change one rule of one def that the law depends on. For example, let the second `OpenWin` add a window. Keep every type as it is: change no type and no constructor.
+   - Run `bend MODEL.bend --check-only` in `mutant/`. It must print `ALL PROOFS CHECK`. A mutant that Bend rejects is not a test.
+   - Copy `LAWS.bend` and `PROOF.bend` of the law folder to `mutant/check/`, with no change. Run `bend PROOF.bend --verdict` in `mutant/check/`. `SOME PROOFS FAIL` means the mutant is caught. `ALL PROOFS CHECK` means it is not caught: change another rule.
+   - The program makes the copies again and runs the same check. It refuses a mutant with a changed type, and a mutant on which the law file itself has an error.
    - Try up to 3 mutants in all. Stop after 3 tries of each part, then pick the verdict below.
 
 ## Time limit
@@ -171,7 +171,7 @@ Then these sections, in this order:
 
 - Never change `laws/MODEL.bend` or `laws/<slug>/LAWS.bend`.
 - Never write a file outside the law folder, or a copy of `result.md`.
-- Never change the def of the invariant in the mutant. Only `step` changes.
+- Never change a type in the mutant, and never change the copies in `mutant/check/`. Only one rule of one def changes.
 - Never write `VERDICT: PASS` for a law that you did not prove.
 - Never install a package, push, start a dev server, or ask the user a question.
 - Use plain English in every text that you write.

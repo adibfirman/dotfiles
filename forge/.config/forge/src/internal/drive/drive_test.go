@@ -159,9 +159,17 @@ func (c *fakeCoord) Command(ctx context.Context, in coord.CommandInput) coord.Co
 	return coord.CommandAnswer{Command: in.Hint}
 }
 
-// fakeBend passes every Bend run: PROOF.bend --verdict prints ALL PROOFS CHECK, and LAWS.bend is accepted.
+// fakeBend answers every Bend run as a good proof does. PROOF.bend --verdict prints ALL PROOFS CHECK, but in the
+// folder mutant/check it prints SOME PROOFS FAIL: the copy of a law next to a caught mutant fails.
+// MODEL.bend --check-only prints ALL PROOFS CHECK, and LAWS.bend is accepted.
 func fakeBend(dir string, args ...string) (int, string) {
 	if len(args) >= 2 && args[1] == "--verdict" {
+		if filepath.Base(dir) == "check" && filepath.Base(filepath.Dir(dir)) == "mutant" {
+			return 1, "SOME PROOFS FAIL"
+		}
+		return 0, "ALL PROOFS CHECK"
+	}
+	if len(args) >= 2 && args[1] == "--check-only" {
 		return 0, "ALL PROOFS CHECK"
 	}
 	return 0, ""
@@ -283,8 +291,6 @@ func (e *env) writeProof(slug, result string) {
 	writeTo(e.t, filepath.Join(lawDir, "PROOF.bend"), "run:\n  M.draft_keeps\n")
 	writeTo(e.t, filepath.Join(lawDir, "cex", "PROOF.bend"), "run:\n  M.draft_keeps\n")
 	writeTo(e.t, filepath.Join(lawDir, "mutant", "MODEL.bend"), "def draft_keeps(s) -> Bool:\n  s.row == 1\n\ndef other(s) -> Bool:\n  s.row == 2\n")
-	writeTo(e.t, filepath.Join(lawDir, "mutant", "LAWS.bend"), "run:\n  M.draft_keeps\n")
-	writeTo(e.t, filepath.Join(lawDir, "mutant", "PROOF.bend"), "run:\n  M.draft_keeps\n")
 	writeTo(e.t, filepath.Join(lawDir, "result.md"), result)
 }
 

@@ -214,7 +214,7 @@ The program checks, with no model involved:
 3. No used invariant is always true: a `def ... -> Bool:` whose body is only `True{}` is refused.
 4. No proved law of an earlier round is deleted. An unproved law may leave `## Laws` when each of its rules has a line under `## Tests`. A law can change.
 
-**proof-<slug>** (sonnet): one node for each law whose hashes differ from `proved.json`, or that is not in it. The agent writes `PROOF.bend`, the mutant in `mutant/` (`MODEL.bend` with one rule of `step` removed, `LAWS.bend`, `PROOF.bend`), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`.
+**proof-<slug>** (sonnet): one node for each law whose hashes differ from `proved.json`, or that is not in it. The agent writes `PROOF.bend`, the mutant model `mutant/MODEL.bend` (the model with one rule of one def changed, and every type kept), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`.
 
 A proof try has a time limit of 8 minutes. When a proof has no complete result after 8 minutes, the program closes its agent, and its law becomes a proof gap at once. This is not a failed try, and no coordinator call is made. A proof whose result is complete at that moment is judged as usual.
 
@@ -222,7 +222,7 @@ The program names the result. The agent's word is only a claim:
 
 | Claim | The program checks | Result |
 |---|---|---|
-| PASS | `MUTATION: caught`. `mutant/MODEL.bend` differs from `MODEL.bend`. The law and `mutant/LAWS.bend` use a common `M.<name>`, and the text of that def is the same in both models. `bend PROOF.bend --verdict` prints `ALL PROOFS CHECK` in the law folder and in `mutant/`. | proved. The hashes go to `proved.json`. |
+| PASS | `MUTATION: caught`. `mutant/MODEL.bend` differs from `MODEL.bend`, has the same types, and passes `bend MODEL.bend --check-only`. `bend PROOF.bend --verdict` prints `ALL PROOFS CHECK` in the law folder. The program copies `LAWS.bend` and `PROOF.bend` with no change to `mutant/check/`, where `../MODEL.bend` is the mutant model. There Bend accepts `LAWS.bend`, and `bend PROOF.bend --verdict` prints `SOME PROOFS FAIL`. | proved. The hashes go to `proved.json`. |
 | COUNTEREXAMPLE | `result.md` has `## Use case`. `bend PROOF.bend --verdict` passes in `cex/`. | counterexample |
 | UNTESTABLE | A passing `cex/` wins and gives counterexample. Else `MUTATION: not caught` and the proof passes. | untestable |
 | UNVERIFIED, or a check above fails | | the node failed |
@@ -463,7 +463,7 @@ The graph has 4 areas from left to right, one per step. A node shows its title a
 - The command check reads only the start of each part between `&&`. A form such as `(git push)`, `/usr/bin/git push`, or `sh -c '...'` is not caught. Agents have the same limit, because their deny rules also match the start of a command.
 - A deny rule matches the start of a command. A form such as `git -C <dir> push` or `gh -R <repo> pr create` is not caught.
 - The program checks that the mutant proof passes. It cannot check that the mutant law states the break of the law.
-- After a model change, the program check of an old proof reuses the mutant files of the earlier model. It checks only the def of the invariant that the law uses.
+- After a model change, the program check of an old proof reuses the mutant model of the earlier model. That mutant can differ from the new model in more than one rule.
 - The deny list covers the Edit tool for `run.json`, `round.json`, `proved.json`, and `refs/`. A shell command can still write them.
 - The program checks that a decision named by `none, kept by D<n>` exists in `SPEC.md`. It does not check that the decision really keeps the law.
 - A fix node that only creates an untracked file counts as a change, so the review loop does not stop on it.

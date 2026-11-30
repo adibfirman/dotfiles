@@ -69,6 +69,16 @@ func (c Checker) LawsAccepted(dir string) (ok bool, tail string) {
 	return code == 0 || onlyTodoError(out), tailJoined(out, 5)
 }
 
+// ModelAccepted runs `bend MODEL.bend --check-only` in dir. Bend accepts the model when its output says that all
+// proofs check and none fails. It returns the last 5 non-empty lines of the output, joined with " | ".
+func (c Checker) ModelAccepted(dir string) (ok bool, tail string) {
+	if _, err := os.Stat(filepath.Join(dir, "MODEL.bend")); err != nil {
+		return false, "MODEL.bend is missing"
+	}
+	_, out := c.run(dir, "MODEL.bend", "--check-only")
+	return verdictOfOutput(out) == "PASS", tailJoined(out, 5)
+}
+
 // CheckLaws checks each law of slugs, in order, and returns the laws that fail. A law fails when its file is missing,
 // it uses no invariant of the model, it uses an invariant that is always true, or Bend rejects it.
 func (c Checker) CheckLaws(lawsDir string, slugs []string) []Problem {
@@ -197,7 +207,8 @@ func (c Checker) judgeUntestable(lawDir, mutation, text string) Result {
 	return Result{Kind: "untestable", UseCase: useCase(text)}
 }
 
-// judgePass checks that the mutant breaks an invariant of the law, and that the proof passes in both models.
+// judgePass checks that the proof passes on the model, and that the same law and the same proof fail on the mutant
+// model. The program makes the copy of the law and the proof itself, so the agent cannot change them for the mutant.
 func (c Checker) judgePass(lawsDir, lawDir, mutation, modelSHA string) Result {
 	if mutation == "not caught" {
 		return failed("the mutant was not caught, so the model is vacuous")
@@ -210,57 +221,92 @@ func (c Checker) judgePass(lawsDir, lawDir, mutation, modelSHA string) Result {
 	if err != nil {
 		return failed(fmt.Sprintf("hash mutant/MODEL.bend: %v", err))
 	}
-	if mutantModelSHA != "" && mutantModelSHA == modelSHA {
+	if mutantModelSHA == "" {
+		return failed("mutant/MODEL.bend is missing")
+	}
+	if mutantModelSHA == modelSHA {
 		return failed("the mutant model equals the model")
 	}
 	if !exists(filepath.Join(lawDir, "PROOF.bend")) {
 		return failed("PROOF.bend is missing")
 	}
-	if !exists(filepath.Join(mutantDir, "PROOF.bend")) {
-		return failed("mutant/ has no PROOF.bend")
-	}
-	if msg := sameInvariantBreak(lawsDir, lawDir, mutantDir); msg != "" {
+	if msg := mutantKeepsTypes(lawsDir, mutantDir); msg != "" {
 		return failed(msg)
 	}
 	if v, _, err := c.Verdict(lawDir); err != nil || v != "PASS" {
 		return failed("Bend does not confirm the PASS verdict for PROOF.bend")
 	}
-	if v, _, err := c.Verdict(mutantDir); err != nil || v != "PASS" {
-		return failed("Bend does not confirm the PASS verdict for mutant/")
+	if ok, tail := c.ModelAccepted(mutantDir); !ok {
+		return failed("Bend rejects mutant/MODEL.bend: " + tail)
+	}
+	checkDir, err := copyLawToMutant(lawDir, mutantDir)
+	if err != nil {
+		return failed(fmt.Sprintf("copy the law and the proof to mutant/check: %v", err))
+	}
+	if ok, tail := c.LawsAccepted(checkDir); !ok {
+		return failed("the law does not fit the mutant model, so the mutant changed more than a rule: " + tail)
+	}
+	v, _, err := c.Verdict(checkDir)
+	switch {
+	case err != nil || v == "ERROR":
+		return failed("Bend gives no verdict for the law and the proof on the mutant model")
+	case v == "PASS":
+		return failed("the law and its proof still pass on the mutant model, so the mutant is not caught")
 	}
 	return Result{Kind: "proved"}
 }
 
-// sameInvariantBreak returns the reason the mutant does not test the law, or "" when it does.
-// The mutant must use an invariant of the law, and must not change the def of that invariant.
-func sameInvariantBreak(lawsDir, lawDir, mutantDir string) string {
-	law := readOrEmpty(filepath.Join(lawDir, "LAWS.bend"))
-	mutantLaw := readOrEmpty(filepath.Join(mutantDir, "LAWS.bend"))
+// mutantKeepsTypes returns the reason the mutant is not a fair test, or "" when it is. The mutant must keep every
+// type of the model as it is: it changes a rule of a def, not the shape of the data.
+func mutantKeepsTypes(lawsDir, mutantDir string) string {
 	model := readOrEmpty(filepath.Join(lawsDir, "MODEL.bend"))
-	mutantModel := readOrEmpty(filepath.Join(mutantDir, "MODEL.bend"))
-	shared := UsedInvariantNames(law)
-	if len(shared) == 0 {
-		return "the law uses no invariant of the model"
-	}
-	mutantUses := map[string]bool{}
-	for _, n := range UsedInvariantNames(mutantLaw) {
-		mutantUses[n] = true
-	}
-	var used []string
-	for _, n := range shared {
-		if mutantUses[n] {
-			used = append(used, n)
-		}
-	}
-	if len(used) == 0 {
-		return fmt.Sprintf("the mutant does not break this law: mutant/LAWS.bend does not use %s", strings.Join(shared, ", "))
-	}
-	for _, n := range used {
-		if defText(DefLines(mutantModel, n)) != defText(DefLines(model, n)) {
-			return fmt.Sprintf("the mutant changed the invariant %s: remove a rule from step, do not change the invariant", n)
-		}
+	mutant := readOrEmpty(filepath.Join(mutantDir, "MODEL.bend"))
+	if typeText(model) != typeText(mutant) {
+		return "the mutant changed a type of the model: change one rule of a def, and keep every type as it is"
 	}
 	return ""
+}
+
+// typeText returns the lines of every top-level type block of a Bend text, without comments and without empty lines.
+// A type block starts at a line that begins with "type " and ends at the next line that is not indented.
+func typeText(text string) string {
+	var out []string
+	inType := false
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimRight(stripComment(raw), " \t")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if strings.TrimLeft(line, " \t") == line {
+			inType = strings.HasPrefix(line, "type ")
+		}
+		if inType {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// copyLawToMutant copies LAWS.bend and PROOF.bend of the law folder, byte for byte, to mutant/check. In that folder
+// the import ../MODEL.bend names the mutant model. An older copy is removed first. It returns the folder.
+func copyLawToMutant(lawDir, mutantDir string) (string, error) {
+	checkDir := filepath.Join(mutantDir, "check")
+	if err := os.RemoveAll(checkDir); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(checkDir, 0o755); err != nil {
+		return "", err
+	}
+	for _, name := range []string{"LAWS.bend", "PROOF.bend"} {
+		data, err := os.ReadFile(filepath.Join(lawDir, name))
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(checkDir, name), data, 0o644); err != nil {
+			return "", err
+		}
+	}
+	return checkDir, nil
 }
 
 // judgeCounterexample accepts a counterexample when result.md has a use case and Bend passes the proof in cex/.
@@ -459,18 +505,6 @@ func optionalSHA(path string) (string, error) {
 		return "", nil
 	}
 	return h, err
-}
-
-// defText joins the lines of a def with trailing spaces removed. A missing def (nil lines) gives a marker no def text can equal.
-func defText(lines []string) string {
-	if lines == nil {
-		return "\x00missing"
-	}
-	trimmed := make([]string, len(lines))
-	for i, l := range lines {
-		trimmed[i] = strings.TrimRight(l, " \t")
-	}
-	return strings.Join(trimmed, "\n")
 }
 
 // readOrEmpty returns the text of a file, or an empty text when the file cannot be read.

@@ -32,7 +32,7 @@ func writeFile(t *testing.T, path, text string) {
 	}
 }
 
-// newLawTree builds a laws folder: the shared model, and one law folder "no-loss" with a passing proof and a mutant.
+// newLawTree builds a laws folder: the shared model, and one law folder "no-loss" with a passing proof and a mutant model.
 func newLawTree(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -42,8 +42,6 @@ func newLawTree(t *testing.T) string {
 	writeFile(t, filepath.Join(law, "PROOF.bend"), "proof\n")
 	writeFile(t, filepath.Join(law, "result.md"), passResult)
 	writeFile(t, filepath.Join(law, "mutant", "MODEL.bend"), mutantModelText)
-	writeFile(t, filepath.Join(law, "mutant", "LAWS.bend"), lawText)
-	writeFile(t, filepath.Join(law, "mutant", "PROOF.bend"), "proof\n")
 	return root
 }
 
@@ -54,17 +52,30 @@ func addLaw(t *testing.T, root, slug string) {
 	writeFile(t, filepath.Join(root, slug, "PROOF.bend"), "proof\n")
 }
 
-// fakeBend answers a Bend run by the name of its folder. verdicts gives FAIL or ERROR for a folder, and PASS otherwise.
+// fakeBend answers a Bend run by the name of its folder. verdicts gives PASS, FAIL, or ERROR for the PROOF.bend run
+// of a folder. With no entry, the folder "check" fails, as the copy of a law next to a caught mutant does, and every
+// other folder passes. The key "model:<folder>" with FAIL makes the MODEL.bend run of that folder fail.
 // laws gives the answer of a LAWS.bend run. A folder with no entry in laws is accepted.
 func fakeBend(verdicts map[string]string, laws map[string]bendRun) Exec {
 	return func(dir string, args ...string) (int, string) {
 		name := filepath.Base(dir)
-		if args[0] == "PROOF.bend" {
+		switch args[0] {
+		case "PROOF.bend":
 			switch verdicts[name] {
+			case "PASS":
+				return 0, "ALL PROOFS CHECK\n"
 			case "FAIL":
 				return 1, "SOME PROOFS FAIL\n"
 			case "ERROR":
 				return 1, "unexpected output\n"
+			}
+			if name == "check" {
+				return 1, "SOME PROOFS FAIL\n"
+			}
+			return 0, "ALL PROOFS CHECK\n"
+		case "MODEL.bend":
+			if verdicts["model:"+name] == "FAIL" {
+				return 1, "SOME PROOFS FAIL\n"
 			}
 			return 0, "ALL PROOFS CHECK\n"
 		}
@@ -279,6 +290,7 @@ func TestJudgeProof(t *testing.T) {
 		result      string // written to result.md; "-" removes the file
 		setup       func(t *testing.T, root string)
 		verdicts    map[string]string
+		laws        map[string]bendRun
 		wantKind    string
 		wantDetail  string
 		wantUseCase string
@@ -291,21 +303,29 @@ func TestJudgeProof(t *testing.T) {
 			setup: func(t *testing.T, root string) {
 				writeFile(t, filepath.Join(root, "no-loss", "mutant", "MODEL.bend"), modelText)
 			}},
-		{name: "the mutant law uses no common invariant", result: passResult, wantKind: "failed",
-			wantDetail: "does not break this law",
+		{name: "no mutant model", result: passResult, wantKind: "failed",
+			wantDetail: "mutant/MODEL.bend is missing",
 			setup: func(t *testing.T, root string) {
-				writeFile(t, filepath.Join(root, "no-loss", "mutant", "LAWS.bend"), "check: M.other(s)\n")
+				if err := os.Remove(filepath.Join(root, "no-loss", "mutant", "MODEL.bend")); err != nil {
+					t.Fatal(err)
+				}
 			}},
-		{name: "the mutant changed the invariant", result: passResult, wantKind: "failed",
-			wantDetail: "changed the invariant stock",
+		{name: "the mutant changed a type", result: passResult, wantKind: "failed",
+			wantDetail: "the mutant changed a type",
 			setup: func(t *testing.T, root string) {
-				writeFile(t, filepath.Join(root, "no-loss", "mutant", "MODEL.bend"),
-					"def stock(s) -> Bool:\n  s.n >= 5\n\ndef step(s):\n  s.n\n")
+				writeFile(t, filepath.Join(root, "no-loss", "mutant", "MODEL.bend"), "type Ev is Data:\n  Add{}\n\n"+mutantModelText)
 			}},
 		{name: "Bend fails on the proof", result: passResult, wantKind: "failed",
 			wantDetail: "PASS verdict for PROOF.bend", verdicts: map[string]string{"no-loss": "FAIL"}},
-		{name: "Bend fails on the mutant", result: passResult, wantKind: "failed",
-			wantDetail: "PASS verdict for mutant/", verdicts: map[string]string{"mutant": "FAIL"}},
+		{name: "Bend rejects the mutant model", result: passResult, wantKind: "failed",
+			wantDetail: "Bend rejects mutant/MODEL.bend", verdicts: map[string]string{"model:mutant": "FAIL"}},
+		{name: "the law file has an error on the mutant model", result: passResult, wantKind: "failed",
+			wantDetail: "the law does not fit the mutant model",
+			laws:       map[string]bendRun{"check": {1, "Error: unbound name\n"}}},
+		{name: "the proof still passes on the mutant model", result: passResult, wantKind: "failed",
+			wantDetail: "still pass on the mutant model", verdicts: map[string]string{"check": "PASS"}},
+		{name: "Bend gives no verdict on the mutant model", result: passResult, wantKind: "failed",
+			wantDetail: "gives no verdict", verdicts: map[string]string{"check": "ERROR"}},
 		{name: "COUNTEREXAMPLE with a passing cex", wantKind: "counterexample", wantUseCase: "A customer loses a coin.",
 			result: "VERDICT: COUNTEREXAMPLE\nMUTATION: caught\n\n## Use case\nA customer loses a coin.\n", setup: addCex},
 		{name: "COUNTEREXAMPLE with no use case", wantKind: "failed", wantDetail: "no ## Use case",
@@ -348,7 +368,7 @@ func TestJudgeProof(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(t, root)
 			}
-			c := Checker{Exec: fakeBend(tc.verdicts, nil)}
+			c := Checker{Exec: fakeBend(tc.verdicts, tc.laws)}
 			got := c.JudgeProof(root, "no-loss", atLaws)
 			if got.Kind != tc.wantKind {
 				t.Fatalf("kind = %q (detail %q), want %q", got.Kind, got.Detail, tc.wantKind)
@@ -360,5 +380,79 @@ func TestJudgeProof(t *testing.T) {
 				t.Fatalf("use case = %q, want %q", got.UseCase, tc.wantUseCase)
 			}
 		})
+	}
+}
+
+// TestModelAccepted checks that a model is accepted only when Bend says that all proofs check.
+func TestModelAccepted(t *testing.T) {
+	cases := []struct {
+		name    string
+		verdict string // the answer of the MODEL.bend run; "-" removes MODEL.bend
+		want    bool
+	}{
+		{"all proofs check", "", true},
+		{"a failed check", "FAIL", false},
+		{"no MODEL.bend", "-", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.verdict != "-" {
+				writeFile(t, filepath.Join(dir, "MODEL.bend"), modelText)
+			}
+			c := Checker{Exec: fakeBend(map[string]string{"model:" + filepath.Base(dir): tc.verdict}, nil)}
+			if ok, _ := c.ModelAccepted(dir); ok != tc.want {
+				t.Fatalf("accepted = %v, want %v", ok, tc.want)
+			}
+		})
+	}
+}
+
+// TestTypeText checks that typeText keeps only the type blocks, without comments and empty lines.
+func TestTypeText(t *testing.T) {
+	const base = "type Ev is Data:\n  Add{}\n  Del{}\n\ndef step(s):\n  s.n + 1\n"
+	cases := []struct {
+		name string
+		text string
+		same bool
+	}{
+		{"a changed def keeps the types", "type Ev is Data:\n  Add{}\n  Del{}\n\ndef step(s):\n  s.n\n", true},
+		{"a comment and an empty line in a type keep the types", "type Ev is Data:\n  Add{}\n# a note\n\n  Del{}\n\ndef step(s):\n  s.n + 1\n", true},
+		{"a new constructor changes the types", "type Ev is Data:\n  Add{}\n  Del{}\n  Mov{}\n\ndef step(s):\n  s.n + 1\n", false},
+		{"a removed type changes the types", "def step(s):\n  s.n + 1\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := typeText(tc.text) == typeText(base); got != tc.same {
+				t.Fatalf("same types = %v, want %v", got, tc.same)
+			}
+		})
+	}
+}
+
+// TestJudgeProofCopiesLawAndProofToMutant checks that the program makes its own copy of the law and the proof next to
+// the mutant model. A copy that the agent changed is replaced.
+func TestJudgeProofCopiesLawAndProofToMutant(t *testing.T) {
+	root := newLawTree(t)
+	law := filepath.Join(root, "no-loss")
+	check := filepath.Join(law, "mutant", "check")
+	writeFile(t, filepath.Join(check, "LAWS.bend"), "a law that the agent made easier\n")
+	writeFile(t, filepath.Join(check, "PROOF.bend"), "another proof\n")
+	atLaws, err := Hashes(root, "no-loss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Checker{Exec: fakeBend(nil, nil)}
+	if got := c.JudgeProof(root, "no-loss", atLaws); got.Kind != "proved" {
+		t.Fatalf("kind = %q (detail %q), want proved", got.Kind, got.Detail)
+	}
+	for name, want := range map[string]string{"LAWS.bend": lawText, "PROOF.bend": "proof\n"} {
+		got, err := os.ReadFile(filepath.Join(check, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Fatalf("mutant/check/%s = %q, want the copy of the law folder %q", name, got, want)
+		}
 	}
 }
