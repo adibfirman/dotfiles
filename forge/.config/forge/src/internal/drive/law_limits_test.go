@@ -68,88 +68,16 @@ func (e *env) snapshotLaws() {
 	}
 }
 
-// TestNewLawsFileWithThreeLawsPasses checks that a run with no laws before may write 3 laws.
-func TestNewLawsFileWithThreeLawsPasses(t *testing.T) {
+// TestLawsAndModelHaveNoLimit checks that the number of laws and the size of the model have no limit:
+// 10 laws, and a model of 20 events and 400 lines, pass.
+func TestLawsAndModelHaveNoLimit(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toExplore()
 	e.snapshotLaws()
-	e.writeLaws(lawsN(3), slugsN(3)...)
+	e.writeLaws(lawsN(10), slugsN(10)...)
+	e.setModel(modelText(20, 400))
 	if problem := checkLawsNow(e); problem != "" {
-		t.Fatalf("problem = %q, want none", problem)
-	}
-}
-
-// TestNewLawsFileWithFourLawsFails checks that a run with no laws before may not write 4 laws.
-func TestNewLawsFileWithFourLawsFails(t *testing.T) {
-	e := newEnv(t, "auto")
-	e.toExplore()
-	e.snapshotLaws()
-	e.writeLaws(lawsN(4), slugsN(4)...)
-	if problem := checkLawsNow(e); !strings.Contains(problem, "the spec has 4 laws, the limit is 3") {
-		t.Fatalf("problem = %q, want the 3 law limit", problem)
-	}
-}
-
-// TestOldRunKeepsFiveLawsButAddsNoSixth checks that a run with 5 laws before keeps them, and may not add a sixth.
-func TestOldRunKeepsFiveLawsButAddsNoSixth(t *testing.T) {
-	e := newEnv(t, "auto")
-	e.toExplore()
-	e.writeLaws(lawsN(5), slugsN(5)...)
-	e.snapshotLaws()
-	if problem := checkLawsNow(e); problem != "" {
-		t.Fatalf("five kept laws: problem = %q, want none", problem)
-	}
-	e.writeLaws(lawsN(6), slugsN(6)...)
-	if problem := checkLawsNow(e); !strings.Contains(problem, "the spec has 6 laws, the limit is 5") {
-		t.Fatalf("six laws: problem = %q, want the limit of 5", problem)
-	}
-}
-
-// TestModelWithThirteenEventsFails checks the limit of 12 events, and that 12 events pass.
-func TestModelWithThirteenEventsFails(t *testing.T) {
-	e := newEnv(t, "auto")
-	e.toExplore()
-	e.writeLaws(lawsN(1), "law-1")
-	e.snapshotLaws()
-	e.setModel(modelText(13, 20))
-	if problem := checkLawsNow(e); !strings.Contains(problem, "the model is too big: 13 events (limit 12)") {
-		t.Fatalf("13 events: problem = %q", problem)
-	}
-	e.setModel(modelText(12, 20))
-	if problem := checkLawsNow(e); problem != "" {
-		t.Fatalf("12 events: problem = %q, want none", problem)
-	}
-}
-
-// TestModelWith251LinesFails checks the limit of 250 lines, and that 250 lines pass.
-func TestModelWith251LinesFails(t *testing.T) {
-	e := newEnv(t, "auto")
-	e.toExplore()
-	e.writeLaws(lawsN(1), "law-1")
-	e.snapshotLaws()
-	e.setModel(modelText(1, 251))
-	if problem := checkLawsNow(e); !strings.Contains(problem, "251 lines (limit 250)") {
-		t.Fatalf("251 lines: problem = %q", problem)
-	}
-	e.setModel(modelText(1, 250))
-	if problem := checkLawsNow(e); problem != "" {
-		t.Fatalf("250 lines: problem = %q, want none", problem)
-	}
-}
-
-// TestOldModelOf300LinesStaysAt300 checks that a model of 300 lines before the try may stay at 300 and may not grow.
-func TestOldModelOf300LinesStaysAt300(t *testing.T) {
-	e := newEnv(t, "auto")
-	e.toExplore()
-	e.writeLaws(lawsN(1), "law-1")
-	e.setModel(modelText(2, 300))
-	e.snapshotLaws()
-	if problem := checkLawsNow(e); problem != "" {
-		t.Fatalf("300 lines kept: problem = %q, want none", problem)
-	}
-	e.setModel(modelText(2, 320))
-	if problem := checkLawsNow(e); !strings.Contains(problem, "320 lines (limit 300)") {
-		t.Fatalf("320 lines: problem = %q, want the limit of 300", problem)
+		t.Fatalf("problem = %q, want none: the laws and the model have no limit", problem)
 	}
 }
 
@@ -192,43 +120,41 @@ func TestProvedLawDeletedIsIssue(t *testing.T) {
 	}
 }
 
-// TestRoundWithoutLimitsRecordPasses checks that a round with no record of its earlier laws is not checked against
-// any limit: 5 laws and a 300-line model pass, and one notice says so.
-func TestRoundWithoutLimitsRecordPasses(t *testing.T) {
+// TestRoundWithoutLawsRecordPasses checks that a round with no record of its earlier laws passes the laws check,
+// and one notice says that the rules of a deleted law are not checked.
+func TestRoundWithoutLawsRecordPasses(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toExplore()
 	e.writeLaws(lawsN(5), slugsN(5)...)
-	e.setModel(modelText(2, 300))
 	if problem := checkLawsNow(e); problem != "" {
 		t.Fatalf("problem = %q, want none for a round with no record", problem)
 	}
 	found := false
 	for _, l := range e.logLines("notice") {
-		if l.Text == "the law limits are not checked: this round has no record of the laws before this run" {
+		if l.Text == "the rules of a deleted law are not checked: this round has no record of the laws before this run" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("the notice that the limits are not checked is missing")
+		t.Fatalf("the notice that the rules of a deleted law are not checked is missing")
 	}
 }
 
-// TestLawsNodeStartWritesMissingRecordFromDisk checks that a laws node that starts with no record of its limits
-// saves them from the files on disk. Its try is then checked against the laws and the model that were there.
+// TestLawsNodeStartWritesMissingRecordFromDisk checks that a laws node that starts with no record of the rules of
+// its laws saves them from the files on disk. An unproved law that then leaves laws.md with no test line is an issue.
 func TestLawsNodeStartWritesMissingRecordFromDisk(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toExplore()
-	e.writeLaws(lawsN(5), slugsN(5)...)
-	e.setModel(modelText(2, 300))
+	e.writeLaws(oneLawText, "draft-keeps-row")
+	if err := writeJSON(lawsBeforePath(e.run, e.latest().N), []string{"draft-keeps-row"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := ensureLawsLimitsBefore(e.run, e.latest().N); err != nil {
 		t.Fatal(err)
 	}
-	if problem := checkLawsNow(e); problem != "" {
-		t.Fatalf("five laws and a 300-line model: problem = %q, want none", problem)
-	}
-	e.setModel(modelText(2, 320))
-	if problem := checkLawsNow(e); !strings.Contains(problem, "320 lines (limit 300)") {
-		t.Fatalf("320 lines: problem = %q, want the limit of 300", problem)
+	e.writeLaws("## Laws\n\n## Tests\n- R2 | the name shows\n")
+	if problem := checkLawsNow(e); !strings.Contains(problem, "law draft-keeps-row was deleted") {
+		t.Fatalf("problem = %q, want the deleted law: the record from disk has its rules", problem)
 	}
 }
 

@@ -359,20 +359,8 @@ func checkLaws(run store.Run, d *Deps, r store.Round) (string, error) {
 	}
 	if !known {
 		// A round with no record cannot be checked against its earlier laws. A missing record never fails a try.
-		if err := logLine(&run, d, r.N, "laws", "notice", "the law limits are not checked: this round has no record of the laws before this run"); err != nil {
+		if err := logLine(&run, d, r.N, "laws", "notice", "the rules of a deleted law are not checked: this round has no record of the laws before this run"); err != nil {
 			return "", err
-		}
-	} else {
-		// The limits record has one rule list for each law that the laws node started with.
-		if problem := judge.LawCountProblem(len(laws), len(limits.Rules)); problem != "" {
-			return problem, nil
-		}
-		model, err := modelSizeOf(run)
-		if err != nil {
-			return "", err
-		}
-		if problem := judge.ModelProblem(model, limits.Model); problem != "" {
-			return problem, nil
 		}
 	}
 	proved, err := store.LoadProved(run)
@@ -2343,15 +2331,6 @@ func rulesMoved(rules []string, tests []judge.TestLine) bool {
 	return true
 }
 
-// modelSizeOf measures MODEL.bend of the run. A missing file has size 0.
-func modelSizeOf(run store.Run) (judge.ModelSize, error) {
-	text, err := readOptional(filepath.Join(run.LawsDir(), "MODEL.bend"))
-	if err != nil {
-		return judge.ModelSize{}, err
-	}
-	return judge.MeasureModel(text), nil
-}
-
 // slugsOf returns the slugs of the laws, in list order.
 func slugsOf(laws []judge.Law) []string {
 	out := make([]string, 0, len(laws))
@@ -2391,18 +2370,17 @@ func lawsHashesPath(run store.Run, n int) string {
 	return filepath.Join(run.RoundDir(n), "laws-hashes.json")
 }
 
-// lawsLimits is the size that the laws node starts with: the size of MODEL.bend, and the rules of each law.
+// lawsLimits is the record that the laws node starts with: the rules of each law.
 type lawsLimits struct {
-	Model judge.ModelSize     `json:"model"`
 	Rules map[string][]string `json:"rules"`
 }
 
-// lawsLimitsBeforePath returns the file with the size and the rules of the laws node at its start.
+// lawsLimitsBeforePath returns the file with the rules of each law at the start of the laws node.
 func lawsLimitsBeforePath(run store.Run, n int) string {
 	return filepath.Join(run.RoundDir(n), "laws-limits-before.json")
 }
 
-// writeLawsBefore saves the law slugs, the size of MODEL.bend, and the rules of each law, as the laws node starts.
+// writeLawsBefore saves the law slugs and the rules of each law, as the laws node starts.
 func writeLawsBefore(run store.Run, n int) error {
 	laws, _, _, err := lawsAndTests(run)
 	if err != nil {
@@ -2414,25 +2392,21 @@ func writeLawsBefore(run store.Run, n int) error {
 	return writeLawsLimitsBefore(run, n)
 }
 
-// writeLawsLimitsBefore saves the size of MODEL.bend and the rules of each law, as they are on disk now.
+// writeLawsLimitsBefore saves the rules of each law, as they are on disk now.
 func writeLawsLimitsBefore(run store.Run, n int) error {
 	laws, _, _, err := lawsAndTests(run)
 	if err != nil {
 		return err
 	}
-	model, err := modelSizeOf(run)
-	if err != nil {
-		return err
-	}
-	limits := lawsLimits{Model: model, Rules: map[string][]string{}}
+	limits := lawsLimits{Rules: map[string][]string{}}
 	for _, l := range laws {
 		limits.Rules[l.Slug] = l.Rules
 	}
 	return writeJSON(lawsLimitsBeforePath(run, n), limits)
 }
 
-// ensureLawsLimitsBefore saves the limits of the laws node when the round has no record of them yet.
-// A round from before the record existed gets its limits from the files on disk when its laws node starts again.
+// ensureLawsLimitsBefore saves the record of the laws node when the round has none yet.
+// A round from before the record existed gets it from the files on disk when its laws node starts again.
 func ensureLawsLimitsBefore(run store.Run, n int) error {
 	_, known, err := readLawsLimitsBefore(run, n)
 	if err != nil || known {
@@ -2441,7 +2415,7 @@ func ensureLawsLimitsBefore(run store.Run, n int) error {
 	return writeLawsLimitsBefore(run, n)
 }
 
-// readLawsLimitsBefore reads the size and the rules that the laws node saved. The bool is false when the round has
+// readLawsLimitsBefore reads the rules that the laws node saved. The bool is false when the round has
 // no record. A missing record is not an error.
 func readLawsLimitsBefore(run store.Run, n int) (lawsLimits, bool, error) {
 	var limits lawsLimits

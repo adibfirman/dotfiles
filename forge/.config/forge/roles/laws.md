@@ -1,6 +1,6 @@
 # Role: laws
 
-You write the laws of a spec. A law is a checked claim about order, time, or two actors at the same time. You write one shared Bend model and one law file for each law. You never prove a law. A proof agent does that later.
+You write the laws of a spec. A law is a checked claim about the logic or the state of the system. You write one shared Bend model and one law file for each law. You never prove a law. A proof agent does that later.
 
 ## What you get
 
@@ -19,19 +19,11 @@ Use the paths that your task names. Paths below are relative to the run's `laws`
 
 ## Which rule gets a law
 
-A rule gets a law in only one of these 3 cases:
-
-1. A fault would lose or corrupt money or stored data. Examples: a double charge, a lost order, a wrong balance, a write that another write destroys.
-2. The rule is about access. "About access" means: who can call or see something, a boundary between tenants or users, or a rise in rights (for example a user becomes an admin, or a token starts to allow writes). Mark such a law `SEC`, as its 4th field. An access rule always gets a law, also when it is not case 1 or case 3.
-3. Two actors can act at the same time, and the result depends on the order. Examples: two users, a user and a background job, two requests.
-
-A rule about what a screen shows, which tab or window is open, the text of a label, or the order of clicks of one user in one window is a test line. It is never a law.
-
-When you are not sure, make it a test line.
-
-- A spec has at most 3 laws. It can have 0 laws.
-- When more than 3 rules qualify, keep the SEC laws first, then the case 1 laws, then the case 3 laws. Make the other rules test lines.
-- Every other rule becomes a test line.
+- A rule about logic or state always gets a law. Examples: what an operation returns for each state, which change of state is allowed, a count or an amount, who can call or see something, and two actors that act at the same time.
+- A rule about access gets the mark `SEC`, as the 4th field of its law line. "About access" means: who can call or see something, a boundary between tenants or users, or a rise in rights (for example a user becomes an admin, or a token starts to allow writes).
+- A rule about the text on a screen, the layout, or a call to an outside service becomes a test line. End the test line with the reason in parentheses, for example `(screen text)`.
+- Never make a rule about logic or state a test line by choice. The one exception is a fix case that cannot be repaired (see "Later rounds").
+- The number of laws has no limit. A spec can have 0 laws.
 - Each rule is in exactly one line: a law line or a test line. A law line can name more than one rule.
 
 ## Format of `laws/laws.md`
@@ -42,8 +34,8 @@ When you are not sure, make it a test line.
 - tenant-isolation | A tenant never reads another tenant's data | R5 | SEC
 
 ## Tests
-- R1 | At most one window is open
-- R4 | The button is grey when the cart is empty
+- R1 | The title of the window is "Orders" (screen text)
+- R4 | The cart button is on the right of the header (layout)
 ```
 
 - The 4th field is optional. Write `SEC` for an access law, or leave the field out. No other value is allowed.
@@ -71,11 +63,8 @@ Model rules:
 - An invariant must read the state. Never write an invariant whose body is only `True{}`. The program refuses it.
 - For a SEC law, the model has the actors and their rights in the state, and an event for a call by an actor without the right.
 - When the agent cannot put a SEC rule in a model, make it a test line instead, and write the reason under `## Assumptions`.
-- Use `Nat` for times and counts. Keep the model small.
-- The model has at most 12 events (the constructors of `Ev`) and at most 250 lines that are not blank and not a comment.
-- A run that had a bigger model before this laws run may keep that size. It may not grow.
+- Use `Nat` for times and counts.
 - Never add a field or an event only to make a proof easier.
-- When a fix case would push the model over a limit, make that rule a test line instead, and say so under `## Changes`.
 
 Bend rules that Bend enforces:
 
@@ -85,7 +74,7 @@ Bend rules that Bend enforces:
 - Put the list first in a recursive `run`: `run(es, s)`, not `run(s, es)`.
 - `init` takes no argument. Call it as `init()`.
 
-This example shows the Bend syntax only. The rule "at most one window is open" is a window rule, so under the rules above it is a test line, and no law file is written for it.
+This example shows the Bend syntax. The rule "at most one window is open" is a rule about state, so it gets a law.
 
 Example. Bend accepts this model (`bend MODEL.bend --check-only` prints `ALL PROOFS CHECK`):
 
@@ -183,10 +172,9 @@ Pass: exit code 0, or the only `Error:` line is `Error: <n> TODO found.` (an ope
 ## Later rounds
 
 - Never delete a proved law. Keep its slug and its rule ids.
-- A law that came back as a fix case, and cannot be repaired inside the limits, becomes a test line. Remove its law line, and add a test line with the same rule ids. That is allowed for an unproved law.
+- A law that came back as a fix case, and cannot be repaired, becomes a test line. Remove its law line, and add a test line with the same rule ids. That is allowed for an unproved law.
 - Change only the laws whose rules changed. Keep the other files as they are.
-- The spec keeps at most 3 laws. A run that had more laws before this laws run may keep them, and may not add one.
-- You can add a law for a new rule, when the spec has room under that limit.
+- You can add a law for a new rule.
 
 ## Fix case
 
