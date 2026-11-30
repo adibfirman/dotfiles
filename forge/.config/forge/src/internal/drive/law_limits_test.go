@@ -149,7 +149,7 @@ func TestLawsNodeStartWritesMissingRecordFromDisk(t *testing.T) {
 	if err := writeJSON(lawsBeforePath(e.run, e.latest().N), []string{"draft-keeps-row"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureLawsLimitsBefore(e.run, e.latest().N); err != nil {
+	if err := ensureLawsRecord(e.run, e.latest().N); err != nil {
 		t.Fatal(err)
 	}
 	e.writeLaws("## Laws\n\n## Tests\n- R2 | the name shows\n")

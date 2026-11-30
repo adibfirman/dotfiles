@@ -139,6 +139,7 @@ type LawsInput struct {
 	Mismatch      string   // the mismatch text of the review, when the laws node starts from a review
 	Fixes         []LawFix // the open fix cases, in the order they came
 	Followup      *FollowupText
+	Note          string // the note of the user from forge resume --note
 }
 
 // ModelInput holds what the model task needs.
@@ -153,6 +154,7 @@ type ModelInput struct {
 	Mismatch     string   // the mismatch text of the review, when the model node starts from a review
 	Fixes        []LawFix // the open fix cases of the laws node, in the order they came
 	Followup     *FollowupText
+	Note         string // the note of the user from forge resume --note
 }
 
 // ProofInput holds what the proof task of one law needs.
@@ -312,6 +314,10 @@ func Model(in ModelInput) string {
 		writeFollowup(&b, in.Followup)
 		b.WriteString("Change the model only for the rules that the follow-up touches.\n")
 	}
+	if in.Note != "" {
+		fmt.Fprintf(&b, "\n## Note from the user\n%s\n", in.Note)
+		b.WriteString("The user read the proposed laws and wrote this note. Change the model only when the note asks for a change of the model, or shows that the model differs from the code or from the spec. Else keep the model as it is, and say so under `## Changes`.\n")
+	}
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
 }
@@ -342,6 +348,10 @@ func Laws(in LawsInput) string {
 	if in.Followup != nil {
 		writeFollowup(&b, in.Followup)
 		b.WriteString("Change the touched rules in SPEC.md first. Write each decision that the follow-up states with the mark (user). Then write the laws for the changed rules.\n")
+	}
+	if in.Note != "" {
+		fmt.Fprintf(&b, "\n## Note from the user\n%s\n", in.Note)
+		b.WriteString("The user read the proposed laws and wrote this note. Do what the note asks: change, add, or remove the laws that it names, and keep each other law byte for byte. Never make a law weaker than the note asks. Write one line under `## Changes` for each law that you changed.\n")
 	}
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()

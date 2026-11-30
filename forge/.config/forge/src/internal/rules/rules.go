@@ -367,6 +367,8 @@ func StateDenies(runDir, main string) []string {
 		filepath.Join(run, "run.json"),
 		run + "/**/round.json",
 		filepath.Join(run, "laws", "proved.json"),
+		filepath.Join(run, "laws", "approved.json"),
+		filepath.Join(run, "laws", "proposal.md"),
 		filepath.Join(run, "followups.jsonl"),
 		filepath.Join(run, "driver.lock"),
 		filepath.Join(absPath(main), ".forge", "config.json"),

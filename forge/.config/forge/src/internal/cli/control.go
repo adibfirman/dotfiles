@@ -12,6 +12,7 @@ import (
 	"forge/internal/bendx"
 	"forge/internal/coord"
 	"forge/internal/drive"
+	"forge/internal/hc"
 	"forge/internal/rules"
 	"forge/internal/store"
 	"forge/internal/view"
@@ -275,7 +276,7 @@ func cmdStop(e Env, args []string, out io.Writer) error {
 
 // cmdResume continues a stopped round and starts its driver.
 func cmdResume(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"run"}, nil)
+	f, err := parseArgs(args, []string{"run", "note"}, nil)
 	if err != nil {
 		return err
 	}
@@ -286,7 +287,16 @@ func cmdResume(e Env, args []string, out io.Writer) error {
 	if old {
 		return refusef("an old run cannot continue. Use forge followup to make a new run from it")
 	}
-	if err := drive.Resume(run); err != nil {
+	note := strings.TrimSpace(f.get("note"))
+	if len(f.all("note")) > 0 && note == "" {
+		return refusef("the note is empty")
+	}
+	if note != "" {
+		err = drive.ResumeWithNote(run, note)
+	} else {
+		err = drive.Resume(run)
+	}
+	if err != nil {
 		return err
 	}
 	started, err := e.startDriver(run)
@@ -294,6 +304,33 @@ func cmdResume(e Env, args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "round resumed")
+	writeDriverLine(out, started)
+	return nil
+}
+
+// cmdApprove records that the user approved the laws of a round that waits for the approval, and starts the driver
+// again. Only the user runs it: an agent gets a refusal.
+func cmdApprove(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"run"}, nil)
+	if err != nil {
+		return err
+	}
+	run, old, err := e.findRun(f.get("run"))
+	if err != nil {
+		return err
+	}
+	if old {
+		return refusef("an old run has no laws to approve")
+	}
+	n, err := drive.Approve(run)
+	if err != nil {
+		return refusef("%v", err)
+	}
+	started, err := e.startDriver(run)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "%d laws approved, and the round continues\n", n)
 	writeDriverLine(out, started)
 	return nil
 }
@@ -316,7 +353,26 @@ func cmdDrive(e Env, args []string, out io.Writer) error {
 	}
 	deps := e.deps()
 	deps.Live = out
-	return drive.Loop(run, &deps)
+	err = drive.Loop(run, &deps)
+	e.tellChatAboutApproval(run, out)
+	return err
+}
+
+// tellChatAboutApproval sends one message to the live chat of the run when the newest round waits for the approval
+// of its laws, so that the chat shows the proposal to the user. It does nothing when no chat runs.
+func (e Env) tellChatAboutApproval(run store.Run, out io.Writer) {
+	r, ok, err := store.LatestRound(run)
+	if err != nil || !ok || !drive.WaitsForApproval(r) {
+		return
+	}
+	chat, err := readChatFile(run.Dir)
+	if err != nil || chat.Terminal == "" || !hc.IsLive(e.Hc, chat.Terminal) {
+		return
+	}
+	message := "The laws of this run wait for my approval. Read " + drive.ProposalPath(run) + " and show me each proposed law with its intent, its reason, and its Bend text. Then ask me: approve, or what must change."
+	if err := e.Hc.Send(chat.Terminal, message); err != nil {
+		fmt.Fprintf(out, "could not tell the chat about the approval: %v\n", err)
+	}
 }
 
 // cmdBend checks a proof folder, or with --laws the LAWS.bend of a folder.

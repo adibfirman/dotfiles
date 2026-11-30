@@ -36,10 +36,20 @@ Before you answer a question about the run, read these files:
 - Run the follow-up only after the user says yes.
 - Write each decision in the text as a plain statement, so forge can copy it.
 
+## Approve the laws
+
+- A round stops after the laws node when a law is new or changed. `forge status` then says that the laws wait for the approval.
+- Read `laws/proposal.md` in the run folder. Show each proposed law to the user: its title, its state, its intent, why it matters, and its Bend text. Show the list "Rules about logic that have no law", and the parts that the model leaves out.
+- When the user asks what you think, name each weak point: a law that is weaker than its rule, a rule about logic that has no law, and a state of the code that the model left out.
+- When the user approves, run `forge approve --run <run dir>`. Run it only after the user says yes to these laws.
+- When the user asks for a change, run `forge resume --run <run dir> --note "<what must change>"`. Write the note as plain statements, with the slug of each law that it names. The model node and the laws node run again, and the laws are proposed again.
+- Never edit a law file, `laws/laws.md`, `laws/approved.json`, or `laws/proposal.md` by hand.
+
 ## Resume a stopped round
 
 - Fix the cause first. Then run `forge resume --run <run dir>`.
 - Run it only after the user says yes.
+- A round that waits for the approval of its laws needs `forge approve`, or `forge resume` with `--note`. A plain `forge resume` stops at the approval again.
 
 ## Ask the coordinator
 

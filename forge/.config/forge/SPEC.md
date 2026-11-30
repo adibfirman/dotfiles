@@ -221,6 +221,8 @@ The program checks, with no model involved:
 3. No used invariant is always true: a `def ... -> Bool:` whose body is only `True{}` is refused.
 4. No proved law of an earlier round is deleted. An unproved law may leave `## Laws` when each of its rules has a line under `## Tests`. A law can change.
 
+**The approval of the laws.** Nothing is proved before the user approved the laws. Each law has a file `laws/<slug>/NOTE.md` with a line `Intent:` and a line `Why:`, in plain words, and the program refuses a law with no note. After each run of the laws node, the program compares the hash of `MODEL.bend` and of each `LAWS.bend` with `laws/approved.json`. When a law is new or changed, the program writes `laws/proposal.md` and stops the round. The proposal has each law with its state (new, changed since the last approval, or approved before), its intent, its reason, and the text of its `LAWS.bend`. Then it has the rules about logic that have no law, and the parts that the model leaves out or takes from a rule and not from the code. `forge approve` stores the hashes of every law in `approved.json` and continues the round. `forge resume --note "<text>"` runs the model node and the laws node again with the note, and the laws are proposed again. A plain `forge resume` stops at the approval again. A spec with no law never waits. A round whose laws node ended before the approval existed does not stop. When the chat of the run is live, the driver tells it that the laws wait. Mode `auto` and mode `me` have the same stop. No agent can edit `approved.json` or `proposal.md`.
+
 **proof-<slug>** (sonnet): one node for each law whose hashes differ from `proved.json`, or that is not in it. The agent writes `PROOF.bend`, the mutant model `mutant/MODEL.bend` (the model with one rule of one def changed, and every type kept), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`.
 
 A proof try has a time limit of 8 minutes. When a proof has no complete result after 8 minutes, the program closes its agent, and its law becomes a proof gap at once. This is not a failed try, and no coordinator call is made. A proof whose result is complete at that moment is judged as usual.
@@ -399,7 +401,8 @@ forge ask [--run <dir>] "<question>"      the coordinator answers from the state
 forge chat [--run <dir>] [--open] [--message <text>]   your own Claude in a terminal, with the run as context
 forge rename [--run <dir>] "<title>"   change the title of a run
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
-forge resume [--run <dir>]         start the driver again. A stopped round continues.
+forge resume [--run <dir>] [--note "<text>"]   start the driver again. A stopped round continues. With --note, the model node and the laws node run again with the note.
+forge approve [--run <dir>]        approve the proposed laws of a round that waits for the approval. The round continues.
 forge remove [--run <dir>]         stop, then delete the run folder. Branches and worktrees stay.
 forge bend <dir> | forge bend --laws <dir>
 forge doctor                       check hc, claude, bend, git, herdr

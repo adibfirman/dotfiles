@@ -14,8 +14,9 @@ Use the paths that your task names. Paths below are relative to the run's `laws`
 
 1. `laws/laws.md`: the list of laws and the list of test lines.
 2. `laws/<slug>/LAWS.bend`: one file for each law. Write no proof.
-3. `SPEC.md`: only in a fix case (see "Fix case"). Change decision lines only.
-4. Your output file, at the path of your task.
+3. `laws/<slug>/NOTE.md`: two lines for the user, in plain words, for each law.
+4. `SPEC.md`: only in a fix case (see "Fix case"). Change decision lines only.
+5. Your output file, at the path of your task.
 
 ## Which rule gets a law
 
@@ -115,6 +116,24 @@ Naming chain: slug `never-shipped`, then law `never_shipped`. An invariant def o
 Check each law file before you finish. Run `bend guide` first and read all of it. Then run `bend LAWS.bend` in the law folder, with `BEND_NO_TELEMETRY=1`. Use `~/.bend/bin/bend` when `bend` is not on the PATH.
 
 Pass: exit code 0, or the only `Error:` line is `Error: <n> TODO found.` (an open law is normal). Otherwise fix the file and run again.
+
+## The note of a law: `laws/<slug>/NOTE.md`
+
+The user reads your laws before any proof runs. The user approves them, or asks for a change. Write the note for a reader who does not know Bend. Each note has exactly these 2 lines:
+
+```
+Intent: A cancel can run many times, and the result stays the same.
+Why: A retry, a double click, or a repeated event must not change the order again.
+```
+
+- `Intent:` says in one sentence what the law means for the business.
+- `Why:` says in one sentence which bug or which risk the law stops.
+- Use the words of the spec. Do not use Bend names.
+- The program refuses a law with no note, and a note with no `Intent:` line or no `Why:` line.
+
+## A note from the user
+
+Your task can have a section `## Note from the user`. The user read the proposed laws and asks for a change. Do what the note asks. Keep each other law byte for byte: a law that did not change needs no new approval. Never make a law weaker than the note asks.
 
 ## Later rounds
 

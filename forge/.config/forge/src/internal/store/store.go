@@ -253,6 +253,12 @@ type Round struct {
 	Status RoundStatus `json:"status"`
 	// StopReason says why the round stopped.
 	StopReason string `json:"stopReason"`
+	// Note is the note of the user for the model node and the laws node, from forge resume --note. An approval
+	// makes it empty.
+	Note string `json:"note,omitempty"`
+	// ApprovalDue is true from the end of a laws run until the program compared the laws with the approval of the
+	// user. A round from before the approval has it false, so it never stops for an approval by itself.
+	ApprovalDue bool `json:"approvalDue,omitempty"`
 	// Closed is true when a follow-up closed the stopped round and started the next round.
 	Closed bool `json:"closed,omitempty"`
 	// Reproved is true when the round proved laws again.
@@ -688,6 +694,41 @@ func SaveProved(run Run, m map[string]Proved) error {
 		m = map[string]Proved{}
 	}
 	return writeJSON(run.ProvedPath(), m)
+}
+
+// Approved is the record of one law that the user approved. It is stored in approved.json.
+type Approved struct {
+	// Model is the hash of MODEL.bend when the user approved the law.
+	Model string `json:"model"`
+	// Laws is the hash of LAWS.bend when the user approved the law.
+	Laws string `json:"laws"`
+}
+
+// ApprovedPath returns the path of approved.json: the laws that the user approved, with their hashes.
+func (r Run) ApprovedPath() string { return filepath.Join(r.Dir, "laws", "approved.json") }
+
+// LoadApproved reads approved.json. A missing file gives an empty map.
+func LoadApproved(run Run) (map[string]Approved, error) {
+	m := map[string]Approved{}
+	data, err := os.ReadFile(run.ApprovedPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: read approved.json: %w", err)
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("store: parse approved.json: %w", err)
+	}
+	return m, nil
+}
+
+// SaveApproved writes approved.json.
+func SaveApproved(run Run, m map[string]Approved) error {
+	if m == nil {
+		m = map[string]Approved{}
+	}
+	return writeJSON(run.ApprovedPath(), m)
 }
 
 // Register adds the run to the registry. The registry is an append-only file.

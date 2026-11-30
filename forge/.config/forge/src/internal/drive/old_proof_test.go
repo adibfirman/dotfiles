@@ -55,6 +55,8 @@ func TestModelChangeKeepsDoneProofWhenCheckPasses(t *testing.T) {
 	e := newEnv(t, "auto")
 	proveThenCounterexample(t, e)
 	e.modelDoneWith(changedModel, changedModelMap)
+	// The changed model changes the hash of each law. The user approves the laws again, so the round goes on.
+	e.approveLaws("draft-keeps-row", "name-shown")
 	e.out("laws", "STATUS: done\n")
 	e.tick()
 
@@ -89,6 +91,8 @@ func TestModelChangeStartsAgentWhenCheckFails(t *testing.T) {
 	e := newEnv(t, "auto")
 	proveThenCounterexample(t, e)
 	e.modelDoneWith(changedModel, changedModelMap)
+	// The changed model changes the hash of each law. The user approves the laws again, so the round goes on.
+	e.approveLaws("draft-keeps-row", "name-shown")
 	if err := os.Remove(filepath.Join(e.run.LawDir("draft-keeps-row"), "mutant", "MODEL.bend")); err != nil {
 		t.Fatal(err)
 	}
@@ -107,6 +111,8 @@ func TestLawFileChangeStartsAgentEvenIfOldProofWouldPass(t *testing.T) {
 	proveThenCounterexample(t, e)
 	e.modelDone()
 	writeTo(e.t, filepath.Join(e.run.LawDir("draft-keeps-row"), "LAWS.bend"), "run:\n  M.draft_keeps\n  M.draft_keeps\n")
+	// The user approves the changed law, so the round goes on to its proof.
+	e.approveLaws("draft-keeps-row", "name-shown")
 	e.out("laws", "STATUS: done\n")
 	e.tick()
 

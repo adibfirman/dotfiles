@@ -183,6 +183,8 @@ type env struct {
 	ag    *fakeAgents
 	co    *fakeCoord
 	clock time.Time
+	// noApprove makes writeLaws leave the laws with no approval, so that a test can see the stop for the approval.
+	noApprove bool
 }
 
 // newEnv makes a repo with one commit, and a run in it with one repo named app.
@@ -311,6 +313,7 @@ func (e *env) modelDone() {
 // writeLaws writes laws.md and the law files of the given slugs, as the laws agent does. When the model node runs,
 // it finishes the model node first, so the laws node has started when the test writes the laws output.
 // A run with no model yet gets the model of the tests, because the laws check reads it.
+// It also writes the note of each law, and it records the approval of the laws unless noApprove is set.
 func (e *env) writeLaws(text string, slugs ...string) {
 	if e.modelRuns() {
 		e.modelDone()
@@ -321,6 +324,30 @@ func (e *env) writeLaws(text string, slugs ...string) {
 	}
 	for _, s := range slugs {
 		writeTo(e.t, filepath.Join(e.run.LawDir(s), "LAWS.bend"), "run:\n  M.draft_keeps\n")
+		writeTo(e.t, filepath.Join(e.run.LawDir(s), "NOTE.md"), "Intent: the draft file keeps its row.\nWhy: a lost row loses the work of the user.\n")
+	}
+	if !e.noApprove {
+		e.approveLaws(slugs...)
+	}
+}
+
+// approveLaws records the hashes that the given laws have now as approved by the user, so that a test flow does
+// not stop for the approval.
+func (e *env) approveLaws(slugs ...string) {
+	e.t.Helper()
+	approved, err := store.LoadApproved(e.run)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, s := range slugs {
+		h, err := bendx.Hashes(e.run.LawsDir(), s)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		approved[s] = store.Approved{Model: h.Model, Laws: h.Laws}
+	}
+	if err := store.SaveApproved(e.run, approved); err != nil {
+		e.t.Fatal(err)
 	}
 }
 

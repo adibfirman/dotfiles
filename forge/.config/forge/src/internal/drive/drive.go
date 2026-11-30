@@ -319,6 +319,10 @@ func tickRound(run *store.Run, d *Deps, r *store.Round) (TickResult, error) {
 	if err != nil {
 		return TickResult{}, err
 	}
+	// The wait for the approval of the laws stops the round inside advance. No node starts after that.
+	if r.Status == store.RoundStopped {
+		return TickResult{Changed: true, Finished: true}, nil
+	}
 	started, err := startWaiting(run, d, r)
 	if err != nil {
 		return TickResult{}, err

@@ -457,7 +457,7 @@ func checkLaws(run store.Run, d *Deps, r store.Round) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	limits, known, err := readLawsLimitsBefore(run, r.N)
+	limits, known, err := readLawsRecord(run, r.N)
 	if err != nil {
 		return "", err
 	}
@@ -491,6 +491,11 @@ func checkLaws(run store.Run, d *Deps, r store.Round) (string, error) {
 	for _, p := range d.Bend.CheckLaws(run.LawsDir(), slugs) {
 		issues = append(issues, p.Slug+": "+p.Text)
 	}
+	notes, err := lawNoteProblems(run, slugs)
+	if err != nil {
+		return "", err
+	}
+	issues = append(issues, notes...)
 	if len(issues) > 0 {
 		return strings.Join(issues, "; "), nil
 	}
@@ -930,6 +935,8 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	node := r.Node(id)
 	switch node.Kind {
 	case store.KindLaws:
+		// Each laws run ends with a compare of the laws and the approval of the user.
+		r.ApprovalDue = true
 		// The laws run has handled every open fix case, so the list is cleared.
 		node.Law = ""
 		node.Fixes = nil
@@ -1301,6 +1308,20 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		changed = true
 	}
 	if l := r.Node("laws"); l != nil && l.Status == store.NodeDone {
+		if r.ApprovalDue {
+			// Nothing is proved before the user approved the laws: a new or changed law stops the round here.
+			waits, err := waitForApproval(run, d, r)
+			if err != nil {
+				return false, err
+			}
+			if waits {
+				return true, nil
+			}
+			// Every law has the approval of the user. A note of the user did its work, so it does not stay.
+			r.ApprovalDue = false
+			r.Note = ""
+			changed = true
+		}
 		c, err := advanceProofs(run, d, r)
 		if err != nil {
 			return false, err
@@ -1579,7 +1600,7 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 			return err
 		}
 		// Every start of a laws node has the record of its limits, also a laws node of an old round.
-		if err := ensureLawsLimitsBefore(*run, r.N); err != nil {
+		if err := ensureLawsRecord(*run, r.N); err != nil {
 			return err
 		}
 	}
@@ -1753,6 +1774,7 @@ func buildModel(run store.Run, r store.Round, node store.Node) (string, error) {
 		Mismatch:     mismatch,
 		Fixes:        fixes,
 		Followup:     followup,
+		Note:         r.Note,
 	}), nil
 }
 
@@ -1803,7 +1825,7 @@ func buildLaws(run store.Run, r store.Round, node store.Node) (string, error) {
 	}
 	files := []string{lawsMdPath(run)}
 	for _, s := range slugs {
-		files = append(files, filepath.Join(run.LawDir(s), "LAWS.bend"))
+		files = append(files, filepath.Join(run.LawDir(s), "LAWS.bend"), filepath.Join(run.LawDir(s), "NOTE.md"))
 	}
 	mismatch, err := mismatchText(run, r)
 	if err != nil {
@@ -1826,6 +1848,7 @@ func buildLaws(run store.Run, r store.Round, node store.Node) (string, error) {
 		Mismatch:      mismatch,
 		Fixes:         fixes,
 		Followup:      followup,
+		Note:          r.Note,
 	}), nil
 }
 
@@ -2214,6 +2237,11 @@ func bump(run *store.Run, d *Deps, r *store.Round, id string) error {
 // result, so that no node is stopped. A second mismatch runs the review again. Any other stop runs
 // the node that ended last. The node goes back through bump, as a failed node does.
 func runAgainAfterStop(run *store.Run, d *Deps, r *store.Round, reason string) error {
+	// A round that waits for the approval of its laws has nothing to run again: the next tick compares the laws
+	// with the approval again.
+	if strings.HasPrefix(reason, approvalStop) {
+		return nil
+	}
 	// A laws node that is done with open fix cases stopped before its fix run. Its fix cases come first. The proof
 	// that sent the case waits for the laws node. No coordinator is asked here: the next counterexample asks again.
 	if laws := r.Node("laws"); laws != nil && laws.Status == store.NodeDone && len(openFixes(*laws)) > 0 {
@@ -2568,13 +2596,13 @@ func lawsHashesPath(run store.Run, n int) string {
 	return filepath.Join(run.RoundDir(n), "laws-hashes.json")
 }
 
-// lawsLimits is the record that the laws node starts with: the rules of each law.
-type lawsLimits struct {
+// lawsRecord is the record that the laws node starts with: the rules of each law.
+type lawsRecord struct {
 	Rules map[string][]string `json:"rules"`
 }
 
-// lawsLimitsBeforePath returns the file with the rules of each law at the start of the laws node.
-func lawsLimitsBeforePath(run store.Run, n int) string {
+// lawsRecordPath returns the file with the rules of each law at the start of the laws node.
+func lawsRecordPath(run store.Run, n int) string {
 	return filepath.Join(run.RoundDir(n), "laws-limits-before.json")
 }
 
@@ -2587,37 +2615,37 @@ func writeLawsBefore(run store.Run, n int) error {
 	if err := writeJSON(lawsBeforePath(run, n), slugsOf(laws)); err != nil {
 		return err
 	}
-	return writeLawsLimitsBefore(run, n)
+	return writeLawsRecord(run, n)
 }
 
-// writeLawsLimitsBefore saves the rules of each law, as they are on disk now.
-func writeLawsLimitsBefore(run store.Run, n int) error {
+// writeLawsRecord saves the rules of each law, as they are on disk now.
+func writeLawsRecord(run store.Run, n int) error {
 	laws, _, _, err := lawsAndTests(run)
 	if err != nil {
 		return err
 	}
-	limits := lawsLimits{Rules: map[string][]string{}}
+	limits := lawsRecord{Rules: map[string][]string{}}
 	for _, l := range laws {
 		limits.Rules[l.Slug] = l.Rules
 	}
-	return writeJSON(lawsLimitsBeforePath(run, n), limits)
+	return writeJSON(lawsRecordPath(run, n), limits)
 }
 
-// ensureLawsLimitsBefore saves the record of the laws node when the round has none yet.
+// ensureLawsRecord saves the record of the laws node when the round has none yet.
 // A round from before the record existed gets it from the files on disk when its laws node starts again.
-func ensureLawsLimitsBefore(run store.Run, n int) error {
-	_, known, err := readLawsLimitsBefore(run, n)
+func ensureLawsRecord(run store.Run, n int) error {
+	_, known, err := readLawsRecord(run, n)
 	if err != nil || known {
 		return err
 	}
-	return writeLawsLimitsBefore(run, n)
+	return writeLawsRecord(run, n)
 }
 
-// readLawsLimitsBefore reads the rules that the laws node saved. The bool is false when the round has
+// readLawsRecord reads the rules that the laws node saved. The bool is false when the round has
 // no record. A missing record is not an error.
-func readLawsLimitsBefore(run store.Run, n int) (lawsLimits, bool, error) {
-	var limits lawsLimits
-	text, err := readOptional(lawsLimitsBeforePath(run, n))
+func readLawsRecord(run store.Run, n int) (lawsRecord, bool, error) {
+	var limits lawsRecord
+	text, err := readOptional(lawsRecordPath(run, n))
 	if err != nil {
 		return limits, false, err
 	}

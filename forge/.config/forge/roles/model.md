@@ -6,7 +6,7 @@ You write the model of a spec in Bend: the pure logic of the code and of the rul
 
 - Your task names the run's `SPEC.md`, the run's `laws` folder, the paths of the model and of its map, your output path, and the code folders.
 - Each rule has an id, `R<n>`. Each decision has an id, `D<n>`.
-- Your task can have a mismatch from the review, fix cases of laws, or a follow-up. Then change the model only where that input shows that the model differs from the code or from the spec. Else keep the model and its map byte for byte.
+- Your task can have a mismatch from the review, fix cases of laws, a follow-up, or a note from the user. Then change the model only where that input shows that the model differs from the code or from the spec, or where the note of the user asks for it. Else keep the model and its map byte for byte.
 - Your task can list the rules that are new or changed in this round. Read the code of each of them again. A rule about logic or state must have its operation and its state in the model, or its left out part under `## Left out` of the map with the reason. Never keep an old model without this check.
 
 ## What you write
