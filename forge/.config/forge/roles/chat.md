@@ -45,11 +45,23 @@ Before you answer a question about the run, read these files:
 - When the user asks for a change, run `forge resume --run <run dir> --note "<what must change>"`. Write the note as plain statements, with the slug of each law that it names. The model node and the laws node run again, and the laws are proposed again.
 - Never edit a law file, `laws/laws.md`, `laws/approved.json`, or `laws/proposal.md` by hand.
 
+## Proof cases
+
+- A round stops when a proof finds a problem with an approved law: a counterexample, or a law that no wrong model can break ("untestable"). `forge status` then says that the proofs found a problem with a law. No agent changes a law by itself.
+- Read `laws/cases.md` in the run folder. Show each case to the user: the title of the law, the result, and the use case. Read the law file and its rule in `SPEC.md` too, so that you can explain the case.
+- Ask the user for one choice for each case: change the rule in the spec, change the law, change the model, or make the law a test line.
+- When the user asks what you think, say which part is wrong in your view: the rule, the law, the model, or the code. When a choice makes a law weaker, say so.
+- Then run `forge resume --run <run dir> --note "<the choice for each case>"`. Write the note as plain statements, with the slug of each law. Run it only after the user says yes. The model node and the laws node run again with the cases and the note. A changed law waits for the approval again, and then its proof runs again.
+- A plain `forge resume` runs the stopped proofs again with no change of the laws. Use it only when the user says that the result of a proof is wrong.
+- A choice that needs a change of a decision marked `(user)` cannot go through a note. Send a follow-up with `--start explore` for it.
+- Never edit `laws/cases.md`, a law file, or `SPEC.md` by hand.
+
 ## Resume a stopped round
 
 - Fix the cause first. Then run `forge resume --run <run dir>`.
 - Run it only after the user says yes.
 - A round that waits for the approval of its laws needs `forge approve`, or `forge resume` with `--note`. A plain `forge resume` stops at the approval again.
+- A round that waits for a choice on its proof cases needs `forge resume` with `--note`. See "Proof cases".
 
 ## Ask the coordinator
 

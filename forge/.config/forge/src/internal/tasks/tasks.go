@@ -122,7 +122,7 @@ type FactInput struct {
 	OutputPath    string
 }
 
-// LawFix is a counterexample or an untestable law. It starts the laws node again.
+// LawFix is a counterexample or an untestable law. It waits for the choice of the user, and the laws task shows it.
 type LawFix struct {
 	Slug    string
 	Kind    string // "counterexample" or "untestable"
@@ -343,7 +343,7 @@ func Laws(in LawsInput) string {
 		for _, f := range in.Fixes {
 			fmt.Fprintf(&b, "\nLaw: %s\nResult: %s\nUse case: %s\n", f.Slug, f.Kind, f.UseCase)
 		}
-		b.WriteString("\nFix every case in this one run. Read each use case and each law. Choose the fix: change the rule in SPEC.md, or the law. The model node ran before you, so never change MODEL.bend. Never change a (user) decision. When a counterexample goes against a (user) decision, end with `STATUS: failed: needs the user: <which decision>`. Write one line under `## Changes` for each case.\n")
+		b.WriteString("\nThe user read these cases and chose the fix for each one in the note of the user. Do what the note says for each case: change the rule in SPEC.md, change the law, or make the law a test line. Do not choose a fix by yourself: when the note names no choice for a case, change nothing for that case, and say so under `## Changes`. The model node ran before you, so never change MODEL.bend. Never change a (user) decision: when the note asks for that, end with `STATUS: failed: needs the user: <which decision>`. Write one line under `## Changes` for each case.\n")
 	}
 	if in.Followup != nil {
 		writeFollowup(&b, in.Followup)

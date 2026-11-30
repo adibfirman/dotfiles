@@ -717,45 +717,35 @@ func TestGoneTerminalFailsTry(t *testing.T) {
 	}
 }
 
-// TestCounterexampleSendsLawsBack checks the proof that comes back, the laws run with the use case, and the proof again.
-func TestCounterexampleSendsLawsBack(t *testing.T) {
+// TestANoteOnAProofCaseRunsTheLawsAndTheProofAgain checks the way out of a proof case: the note of the user runs the
+// model node and the laws node with the fix case and the note, and then the proof again.
+func TestANoteOnAProofCaseRunsTheLawsAndTheProofAgain(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.toExplore()
-	e.writeSpec(specText)
-	e.out("explore", "STATUS: done\n")
-	e.tick()
-	e.writeLaws(oneLawText, "draft-keeps-row")
-	e.out("laws", "STATUS: done\n")
-	e.tick()
-	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
+	e.toProofCase()
+	if err := ResumeWithNote(e.run, "draft-keeps-row: change the law, it must allow two rows"); err != nil {
+		t.Fatal(err)
+	}
 	e.tick()
 	e.modelDone()
-	laws := 0
-	for _, sp := range e.ag.starts {
-		if sp.Node == "laws" {
-			laws++
+	if got := e.proofStarts("laws"); got != 2 {
+		t.Fatalf("laws starts = %d, want 2", got)
+	}
+	again := e.lastStart("laws")
+	for _, want := range []string{"## Fix cases", "Law: draft-keeps-row", "Use case: A draft with two rows.", "## Note from the user\ndraft-keeps-row: change the law, it must allow two rows\n"} {
+		if !strings.Contains(again.Task, want) {
+			t.Fatalf("the laws task lacks %q:\n%s", want, again.Task)
 		}
 	}
-	if laws != 2 {
-		t.Fatalf("laws starts = %d, want 2", laws)
-	}
-	again := e.ag.starts[len(e.ag.starts)-1]
-	if again.Node != "laws" || !strings.Contains(again.Task, "Fix case") || !strings.Contains(again.Task, "A draft with two rows.") {
-		t.Fatalf("laws run lacks the use case:\n%s", again.Task)
+	if got := e.node("proof-draft-keeps-row").Status; got != store.NodeWaiting {
+		t.Fatalf("proof status = %s, want waiting for the laws node", got)
 	}
 	e.writeLaws(oneLawText, "draft-keeps-row")
 	e.out("laws", "STATUS: done\n")
 	e.tick()
 	e.writeProof("draft-keeps-row", "VERDICT: PASS\nMUTATION: caught\nSTATUS: done\n")
 	e.tick()
-	proofs := 0
-	for _, sp := range e.ag.starts {
-		if sp.Node == "proof-draft-keeps-row" {
-			proofs++
-		}
-	}
-	if proofs != 2 {
-		t.Fatalf("proof starts = %d, want 2", proofs)
+	if got := e.proofStarts("proof-draft-keeps-row"); got != 2 {
+		t.Fatalf("proof starts = %d, want 2", got)
 	}
 	proved, err := store.LoadProved(e.run)
 	if err != nil || proved["draft-keeps-row"].Round != 1 {
@@ -1210,17 +1200,14 @@ func TestSecondMismatchResumeRunsReviewAgain(t *testing.T) {
 	}
 }
 
-// toLawsFix runs round 1 to the point where a counterexample sends the laws node back with the use case.
-// The laws node has its fix try running, and SPEC.md holds specText.
+// toLawsFix runs round 1 to a proof case, and sends a note of the user for it. The model node runs again, and the
+// laws node waits for it with the fix case. SPEC.md holds specText.
 func (e *env) toLawsFix() {
-	e.toExplore()
-	e.writeSpec(specText)
-	e.out("explore", "STATUS: done\n")
-	e.tick()
-	e.writeLaws(oneLawText, "draft-keeps-row")
-	e.out("laws", "STATUS: done\n")
-	e.tick()
-	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
+	e.t.Helper()
+	e.toProofCase()
+	if err := ResumeWithNote(e.run, "change the law for this case"); err != nil {
+		e.t.Fatal(err)
+	}
 	e.tick()
 }
 
@@ -1273,8 +1260,8 @@ func TestChangeTextClearedAfterDone(t *testing.T) {
 	}
 }
 
-// TestOverrideClearedWhenLawsBumped checks that a stale change text of the laws node is removed when a
-// counterexample bumps the node, so the fix try gets the fix task with the use case.
+// TestOverrideClearedWhenLawsBumped checks that a stale change text of the laws node is removed when the note of
+// the user on a proof case bumps the node, so the fix try gets the fix task with the use case.
 func TestOverrideClearedWhenLawsBumped(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toLawsFix()
@@ -1287,7 +1274,11 @@ func TestOverrideClearedWhenLawsBumped(t *testing.T) {
 	e.tick()
 	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
 	e.tick()
-	// The second counterexample bumps the laws node, and the model node runs first again.
+	// The note of the user on the second case bumps the laws node, and the model node runs first again.
+	if err := ResumeWithNote(e.run, "change the law for this case"); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
 	e.modelDone()
 	last := e.ag.starts[len(e.ag.starts)-1]
 	if last.Node != "laws" || last.Task == "OLD OVERRIDE" || !strings.Contains(last.Task, "Fix case") || !strings.Contains(last.Task, "A draft with two rows.") {

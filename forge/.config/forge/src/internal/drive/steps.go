@@ -650,7 +650,7 @@ func recordHeadAfter(run store.Run, r store.Round, node store.Node) error {
 	return writeText(commitAfterHeadPath(run, r.N, node.ID), head+"\n")
 }
 
-// judgeProof turns the result of a proof into proved, back to the laws node, or a failed try.
+// judgeProof turns the result of a proof into proved, a case for the user, or a failed try.
 func judgeProof(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	node := r.Node(id)
 	law := node.Law
@@ -679,67 +679,50 @@ func judgeProof(run *store.Run, d *Deps, r *store.Round, id, text string) error 
 		}
 		return completeNode(run, d, r, id, text)
 	case "counterexample", "untestable":
-		return sendBackToLaws(run, d, r, id, law, res.Kind)
+		return keepProofCase(run, d, r, id, law, res.Kind)
 	case "unverified":
 		return unverifiedTry(run, d, r, id, res.Detail, text)
 	}
 	return failTry(run, d, r, id, res.Detail)
 }
 
-// sendBackToLaws closes a proof that found a counterexample or an untestable law. The proof waits,
-// and the law becomes an open fix case of the laws node. This is not a failed try. The laws node runs
-// once for all its open fix cases, so it counts one try, however many cases came back before it started.
-func sendBackToLaws(run *store.Run, d *Deps, r *store.Round, proofID, slug, kind string) error {
+// keepProofCase closes a proof that found a counterexample or an untestable law, and keeps the law as an open fix
+// case of the laws node. The proof node stops, and nothing runs again by itself: the user chooses the fix. This is
+// not a failed try. The other proofs go on.
+func keepProofCase(run *store.Run, d *Deps, r *store.Round, proofID, slug, kind string) error {
 	proof := r.Node(proofID)
 	proof.Returns++
 	if err := d.Agent.Close(*run, r.N, proofID, proof.Tries+1, proof.Terminal); err != nil {
 		return fmt.Errorf("close %s: %w", proofID, err)
 	}
 	proof.Terminal = ""
-	if err := logLine(run, d, r.N, proofID, "notice", fmt.Sprintf("law %s is %s: the laws node runs again", slug, kind)); err != nil {
+	proof.Status = store.NodeStopped
+	if err := logLine(run, d, r.N, proofID, "notice", fmt.Sprintf("law %s is %s: the case waits for the user", slug, kind)); err != nil {
 		return err
 	}
 	laws := r.Node("laws")
 	if laws == nil {
-		return fmt.Errorf("law %s came back, but the round has no laws node", slug)
+		return fmt.Errorf("law %s has a case, but the round has no laws node", slug)
 	}
 	laws.Fixes = addFixCase(openFixes(*laws), slug)
 	laws.Law = ""
-	if err := writeLawsBefore(*run, r.N); err != nil {
-		return err
-	}
-	if err := bump(run, d, r, proofID); err != nil {
-		return err
-	}
-	if err := stopOtherProofs(run, d, r, proofID); err != nil {
-		return err
-	}
-	if proof.Returns >= lawFixLimit {
-		return askLawLimit(run, d, r, proofID, slug, proof.Returns)
-	}
-	return runLawsForFixes(run, d, r)
+	return nil
 }
 
-// lawFixLimit is the count of counterexamples or untestable results of one law in a round. From this count on, the
-// coordinator decides before the laws node runs again.
-const lawFixLimit = 3
-
-// askLawLimit asks the coordinator about a law that came back too often. A retry adds the hint to the laws node, which
-// runs with the law as a fix case. A stop stops the round with the reason.
-func askLawLimit(run *store.Run, d *Deps, r *store.Round, proofID, slug string, count int) error {
-	reason := fmt.Sprintf("law %s came back %d times: %d fixes did not hold", slug, count, count)
-	return stopFromResultWith(run, d, r, proofID, causeCounterexample, reason, func(hint string) error {
-		laws := r.Node("laws")
-		laws.Hint = hint
-		laws.LastError = reason
-		return runLawsForFixes(run, d, r)
-	})
-}
-
-// runLawsForFixes starts the model node and the laws node again for the open fix cases. Nodes that already wait
-// cover them too.
-func runLawsForFixes(run *store.Run, d *Deps, r *store.Round) error {
-	return queueModelAndLaws(run, d, r)
+// dropFixCase removes a law from the open fix cases of the laws node. A proof that starts again has no open case.
+func dropFixCase(r *store.Round, slug string) {
+	laws := r.Node("laws")
+	if laws == nil || !contains(openFixes(*laws), slug) {
+		return
+	}
+	var left []string
+	for _, s := range openFixes(*laws) {
+		if s != slug {
+			left = append(left, s)
+		}
+	}
+	laws.Fixes = left
+	laws.Law = ""
 }
 
 // queueModelAndLaws makes the model node and the laws node run again, the model first. Only the model node writes
@@ -844,46 +827,6 @@ func proofGapSlugs(r store.Round) []string {
 		}
 	}
 	return out
-}
-
-// stopOtherProofs stops every other running proof of the round, because the laws change. A proof whose result
-// is already written is judged first, so its counterexample still reaches the laws node. Each other proof
-// waits again. This is not a failed try: the proof gets no failed line, no coordinator call, and no added try.
-func stopOtherProofs(run *store.Run, d *Deps, r *store.Round, except string) error {
-	var ids []string
-	for _, n := range r.Nodes {
-		if n.Kind == store.KindProof && n.ID != except && n.Status == store.NodeRunning {
-			ids = append(ids, n.ID)
-		}
-	}
-	for _, id := range ids {
-		n := r.Node(id)
-		if n.Status != store.NodeRunning {
-			// An earlier judgement in this loop already stopped it.
-			continue
-		}
-		text, err := readOptional(outputOf(*run, r.N, *n))
-		if err != nil {
-			return err
-		}
-		_, _, hasStatus := judge.Status(text)
-		if hasStatus || (hasVerdict(text) && d.Agent.State(n.Terminal) != hc.Working) {
-			if _, err := checkNode(run, d, r, id); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := d.Agent.Close(*run, r.N, id, n.Tries+1, n.Terminal); err != nil {
-			return fmt.Errorf("close %s when the laws change: %w", id, err)
-		}
-		n.Terminal = ""
-		n.Nudged = false
-		n.Status = store.NodeWaiting
-		if err := logLine(run, d, r.N, id, "notice", n.Title+" stops: the laws change"); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // openFixes returns the open fix cases of a laws node. A node written before Fixes existed has one case in Law.
@@ -1322,6 +1265,15 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 			r.Note = ""
 			changed = true
 		}
+		// A proof that found a problem with its law waits for the user. When no other proof waits or runs, the
+		// round stops with the list of the cases.
+		stopped, err := stopForProofCases(run, d, r)
+		if err != nil {
+			return false, err
+		}
+		if stopped {
+			return true, nil
+		}
 		c, err := advanceProofs(run, d, r)
 		if err != nil {
 			return false, err
@@ -1347,6 +1299,22 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	return changed, nil
 }
 
+// closeProofsOfRemovedLaws marks a proof node done when its law is not in laws.md any more, for example because
+// the user made the law a test line. Such a node needs no agent. It returns true when a node changed.
+func closeProofsOfRemovedLaws(r *store.Round, slugs []string) bool {
+	changed := false
+	for i := range r.Nodes {
+		n := &r.Nodes[i]
+		if n.Kind != store.KindProof || n.Status == store.NodeDone || n.Status == store.NodeRunning || contains(slugs, n.Law) {
+			continue
+		}
+		n.Status = store.NodeDone
+		n.Summary = "the law is not in laws.md any more, so it needs no proof"
+		changed = true
+	}
+	return changed
+}
+
 // advanceProofs adds a proof node for each law that needs one, and the plan once no proof is open.
 // A done proof that needs a run again goes back to the queue.
 func advanceProofs(run *store.Run, d *Deps, r *store.Round) (bool, error) {
@@ -1363,7 +1331,7 @@ func advanceProofs(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	for slug, p := range proved {
 		hashes[slug] = bendx.Hash{Model: p.Model, Laws: p.Laws, Proof: p.Proof}
 	}
-	changed := false
+	changed := closeProofsOfRemovedLaws(r, slugs)
 	for _, slug := range bendx.NeedsProof(run.LawsDir(), slugs, hashes) {
 		id := "proof-" + slug
 		if n := r.Node(id); n != nil {
@@ -1589,6 +1557,8 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 		if err := archiveResult(run.LawDir(node.Law), node.Tries); err != nil {
 			return err
 		}
+		// A proof that starts again has no open case any more: its next result decides.
+		dropFixCase(r, node.Law)
 	}
 	if node.Kind == store.KindPlan {
 		if err := archivePlan(*run, r.N, node.Tries); err != nil {
@@ -1868,8 +1838,8 @@ func mismatchText(run store.Run, r store.Round) (string, error) {
 	return m, nil
 }
 
-// lawFixes reads the counterexample of each law that sent the laws node back, in the order they came.
-// It returns nil for a normal run.
+// lawFixes reads the result of each open fix case of the laws node, in the order the cases came.
+// It returns nil for a run with no open case.
 func lawFixes(run store.Run, node store.Node) ([]tasks.LawFix, error) {
 	var out []tasks.LawFix
 	for _, slug := range openFixes(node) {
@@ -2241,11 +2211,6 @@ func runAgainAfterStop(run *store.Run, d *Deps, r *store.Round, reason string) e
 	// with the approval again.
 	if strings.HasPrefix(reason, approvalStop) {
 		return nil
-	}
-	// A laws node that is done with open fix cases stopped before its fix run. Its fix cases come first. The proof
-	// that sent the case waits for the laws node. No coordinator is asked here: the next counterexample asks again.
-	if laws := r.Node("laws"); laws != nil && laws.Status == store.NodeDone && len(openFixes(*laws)) > 0 {
-		return bump(run, d, r, "laws")
 	}
 	// A round that stopped on the review loop runs the review again. No coordinator is asked at once, so the
 	// must fixes of the last review are forgotten here.

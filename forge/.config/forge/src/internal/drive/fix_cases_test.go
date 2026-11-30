@@ -11,8 +11,8 @@ import (
 // twoLawsText has two laws, so two proofs run at the same time.
 const twoLawsText = "## Laws\n- draft-keeps-row | Draft file keeps its row | R1\n- name-shown | The name is shown | R2\n\n## Tests\n- none\n"
 
-// TestTwoCounterexamplesBeforeLawsKeepBothCases checks that a counterexample of each of two running proofs
-// reaches the laws node, that the laws task names both use cases, and that the laws node counts one try.
+// TestTwoCounterexamplesBeforeLawsKeepBothCases checks that a counterexample of each of two running proofs gives one
+// stop with both cases, that the laws task after the note names both use cases, and that the laws node counts one try.
 func TestTwoCounterexamplesBeforeLawsKeepBothCases(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toExplore()
@@ -24,6 +24,13 @@ func TestTwoCounterexamplesBeforeLawsKeepBothCases(t *testing.T) {
 	e.tick()
 	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
 	e.writeProof("name-shown", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA name with no text.\nSTATUS: done\n")
+	e.tick()
+	if r := e.latest(); !WaitsForProofCases(r) || !strings.Contains(r.StopReason, "Open cases: 2") {
+		t.Fatalf("round = %s %q, want one stop for 2 proof cases", r.Status, r.StopReason)
+	}
+	if err := ResumeWithNote(e.run, "change both laws"); err != nil {
+		t.Fatal(err)
+	}
 	e.tick()
 	e.modelDone()
 
@@ -72,9 +79,9 @@ func TestOpenFixesReadsOldSingleLaw(t *testing.T) {
 	}
 }
 
-// TestCounterexampleStopsRunningProofAndLawsStartsNow checks that a counterexample closes the other running proof,
-// which waits with no failed try and no coordinator call, and that the model node starts in the same tick and the laws node follows it.
-func TestCounterexampleStopsRunningProofAndLawsStartsNow(t *testing.T) {
+// TestAProofCaseWaitsUntilTheOtherProofsEnd checks that a counterexample does not stop the other running proof and
+// starts no model node and no laws node, and that the round stops only when no proof waits or runs any more.
+func TestAProofCaseWaitsUntilTheOtherProofsEnd(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toExplore()
 	e.writeSpec(specText)
@@ -89,37 +96,43 @@ func TestCounterexampleStopsRunningProofAndLawsStartsNow(t *testing.T) {
 	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
 	e.tick()
 
-	other := e.node("proof-name-shown")
-	if other.Status != store.NodeWaiting {
-		t.Fatalf("the running proof has status %s, want waiting", other.Status)
+	if got := e.node("proof-draft-keeps-row").Status; got != store.NodeStopped {
+		t.Fatalf("the proof with the case has status %s, want stopped", got)
 	}
-	if other.Tries != 0 {
-		t.Fatalf("the stopped proof has %d tries, want 0: a laws change is not a failed try", other.Tries)
+	if got := e.node("proof-name-shown").Status; got != store.NodeRunning {
+		t.Fatalf("the other proof has status %s, want running: a case does not stop the other proofs", got)
 	}
-	if !contains(e.ag.closed, "proof-name-shown") {
-		t.Fatalf("the running proof was not closed: %v", e.ag.closed)
+	if contains(e.ag.closed, "proof-name-shown") {
+		t.Fatalf("the other proof was closed: %v", e.ag.closed)
 	}
-	if e.node("model").Status != store.NodeRunning {
-		t.Fatalf("model status = %s, want running in the same tick", e.node("model").Status)
+	if r := e.latest(); r.Status != store.RoundRunning {
+		t.Fatalf("round = %s %q, want running while a proof still runs", r.Status, r.StopReason)
 	}
-	e.modelDone()
-	if e.node("laws").Status != store.NodeRunning {
-		t.Fatalf("laws status = %s, want running after the model node", e.node("laws").Status)
+	if m, l := e.proofStarts("model"), e.proofStarts("laws"); m != 1 || l != 1 {
+		t.Fatalf("model starts = %d, laws starts = %d, want 1 and 1: no agent fixes a law by itself", m, l)
+	}
+
+	e.writeProof("name-shown", "VERDICT: PASS\nMUTATION: caught\nSTATUS: done\n")
+	e.tick()
+	r := e.latest()
+	if !WaitsForProofCases(r) || !strings.Contains(r.StopReason, "Open cases: 1") {
+		t.Fatalf("round = %s %q, want a stop for 1 proof case after the last proof ended", r.Status, r.StopReason)
+	}
+	if got := e.node("proof-name-shown").Status; got != store.NodeDone {
+		t.Fatalf("the other proof has status %s, want done", got)
+	}
+	if r.Node("plan") != nil {
+		t.Fatalf("a plan node exists while a proof case is open")
+	}
+	cases := readFile(t, CasesPath(e.run))
+	if !strings.Contains(cases, "- Slug: `draft-keeps-row`") || strings.Contains(cases, "name-shown") {
+		t.Fatalf("laws/cases.md must have the case of draft-keeps-row and not the proved law:\n%s", cases)
 	}
 	if len(e.co.inputs) != 0 || len(e.co.stopInputs) != 0 {
-		t.Fatalf("the coordinator was asked, but a laws change is no failure")
+		t.Fatalf("the coordinator was asked, but a proof case is no failure")
 	}
 	for _, l := range e.logLines("failed") {
 		t.Fatalf("the log has a failed line: %s", l.Text)
-	}
-	stops := 0
-	for _, l := range e.logLines("notice") {
-		if l.Node == "proof-name-shown" && strings.HasSuffix(l.Text, "stops: the laws change") {
-			stops++
-		}
-	}
-	if stops != 1 {
-		t.Fatalf("stop notices for the proof = %d, want 1", stops)
 	}
 }
 

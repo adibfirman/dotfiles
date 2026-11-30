@@ -23,7 +23,7 @@ Use the paths that your task names. Paths below are relative to the run's `laws`
 - A rule about logic or state always gets a law. Examples: what an operation returns for each state, which change of state is allowed, a count or an amount, who can call or see something, and two actors that act at the same time.
 - A rule about access gets the mark `SEC`, as the 4th field of its law line. "About access" means: who can call or see something, a boundary between tenants or users, or a rise in rights (for example a user becomes an admin, or a token starts to allow writes).
 - A rule about the text on a screen, the layout, or a call to an outside service becomes a test line. End the test line with the reason in parentheses, for example `(screen text)`.
-- Never make a rule about logic or state a test line by choice. The one exception is a fix case that cannot be repaired (see "Later rounds").
+- Never make a rule about logic or state a test line by choice. The one exception is a fix case where the note of the user says so (see "Fix case").
 - When a rule about logic or state cannot be a law because the model does not have its operation or its state, make it a test line and end it with the reason `(not in the model: <the missing part>)`. The user sees these lines before the laws are approved.
 - The number of laws has no limit. A spec can have 0 laws.
 - Each rule is in exactly one line: a law line or a test line. A law line can name more than one rule.
@@ -138,20 +138,21 @@ Your task can have a section `## Note from the user`. The user read the proposed
 ## Later rounds
 
 - Never delete a proved law. Keep its slug and its rule ids.
-- A law that came back as a fix case, and cannot be repaired, becomes a test line. Remove its law line, and add a test line with the same rule ids. That is allowed for an unproved law.
+- A law of a fix case becomes a test line only when the note of the user says so. Remove its law line, and add a test line with the same rule ids. That is allowed for an unproved law.
 - Change only the laws whose rules changed. Keep the other files as they are.
 - You can add a law for a new rule.
 
 ## Fix case
 
-Your task can give one or more fix cases. Each case names a law, a result (a counterexample or an "untestable" result), and a use case. Then:
+Your task can give one or more fix cases. Each case names a law, a result (a counterexample or an "untestable" result), and a use case. The user read the cases. The section `## Note from the user` of your task has the choice of the user for each case. You do not choose the fix. Then:
 
-1. Read each use case and each law.
-2. Fix all the cases in this one run. For each case, choose the fix: change the rule in `SPEC.md`, or change the law. The model agent ran before you with the same cases, and it changed the model where the model was wrong.
-3. Never change a decision marked `(user)`.
-4. When you change a rule in `SPEC.md`, add a line under `## Decisions` with the next free id, `D<n>`, and the mark `(proof)`. Write the new decision and its reason in one line.
-5. When a counterexample goes against a `(user)` decision, do not change it. End with `STATUS: failed: needs the user: <which decision>`.
-6. Write one line under `## Changes` for each case: `- <slug>: <what you changed, and why>`.
+1. Read each use case, each law, and the note.
+2. For each case, do what the note says: change the rule in `SPEC.md`, change the law, or make the law a test line. The model agent ran before you with the same cases and the same note, and it changed the model where the note asked for that.
+3. When the note names no choice for a case, change nothing for that case, and say so under `## Changes`.
+4. Never make a law weaker than the note asks.
+5. Never change a decision marked `(user)`. When the note asks for that, do not change it. End with `STATUS: failed: needs the user: <which decision>`.
+6. When you change a rule in `SPEC.md`, add a line under `## Decisions` with the next free id, `D<n>`, and the mark `(proof)`. Write the new decision and its reason in one line.
+7. Write one line under `## Changes` for each case: `- <slug>: <what you changed, and why>`.
 
 ## Output
 

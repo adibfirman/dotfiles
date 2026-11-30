@@ -129,8 +129,8 @@ func TestLawsTryThatChangesTheModelGetsTheCheckedModelBack(t *testing.T) {
 	}
 }
 
-// TestCounterexampleRunsTheModelNodeBeforeTheLawsNode checks the pair rule: after a counterexample the model node
-// runs again first, with the fix case in its task, and the laws node waits for it.
+// TestCounterexampleRunsTheModelNodeBeforeTheLawsNode checks the pair rule: after the note of the user on a proof
+// case the model node runs again first, with the fix case in its task, and the laws node waits for it.
 func TestCounterexampleRunsTheModelNodeBeforeTheLawsNode(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toExplore()
@@ -141,6 +141,10 @@ func TestCounterexampleRunsTheModelNodeBeforeTheLawsNode(t *testing.T) {
 	e.out("laws", "STATUS: done\n")
 	e.tick()
 	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
+	e.tick()
+	if err := ResumeWithNote(e.run, "change the law for this case"); err != nil {
+		t.Fatal(err)
+	}
 	e.tick()
 	if e.node("model").Status != store.NodeRunning || e.node("laws").Status != store.NodeWaiting {
 		t.Fatalf("model = %s, laws = %s, want the model running and the laws waiting", e.node("model").Status, e.node("laws").Status)

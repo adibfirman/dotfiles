@@ -21,8 +21,9 @@ func (e *env) proofStarts(node string) int {
 	return n
 }
 
-// proveThenCounterexample makes draft-keeps-row done and name-shown come back with a counterexample. The model
-// node then runs again and the laws node waits for it, while name-shown is not done yet and no plan node exists.
+// proveThenCounterexample makes draft-keeps-row done and name-shown come back with a counterexample. The round stops
+// for that case, and a note of the user continues it. The model node then runs again and the laws node waits for it,
+// while name-shown is not done yet and no plan node exists.
 func proveThenCounterexample(t *testing.T, e *env) {
 	t.Helper()
 	e.toExplore()
@@ -38,6 +39,10 @@ func proveThenCounterexample(t *testing.T, e *env) {
 	if e.node("proof-draft-keeps-row").Status != store.NodeDone {
 		t.Fatalf("draft-keeps-row should be done before the laws run")
 	}
+	if err := ResumeWithNote(e.run, "name-shown: change the law"); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
 	if e.node("model").Status != store.NodeRunning || e.node("laws").Status != store.NodeWaiting {
 		t.Fatalf("after the counterexample the model node should run and the laws node should wait, got model %s and laws %s", e.node("model").Status, e.node("laws").Status)
 	}

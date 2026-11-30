@@ -185,6 +185,11 @@ func ResumeWithNote(run store.Run, note string) error {
 	}
 	// A resume has no driver Deps. The zero Deps uses the real clock, which is what a log line needs.
 	var d Deps
+	// The laws run again. The list of the laws now is what that run must not break: the user can ask to make a law
+	// a test line, and a law with no proof can then leave the list.
+	if err := writeLawsBefore(run, r.N); err != nil {
+		return err
+	}
 	if err := queueModelAndLaws(&run, &d, &r); err != nil {
 		return err
 	}

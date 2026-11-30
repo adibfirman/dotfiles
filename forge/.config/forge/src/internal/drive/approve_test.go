@@ -127,6 +127,11 @@ func TestApprovedLawsDoNotStopAgainAndAChangedLawDoes(t *testing.T) {
 	e.tick()
 	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
 	e.tick()
+	// The round stops for the proof case. The note of the user runs the model node and the laws node again.
+	if err := ResumeWithNote(e.run, "keep the law as it is"); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
 	e.modelDone()
 	e.out("laws", "STATUS: done\n")
 	e.tick()
@@ -134,6 +139,10 @@ func TestApprovedLawsDoNotStopAgainAndAChangedLawDoes(t *testing.T) {
 		t.Fatalf("round = %s %q, want running: the law did not change", r.Status, r.StopReason)
 	}
 	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with three rows.\nSTATUS: done\n")
+	e.tick()
+	if err := ResumeWithNote(e.run, "change the law"); err != nil {
+		t.Fatal(err)
+	}
 	e.tick()
 	e.modelDone()
 	writeTo(t, filepath.Join(e.run.LawDir("draft-keeps-row"), "LAWS.bend"), "run:\n  M.draft_keeps\n  M.draft_keeps\n")

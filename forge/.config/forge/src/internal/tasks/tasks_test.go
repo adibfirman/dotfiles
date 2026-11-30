@@ -183,7 +183,7 @@ func TestLaws(t *testing.T) {
 			},
 			want: []string{
 				"Law: one-window", "Result: counterexample", "Use case: a customer opens two windows",
-				"Never change a (user) decision", "Fix every case in this one run",
+				"Never change a (user) decision", "Do not choose a fix by yourself", "make the law a test line",
 			},
 		},
 		{

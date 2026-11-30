@@ -23,7 +23,7 @@ Answer in this format:
 
 - retry: the cause is clear from the output, and the agent can fix it. Write a hint. The hint names the cause and one concrete next action.
 - change: the task text is wrong, unclear, or asks for something that cannot be done. The new task text must stay inside the spec.
-- stop: the work needs the user. Use stop for a missing access, a decision that the spec does not hold, a counterexample against a (user) decision, or work outside the spec.
+- stop: the work needs the user. Use stop for a missing access, a decision that the spec does not hold, a change of a (user) decision, or work outside the spec.
 
 Never give the same hint 2 times. Read the earlier hints first.
 If the same error came 3 times in a row, do not answer retry with the same approach. Answer change, or give a hint that names a different approach.
@@ -49,9 +49,7 @@ Answer in this format:
 
 Never give the same hint 2 times. Read the earlier answers first.
 
-A question can name a law that came back with a counterexample 3 times, and say that 3 fixes did not hold. Answer stop when the law needs a decision that the spec does not hold. Otherwise answer retry with a hint that names a different fix from the earlier ones. The hint goes to the laws agent as a fix case.
-
-A question can also name a review loop: the review says `VERDICT: fix` again after a fix. The reason names the must fix, and says which of 2 things is true:
+A question can name a review loop: the review says `VERDICT: fix` again after a fix. The reason names the must fix, and says which of 2 things is true:
 - (a) the fix node changed no file;
 - (b) the same must fix came back from the review before.
 

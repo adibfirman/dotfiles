@@ -21,10 +21,9 @@ const resultRetryTooMany = "the coordinator already sent it back 2 times"
 
 // Causes of a stop that comes from a result. Each cause has its own retry count in a round.
 const (
-	causeMismatch       = "mismatch"
-	causeNeedsUser      = "needs-user"
-	causeCounterexample = "counterexample"
-	causeFixLoop        = "fix-loop"
+	causeMismatch  = "mismatch"
+	causeNeedsUser = "needs-user"
+	causeFixLoop   = "fix-loop"
 )
 
 // resultCause is the retry count and the earlier coordinator answers of one cause in a round.
