@@ -1738,17 +1738,50 @@ func buildModel(run store.Run, r store.Round, node store.Node) (string, error) {
 	for _, rp := range run.Repos {
 		folders = append(folders, rp.Worktree)
 	}
+	changed, err := changedRules(run, r.N)
+	if err != nil {
+		return "", err
+	}
 	return tasks.Model(tasks.ModelInput{
-		SpecPath:    run.SpecPath(),
-		LawsDir:     run.LawsDir(),
-		ModelPath:   filepath.Join(run.LawsDir(), "MODEL.bend"),
-		MapPath:     filepath.Join(run.LawsDir(), "model.md"),
-		OutputPath:  run.OutPath(r.N, node.ID),
-		CodeFolders: folders,
-		Mismatch:    mismatch,
-		Fixes:       fixes,
-		Followup:    followup,
+		SpecPath:     run.SpecPath(),
+		LawsDir:      run.LawsDir(),
+		ModelPath:    filepath.Join(run.LawsDir(), "MODEL.bend"),
+		MapPath:      filepath.Join(run.LawsDir(), "model.md"),
+		OutputPath:   run.OutPath(r.N, node.ID),
+		CodeFolders:  folders,
+		ChangedRules: changed,
+		Mismatch:     mismatch,
+		Fixes:        fixes,
+		Followup:     followup,
 	}), nil
+}
+
+// changedRules returns the ids of the rules that are new, or that have another text than at the start of the explore
+// node of the round. It returns nil when the round has no copy of the earlier spec, or when that copy has no rule:
+// then every rule is new, and the model task names none.
+func changedRules(run store.Run, n int) ([]string, error) {
+	before, err := readOptional(specBeforePath(run, n))
+	if err != nil {
+		return nil, err
+	}
+	old := map[string]string{}
+	for _, it := range judge.ParseSpec(before).Rules {
+		old[it.ID] = it.Text
+	}
+	if len(old) == 0 {
+		return nil, nil
+	}
+	now, err := readOptional(run.SpecPath())
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, it := range judge.ParseSpec(now).Rules {
+		if text, ok := old[it.ID]; !ok || text != it.Text {
+			out = append(out, it.ID)
+		}
+	}
+	return out, nil
 }
 
 // buildLaws builds the laws task. It has the mismatch of a review, or the fix case of a proof.

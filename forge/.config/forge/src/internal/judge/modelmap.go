@@ -60,7 +60,7 @@ func ParseModelMap(text string) (ModelMap, []string) {
 		for _, line := range listLines(body) {
 			parts := strings.Split(line, "|")
 			if len(parts) != fields {
-				problems = append(problems, "bad map line under "+title+": "+line)
+				problems = append(problems, badMapLine(title, line, fields))
 				continue
 			}
 			ml := MapLine{Name: strings.TrimSpace(parts[0]), Source: strings.TrimSpace(parts[1])}
@@ -68,7 +68,7 @@ func ParseModelMap(text string) (ModelMap, []string) {
 				ml.Reason = strings.TrimSpace(parts[2])
 			}
 			if kind, _, _ := MapSource(ml.Source); ml.Name == "" || kind == "" || (fields == 3 && ml.Reason == "") {
-				problems = append(problems, "bad map line under "+title+": "+line)
+				problems = append(problems, badMapLine(title, line, fields))
 				continue
 			}
 			out = append(out, ml)
@@ -80,6 +80,16 @@ func ParseModelMap(text string) (ModelMap, []string) {
 	mm.States = read("States", 2)
 	mm.LeftOut = read("Left out", 3)
 	return mm, problems
+}
+
+// badMapLine is the problem text of a line that the parser cannot read. It names the form that the line must have,
+// so that the next try of the agent can write it.
+func badMapLine(title, line string, fields int) string {
+	form := "- name | source"
+	if fields == 3 {
+		form = "- name | source | reason"
+	}
+	return fmt.Sprintf("bad map line under %s: %s (write it as `%s`, where the source is a path:line of the code, a rule id R<n>, or the word model)", title, line, form)
 }
 
 // MapCoverProblems checks the map against the model. Each def and each constructor of the model needs one line, and

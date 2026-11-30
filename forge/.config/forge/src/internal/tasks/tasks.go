@@ -143,15 +143,16 @@ type LawsInput struct {
 
 // ModelInput holds what the model task needs.
 type ModelInput struct {
-	SpecPath    string
-	LawsDir     string
-	ModelPath   string
-	MapPath     string
-	OutputPath  string
-	CodeFolders []string // the worktrees of the repos of the run
-	Mismatch    string   // the mismatch text of the review, when the model node starts from a review
-	Fixes       []LawFix // the open fix cases of the laws node, in the order they came
-	Followup    *FollowupText
+	SpecPath     string
+	LawsDir      string
+	ModelPath    string
+	MapPath      string
+	OutputPath   string
+	CodeFolders  []string // the worktrees of the repos of the run
+	ChangedRules []string // the rules that are new or changed in this round; empty when every rule is new
+	Mismatch     string   // the mismatch text of the review, when the model node starts from a review
+	Fixes        []LawFix // the open fix cases of the laws node, in the order they came
+	Followup     *FollowupText
 }
 
 // ProofInput holds what the proof task of one law needs.
@@ -288,6 +289,14 @@ func Model(in ModelInput) string {
 	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
 	b.WriteString("Code folders, read only:\n")
 	bullets(&b, in.CodeFolders)
+	b.WriteString("\nThe map has exactly these 3 sections. Each line has this form:\n")
+	b.WriteString("## Defs\n- <def name> | <path:line of the code, or R<n>, or model>\n")
+	b.WriteString("## States\n- <Type.Constructor> | <path:line of the code, or R<n>, or model>\n")
+	b.WriteString("## Left out\n- <name> | <path:line of the code> | <reason>\n")
+	if len(in.ChangedRules) > 0 {
+		fmt.Fprintf(&b, "\n## Rules that are new or changed in this round\n%s\n", strings.Join(in.ChangedRules, ", "))
+		b.WriteString("Read the code of each of these rules again. A rule about logic or state must have its operation and its state in the model. When you leave a part out, name it under `## Left out` of the map with the reason. Keep the rest of the model as it is.\n")
+	}
 	if in.Mismatch != "" {
 		fmt.Fprintf(&b, "\n## Mismatch from the review\n%s\n", in.Mismatch)
 		b.WriteString("Change the model only when the mismatch shows that the model differs from the code or from the spec. Else keep the model as it is, and say so under `## Changes`.\n")

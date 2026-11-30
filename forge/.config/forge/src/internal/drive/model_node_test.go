@@ -185,3 +185,30 @@ func TestOldRoundGetsAModelNodeWhenTheLawsRunAgain(t *testing.T) {
 		t.Fatalf("laws status = %s, deps = %v, want waiting with the dep model", got.Status, got.Deps)
 	}
 }
+
+// TestChangedRulesOfTheRound checks that the model task names the rules that are new or have another text than at
+// the start of the explore node, and names none when the round has no earlier rule.
+func TestChangedRulesOfTheRound(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExplore()
+	n := e.latest().N
+	if got, err := changedRules(e.run, n); err != nil || got != nil {
+		t.Fatalf("with no earlier rule: changed rules = %v, %v, want none", got, err)
+	}
+	writeTo(t, specBeforePath(e.run, n), "# Test run\n## Rules\nR1: the draft keeps its row.\nR2: the name shows.\n")
+	e.writeSpec("# Test run\n## Rules\nR1: the draft keeps its row.\nR2: the name shows in the header.\nR3: a cancelled order stays cancelled.\n")
+	got, err := changedRules(e.run, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "R2,R3" {
+		t.Fatalf("changed rules = %v, want R2 (another text) and R3 (new)", got)
+	}
+	task, err := buildModel(e.run, e.latest(), newNode("model", store.StepProve, store.KindModel, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(task, "## Rules that are new or changed in this round\nR2, R3\n") {
+		t.Fatalf("the model task does not list the changed rules:\n%s", task)
+	}
+}

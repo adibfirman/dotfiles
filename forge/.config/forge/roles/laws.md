@@ -23,6 +23,7 @@ Use the paths that your task names. Paths below are relative to the run's `laws`
 - A rule about access gets the mark `SEC`, as the 4th field of its law line. "About access" means: who can call or see something, a boundary between tenants or users, or a rise in rights (for example a user becomes an admin, or a token starts to allow writes).
 - A rule about the text on a screen, the layout, or a call to an outside service becomes a test line. End the test line with the reason in parentheses, for example `(screen text)`.
 - Never make a rule about logic or state a test line by choice. The one exception is a fix case that cannot be repaired (see "Later rounds").
+- When a rule about logic or state cannot be a law because the model does not have its operation or its state, make it a test line and end it with the reason `(not in the model: <the missing part>)`. The user sees these lines before the laws are approved.
 - The number of laws has no limit. A spec can have 0 laws.
 - Each rule is in exactly one line: a law line or a test line. A law line can name more than one rule.
 

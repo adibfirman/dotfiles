@@ -509,3 +509,27 @@ func TestLawsTaskSaysThatTheModelIsFixed(t *testing.T) {
 		t.Fatalf("the laws task still offers a change of the model:\n%s", text)
 	}
 }
+
+// TestModelTaskShowsTheMapFormAndTheChangedRules checks that the model task shows the form of each map section,
+// and that it lists the rules that are new or changed in the round only when there are some.
+func TestModelTaskShowsTheMapFormAndTheChangedRules(t *testing.T) {
+	in := ModelInput{SpecPath: "/run/SPEC.md", LawsDir: "/run/laws", ModelPath: "/run/laws/MODEL.bend", MapPath: "/run/laws/model.md", OutputPath: "/run/out/model.md"}
+	plain := Model(in)
+	for _, want := range []string{
+		"## Defs\n- <def name> | <path:line of the code, or R<n>, or model>",
+		"## States\n- <Type.Constructor> | <path:line of the code, or R<n>, or model>",
+		"## Left out\n- <name> | <path:line of the code> | <reason>",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("the model task lacks %q:\n%s", want, plain)
+		}
+	}
+	if strings.Contains(plain, "Rules that are new or changed") {
+		t.Fatalf("the model task lists changed rules, and the input has none:\n%s", plain)
+	}
+	in.ChangedRules = []string{"R7", "R9"}
+	changed := Model(in)
+	if !strings.Contains(changed, "## Rules that are new or changed in this round\nR7, R9\n") || !strings.Contains(changed, "Read the code of each of these rules again.") {
+		t.Fatalf("the model task does not list the changed rules:\n%s", changed)
+	}
+}

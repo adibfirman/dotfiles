@@ -97,3 +97,18 @@ func TestMapCoverProblems(t *testing.T) {
 		})
 	}
 }
+
+// TestBadMapLineNamesTheForm checks that the problem of a bad line names the form that the line must have: two
+// fields under Defs, and three fields under Left out.
+func TestBadMapLineNamesTheForm(t *testing.T) {
+	_, problems := ParseModelMap("## Defs\n- cancel: the cancel operation\n\n## States\n\n## Left out\n- Status.Old | a.go:3\n")
+	if len(problems) != 2 {
+		t.Fatalf("problems = %v, want 2", problems)
+	}
+	if !strings.Contains(problems[0], "bad map line under Defs") || !strings.Contains(problems[0], "write it as `- name | source`,") {
+		t.Fatalf("the Defs problem does not name the form: %s", problems[0])
+	}
+	if !strings.Contains(problems[1], "bad map line under Left out") || !strings.Contains(problems[1], "write it as `- name | source | reason`,") {
+		t.Fatalf("the Left out problem does not name the form: %s", problems[1])
+	}
+}
