@@ -80,7 +80,7 @@ func (c Checker) ModelAccepted(dir string) (ok bool, tail string) {
 }
 
 // CheckLaws checks each law of slugs, in order, and returns the laws that fail. A law fails when its file is missing,
-// it uses no invariant of the model, it uses an invariant that is always true, or Bend rejects it.
+// it uses no def of the model, it uses an invariant of the model that is always true, or Bend rejects it.
 func (c Checker) CheckLaws(lawsDir string, slugs []string) []Problem {
 	model, modelErr := os.ReadFile(filepath.Join(lawsDir, "MODEL.bend"))
 	var out []Problem
@@ -104,7 +104,7 @@ func (c Checker) checkLaw(lawsDir, slug, model string, modelErr error) (Problem,
 	}
 	uses := UsedInvariantNames(string(lawText))
 	if len(uses) == 0 {
-		return Problem{slug, fmt.Sprintf("law %s uses no invariant of the model: put the invariant in MODEL.bend and use it as M.<name>", slug)}, true
+		return Problem{slug, fmt.Sprintf("law %s uses no def of the model: use the model as M.<name>", slug)}, true
 	}
 	for _, name := range uses {
 		if IsConstantTrue(DefLines(model, name)) {
@@ -401,15 +401,16 @@ func stripComment(line string) string {
 
 var invariantUse = regexp.MustCompile(`\bM\.([a-z][A-Za-z0-9_]*)\b`)
 
-// UsedInvariantNames returns the names that a law uses as M.<name>, in order of first use.
-// The names run, init, and step do not count, and comments do not count.
+// UsedInvariantNames returns the defs of the model that a law uses as M.<name>, in order of first use.
+// Comments do not count. The names run, init, and step count too: a law file can hold its own invariant def and
+// use the model only through them.
 func UsedInvariantNames(text string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, line := range strings.Split(text, "\n") {
 		for _, m := range invariantUse.FindAllStringSubmatch(stripComment(line), -1) {
 			name := m[1]
-			if name == "run" || name == "init" || name == "step" || seen[name] {
+			if seen[name] {
 				continue
 			}
 			seen[name] = true
@@ -486,6 +487,72 @@ func ConstantInvariants(model string, laws map[string]string) map[string]string 
 		}
 	}
 	return out
+}
+
+var (
+	defName         = regexp.MustCompile(`^def ([A-Za-z_][A-Za-z0-9_.]*)`)
+	typeName        = regexp.MustCompile(`^type ([A-Za-z_][A-Za-z0-9_.]*)`)
+	constructorName = regexp.MustCompile(`^[ \t]+([A-Z][A-Za-z0-9_]*)\{`)
+	unsafeMark      = regexp.MustCompile(`@unsafe\b`)
+	floatType       = regexp.MustCompile(`\bF32\b`)
+)
+
+// DefNames returns the names of the top-level defs of a Bend text, in file order. Comments do not count.
+func DefNames(text string) []string {
+	var out []string
+	for _, raw := range strings.Split(text, "\n") {
+		if m := defName.FindStringSubmatch(stripComment(raw)); m != nil {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+// Constructors returns the constructors of every top-level type of a Bend text, as Type.Constructor, in file order.
+// A constructor is an indented line of a type block that starts with a capital letter and has a brace.
+func Constructors(text string) []string {
+	var out []string
+	current := ""
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimRight(stripComment(raw), " \t")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if strings.TrimLeft(line, " \t") == line {
+			current = ""
+			if m := typeName.FindStringSubmatch(line); m != nil {
+				current = m[1]
+			}
+			continue
+		}
+		if current == "" {
+			continue
+		}
+		if m := constructorName.FindStringSubmatch(line); m != nil {
+			out = append(out, current+"."+m[1])
+		}
+	}
+	return out
+}
+
+// ModelProblems returns the problems of a model text that the program refuses with no Bend run: a def marked
+// @unsafe, which is outside the proof guarantees, and the float type F32, which is wrong for an amount or a count.
+// Comments do not count.
+func ModelProblems(text string) []string {
+	hasUnsafe, hasFloat := false, false
+	for _, raw := range strings.Split(text, "\n") {
+		line := stripComment(raw)
+		hasUnsafe = hasUnsafe || unsafeMark.MatchString(line)
+		hasFloat = hasFloat || floatType.MatchString(line)
+	}
+	var problems []string
+	if hasUnsafe {
+		problems = append(problems, "the model has @unsafe: a def with @unsafe is outside the proof guarantees")
+	}
+	if hasFloat {
+		problems = append(problems, "the model has the float type F32: use Nat or U32 for an amount or a count")
+	}
+	return problems
 }
 
 // fileSHA returns the sha256 hex of a file. A missing file is an error.

@@ -13,6 +13,7 @@ import (
 func oneCounterexample(e *env) {
 	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
 	e.tick()
+	e.modelDone()
 	e.out("laws", "STATUS: done\n")
 	e.writeLaws(oneLawText, "draft-keeps-row")
 	e.tick()
@@ -45,6 +46,7 @@ func TestThirdCounterexampleAsksCoordinatorRetrySendsHint(t *testing.T) {
 	if !strings.Contains(e.co.stopInputs[0].About, "law draft-keeps-row came back 3 times: 3 fixes did not hold") {
 		t.Fatalf("the question does not name the law and the 3 fixes: %q", e.co.stopInputs[0].About)
 	}
+	e.modelDone()
 	laws := e.node("laws")
 	if laws.Hint != "split the rule into two" {
 		t.Fatalf("laws hint = %q, want the coordinator hint", laws.Hint)
@@ -121,6 +123,7 @@ func TestLawLimitStopThenResumeRunsLawsNode(t *testing.T) {
 		t.Fatalf("the coordinator was called after the resume")
 	}
 
+	e.modelDone()
 	laws := e.lastStart("laws")
 	if !strings.Contains(laws.Task, "Law: draft-keeps-row") || !strings.Contains(laws.Task, "Use case: A draft with two rows.") {
 		t.Fatalf("the resumed laws task lacks the fix case:\n%s", laws.Task)

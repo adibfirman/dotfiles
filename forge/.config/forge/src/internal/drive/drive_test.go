@@ -276,10 +276,49 @@ func (e *env) writeSpec(text string) {
 	writeTo(e.t, e.run.SpecPath(), text)
 }
 
-// writeLaws writes laws.md and the shared model, and the law files of the given slugs.
+// testModel is the model that the model agent of the tests writes. The laws of the tests use its one def.
+const testModel = "def draft_keeps(s) -> Bool:\n  s.row == 1\n"
+
+// testModelMap is the map of testModel.
+const testModelMap = "## Defs\n- draft_keeps | model\n\n## States\n\n## Left out\n"
+
+// modelRuns reports whether the newest round has a model node that runs now.
+func (e *env) modelRuns() bool {
+	r, ok, err := store.LatestRound(e.run)
+	if err != nil || !ok {
+		return false
+	}
+	n := r.Node("model")
+	return n != nil && n.Status == store.NodeRunning
+}
+
+// modelDoneWith writes the model, its map, and the output of the model node, as the model agent does. Then it runs
+// one tick: the model node is done, and the laws node starts.
+func (e *env) modelDoneWith(model, mapText string) {
+	e.t.Helper()
+	writeTo(e.t, filepath.Join(e.run.LawsDir(), "MODEL.bend"), model)
+	writeTo(e.t, filepath.Join(e.run.LawsDir(), "model.md"), mapText)
+	e.out("model", "SUMMARY: model written\nSTATUS: done\n")
+	e.tick()
+}
+
+// modelDone is modelDoneWith for the model of the tests.
+func (e *env) modelDone() {
+	e.t.Helper()
+	e.modelDoneWith(testModel, testModelMap)
+}
+
+// writeLaws writes laws.md and the law files of the given slugs, as the laws agent does. When the model node runs,
+// it finishes the model node first, so the laws node has started when the test writes the laws output.
+// A run with no model yet gets the model of the tests, because the laws check reads it.
 func (e *env) writeLaws(text string, slugs ...string) {
+	if e.modelRuns() {
+		e.modelDone()
+	}
 	writeTo(e.t, filepath.Join(e.run.LawsDir(), "laws.md"), text)
-	writeTo(e.t, filepath.Join(e.run.LawsDir(), "MODEL.bend"), "def draft_keeps(s) -> Bool:\n  s.row == 1\n")
+	if modelPath := filepath.Join(e.run.LawsDir(), "MODEL.bend"); !exists(modelPath) {
+		writeTo(e.t, modelPath, testModel)
+	}
 	for _, s := range slugs {
 		writeTo(e.t, filepath.Join(e.run.LawDir(s), "LAWS.bend"), "run:\n  M.draft_keeps\n")
 	}
@@ -477,7 +516,7 @@ func TestHappyPath(t *testing.T) {
 	e.tick()
 	res := e.tick()
 
-	want := []string{"questions", "fact-r1-q1", "fact-r1-q2", "explore", "laws", "proof-draft-keeps-row", "plan", "code-t1", "review", "commit-app"}
+	want := []string{"questions", "fact-r1-q1", "fact-r1-q2", "explore", "model", "laws", "proof-draft-keeps-row", "plan", "code-t1", "review", "commit-app"}
 	if got := e.ag.nodesStarted(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("agent starts = %v, want %v", got, want)
 	}
@@ -502,7 +541,7 @@ func TestHappyPath(t *testing.T) {
 func TestNoLawsGoesToPlan(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toReview()
-	want := []string{"questions", "explore", "laws", "plan", "code-t1", "review"}
+	want := []string{"questions", "explore", "model", "laws", "plan", "code-t1", "review"}
 	if got := e.ag.nodesStarted(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("agent starts = %v, want %v", got, want)
 	}
@@ -663,6 +702,7 @@ func TestCounterexampleSendsLawsBack(t *testing.T) {
 	e.tick()
 	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
 	e.tick()
+	e.modelDone()
 	laws := 0
 	for _, sp := range e.ag.starts {
 		if sp.Node == "laws" {
@@ -762,6 +802,7 @@ func TestMismatchReprovesOnceThenStops(t *testing.T) {
 	if !strings.Contains(spec, "R9 is not covered by a law") {
 		t.Fatalf("SPEC.md has no note of the mismatch:\n%s", spec)
 	}
+	e.modelDone()
 	last := e.ag.starts[len(e.ag.starts)-1]
 	if last.Node != "laws" || !strings.Contains(last.Task, "## Mismatch from the review") {
 		t.Fatalf("laws did not run with the mismatch: %s", last.Node)
@@ -806,8 +847,13 @@ func TestFollowupStartsRound(t *testing.T) {
 		}
 		e.tick()
 		r := e.latest()
-		if r.N != 2 || r.Start != store.StepProve || len(r.Nodes) == 0 || r.Nodes[0].ID != "laws" {
-			t.Fatalf("round 2 = %+v, want prove with laws first", r)
+		if r.N != 2 || r.Start != store.StepProve || len(r.Nodes) == 0 || r.Nodes[0].ID != "model" {
+			t.Fatalf("round 2 = %+v, want prove with model first", r)
+		}
+		e.tick()
+		e.modelDone()
+		if got := e.node("laws").Status; got != store.NodeRunning {
+			t.Fatalf("laws status after the model = %s, want running", got)
 		}
 		if len(e.co.inputs) != 0 || len(e.co.stopInputs) != 0 {
 			t.Fatal("the coordinator was asked, but a follow-up needs no coordinator call")
@@ -1109,6 +1155,7 @@ func TestSecondMismatchResumeRunsReviewAgain(t *testing.T) {
 	e.toReview()
 	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
 	e.tick()
+	e.modelDone()
 	e.out("laws", "STATUS: done\n")
 	e.tick()
 	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
@@ -1156,6 +1203,7 @@ func TestLawsChangingUserDecisionStopsRound(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toLawsFix()
 	changed := strings.Replace(specText, "D1: keep the row. (user)", "D1: drop the row. (user)", 1)
+	e.modelDone()
 	e.writeSpec(changed)
 	e.out("laws", "SUMMARY: laws written\nSTATUS: done\n")
 	e.tick()
@@ -1203,13 +1251,17 @@ func TestChangeTextClearedAfterDone(t *testing.T) {
 func TestOverrideClearedWhenLawsBumped(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toLawsFix()
-	// The laws node is done here, so no change text is on disk. This file stands for a stale one.
+	// The model node runs first after the counterexample. Finish it, so the laws fix try runs.
+	e.modelDone()
+	// The laws fix try started with no change text on disk. This file stands for a stale one.
 	override := filepath.Join(e.run.RoundDir(1), "tasks", "laws-override.md")
 	writeTo(t, override, "OLD OVERRIDE")
 	e.out("laws", "SUMMARY: laws written\nSTATUS: done\n")
 	e.tick()
 	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
 	e.tick()
+	// The second counterexample bumps the laws node, and the model node runs first again.
+	e.modelDone()
 	last := e.ag.starts[len(e.ag.starts)-1]
 	if last.Node != "laws" || last.Task == "OLD OVERRIDE" || !strings.Contains(last.Task, "Fix case") || !strings.Contains(last.Task, "A draft with two rows.") {
 		t.Fatalf("laws fix try lacks the fix task:\n%s", last.Task)
@@ -1432,6 +1484,7 @@ func (e *env) mismatchToSecond() {
 	e.toReview()
 	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
 	e.tick()
+	e.modelDone()
 	e.out("laws", "STATUS: done\n")
 	e.tick()
 	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
@@ -1534,6 +1587,7 @@ func TestNeedsUserRetryRunsLawsAgain(t *testing.T) {
 	e.writeSpec(specText)
 	e.out("explore", "SUMMARY: spec written\nSTATUS: done\n")
 	e.tick()
+	e.modelDone()
 	e.out("laws", "STATUS: failed: needs the user to pick the row rule\n")
 	e.co.stops = []coord.StopDecision{{Kind: "retry", Hint: "R1 already answers this, read D1 again"}}
 	e.tick()
@@ -1554,6 +1608,7 @@ func TestNeedsUserRetryRunsLawsAgain(t *testing.T) {
 func TestChangedUserDecisionStopsWithoutCoordinator(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toLawsFix()
+	e.modelDone()
 	e.writeSpec(strings.Replace(specText, "D1: keep the row. (user)", "D1: drop the row. (user)", 1))
 	e.out("laws", "STATUS: failed: needs the user to decide\n")
 	e.tick()
@@ -1649,6 +1704,7 @@ func TestMoreFactsRunsRoundTwoThenExploreLast(t *testing.T) {
 	e.writeSpec(specText)
 	e.out("explore", "SUMMARY: spec written\nSTATUS: done\n")
 	e.tick()
+	e.modelDone()
 	e.node("laws")
 }
 

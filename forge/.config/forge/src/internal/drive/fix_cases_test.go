@@ -25,6 +25,7 @@ func TestTwoCounterexamplesBeforeLawsKeepBothCases(t *testing.T) {
 	e.writeProof("draft-keeps-row", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA draft with two rows.\nSTATUS: done\n")
 	e.writeProof("name-shown", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA name with no text.\nSTATUS: done\n")
 	e.tick()
+	e.modelDone()
 
 	again := e.lastStart("laws")
 	for _, want := range []string{"Law: draft-keeps-row", "Use case: A draft with two rows.", "Law: name-shown", "Use case: A name with no text."} {
@@ -72,7 +73,7 @@ func TestOpenFixesReadsOldSingleLaw(t *testing.T) {
 }
 
 // TestCounterexampleStopsRunningProofAndLawsStartsNow checks that a counterexample closes the other running proof,
-// which waits with no failed try and no coordinator call, and that the laws node starts in the same tick.
+// which waits with no failed try and no coordinator call, and that the model node starts in the same tick and the laws node follows it.
 func TestCounterexampleStopsRunningProofAndLawsStartsNow(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toExplore()
@@ -98,8 +99,12 @@ func TestCounterexampleStopsRunningProofAndLawsStartsNow(t *testing.T) {
 	if !contains(e.ag.closed, "proof-name-shown") {
 		t.Fatalf("the running proof was not closed: %v", e.ag.closed)
 	}
+	if e.node("model").Status != store.NodeRunning {
+		t.Fatalf("model status = %s, want running in the same tick", e.node("model").Status)
+	}
+	e.modelDone()
 	if e.node("laws").Status != store.NodeRunning {
-		t.Fatalf("laws status = %s, want running in the same tick", e.node("laws").Status)
+		t.Fatalf("laws status = %s, want running after the model node", e.node("laws").Status)
 	}
 	if len(e.co.inputs) != 0 || len(e.co.stopInputs) != 0 {
 		t.Fatalf("the coordinator was asked, but a laws change is no failure")

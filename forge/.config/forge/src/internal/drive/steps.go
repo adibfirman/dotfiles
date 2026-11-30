@@ -140,6 +140,8 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 		return checkFact(*run, node.ID)
 	case store.KindExplore:
 		return checkExplore(*run, *r)
+	case store.KindModel:
+		return checkModel(*run, d, *r)
 	case store.KindLaws:
 		return checkLaws(*run, d, *r)
 	case store.KindPlan:
@@ -164,6 +166,105 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 		return checkCommit(*run, *r, node)
 	}
 	return "", nil
+}
+
+// modelMapPath returns the path of the map of the model.
+func modelMapPath(run store.Run) string {
+	return filepath.Join(run.LawsDir(), "model.md")
+}
+
+// modelCopyPath returns the copy of MODEL.bend that the model check saved in the round folder.
+func modelCopyPath(run store.Run, n int) string {
+	return filepath.Join(run.RoundDir(n), "model-checked.bend")
+}
+
+// checkModel checks the model and its map. The program refuses a model with @unsafe or a float, a def or a state
+// that the map does not name, a source that does not exist, and a model that Bend rejects. Then it saves a copy of
+// the model, so that the laws check can see a change.
+func checkModel(run store.Run, d *Deps, r store.Round) (string, error) {
+	model, err := readOptional(filepath.Join(run.LawsDir(), "MODEL.bend"))
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(model) == "" {
+		return "laws/MODEL.bend is missing", nil
+	}
+	mapText, err := readOptional(modelMapPath(run))
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(mapText) == "" {
+		return "laws/model.md is missing", nil
+	}
+	spec, err := readOptional(run.SpecPath())
+	if err != nil {
+		return "", err
+	}
+	problems := bendx.ModelProblems(model)
+	mm, mapProblems := judge.ParseModelMap(mapText)
+	problems = append(problems, mapProblems...)
+	problems = append(problems, judge.MapCoverProblems(mm, bendx.DefNames(model), bendx.Constructors(model))...)
+	problems = append(problems, mapSourceProblems(run, mm, spec)...)
+	if len(problems) > 0 {
+		return strings.Join(problems, "; "), nil
+	}
+	if ok, tail := d.Bend.ModelAccepted(run.LawsDir()); !ok {
+		return "Bend rejects laws/MODEL.bend: " + tail, nil
+	}
+	return "", writeText(modelCopyPath(run, r.N), model)
+}
+
+// mapSourceProblems checks each source of the map. A file must be in a worktree of a repo of the run, and the line
+// must be in the file. A rule id must be a rule of SPEC.md.
+func mapSourceProblems(run store.Run, mm judge.ModelMap, spec string) []string {
+	rules := map[string]bool{}
+	for _, it := range judge.ParseSpec(spec).Rules {
+		rules[it.ID] = true
+	}
+	var problems []string
+	lines := append(append(append([]judge.MapLine{}, mm.Defs...), mm.States...), mm.LeftOut...)
+	for _, l := range lines {
+		kind, file, line := judge.MapSource(l.Source)
+		switch kind {
+		case "rule":
+			if !rules[l.Source] {
+				problems = append(problems, fmt.Sprintf("model.md: %s names %s, and SPEC.md has no such rule", l.Name, l.Source))
+			}
+		case "code":
+			path, problem := lawFilePath(run, file)
+			if problem != "" {
+				problems = append(problems, fmt.Sprintf("model.md: %s names %s, and %s", l.Name, file, problem))
+				continue
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("model.md: %s names %s:%d, and that file is not there", l.Name, file, line))
+				continue
+			}
+			if n := lineCount(data); line > n {
+				problems = append(problems, fmt.Sprintf("model.md: %s names %s:%d, and that file has only %d lines", l.Name, file, line, n))
+			}
+		}
+	}
+	return problems
+}
+
+// modelChangedByLaws puts the checked model back when a laws try changed MODEL.bend, and returns the problem. Only
+// the model node writes the model. A round with no checked copy, from before the model node, is not checked.
+func modelChangedByLaws(run store.Run, n int) (string, error) {
+	checked, err := readOptional(modelCopyPath(run, n))
+	if err != nil || checked == "" {
+		return "", err
+	}
+	path := filepath.Join(run.LawsDir(), "MODEL.bend")
+	now, err := readOptional(path)
+	if err != nil || now == checked {
+		return "", err
+	}
+	if err := writeText(path, checked); err != nil {
+		return "", err
+	}
+	return "the laws node changed MODEL.bend, and the program put the checked model back: only the model node writes the model", nil
 }
 
 // lawSiteProblems checks each file and line of ## Laws in the code. The file must be in a worktree of a
@@ -340,6 +441,9 @@ func checkExplore(run store.Run, r store.Round) (string, error) {
 func checkLaws(run store.Run, d *Deps, r store.Round) (string, error) {
 	if !exists(lawsMdPath(run)) {
 		return "laws/laws.md is missing", nil
+	}
+	if problem, err := modelChangedByLaws(run, r.N); err != nil || problem != "" {
+		return problem, err
 	}
 	laws, tests, problems, err := lawsAndTests(run)
 	if err != nil {
@@ -627,9 +731,30 @@ func askLawLimit(run *store.Run, d *Deps, r *store.Round, proofID, slug string, 
 	})
 }
 
-// runLawsForFixes starts the laws node again for its open fix cases. A laws node that already waits covers them too.
+// runLawsForFixes starts the model node and the laws node again for the open fix cases. Nodes that already wait
+// cover them too.
 func runLawsForFixes(run *store.Run, d *Deps, r *store.Round) error {
-	if r.Node("laws").Status == store.NodeWaiting {
+	return queueModelAndLaws(run, d, r)
+}
+
+// queueModelAndLaws makes the model node and the laws node run again, the model first. Only the model node writes
+// MODEL.bend, so each new laws run starts from a model that the model node made from the same input.
+// A node that already waits is left as it is. A round from before the model node gets its model node here.
+func queueModelAndLaws(run *store.Run, d *Deps, r *store.Round) error {
+	if model := r.Node("model"); model == nil {
+		r.Upsert(newNode("model", store.StepProve, store.KindModel, nil))
+	} else if model.Status == store.NodeDone {
+		if err := bump(run, d, r, "model"); err != nil {
+			return err
+		}
+	}
+	laws := r.Node("laws")
+	if laws == nil {
+		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, []string{"model"}))
+		return nil
+	}
+	addDep(laws, "model")
+	if laws.Status == store.NodeWaiting {
 		return nil
 	}
 	return bump(run, d, r, "laws")
@@ -1111,9 +1236,7 @@ func reproveOnce(run *store.Run, d *Deps, r *store.Round, mismatch string) error
 	if err := writeLawsBefore(*run, r.N); err != nil {
 		return err
 	}
-	if r.Node("laws") == nil {
-		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, nil))
-	} else if err := bump(run, d, r, "laws"); err != nil {
+	if err := queueModelAndLaws(run, d, r); err != nil {
 		return err
 	}
 	if t := r.Node("tests"); t != nil {
@@ -1168,8 +1291,13 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		}
 		changed = true
 	}
-	if e := r.Node("explore"); e != nil && e.Status == store.NodeDone && r.Node("laws") == nil {
-		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, []string{"explore"}))
+	// A round from before the model node has a laws node and no model node: it gets no model node here.
+	if e := r.Node("explore"); e != nil && e.Status == store.NodeDone && r.Node("model") == nil && r.Node("laws") == nil {
+		r.Upsert(newNode("model", store.StepProve, store.KindModel, []string{"explore"}))
+		changed = true
+	}
+	if m := r.Node("model"); m != nil && m.Status == store.NodeDone && r.Node("laws") == nil {
+		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, []string{"model"}))
 		changed = true
 	}
 	if l := r.Node("laws"); l != nil && l.Status == store.NodeDone {
@@ -1393,7 +1521,7 @@ func parallelKind(kind store.NodeKind) bool {
 
 // nextStartable returns the first waiting node that may start now. A parallel node starts when every running
 // agent is a parallel node too, and the limit is not reached. A code node also waits for the laws and proofs.
-// Every other node waits for the running agents to end, and for the laws and proofs to be done.
+// Every other node waits for the running agents to end, and for the model, the laws, and the proofs to be done.
 func nextStartable(r store.Round, attempted map[string]bool, limit int) (string, bool) {
 	agents, parallel := 0, 0
 	blocked := false
@@ -1404,7 +1532,7 @@ func nextStartable(r store.Round, attempted map[string]bool, limit int) (string,
 				parallel++
 			}
 		}
-		if (n.Kind == store.KindProof || n.Kind == store.KindLaws) &&
+		if (n.Kind == store.KindProof || n.Kind == store.KindLaws || n.Kind == store.KindModel) &&
 			(n.Status == store.NodeWaiting || n.Status == store.NodeRunning) {
 			blocked = true
 		}
@@ -1422,7 +1550,7 @@ func nextStartable(r store.Round, attempted map[string]bool, limit int) (string,
 			}
 			return n.ID, true
 		}
-		if agents > 0 || (blocked && n.Kind != store.KindLaws) {
+		if agents > 0 || (blocked && n.Kind != store.KindLaws && n.Kind != store.KindModel) {
 			continue
 		}
 		return n.ID, true
@@ -1568,6 +1696,8 @@ func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string,
 		return buildFact(*run, r, node)
 	case store.KindExplore:
 		return buildExplore(*run, r, node)
+	case store.KindModel:
+		return buildModel(*run, r, node)
 	case store.KindLaws:
 		return buildLaws(*run, r, node)
 	case store.KindProof:
@@ -1584,6 +1714,41 @@ func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string,
 		return buildCommit(*run, r, node)
 	}
 	return "", fmt.Errorf("node %s has no agent task", node.ID)
+}
+
+// buildModel builds the model task. It has the same mismatch, fix cases, and follow-up as the laws task, because
+// the model node always runs before the laws node.
+func buildModel(run store.Run, r store.Round, node store.Node) (string, error) {
+	mismatch, err := mismatchText(run, r)
+	if err != nil {
+		return "", err
+	}
+	var fixes []tasks.LawFix
+	if laws := r.Node("laws"); laws != nil {
+		fixes, err = lawFixes(run, *laws)
+		if err != nil {
+			return "", err
+		}
+	}
+	var followup *tasks.FollowupText
+	if r.Start == store.StepProve {
+		followup = followupText(r)
+	}
+	var folders []string
+	for _, rp := range run.Repos {
+		folders = append(folders, rp.Worktree)
+	}
+	return tasks.Model(tasks.ModelInput{
+		SpecPath:    run.SpecPath(),
+		LawsDir:     run.LawsDir(),
+		ModelPath:   filepath.Join(run.LawsDir(), "MODEL.bend"),
+		MapPath:     filepath.Join(run.LawsDir(), "model.md"),
+		OutputPath:  run.OutPath(r.N, node.ID),
+		CodeFolders: folders,
+		Mismatch:    mismatch,
+		Fixes:       fixes,
+		Followup:    followup,
+	}), nil
 }
 
 // buildLaws builds the laws task. It has the mismatch of a review, or the fix case of a proof.
@@ -1603,7 +1768,7 @@ func buildLaws(run store.Run, r store.Round, node store.Node) (string, error) {
 			existing = append(existing, s)
 		}
 	}
-	files := []string{lawsMdPath(run), filepath.Join(run.LawsDir(), "MODEL.bend")}
+	files := []string{lawsMdPath(run)}
 	for _, s := range slugs {
 		files = append(files, filepath.Join(run.LawDir(s), "LAWS.bend"))
 	}
@@ -1927,7 +2092,7 @@ func folderFor(run store.Run, r store.Round, node store.Node) (string, []string,
 	var err error
 	switch {
 	case node.Kind == store.KindQuestions, node.Kind == store.KindFact, node.Kind == store.KindExplore,
-		node.Kind == store.KindPlan, node.Kind == store.KindLaws, node.Kind == store.KindProof:
+		node.Kind == store.KindPlan, node.Kind == store.KindModel, node.Kind == store.KindLaws, node.Kind == store.KindProof:
 		return run.Worktree, nil, nil
 	case node.Kind == store.KindCommit, node.Kind == store.KindCode && node.ID != "code-followup":
 		names = []string{node.Repo}

@@ -457,7 +457,7 @@ func ModelFor(role string, texts ...string) (string, error) {
 
 // agentRoles returns the roles that have a model in models.md.
 func agentRoles() []string {
-	return []string{"questions", "fact", "explore", "laws", "proof", "plan", "code", "fix", "review", "commit", "coordinator"}
+	return []string{"questions", "fact", "explore", "model", "laws", "proof", "plan", "code", "fix", "review", "commit", "coordinator"}
 }
 
 // Models returns the model of every agent role. It reads <home>/models.md, then <main>/.forge/models.md.
@@ -495,7 +495,7 @@ func MCPRole(role string) bool {
 // Such a role gets the rules of its prompt from roles/_bare.md and roles/<role>.md only.
 func BareRole(role string) bool {
 	switch role {
-	case "laws", "proof", "commit":
+	case "model", "laws", "proof", "commit":
 		return true
 	}
 	return false

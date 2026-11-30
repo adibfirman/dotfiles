@@ -7,6 +7,7 @@ A project file `<main>/.forge/models.md` overrides single roles.
 - questions: opus
 - fact: sonnet
 - explore: opus
+- model: opus
 - laws: opus
 - proof: sonnet
 - plan: sonnet

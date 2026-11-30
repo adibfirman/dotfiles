@@ -163,7 +163,7 @@ func TestUsedInvariantNames(t *testing.T) {
 	}{
 		{"a use", "check: M.stock(s)\n", []string{"stock"}},
 		{"a use in a comment does not count", "# M.stock is here\ncheck: 1\n", nil},
-		{"run, init and step do not count", "run: M.run\ninit: M.init\nstep: M.step\n", nil},
+		{"run, init and step count too", "run: M.run\ninit: M.init\nstep: M.step\n", []string{"run", "init", "step"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -206,7 +206,8 @@ func TestCheckLaws(t *testing.T) {
 		laws     map[string]bendRun
 		wantText string
 	}{
-		{"a law with no M.<name>", modelText, "run: 1\n", nil, "uses no invariant"},
+		{"a law with no M.<name>", modelText, "run: 1\n", nil, "uses no def of the model"},
+		{"a law with its own invariant that uses only run and init", modelText, "check: inv(M.run(es, M.init()))\n", nil, ""},
 		{"a law on an always-true invariant", "def stock(s) -> Bool:\n  True{}\n", lawText, nil, "always true"},
 		{"a law that Bend rejects", modelText, lawText,
 			map[string]bendRun{"no-loss": {1, "Error: 2 syntax problems\n"}}, "Bend rejects"},
@@ -454,5 +455,45 @@ func TestJudgeProofCopiesLawAndProofToMutant(t *testing.T) {
 		if string(got) != want {
 			t.Fatalf("mutant/check/%s = %q, want the copy of the law folder %q", name, got, want)
 		}
+	}
+}
+
+// TestDefNamesAndConstructors checks the names that the model check reads from a Bend text. A name in a comment and
+// a constructor in the body of a def do not count.
+func TestDefNamesAndConstructors(t *testing.T) {
+	const text = "import Base\n\n# def hidden(s):\ntype Status is Data:\n  Pending{}\n  # Old{}\n  Shipped{at: Nat}\n\ntype Ev is Data:\n  Cancel{}\n\ndef init() -> Status:\n  Pending{}\n\ndef cancel(s: Status) -> Status:\n  match s:\n    case Pending{}:\n      Shipped{0n}\n"
+	if got, want := DefNames(text), []string{"init", "cancel"}; !slices.Equal(got, want) {
+		t.Fatalf("defs = %v, want %v", got, want)
+	}
+	if got, want := Constructors(text), []string{"Status.Pending", "Status.Shipped", "Ev.Cancel"}; !slices.Equal(got, want) {
+		t.Fatalf("constructors = %v, want %v", got, want)
+	}
+}
+
+// TestModelProblems checks that the program refuses @unsafe and the float type in a model, and not in a comment.
+func TestModelProblems(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want string // a part of the one problem, or "" for no problem
+	}{
+		{"a plain model", "def cancel(s: Status) -> Status:\n  s\n", ""},
+		{"@unsafe on a def", "@unsafe\ndef loop(n: Nat) -> Nat:\n  loop(n)\n", "@unsafe"},
+		{"a float field", "type Order is Data:\n  O{total: F32}\n", "F32"},
+		{"both words only in a comment", "# no @unsafe and no F32 here\ndef cancel(s: Status) -> Status:\n  s\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			problems := ModelProblems(tc.text)
+			if tc.want == "" {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %v, want none", problems)
+				}
+				return
+			}
+			if len(problems) != 1 || !strings.Contains(problems[0], tc.want) {
+				t.Fatalf("problems = %v, want one problem with %q", problems, tc.want)
+			}
+		})
 	}
 }

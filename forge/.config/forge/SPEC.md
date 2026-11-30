@@ -138,7 +138,8 @@ A node:
              explore (opus)                      SPEC.md, or explore/questions-r2.md and MORE: facts
              fact-r2-q<n> (sonnet)               explore/facts/r2-q<n>.md
              explore (opus), again               SPEC.md
-2. PROVE     laws (opus)                         laws/laws.md, MODEL.bend, <slug>/LAWS.bend
+2. PROVE     model (opus)                        laws/MODEL.bend, laws/model.md
+             laws (opus)                         laws/laws.md, <slug>/LAWS.bend
              proof-<slug> (sonnet), one per law  PROOF.bend, mutant/, result.md
 3. PLAN      plan (sonnet)                       plan.impl.md
 4. EXECUTE   code-<task> (sonnet), in the order of the deps (see below)
@@ -195,13 +196,19 @@ The program checks: the file exists, `## Rules` has at least one `R<n>` line, an
 
 ### 2. PROVE
 
+**model** (opus) reads `SPEC.md` and the code that the rules touch, and writes:
+
+- `laws/MODEL.bend`: one shared model with the state, one pure def for each operation, the events `Ev`, `init`, `step`, and `run`. It has no side effect.
+- `laws/model.md`: the map of the model. Under `## Defs` and `## States`, each def and each constructor names its source: a `path:line` of the code, a rule id `R<n>`, or the word `model` for a helper. Under `## Left out`, each state of the code that the model does not have, with its place in the code and the reason.
+
+The program checks, with no model involved: no `@unsafe` and no `F32` in the model, each def and each constructor has a map line, each `path:line` exists in a worktree of the run, each rule id is in `SPEC.md`, and `bend MODEL.bend --check-only` prints `ALL PROOFS CHECK`. Then it keeps a copy of the model in the round folder. Only the model node writes the model: when a laws try changes `MODEL.bend`, the program puts the copy back, and the try fails. Each time the laws node is queued again (a fix case, a mismatch from the review, a follow-up that starts at PROVE), the model node runs first with the same input, and the laws node waits for it.
+
 **laws** (opus) reads `SPEC.md` and writes:
 
 - `laws/laws.md`: a section `## Laws` with one line per law, `- <slug> | <title> | R1, R3`, and a section `## Tests` with one line per rule that has no law, `- R2 | <what the test must show>`. A law about access has a 4th field `SEC`: `- <slug> | <title> | R5 | SEC`. A line with any other 4th field is a problem.
-- `laws/MODEL.bend`: one shared model. Each invariant is a `def`.
-- `laws/<slug>/LAWS.bend` for each law. It uses the model as `M.<name>`.
+- `laws/<slug>/LAWS.bend` for each law. It uses the model as `M.<name>`. A law is an equation on defs of the model, or an invariant def of the law file over `M.run`.
 
-The laws, proof, and commit nodes, and the coordinator, start claude with `--safe-mode`. They load no CLAUDE.md, skills, hooks, or user settings. The laws, proof, and commit nodes get the rules of `roles/_bare.md` in their prompt. The other nodes start with the user settings.
+The model, laws, proof, and commit nodes, and the coordinator, start claude with `--safe-mode`. They load no CLAUDE.md, skills, hooks, or user settings. The model, laws, proof, and commit nodes get the rules of `roles/_bare.md` in their prompt. The other nodes start with the user settings.
 
 A rule about logic or state always gets a law: what an operation returns for each state, which change of state is allowed, a count or an amount, who can call or see something, and two actors that act at the same time. A rule about access has the mark `SEC`. A rule about the text on a screen, the layout, or a call to an outside service is a test line, with the reason. The number of laws has no limit.
 
@@ -210,7 +217,7 @@ The shared model has no size limit. Each rule with no law is a line under `## Te
 The program checks, with no model involved:
 
 1. Bend accepts each `LAWS.bend`: `bend LAWS.bend` exits 0, or its only `Error:` line is `Error: <n> TODO found.`
-2. Each law uses at least one `M.<name>` (other than `run`, `init`, `step`), comments not counted.
+2. Each law uses at least one `M.<name>`, comments not counted.
 3. No used invariant is always true: a `def ... -> Bool:` whose body is only `True{}` is refused.
 4. No proved law of an earlier round is deleted. An unproved law may leave `## Laws` when each of its rules has a line under `## Tests`. A law can change.
 
@@ -343,7 +350,7 @@ hc run --bg --json --name <name> --cwd <folder> --label forge=<run-id>/<round>/<
 - At start, the program answers the trust dialogs of Claude Code for the folders it passed, and for no other folder.
 - When a node ends, the program saves the screen and closes the terminal.
 
-Models come from `models.md` in the forge home, then `<main>/.forge/models.md`. The defaults: `questions`, `explore`, and `laws` on opus; `fact`, `proof`, `plan`, `code`, `fix`, `review`, `commit`, and `coordinator` on sonnet.
+Models come from `models.md` in the forge home, then `<main>/.forge/models.md`. The defaults: `questions`, `explore`, `model`, and `laws` on opus; `fact`, `proof`, `plan`, `code`, `fix`, `review`, `commit`, and `coordinator` on sonnet.
 
 The skills of the explore roles: `questions` and `explore` call the user's `brainstorming` skill, and read its 3 files when the call is refused. A fact about what the system does comes from the code, and a doc or an ADR of the repo is never proof. Forge differs from a normal session: no recap file, no file under `~/.claude/plans`, no "say yes" step, the result is the questions file or `SPEC.md`, and no agent starts a subagent.
 

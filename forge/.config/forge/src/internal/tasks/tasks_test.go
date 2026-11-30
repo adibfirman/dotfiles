@@ -455,3 +455,57 @@ func TestTitle(t *testing.T) {
 		})
 	}
 }
+
+// TestModelTask checks the task text of the model node: its paths, the code folder, and the fix case with the rule
+// that the model changes only when the use case shows a difference.
+func TestModelTask(t *testing.T) {
+	text := Model(ModelInput{
+		SpecPath:    "/run/SPEC.md",
+		LawsDir:     "/run/laws",
+		ModelPath:   "/run/laws/MODEL.bend",
+		MapPath:     "/run/laws/model.md",
+		OutputPath:  "/run/out/model.md",
+		CodeFolders: []string{"/work/app"},
+		Fixes:       []LawFix{{Slug: "no-loss", Kind: "counterexample", UseCase: "A coin is lost."}},
+	})
+	for _, want := range []string{
+		"# Task: write the model",
+		"Model to write: /run/laws/MODEL.bend",
+		"Map to write: /run/laws/model.md",
+		"Your output file: /run/out/model.md",
+		"/work/app",
+		"Law: no-loss",
+		"Use case: A coin is lost.",
+		"Change the model only when a use case shows that the model differs",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the model task lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "## Mismatch from the review") {
+		t.Fatalf("the model task has a mismatch section with no mismatch:\n%s", text)
+	}
+}
+
+// TestLawsTaskSaysThatTheModelIsFixed checks that the laws task names the model as fixed, and that a fix case does
+// not offer a change of the model.
+func TestLawsTaskSaysThatTheModelIsFixed(t *testing.T) {
+	text := Laws(LawsInput{
+		SpecPath:   "/run/SPEC.md",
+		LawsDir:    "/run/laws",
+		OutputPath: "/run/out/laws.md",
+		Fixes:      []LawFix{{Slug: "no-loss", Kind: "counterexample", UseCase: "A coin is lost."}},
+	})
+	for _, want := range []string{
+		"Shared model, fixed: /run/laws/MODEL.bend",
+		"Map of the model: /run/laws/model.md",
+		"never change MODEL.bend",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the laws task lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "the law, or the model") {
+		t.Fatalf("the laws task still offers a change of the model:\n%s", text)
+	}
+}

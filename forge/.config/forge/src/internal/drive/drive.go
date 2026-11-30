@@ -593,7 +593,10 @@ func openRound(run *store.Run, d *Deps, n int, start store.Step, f *store.Follow
 // firstNodes returns the nodes that a round starts with. Only EXPLORE and PROVE start a round.
 func firstNodes(start store.Step) []store.Node {
 	if start == store.StepProve {
-		return []store.Node{newNode("laws", store.StepProve, store.KindLaws, nil)}
+		return []store.Node{
+			newNode("model", store.StepProve, store.KindModel, nil),
+			newNode("laws", store.StepProve, store.KindLaws, []string{"model"}),
+		}
 	}
 	return []store.Node{newNode("questions", store.StepExplore, store.KindQuestions, nil)}
 }

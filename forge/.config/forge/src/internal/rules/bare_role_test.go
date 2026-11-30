@@ -16,3 +16,14 @@ func TestBareRoles(t *testing.T) {
 		}
 	}
 }
+
+// TestModelRoleIsBare checks that the model role starts in safe mode, like the laws role, and that the plan role
+// does not.
+func TestModelRoleIsBare(t *testing.T) {
+	if !BareRole("model") {
+		t.Fatal("the model role is not a bare role")
+	}
+	if BareRole("plan") {
+		t.Fatal("the plan role is a bare role")
+	}
+}

@@ -21,8 +21,8 @@ func (e *env) proofStarts(node string) int {
 	return n
 }
 
-// proveThenCounterexample makes draft-keeps-row done and name-shown come back with a counterexample. The laws
-// node then runs again, as it does in PROVE, while name-shown is not done yet and no plan node exists.
+// proveThenCounterexample makes draft-keeps-row done and name-shown come back with a counterexample. The model
+// node then runs again and the laws node waits for it, while name-shown is not done yet and no plan node exists.
 func proveThenCounterexample(t *testing.T, e *env) {
 	t.Helper()
 	e.toExplore()
@@ -38,22 +38,23 @@ func proveThenCounterexample(t *testing.T, e *env) {
 	if e.node("proof-draft-keeps-row").Status != store.NodeDone {
 		t.Fatalf("draft-keeps-row should be done before the laws run")
 	}
-	if e.node("laws").Status != store.NodeRunning {
-		t.Fatalf("the laws node should run after the counterexample, got %s", e.node("laws").Status)
+	if e.node("model").Status != store.NodeRunning || e.node("laws").Status != store.NodeWaiting {
+		t.Fatalf("after the counterexample the model node should run and the laws node should wait, got model %s and laws %s", e.node("model").Status, e.node("laws").Status)
 	}
 }
 
-// changeModel writes a model with one more def. The mutant model of the proof stays as it was.
-func (e *env) changeModel() {
-	writeTo(e.t, filepath.Join(e.run.LawsDir(), "MODEL.bend"), "def draft_keeps(s) -> Bool:\n  s.row == 1\n\ndef extra(s) -> Bool:\n  s.row == 3\n")
-}
+// changedModel is the model of the tests with one more def. The def of draft_keeps stays the same.
+const changedModel = "def draft_keeps(s) -> Bool:\n  s.row == 1\n\ndef extra(s) -> Bool:\n  s.row == 3\n"
 
-// TestModelChangeKeepsDoneProofWhenCheckPasses checks that a model change with an unchanged law file keeps a
+// changedModelMap is the map of changedModel.
+const changedModelMap = "## Defs\n- draft_keeps | model\n- extra | model\n\n## States\n\n## Left out\n"
+
+// TestModelChangeKeepsDoneProofWhenCheckPasses checks that a model change by the model node, with an unchanged law file keeps a
 // done proof done when the program check passes. No agent runs for it, and the new hashes are stored.
 func TestModelChangeKeepsDoneProofWhenCheckPasses(t *testing.T) {
 	e := newEnv(t, "auto")
 	proveThenCounterexample(t, e)
-	e.changeModel()
+	e.modelDoneWith(changedModel, changedModelMap)
 	e.out("laws", "STATUS: done\n")
 	e.tick()
 
@@ -87,7 +88,7 @@ func TestModelChangeKeepsDoneProofWhenCheckPasses(t *testing.T) {
 func TestModelChangeStartsAgentWhenCheckFails(t *testing.T) {
 	e := newEnv(t, "auto")
 	proveThenCounterexample(t, e)
-	e.changeModel()
+	e.modelDoneWith(changedModel, changedModelMap)
 	if err := os.Remove(filepath.Join(e.run.LawDir("draft-keeps-row"), "mutant", "MODEL.bend")); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +105,7 @@ func TestModelChangeStartsAgentWhenCheckFails(t *testing.T) {
 func TestLawFileChangeStartsAgentEvenIfOldProofWouldPass(t *testing.T) {
 	e := newEnv(t, "auto")
 	proveThenCounterexample(t, e)
+	e.modelDone()
 	writeTo(e.t, filepath.Join(e.run.LawDir("draft-keeps-row"), "LAWS.bend"), "run:\n  M.draft_keeps\n  M.draft_keeps\n")
 	e.out("laws", "STATUS: done\n")
 	e.tick()

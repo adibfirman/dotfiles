@@ -48,7 +48,9 @@ const (
 	KindFact NodeKind = "fact"
 	// KindExplore is the explore node of the EXPLORE step.
 	KindExplore NodeKind = "explore"
-	// KindLaws writes the laws and the shared model.
+	// KindModel writes the shared model and its map.
+	KindModel NodeKind = "model"
+	// KindLaws writes the laws.
 	KindLaws NodeKind = "laws"
 	// KindProof proves one law.
 	KindProof NodeKind = "proof"

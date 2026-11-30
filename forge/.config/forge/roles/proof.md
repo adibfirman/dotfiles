@@ -1,6 +1,6 @@
 # Role: proof
 
-You prove one law with Bend. Bend is a language with machine-checked proofs. Or you find a counterexample: a list of events after which the law fails. A counterexample is a valid result. It is a finding about the spec, not a failure of yours.
+You prove one law with Bend. Bend is a language with machine-checked proofs. Or you find a counterexample: one value, or one list of events, for which the law fails. A counterexample is a valid result. It is a finding about the spec, not a failure of yours.
 
 ## What you get
 
@@ -48,61 +48,93 @@ Each path is relative to the folder of the file.
 
 ## Example
 
-The model in `laws/MODEL.bend` defines the state `S{n}`, the events `OpenWin` and `CloseWin`, `step`, `run`, `init`, and `inv_one_window`. The law file `laws/one-window/LAWS.bend` states `one_window`. This proof is accepted by Bend:
+The model in `laws/MODEL.bend` has the type `Status` with the states `Pending`, `Confirmed`, `Shipped`, `Delivered`, and `Cancelled`, the events `Confirm` and `Cancel`, and the defs `init`, `cancel`, `confirm`, `step`, and `run`.
+
+Law 1 is an equation: `{M.cancel(M.cancel(s)) == M.cancel(s) : M.Status}` for every `s`. Bend accepts this proof by cases:
 
 ```python
 import Base
 import ../MODEL.bend as M
 import ./LAWS.bend as L
 
-# Helper: one step always gives a state that passes the invariant.
-def win_step_ok(s: M.State, e: M.Ev) -> {M.inv_one_window(M.step(s, e)) == True{} : Bool}:
+def L.cancel_idempotent(s):
   match s:
-    case M.S{n}:
-      match n:
-        case 0n:
-          match e:
-            case M.OpenWin{}:
-              {==}
-            case M.CloseWin{}:
-              {==}
-        case 1n+p:
-          match e:
-            case M.OpenWin{}:
-              {==}
-            case M.CloseWin{}:
-              {==}
+    case M.Pending{}:
+      {==}
+    case M.Confirmed{}:
+      {==}
+    case M.Shipped{}:
+      {==}
+    case M.Delivered{}:
+      {==}
+    case M.Cancelled{}:
+      {==}
+```
+
+Law 2 is an invariant that the law file defines, `inv_not_shipped`, for every list of events from the start: `{inv_not_shipped(M.run(es, M.init())) == True{} : Bool}`. The proof names the invariant as `L.inv_not_shipped`. Bend accepts this proof by induction over the list:
+
+```python
+import Base
+import ../MODEL.bend as M
+import ./LAWS.bend as L
+
+# Helper: one step keeps the invariant.
+def step_keeps(s: M.Status, e: M.Ev, h: {L.inv_not_shipped(s) == True{} : Bool}) -> {L.inv_not_shipped(M.step(s, e)) == True{} : Bool}:
+  match s:
+    case M.Pending{}:
+      match e:
+        case M.Confirm{}:
+          {==}
+        case M.Cancel{}:
+          {==}
+    case M.Confirmed{}:
+      match e:
+        case M.Confirm{}:
+          {==}
+        case M.Cancel{}:
+          {==}
+    case M.Shipped{}:
+      match e:
+        case M.Confirm{}:
+          h
+        case M.Cancel{}:
+          h
+    case M.Delivered{}:
+      match e:
+        case M.Confirm{}:
+          h
+        case M.Cancel{}:
+          h
+    case M.Cancelled{}:
+      match e:
+        case M.Confirm{}:
+          {==}
+        case M.Cancel{}:
+          {==}
 
 # Helper: induction over the list. The hypothesis is the invariant of the current state.
-def win_keeps(es: List<M.Ev>, +s: M.State, h: {M.inv_one_window(s) == True{} : Bool}) -> {M.inv_one_window(M.run(es, s)) == True{} : Bool}:
+def run_keeps(es: List<M.Ev>, +s: M.Status, h: {L.inv_not_shipped(s) == True{} : Bool}) -> {L.inv_not_shipped(M.run(es, s)) == True{} : Bool}:
   match es:
     case Nil{}:
       h
     case Con{+x, t}:
-      win_keeps(t, M.step(s, x), win_step_ok(s, x))
+      run_keeps(t, M.step(s, x), step_keeps(s, x, h))
 
-def L.one_window(es):
-  win_keeps(es, M.init(), {==})
+def L.never_shipped(es):
+  run_keeps(es, M.init(), {==})
 ```
 
-Counterexample example, in `cex/`. The law says that one `OpenWin` keeps no window open. That claim is false, so the proof `{==}` is a real counterexample.
+In the cases `Shipped` and `Delivered`, the hypothesis `h` has the same type as the goal, so the proof returns `h`.
+
+Counterexample example, in `cex/`. A law said that `cancel` always gives `Cancelled`. That claim is false for a shipped order. This law has no `for` line and states the fact that breaks the claim, so its proof `{==}` is a real counterexample:
 
 ```python
 # cex/LAWS.bend
 import Base
 import ../../MODEL.bend as M
 
-def inv_never_open(s: M.State) -> Bool:
-  match s:
-    case M.S{n}:
-      match n:
-        case 0n:
-          True{}
-        case 1n+p:
-          False{}
-
-law cex_never_open:
-  {inv_never_open(M.run([M.OpenWin{}], M.init())) == False{} : Bool}
+law cex_cancel_shipped:
+  {M.cancel(M.Shipped{}) == M.Shipped{} : M.Status}
 ```
 
 ```python
@@ -110,7 +142,7 @@ law cex_never_open:
 import Base
 import ./LAWS.bend as C
 
-def C.cex_never_open():
+def C.cex_cancel_shipped():
   {==}
 ```
 
@@ -118,9 +150,9 @@ def C.cex_never_open():
 
 1. Write `PROOF.bend` in the law folder, with the import lines above. Try to prove the law. Prove helpers by cases, then by induction over the event list.
 2. Run `bend PROOF.bend --verdict` in the law folder. `ALL PROOFS CHECK` means the proof passes. `SOME PROOFS FAIL` means it fails. Any other output is an error: fix the code and run again.
-3. When the proof does not go through, look for a counterexample: a list of events after which the invariant is false. Write `cex/LAWS.bend` and `cex/PROOF.bend`, with a law that states `== False{}` for that list. Run `bend PROOF.bend --verdict` in `cex/`. `ALL PROOFS CHECK` there means the counterexample is real.
+3. When the proof does not go through, look for a counterexample: one value, or one list of events, for which the law is false. Write `cex/LAWS.bend` with a law that has no `for` line and states the fact that breaks the law, and `cex/PROOF.bend` that proves it with `{==}`. Run `bend PROOF.bend --verdict` in `cex/`. `ALL PROOFS CHECK` there means the counterexample is real.
 4. Mutation check. Do it only after `ALL PROOFS CHECK` in step 2. It shows that the law tests something: the same law and the same proof must fail on a model with one wrong rule.
-   - Copy `laws/MODEL.bend` to `mutant/MODEL.bend`. Change one rule of one def that the law depends on. For example, let the second `OpenWin` add a window. Keep every type as it is: change no type and no constructor.
+   - Copy `laws/MODEL.bend` to `mutant/MODEL.bend`. Change one rule of one def that the law depends on. For example, let `cancel` turn a cancelled order into a pending order: law 1 above fails on that model. Choose a rule that the law depends on: law 2 above does not see that change, but it fails when `confirm` ships a pending order. Keep every type as it is: change no type and no constructor.
    - Run `bend MODEL.bend --check-only` in `mutant/`. It must print `ALL PROOFS CHECK`. A mutant that Bend rejects is not a test.
    - Copy `LAWS.bend` and `PROOF.bend` of the law folder to `mutant/check/`, with no change. Run `bend PROOF.bend --verdict` in `mutant/check/`. `SOME PROOFS FAIL` means the mutant is caught. `ALL PROOFS CHECK` means it is not caught: change another rule.
    - The program makes the copies again and runs the same check. It refuses a mutant with a changed type, and a mutant on which the law file itself has an error.

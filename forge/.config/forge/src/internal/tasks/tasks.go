@@ -141,6 +141,19 @@ type LawsInput struct {
 	Followup      *FollowupText
 }
 
+// ModelInput holds what the model task needs.
+type ModelInput struct {
+	SpecPath    string
+	LawsDir     string
+	ModelPath   string
+	MapPath     string
+	OutputPath  string
+	CodeFolders []string // the worktrees of the repos of the run
+	Mismatch    string   // the mismatch text of the review, when the model node starts from a review
+	Fixes       []LawFix // the open fix cases of the laws node, in the order they came
+	Followup    *FollowupText
+}
+
 // ProofInput holds what the proof task of one law needs.
 type ProofInput struct {
 	Slug         string
@@ -264,12 +277,44 @@ func Explore(in ExploreInput) string {
 	return b.String()
 }
 
+// Model writes the task text of the model node.
+func Model(in ModelInput) string {
+	var b strings.Builder
+	b.WriteString("# Task: write the model\n\n")
+	fmt.Fprintf(&b, "Spec: %s\n", in.SpecPath)
+	fmt.Fprintf(&b, "Laws folder: %s\n", in.LawsDir)
+	fmt.Fprintf(&b, "Model to write: %s\n", in.ModelPath)
+	fmt.Fprintf(&b, "Map to write: %s\n", in.MapPath)
+	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
+	b.WriteString("Code folders, read only:\n")
+	bullets(&b, in.CodeFolders)
+	if in.Mismatch != "" {
+		fmt.Fprintf(&b, "\n## Mismatch from the review\n%s\n", in.Mismatch)
+		b.WriteString("Change the model only when the mismatch shows that the model differs from the code or from the spec. Else keep the model as it is, and say so under `## Changes`.\n")
+	}
+	if len(in.Fixes) > 0 {
+		b.WriteString("\n## Fix cases\n")
+		for _, f := range in.Fixes {
+			fmt.Fprintf(&b, "\nLaw: %s\nResult: %s\nUse case: %s\n", f.Slug, f.Kind, f.UseCase)
+		}
+		b.WriteString("\nThe laws node handles the law and the rule of each case after you. Change the model only when a use case shows that the model differs from the code or from the spec. Else keep the model as it is, and say so under `## Changes`.\n")
+	}
+	if in.Followup != nil {
+		writeFollowup(&b, in.Followup)
+		b.WriteString("Change the model only for the rules that the follow-up touches.\n")
+	}
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
 // Laws writes the task text of the laws node.
 func Laws(in LawsInput) string {
 	var b strings.Builder
 	b.WriteString("# Task: write the laws\n\n")
 	fmt.Fprintf(&b, "Spec: %s\n", in.SpecPath)
 	fmt.Fprintf(&b, "Laws folder: %s\n", in.LawsDir)
+	fmt.Fprintf(&b, "Shared model, fixed: %s/MODEL.bend\n", in.LawsDir)
+	fmt.Fprintf(&b, "Map of the model: %s/model.md\n", in.LawsDir)
 	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
 	b.WriteString("Files to write:\n")
 	bullets(&b, in.Files)
@@ -283,7 +328,7 @@ func Laws(in LawsInput) string {
 		for _, f := range in.Fixes {
 			fmt.Fprintf(&b, "\nLaw: %s\nResult: %s\nUse case: %s\n", f.Slug, f.Kind, f.UseCase)
 		}
-		b.WriteString("\nFix every case in this one run. Read each use case and each law. Choose the fix: change the rule in SPEC.md, the law, or the model. Never change a (user) decision. When a counterexample goes against a (user) decision, end with `STATUS: failed: needs the user: <which decision>`. Write one line under `## Changes` for each case.\n")
+		b.WriteString("\nFix every case in this one run. Read each use case and each law. Choose the fix: change the rule in SPEC.md, or the law. The model node ran before you, so never change MODEL.bend. Never change a (user) decision. When a counterexample goes against a (user) decision, end with `STATUS: failed: needs the user: <which decision>`. Write one line under `## Changes` for each case.\n")
 	}
 	if in.Followup != nil {
 		writeFollowup(&b, in.Followup)
@@ -463,6 +508,8 @@ func Title(kind string, law string, lawTitle string, taskID string, taskTitle st
 		return "Find: " + judge.ShortTitle(taskTitle, 10)
 	case "explore":
 		return "Write the spec"
+	case "model":
+		return "Write the model"
 	case "laws":
 		return "Write the laws"
 	case "proof":

@@ -72,8 +72,8 @@ type NodeInfo struct {
 
 // kindOrder is the order of the node kinds in the picture. Kinds not listed go last.
 var kindOrder = map[string]int{
-	"questions": 0, "fact": 1, "explore": 2, "laws": 3, "proof": 4, "plan": 5, "setup": 6, "code": 7,
-	"tests": 8, "review": 9, "commit": 10, "report": 11,
+	"questions": 0, "fact": 1, "explore": 2, "model": 3, "laws": 4, "proof": 5, "plan": 6, "setup": 7, "code": 8,
+	"tests": 9, "review": 10, "commit": 11, "report": 12,
 }
 
 // factIDRe reads the round and the number of a fact node id, such as fact-r1-q3.
@@ -160,6 +160,8 @@ func outputOf(run store.Run, round int, n store.Node, status string) string {
 		if status == string(store.NodeDone) && isFile(run.SpecPath()) {
 			path = run.SpecPath()
 		}
+	case store.KindModel:
+		path = filepath.Join(run.LawsDir(), "MODEL.bend")
 	case store.KindLaws:
 		path = filepath.Join(run.LawsDir(), "laws.md")
 	case store.KindProof:
@@ -551,7 +553,7 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 		return out
 	}
 	questions, facts := group("questions"), group("fact")
-	explore, laws, proofs := group("explore"), group("laws"), group("proof")
+	explore, models, laws, proofs := group("explore"), group("model"), group("laws"), group("proof")
 	plan, setup, code, tests := group("plan"), group("setup"), group("code"), group("tests")
 	reviews, commits, report := group("review"), group("commit"), group("report")
 
@@ -568,7 +570,13 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 	if len(facts) == 0 {
 		pairs(questions, explore)
 	}
-	pairs(explore, laws)
+	// A round from before the model node has no model node: its laws follow the explore node.
+	if len(models) > 0 {
+		pairs(explore, models)
+		pairs(models, laws)
+	} else {
+		pairs(explore, laws)
+	}
 	pairs(laws, proofs)
 	if len(proofs) > 0 {
 		pairs(proofs, plan)
