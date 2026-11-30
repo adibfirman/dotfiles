@@ -486,13 +486,13 @@ func TestRunsListsNewAndOld(t *testing.T) {
 	}
 }
 
-// TestFollowupSavesAndStartsDriver checks a follow-up on a new run with --start, and that a wrong start
-// step and the old --source flag are refused.
+// TestFollowupSavesAndStartsDriver checks a follow-up on a new run with --start explore, and that the start steps
+// prove and plan and the old --source flag are refused.
 func TestFollowupSavesAndStartsDriver(t *testing.T) {
 	repo := newRepo(t)
 	e, h := testEnv(t, repo, nil)
 	dir := startNoDrive(t, e, "# Follow me\n")
-	code, out, errOut := runCmd(e, "followup", dir, "Also do the second part", "--start", "prove")
+	code, out, errOut := runCmd(e, "followup", dir, "Also do the second part", "--start", "explore")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -500,18 +500,23 @@ func TestFollowupSavesAndStartsDriver(t *testing.T) {
 		t.Fatalf("stdout = %q", out)
 	}
 	fus, err := store.ReadFollowups(loadRunFile(t, dir))
-	if err != nil || len(fus) != 1 || fus[0].Start != "prove" || fus[0].Source != "" || fus[0].Text != "Also do the second part" {
+	if err != nil || len(fus) != 1 || fus[0].Start != "explore" || fus[0].Source != "" || fus[0].Text != "Also do the second part" {
 		t.Fatalf("followups = %+v, %v", fus, err)
 	}
 	if len(h.runs) != 1 {
 		t.Fatalf("started %d terminals, want 1", len(h.runs))
 	}
-	code, _, errOut = runCmd(e, "followup", dir, "Bad start", "--start", "plan")
-	if code != 1 || !strings.Contains(errOut, `--start must be explore or prove, not "plan"`) {
-		t.Fatalf("bad start: exit %d, stderr %q", code, errOut)
+	for _, start := range []string{"prove", "plan"} {
+		code, _, errOut = runCmd(e, "followup", dir, "Bad start", "--start", start)
+		if code != 1 || !strings.Contains(errOut, `--start must be explore, not "`+start+`"`) {
+			t.Fatalf("start %s: exit %d, stderr %q", start, code, errOut)
+		}
+	}
+	if fus, err := store.ReadFollowups(loadRunFile(t, dir)); err != nil || len(fus) != 1 {
+		t.Fatalf("followups after the refused starts = %+v, %v, want still 1", fus, err)
 	}
 	code, _, errOut = runCmd(e, "followup", dir, "Old flag", "--source", "qa")
-	if code != 1 || !strings.Contains(errOut, "--source is gone: name the start step with --start explore or --start prove") {
+	if code != 1 || !strings.Contains(errOut, "--source is gone: a follow-up always starts at explore") {
 		t.Fatalf("old source flag: exit %d, stderr %q", code, errOut)
 	}
 }

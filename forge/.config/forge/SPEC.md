@@ -95,8 +95,8 @@ This file describes the flow as it is now. It holds no history.
 ```json
 {
   "n": 1,
-  "start": "explore | prove",
-  "followup": { "id": 1, "text": "...", "start": "explore | prove" },
+  "start": "explore",
+  "followup": { "id": 1, "text": "...", "start": "explore" },
   "step": "explore | prove | plan | execute | done",
   "status": "running | done | stopped",
   "stopReason": "",
@@ -203,7 +203,7 @@ The program checks: the file exists, `## Rules` has at least one `R<n>` line, an
 - `laws/MODEL.bend`: one shared model with the state, one pure def for each operation, the events `Ev`, `init`, `step`, and `run`. It has no side effect.
 - `laws/model.md`: the map of the model. Under `## Defs` and `## States`, each def and each constructor names its source: a `path:line` of the code, a rule id `R<n>`, or the word `model` for a helper. Under `## Left out`, each state of the code that the model does not have, with its place in the code and the reason. An optional section `## Values` names the numbers to test for a `Nat` or `U32` parameter of an operation: `- <def>.<parameter> | 0, 1, 100`.
 
-The program checks, with no model involved: no `@unsafe` (also not as `def name?(`), no `F32`, and no import other than `import Base` in the model, each def and each constructor has a map line, each `path:line` exists in a worktree of the run, each rule id is in `SPEC.md`, and `bend MODEL.bend --check-only` prints `ALL PROOFS CHECK`. Then it keeps a copy of the model in the round folder. Only the model node writes the model: when a laws try changes `MODEL.bend`, the program puts the copy back, and the try fails. Each time the laws node is queued again (a fix case, a mismatch from the review, a follow-up that starts at PROVE), the model node runs first with the same input, and the laws node waits for it.
+The program checks, with no model involved: no `@unsafe` (also not as `def name?(`), no `F32`, and no import other than `import Base` in the model, each def and each constructor has a map line, each `path:line` exists in a worktree of the run, each rule id is in `SPEC.md`, and `bend MODEL.bend --check-only` prints `ALL PROOFS CHECK`. Then it keeps a copy of the model in the round folder. Only the model node writes the model: when a laws try changes `MODEL.bend`, the program puts the copy back, and the try fails. Each time the laws node is queued again (a note of the user, or a mismatch from the review), the model node runs first with the same input, and the laws node waits for it.
 
 **laws** (opus) reads `SPEC.md` and writes:
 
@@ -279,7 +279,7 @@ The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` ta
 ### 4. EXECUTE
 
 1. **setup** (program), one node before the code nodes. For each repo that a task names, the program asks the coordinator for the setup command: install the packages with the lock file as it is, make the code that git ignores and the build needs, or none. The command passes the command check (see "The command check"), takes a heavy slot of the queue, and runs in the worktree. Its output goes to `setup/<repo>.txt`, and the result to `setup.json`. In a forge worktree, a setup that changes a file in git is undone: a file in git gets its git version, and a new file is removed. In a worktree that forge did not make, such as the main checkout (`--here`) or the user's own linked worktree, the program puts nothing back. Each repo of the run records whether forge made its worktree (`ownWorktree` in `run.json`); a run from before this field puts nothing back. Either way, the coordinator is asked once more with the reason. A setup command that ran and failed stays failed, even when the second answer is none. A refused or failed command also gets one more ask. A setup that still fails never stops the round: the tests of that repo are "not run" with the reason. A round that already has code nodes, such as a round from before this step, gets no setup node.
-2. **code-<task>** (sonnet), one node per task. A node starts when its deps are done. The deps are set by the plan rule in "3. PLAN": tasks that share no file and need nothing from each other run at the same time, and at most 4 agent nodes run at a time. Working folder: the worktree of the task's repo. The agent writes the code and the tests of the task. It runs only the tests of its own files. When other tasks run at the same time, the task text says so. The agent then touches only the files of its task, and it writes a test of another file that fails under `## Notes`.
+2. **code-<task>** (sonnet), one node per task. A task that an earlier round already did gets no agent: when the newest earlier plan has a task with the same id and the same text, and the code node of that task is done in that round, the new node is done at once with the note `kept from round <n>`. A node starts when its deps are done. The deps are set by the plan rule in "3. PLAN": tasks that share no file and need nothing from each other run at the same time, and at most 4 agent nodes run at a time. Working folder: the worktree of the task's repo. The agent writes the code and the tests of the task. It runs only the tests of its own files. When other tasks run at the same time, the task text says so. The agent then touches only the files of its task, and it writes a test of another file that fails under `## Notes`.
 3. **tests** (program). For each repo with changed files, the program runs the test command one time and saves the output in `tests/<repo>.txt`.
    - The conformance tables: when the plan is done, the program writes each table file into its repo, at the path of the plan, so that a code agent can read it. Before each test run, the program builds the tables again from the model and writes the table files again. It keeps a copy of each conformance test when a code node is done, and when a fix node of the review is done. Before each test run it puts a conformance test back when it differs from that copy, with a notice in the log. So a fix node for failing tests can change neither a table nor a conformance test: it must change the code. A failed conformance test is a failed test as any other. The table files and the tests are part of the commit of the round.
    - The command comes from `<main>/.forge/config.json` (`test`). Else the coordinator names it, with the changed files, and with the `## Test commands` line of an old plan as a hint. The command passes the command check. A refused answer goes back to the coordinator once. When the coordinator gives no usable answer, the plan line or the package manager rule below applies.
@@ -367,14 +367,14 @@ A reference is a GitHub pull request, issue, or file, a Confluence page, a Jira 
 ## Follow-ups
 
 ```
-forge followup <run> "<text>" [--start explore|prove] [--explore me] [--ref <reference>]...
+forge followup <run> "<text>" [--explore me] [--ref <reference>]...
 ```
 
-1. The follow-up is added to `followups.jsonl` with its start step. `--start explore` is the default. Any other value is refused. `--source` is refused. When a round is running, the follow-up waits until that round ends or stops.
+1. The follow-up is added to `followups.jsonl`. A follow-up always starts at explore. `--start explore` is still accepted, any other value is refused, and `--source` is refused. When a round is running, the follow-up waits until that round ends or stops.
 2. The program adds a dated note with the text to `SPEC.md` under `## Follow-ups`, when the run has a spec.
-3. The start step is `explore` when the run has no `SPEC.md`, or when `laws/laws.md` has no law in the new form. Otherwise it is the start step of the follow-up. No coordinator call is made for a follow-up. The round log gives the reason. A run with no round, and a follow-up that waits, starts round 1 with the oldest waiting follow-up at `explore`. The request stays the context of that round.
+3. A follow-up always starts a new round at `explore`: the explore step reads the real state. No coordinator call is made for a follow-up. The round log gives the reason. The later steps do again only what changed: a law that did not change keeps its approval and its proof, and a task of the plan that did not change gets no code agent (see "4. EXECUTE"). A run with no round, and a follow-up that waits, starts round 1 with the oldest waiting follow-up at `explore`. The request stays the context of that round.
 4. A new round starts at that step, on the same branch. EXPLORE runs in `auto`, or in `me` with `--explore me`. A decision that the follow-up text states is a `(user)` decision.
-5. A round that starts at PROVE keeps the spec and reads `laws/laws.md`. Its first node is `laws`. The compare in the review step is the guard against a wrong start step.
+5. A round from before this rule can have the start step `prove` in its record. Such a round runs to its end as it started. No new round starts at PROVE.
 6. A follow-up on a run whose newest round is stopped closes that round. The driver sets `closed` on the round, and its status stays `stopped`. Its stop reason becomes `closed by a follow-up: <the old stop reason>`, or `closed by a follow-up` when the old reason is empty. Each node keeps its state, and a terminal that a node still records is closed. The log of the closed round says `round <n> is closed: a follow-up starts round <n+1>`. The follow-up starts round n+1 at explore, whatever its start step is. The round log gives the reason, and the questions and explore tasks of round n+1 say that round n is closed and that its uncommitted changes are still in the worktree. A closed round cannot resume.
 7. A stopped round with no pending follow-up is not closed. The driver ends, and `forge resume` continues the round.
 
@@ -397,7 +397,7 @@ forge start <file | text> [--here | --branch <name>] [--base <ref>] [--repo <nam
 forge drive --run <dir>            the driver loop (started by forge, in its own terminal)
 forge status [--run <dir>] [--round <n>] [--json]
 forge runs [--json]
-forge followup <run> "<text>" [--start explore|prove] [--explore me] [--ref <reference>]...
+forge followup <run> "<text>" [--explore me] [--ref <reference>]...
 forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images, or a plain text note)
 forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]   fetch one reference again; the new copy gets a new number

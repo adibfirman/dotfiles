@@ -1304,7 +1304,7 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	if p := r.Node("plan"); p != nil && p.Status == store.NodeDone && !hasKind(*r, store.KindCode) {
 		// The setup node comes with the code nodes, so a round that already has code nodes never gets one.
 		r.Upsert(newNode("setup", store.StepExecute, store.KindSetup, []string{"plan"}))
-		if err := addCodeNodes(*run, r); err != nil {
+		if err := addCodeNodes(run, d, r); err != nil {
 			return false, err
 		}
 		changed = true
@@ -1428,8 +1428,9 @@ func oldProofHolds(run *store.Run, d *Deps, r *store.Round, slug string, proved 
 }
 
 // addCodeNodes adds one code node for each task of the plan. A code node waits for the code nodes that
-// judge.CodeDeps names for its task. A task with no such dep waits for the setup node.
-func addCodeNodes(run store.Run, r *store.Round) error {
+// judge.CodeDeps names for its task. A task with no such dep waits for the setup node. A task that an earlier round
+// already did, with the same text, gets a done node and no agent.
+func addCodeNodes(run *store.Run, d *Deps, r *store.Round) error {
 	text, err := readOptional(run.PlanPath(r.N))
 	if err != nil {
 		return err
@@ -1438,11 +1439,15 @@ func addCodeNodes(run store.Run, r *store.Round) error {
 	if len(problems) > 0 {
 		return fmt.Errorf("the plan of round %d has problems: %s", r.N, strings.Join(problems, "; "))
 	}
+	done, from, err := doneTasks(*run, r.N)
+	if err != nil {
+		return err
+	}
 	deps := judge.CodeDeps(plan)
 	for _, t := range plan.Tasks {
 		var needs []string
-		for _, d := range deps[t.ID] {
-			needs = append(needs, codeID(d))
+		for _, dep := range deps[t.ID] {
+			needs = append(needs, codeID(dep))
 		}
 		if len(needs) == 0 {
 			needs = []string{"setup"}
@@ -1451,9 +1456,46 @@ func addCodeNodes(run store.Run, r *store.Round) error {
 		n.Repo = t.Repo
 		n.Task = t.ID
 		n.Title = tasks.Title("code", "", "", t.ID, t.Title, "")
+		if body, ok := done[t.ID]; ok && body == strings.TrimSpace(t.Body) {
+			// The task has the same text as in the last plan, and its code node is done there. So no agent runs.
+			n.Status = store.NodeDone
+			n.Summary = fmt.Sprintf("kept from round %d: the task did not change", from)
+			n.Ended = d.stamp()
+			if err := logLine(run, d, r.N, n.ID, "notice", n.Title+": "+n.Summary); err != nil {
+				return err
+			}
+		}
 		r.Upsert(n)
 	}
-	return nil
+	// A conformance test of an earlier round is in the repo before any agent runs. The program keeps a copy of it now.
+	return keepConformTests(*run, r.N)
+}
+
+// doneTasks returns the text of each task of the newest earlier plan whose code node is done in the round of that
+// plan, by task id, and the number of that round. With no earlier plan it returns nothing.
+func doneTasks(run store.Run, n int) (map[string]string, int, error) {
+	for m := n - 1; m >= 1; m-- {
+		if !exists(run.PlanPath(m)) {
+			continue
+		}
+		text, err := readOptional(run.PlanPath(m))
+		if err != nil {
+			return nil, 0, err
+		}
+		old, err := store.LoadRound(run, m)
+		if err != nil {
+			return nil, 0, err
+		}
+		plan, _ := judge.ParsePlan(text)
+		out := map[string]string{}
+		for _, t := range plan.Tasks {
+			if node := old.Node(codeID(t.ID)); node != nil && node.Status == store.NodeDone {
+				out[t.ID] = strings.TrimSpace(t.Body)
+			}
+		}
+		return out, m, nil
+	}
+	return nil, 0, nil
 }
 
 // codeID returns the node id of the code node of a plan task, for example code-t1.

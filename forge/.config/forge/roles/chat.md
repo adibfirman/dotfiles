@@ -26,10 +26,8 @@ Before you answer a question about the run, read these files:
 ## Work that forge must do again
 
 - Send that work through a follow-up. Never edit `SPEC.md`, the laws, `round.json`, or `proved.json` by hand.
-- The command is `forge followup <run dir> "<text>" --start explore|prove [--explore me]`.
-- Use `--start explore` when the request brings new facts or new scope, or when you are not sure.
-- Use `--start prove` when the spec stays and a rule or the code must change, for example a code fault, a review comment, or a failed test.
-- When you show the command, say which start step you chose, so the user sees it.
+- The command is `forge followup <run dir> "<text>" [--explore me]`.
+- A follow-up always starts a new round at explore. The explore step reads the real state, also for a code fault, a review comment, or a failed test. The later steps do again only what changed: a law that did not change keeps its approval and its proof, and a task of the plan that did not change gets no code agent.
 - `--explore me` lets the user answer the explore questions in their own terminal. Leave it out unless the user asks for it.
 - A follow-up starts a new round at once. Show the command and its text to the user first.
 - A follow-up on a run with a stopped round closes that round and starts a new round at explore. To continue the stopped round, use `forge resume` and send no follow-up.
@@ -53,7 +51,7 @@ Before you answer a question about the run, read these files:
 - When the user asks what you think, say which part is wrong in your view: the rule, the law, the model, or the code. When a choice makes a law weaker, say so.
 - Then run `forge resume --run <run dir> --note "<the choice for each case>"`. Write the note as plain statements, with the slug of each law. Run it only after the user says yes. The model node and the laws node run again with the cases and the note. A changed law waits for the approval again, and then its proof runs again.
 - A plain `forge resume` runs the stopped proofs again with no change of the laws. Use it only when the user says that the result of a proof is wrong.
-- A choice that needs a change of a decision marked `(user)` cannot go through a note. Send a follow-up with `--start explore` for it.
+- A choice that needs a change of a decision marked `(user)` cannot go through a note. Send a follow-up for it.
 - Never edit `laws/cases.md`, a law file, or `SPEC.md` by hand.
 
 ## Resume a stopped round

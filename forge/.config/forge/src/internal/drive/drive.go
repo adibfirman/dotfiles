@@ -67,7 +67,7 @@ type Deps struct {
 	Agent Agents
 	// Bend checks the laws and the proofs.
 	Bend bendx.Checker
-	// Coord decides after a failed try and picks the start of a follow-up.
+	// Coord decides after a failed try, answers a stop that a result causes, and names the commands of a repo.
 	Coord Coordinator
 	// Now returns the current time. Tests use a fake clock.
 	Now func() time.Time
@@ -589,36 +589,26 @@ func openRound(run *store.Run, d *Deps, n int, start store.Step, f *store.Follow
 		}
 		r.BaseCommits[repo.Name] = head
 	}
-	r.Nodes = firstNodes(start)
+	r.Nodes = firstNodes()
 	if err := store.SaveRound(*run, r); err != nil {
 		return err
 	}
 	return logLine(run, d, n, "", "round", fmt.Sprintf("round %d starts at %s: %s", n, start, reason))
 }
 
-// firstNodes returns the nodes that a round starts with. Only EXPLORE and PROVE start a round.
-func firstNodes(start store.Step) []store.Node {
-	if start == store.StepProve {
-		return []store.Node{
-			newNode("model", store.StepProve, store.KindModel, nil),
-			newNode("laws", store.StepProve, store.KindLaws, []string{"model"}),
-		}
-	}
+// firstNodes returns the nodes that a round starts with. Every round starts at EXPLORE, with the questions node.
+func firstNodes() []store.Node {
 	return []store.Node{newNode("questions", store.StepExplore, store.KindQuestions, nil)}
 }
 
-// openFollowup opens round n for a follow-up. The follow-up names its start step, explore or prove.
-// It adds the note to SPEC.md first, when the run has a spec.
+// openFollowup opens round n for a follow-up. A follow-up always starts at explore: the explore step reads the real
+// state, and the later steps do again only what changed. It adds the note to SPEC.md first, when the run has a spec.
 func openFollowup(run *store.Run, d *Deps, n int, f store.Followup) error {
 	if err := addFollowupNote(run, d, f); err != nil {
 		return err
 	}
-	start, reason, err := followupStart(*run, f)
-	if err != nil {
-		return err
-	}
 	followup := f
-	return openRound(run, d, n, start, &followup, reason)
+	return openRound(run, d, n, store.StepExplore, &followup, "a follow-up always starts at explore")
 }
 
 // openClosedFollowup opens round n for a follow-up that closed round closed. It always starts at explore,
@@ -643,26 +633,6 @@ func addFollowupNote(run *store.Run, d *Deps, f store.Followup) error {
 	}
 	date := d.now().Format("2006-01-02")
 	return writeText(run.SpecPath(), judge.AddFollowupNote(spec, date, f.Text))
-}
-
-// followupStart picks the start step of a follow-up round, and the reason that the round log gives.
-// A run with no spec, or with no laws in the new form, starts at explore: PROVE needs laws/laws.md.
-// A follow-up with no Start (written before the start flag) counts as explore.
-func followupStart(run store.Run, f store.Followup) (store.Step, string, error) {
-	if !exists(run.SpecPath()) {
-		return store.StepExplore, "the run has no spec yet, so the round starts at explore", nil
-	}
-	laws, problems, err := lawsList(run)
-	if err != nil {
-		return "", "", err
-	}
-	if len(laws) == 0 || len(problems) > 0 {
-		return store.StepExplore, "the run has no laws yet, so the round starts at explore", nil
-	}
-	if f.Start == string(store.StepProve) {
-		return store.StepProve, "the follow-up names the start step prove", nil
-	}
-	return store.StepExplore, "the follow-up names the start step explore", nil
 }
 
 // logLine appends one line to the log of round n, then prints it to the live log. The time comes from Deps.

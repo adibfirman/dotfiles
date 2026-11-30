@@ -167,7 +167,8 @@ type Followup struct {
 	ID int `json:"id"`
 	// Text is what the follow-up asks for.
 	Text string `json:"text"`
-	// Start is the step that the new round starts from: explore or prove. An empty Start counts as explore.
+	// Start is the start step that the follow-up names. Every follow-up round starts at explore, so the driver does
+	// not read it. An old line can hold prove.
 	Start string `json:"start"`
 	// Source is the label of the old format (qa, pr, or user). No new follow-up sets it.
 	Source string `json:"source,omitempty"`

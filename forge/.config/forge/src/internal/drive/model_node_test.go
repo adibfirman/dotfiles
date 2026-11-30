@@ -161,14 +161,6 @@ func TestCounterexampleRunsTheModelNodeBeforeTheLawsNode(t *testing.T) {
 	}
 }
 
-// TestProveStartRoundStartsWithTheModelNode checks the first nodes of a round that starts at PROVE.
-func TestProveStartRoundStartsWithTheModelNode(t *testing.T) {
-	nodes := firstNodes(store.StepProve)
-	if len(nodes) != 2 || nodes[0].ID != "model" || nodes[1].ID != "laws" || !contains(nodes[1].Deps, "model") {
-		t.Fatalf("first nodes = %+v, want model, then laws with the dep model", nodes)
-	}
-}
-
 // TestOldRoundGetsAModelNodeWhenTheLawsRunAgain checks that a round from before the model node, with a done laws
 // node and no model node, gets a model node when the laws are queued again.
 func TestOldRoundGetsAModelNodeWhenTheLawsRunAgain(t *testing.T) {

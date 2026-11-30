@@ -851,10 +851,10 @@ func TestCommitLeftFilesFailTry(t *testing.T) {
 	}
 }
 
-// TestFollowupStartsRound checks the start step that a follow-up names, the note in SPEC.md, and the
+// TestFollowupStartsRound checks that a follow-up always starts a round at explore, the note in SPEC.md, and the
 // round log. No follow-up asks the coordinator.
 func TestFollowupStartsRound(t *testing.T) {
-	t.Run("prove with a spec and laws starts at prove", func(t *testing.T) {
+	t.Run("a follow-up that names prove starts at explore", func(t *testing.T) {
 		e := newEnv(t, "auto")
 		e.config("true")
 		e.finishSimple()
@@ -864,13 +864,8 @@ func TestFollowupStartsRound(t *testing.T) {
 		}
 		e.tick()
 		r := e.latest()
-		if r.N != 2 || r.Start != store.StepProve || len(r.Nodes) == 0 || r.Nodes[0].ID != "model" {
-			t.Fatalf("round 2 = %+v, want prove with model first", r)
-		}
-		e.tick()
-		e.modelDone()
-		if got := e.node("laws").Status; got != store.NodeRunning {
-			t.Fatalf("laws status after the model = %s, want running", got)
+		if r.N != 2 || r.Start != store.StepExplore || r.Node("questions") == nil || r.Node("model") != nil {
+			t.Fatalf("round 2 = %+v, want explore with the questions node and no model node yet", r)
 		}
 		if len(e.co.inputs) != 0 || len(e.co.stopInputs) != 0 {
 			t.Fatal("the coordinator was asked, but a follow-up needs no coordinator call")
@@ -878,8 +873,8 @@ func TestFollowupStartsRound(t *testing.T) {
 		if got := readFile(t, e.run.SpecPath()); !strings.Contains(got, "- 2026-11-23: also do Y") {
 			t.Fatalf("SPEC.md note = %q, want a note with no source label", got)
 		}
-		if got := e.logLines("round"); len(got) != 1 || !strings.Contains(got[0].Text, "the follow-up names the start step prove") {
-			t.Fatalf("round log = %+v, want the prove reason", got)
+		if got := e.logLines("round"); len(got) != 1 || !strings.Contains(got[0].Text, "a follow-up always starts at explore") {
+			t.Fatalf("round log = %+v, want the explore reason", got)
 		}
 	})
 	t.Run("no flag starts at explore with questions", func(t *testing.T) {
@@ -893,21 +888,6 @@ func TestFollowupStartsRound(t *testing.T) {
 		e.tick()
 		if r := e.latest(); r.N != 2 || r.Start != store.StepExplore || r.Node("questions") == nil {
 			t.Fatalf("round 2 = %+v, want explore with questions", r)
-		}
-	})
-	t.Run("prove with no laws starts at explore", func(t *testing.T) {
-		e := newEnv(t, "auto")
-		e.config("true")
-		e.finishSimple()
-		if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also do Y", Start: "prove"}); err != nil {
-			t.Fatal(err)
-		}
-		e.tick()
-		if r := e.latest(); r.N != 2 || r.Start != store.StepExplore {
-			t.Fatalf("round 2 starts at %s, want explore", r.Start)
-		}
-		if got := e.logLines("round"); len(got) != 1 || !strings.Contains(got[0].Text, "the run has no laws yet, so the round starts at explore") {
-			t.Fatalf("round log = %+v, want the no-laws reason", got)
 		}
 	})
 	t.Run("old line with no start field starts at explore", func(t *testing.T) {
