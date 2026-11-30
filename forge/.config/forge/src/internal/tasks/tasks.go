@@ -178,8 +178,18 @@ type PlanInput struct {
 	RepoFolders  []string // repo folder names that a task can name, used in a workspace
 	Repos        []RepoCmd
 	Followup     *FollowupText
-	LastPlanPath string   // the plan of the earlier round, used in a follow-up round
-	Gaps         []string // the slugs of the laws that are a proof gap
+	LastPlanPath string     // the plan of the earlier round, used in a follow-up round
+	Gaps         []string   // the slugs of the laws that are a proof gap
+	Tables       []TableRef // the conformance tables that the program built from the model
+	NoTable      []string   // the operations of the model with no table, each as "def: reason"
+}
+
+// TableRef is one conformance table of the run, as the plan task names it.
+type TableRef struct {
+	Def    string // the def of the model
+	Source string // the place in the code, or the rule, that the def comes from
+	Path   string // the table file in the run folder
+	Rows   int
 }
 
 // CodeInput holds what the code task of one plan task needs.
@@ -400,8 +410,31 @@ func Plan(in PlanInput) string {
 		b.WriteString("Change only the tasks that the follow-up needs.\n")
 	}
 	writeProofGaps(&b, in.Gaps)
+	writeTables(&b, in.Tables, in.NoTable)
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
+}
+
+// writeTables lists the conformance tables and what the plan needs for each table, then the operations of the model
+// with no table.
+func writeTables(b *strings.Builder, tables []TableRef, noTable []string) {
+	if len(tables) > 0 {
+		b.WriteString("\n## Conformance tables\n")
+		b.WriteString("The program built one table for each operation of the model below. A table has each input of the operation, and the output that the model gives. The code must give the same output.\n")
+		for _, t := range tables {
+			fmt.Fprintf(b, "- %s (source: %s): %s, %d rows\n", t.Def, t.Source, t.Path, t.Rows)
+		}
+		b.WriteString("For each table, the plan needs two things:\n")
+		b.WriteString("- One line under `## Conformance`, at the end of the plan: `- <def> | <repo> | <path of the table file in the repo> | <path of the test file in the repo>`. The table file is a `.json` file next to the tests of that code. The program writes it. No task edits it.\n")
+		b.WriteString("- One task that names both paths in `Files:`. The task writes the test in the test framework of the repo. The test reads the table file, calls the real code of the operation for each row, and compares the result with the row.\n")
+	}
+	if len(noTable) > 0 {
+		b.WriteString("\n## Operations of the model with no table\n")
+		for _, line := range noTable {
+			fmt.Fprintf(b, "- %s\n", line)
+		}
+		b.WriteString("Cover each of these operations with a normal test in a task.\n")
+	}
 }
 
 // writeProofGaps lists the laws that have no proof. Each law gets the same instruction, to check its code by hand.

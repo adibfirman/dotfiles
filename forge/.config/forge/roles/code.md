@@ -21,6 +21,8 @@ You are the code agent of a forge run. You make one change in the repo. Your tas
 - Change only the files that the task names. For a fix, change only the files that the findings name.
 - When you cannot fix a finding because the spec forbids the change, change nothing for that finding. Write one sentence that starts with `Cannot fix:` under `## Notes`.
 - Write the tests that the task names. Each rule or law that the task lists needs its test.
+- A task can name a conformance table: a `.json` file that the program wrote. It has each input of one operation, and the output that the model gives. Write the test that the task names: it reads the file, calls the real code for each row, and compares the result with `out`. Never edit the table file. Never copy its rows into the test.
+- In a fix for failing tests, never change a conformance test or a table file: the program puts both back before the tests run. When the code and a row differ, and the spec asks for the behaviour of the row, change the code. When the spec does not ask for it, change nothing, and write `Cannot fix: the model and the code differ: <def>, <row>` under `## Notes`.
 - Follow the code style of the files around you.
 - Before code that uses a third-party library, use Context7 for its current docs, when you have the tool.
 - Use the `technical` skill before you read, write, or review code.

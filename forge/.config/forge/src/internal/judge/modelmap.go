@@ -8,11 +8,13 @@ import (
 )
 
 // ModelMap is the map of a model, from laws/model.md: where each def and each state of the model comes from, and
-// what the model leaves out.
+// what the model leaves out. Values holds the numbers to test for a number parameter, by "def.parameter". It is nil
+// when the map names none.
 type ModelMap struct {
 	Defs    []MapLine
 	States  []MapLine
 	LeftOut []MapLine
+	Values  map[string][]int64
 }
 
 // MapLine is one line of the map. Source is a file and a line of the code, a rule id of the spec, or the word model.
@@ -26,6 +28,7 @@ type MapLine struct {
 var (
 	mapRuleSource = regexp.MustCompile(`^R\d+$`)
 	mapCodeSource = regexp.MustCompile(`^(.+):(\d+)$`)
+	mapValueKey   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*\.[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 // MapSource names the kind of a source: "rule" for a rule id, "model" for the word model, and "code" for a file and
@@ -46,8 +49,8 @@ func MapSource(source string) (kind, file string, line int) {
 }
 
 // ParseModelMap reads the map of a model. It needs the sections Defs, States, and Left out. A line under Defs or
-// States is "- name | source". A line under Left out is "- name | source | reason". It returns one problem for each
-// missing section and for each bad line.
+// States is "- name | source". A line under Left out is "- name | source | reason". The section Values is optional.
+// It returns one problem for each missing section and for each bad line.
 func ParseModelMap(text string) (ModelMap, []string) {
 	var problems []string
 	read := func(title string, fields int) []MapLine {
@@ -79,7 +82,47 @@ func ParseModelMap(text string) (ModelMap, []string) {
 	mm.Defs = read("Defs", 2)
 	mm.States = read("States", 2)
 	mm.LeftOut = read("Left out", 3)
-	return mm, problems
+	values, valueProblems := readMapValues(text)
+	mm.Values = values
+	return mm, append(problems, valueProblems...)
+}
+
+// maxMapValue is the largest number that a line under Values can name: JavaScript keeps a whole number exactly up
+// to 2^53.
+const maxMapValue = 1 << 53
+
+// readMapValues reads the optional section "## Values" of the map. A line is "- def.parameter | 0, 1, 100": the
+// whole numbers from 0 that the conformance table uses for a number parameter. It returns nil when no line is there.
+func readMapValues(text string) (map[string][]int64, []string) {
+	body, ok := maskedSection(text, "Values")
+	if !ok {
+		return nil, nil
+	}
+	var values map[string][]int64
+	var problems []string
+	for _, line := range listLines(body) {
+		key, list, _ := strings.Cut(line, "|")
+		key = strings.TrimSpace(key)
+		good := mapValueKey.MatchString(key)
+		var nums []int64
+		for _, f := range strings.Split(list, ",") {
+			n, err := strconv.ParseInt(strings.TrimSpace(f), 10, 64)
+			if err != nil || n < 0 || n > maxMapValue {
+				good = false
+				break
+			}
+			nums = append(nums, n)
+		}
+		if !good {
+			problems = append(problems, "bad map line under Values: "+line+" (write it as `- def.parameter | 0, 1, 100`, with whole numbers from 0)")
+			continue
+		}
+		if values == nil {
+			values = map[string][]int64{}
+		}
+		values[key] = nums
+	}
+	return values, problems
 }
 
 // badMapLine is the problem text of a line that the parser cannot read. It names the form that the line must have,

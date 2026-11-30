@@ -526,6 +526,14 @@ func checkPlan(run *store.Run, d *Deps, r *store.Round) (string, error) {
 	if problems := judge.PlanOrderProblems(plan); len(problems) > 0 {
 		return strings.Join(problems, "; "), nil
 	}
+	// Each conformance table needs its line in the plan, and a task that writes its test.
+	idx, err := readTableIndex(*run)
+	if err != nil {
+		return "", err
+	}
+	if problems := conformProblems(plan, idx); len(problems) > 0 {
+		return strings.Join(problems, "; "), nil
+	}
 	var folders []string
 	if run.Mode == "workspace" {
 		folders = gitx.WorkspaceRepos(run.Main)
@@ -886,10 +894,23 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 		if strings.EqualFold(lastValue(text, "CODE"), "wrong") {
 			return codeWrong(run, d, r)
 		}
+	case store.KindPlan:
+		// The table files go into the repos before the code nodes start, so that a code agent can read them.
+		return writeFixtures(*run, r.N)
+	case store.KindCode:
+		// A code node may write a conformance test. The program keeps a copy of it.
+		return keepConformTests(*run, r.N)
 	case store.KindReview:
 		return afterReview(run, d, r, text)
 	case store.KindFix:
-		return recordFixDone(*run, *r)
+		if err := recordFixDone(*run, *r); err != nil {
+			return err
+		}
+		// A fix for failing tests may not change a conformance test, so no new copy is kept after it.
+		if node.ID == "fix-tests" {
+			return nil
+		}
+		return keepConformTests(*run, r.N)
 	}
 	return nil
 }
@@ -1564,6 +1585,10 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 		if err := archivePlan(*run, r.N, node.Tries); err != nil {
 			return err
 		}
+		// The plan task names the conformance tables, so the program builds them before the task text.
+		if err := buildTables(run, d, r); err != nil {
+			return err
+		}
 	}
 	if node.Kind == store.KindLaws {
 		if err := snapshotLawsSpec(*run, r.N); err != nil {
@@ -1694,7 +1719,7 @@ func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string,
 	case store.KindProof:
 		return buildProof(*run, node)
 	case store.KindPlan:
-		return buildPlan(*run, d, r, node), nil
+		return buildPlan(*run, d, r, node)
 	case store.KindCode:
 		return buildCode(*run, d, r, node)
 	case store.KindFix:
@@ -1898,11 +1923,15 @@ func prPath(run store.Run, r store.Round, repo string) string {
 	return run.PRPath(r.N)
 }
 
-// buildPlan builds the plan task.
-func buildPlan(run store.Run, d *Deps, r store.Round, node store.Node) string {
+// buildPlan builds the plan task. It names the conformance tables of the run, and the operations with no table.
+func buildPlan(run store.Run, d *Deps, r store.Round, node store.Node) (string, error) {
 	var folders []string
 	if run.Mode == "workspace" {
 		folders = gitx.WorkspaceRepos(run.Main)
+	}
+	tables, noTable, err := tableRefs(run)
+	if err != nil {
+		return "", err
 	}
 	return tasks.Plan(tasks.PlanInput{
 		SpecPath:     run.SpecPath(),
@@ -1916,7 +1945,9 @@ func buildPlan(run store.Run, d *Deps, r store.Round, node store.Node) string {
 		Followup:     followupText(r),
 		LastPlanPath: newestPlan(run, r.N-1),
 		Gaps:         proofGapSlugs(r),
-	})
+		Tables:       tables,
+		NoTable:      noTable,
+	}), nil
 }
 
 // buildCode builds the task of one code node. The follow-up code node takes the follow-up text.

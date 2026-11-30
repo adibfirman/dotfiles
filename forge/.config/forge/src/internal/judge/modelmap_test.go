@@ -112,3 +112,26 @@ func TestBadMapLineNamesTheForm(t *testing.T) {
 		t.Fatalf("the Left out problem does not name the form: %s", problems[1])
 	}
 }
+
+// TestParseModelMapValues checks the optional section Values: a good line gives the numbers by def and parameter,
+// a map with no such section has no values, and a bad line is a problem.
+func TestParseModelMapValues(t *testing.T) {
+	const base = "## Defs\n- add_fee | R1\n\n## States\n\n## Left out\n"
+	mm, problems := ParseModelMap(base + "\n## Values\n- add_fee.total | 0, 1, 100\n")
+	got := mm.Values["add_fee.total"]
+	if len(problems) != 0 || len(got) != 3 || got[0] != 0 || got[1] != 1 || got[2] != 100 {
+		t.Fatalf("values = %v, problems = %v, want 0, 1, 100 and no problem", mm.Values, problems)
+	}
+	if len(mm.LeftOut) != 0 || len(mm.Defs) != 1 {
+		t.Fatalf("map = %+v, want 1 def and no left out line: the Values section is not part of Left out", mm)
+	}
+	if mm, problems := ParseModelMap(base); len(problems) != 0 || mm.Values != nil {
+		t.Fatalf("a map with no Values section gives %v and %v, want nothing", mm.Values, problems)
+	}
+	for _, line := range []string{"- add_fee | 0, 1", "- add_fee.total | 0, x", "- add_fee.total | -1", "- add_fee.total"} {
+		_, problems := ParseModelMap(base + "\n## Values\n" + line + "\n")
+		if len(problems) != 1 || !strings.Contains(problems[0], "bad map line under Values") {
+			t.Fatalf("line %q gives the problems %v, want one bad line", line, problems)
+		}
+	}
+}

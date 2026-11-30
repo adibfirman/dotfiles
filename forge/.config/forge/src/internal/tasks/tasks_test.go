@@ -533,3 +533,21 @@ func TestModelTaskShowsTheMapFormAndTheChangedRules(t *testing.T) {
 		t.Fatalf("the model task does not list the changed rules:\n%s", changed)
 	}
 }
+
+// TestPlanTaskListsTheConformanceTables checks that the plan task names each table with its source, its path, and
+// its rows, says what the plan needs for a table, and lists the operations with no table.
+func TestPlanTaskListsTheConformanceTables(t *testing.T) {
+	base := PlanInput{SpecPath: "/run/SPEC.md", LawsPath: "/run/laws/laws.md", PlanPath: "/run/rounds/001/plan.impl.md", OutputPath: "/run/rounds/001/out/plan.md"}
+	with := base
+	with.Tables = []TableRef{{Def: "cancel", Source: "src/order.ts:42", Path: "/run/laws/tables/cancel.json", Rows: 5}}
+	with.NoTable = []string{"add_fee: the parameter total has the type Nat"}
+	assertContains(t, Plan(with), []string{
+		"## Conformance tables",
+		"- cancel (source: src/order.ts:42): /run/laws/tables/cancel.json, 5 rows",
+		"`- <def> | <repo> | <path of the table file in the repo> | <path of the test file in the repo>`",
+		"One task that names both paths in `Files:`.",
+		"## Operations of the model with no table",
+		"- add_fee: the parameter total has the type Nat",
+	})
+	assertNotContains(t, Plan(base), []string{"## Conformance tables", "## Operations of the model with no table"})
+}

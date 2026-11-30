@@ -26,6 +26,10 @@ func testsPath(run store.Run, n int) string {
 // runTests runs the test command of each repo with changes and saves tests.json.
 // A failed run adds the fix-tests node, and the tests wait for that fix.
 func runTests(run *store.Run, d *Deps, r *store.Round) error {
+	// At each test run the tables, the table files in the repos, and the conformance tests are the ones of the program.
+	if err := prepareConformance(run, d, r); err != nil {
+		return err
+	}
 	planText, err := readOptional(newestPlan(*run, r.N))
 	if err != nil {
 		return err

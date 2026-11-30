@@ -45,6 +45,7 @@ This file describes the flow as it is now. It holds no history.
     MODEL.bend        the shared model
     proved.json       for each proved law: the hashes of MODEL.bend, LAWS.bend, PROOF.bend, and the round
     <slug>/           LAWS.bend, PROOF.bend, result.md, mutant/, cex/, bend.out
+    tables/           the conformance tables: index.json, and <def>.json for each operation of the model with a table
   followups.jsonl     follow-ups, one JSON object per line
   refs/               the references: tickets, pages, and files, fetched once and read-only
     INDEX.md          one line per reference: the file, its title, its source
@@ -58,6 +59,7 @@ This file describes the flow as it is now. It holds no history.
     spawn/                    per try: prompt, settings, MCP file, saved screen
     plan.impl.md      the plan (PLAN writes it)
     tests/<repo>.txt  the output of the test run
+    conform/<def>.test  the copy of a conformance test that the program keeps
     PR.md             the pull request text
     report.md         the report
 ```
@@ -199,9 +201,9 @@ The program checks: the file exists, `## Rules` has at least one `R<n>` line, an
 **model** (opus) reads `SPEC.md` and the code that the rules touch, and writes:
 
 - `laws/MODEL.bend`: one shared model with the state, one pure def for each operation, the events `Ev`, `init`, `step`, and `run`. It has no side effect.
-- `laws/model.md`: the map of the model. Under `## Defs` and `## States`, each def and each constructor names its source: a `path:line` of the code, a rule id `R<n>`, or the word `model` for a helper. Under `## Left out`, each state of the code that the model does not have, with its place in the code and the reason.
+- `laws/model.md`: the map of the model. Under `## Defs` and `## States`, each def and each constructor names its source: a `path:line` of the code, a rule id `R<n>`, or the word `model` for a helper. Under `## Left out`, each state of the code that the model does not have, with its place in the code and the reason. An optional section `## Values` names the numbers to test for a `Nat` or `U32` parameter of an operation: `- <def>.<parameter> | 0, 1, 100`.
 
-The program checks, with no model involved: no `@unsafe` and no `F32` in the model, each def and each constructor has a map line, each `path:line` exists in a worktree of the run, each rule id is in `SPEC.md`, and `bend MODEL.bend --check-only` prints `ALL PROOFS CHECK`. Then it keeps a copy of the model in the round folder. Only the model node writes the model: when a laws try changes `MODEL.bend`, the program puts the copy back, and the try fails. Each time the laws node is queued again (a fix case, a mismatch from the review, a follow-up that starts at PROVE), the model node runs first with the same input, and the laws node waits for it.
+The program checks, with no model involved: no `@unsafe` (also not as `def name?(`), no `F32`, and no import other than `import Base` in the model, each def and each constructor has a map line, each `path:line` exists in a worktree of the run, each rule id is in `SPEC.md`, and `bend MODEL.bend --check-only` prints `ALL PROOFS CHECK`. Then it keeps a copy of the model in the round folder. Only the model node writes the model: when a laws try changes `MODEL.bend`, the program puts the copy back, and the try fails. Each time the laws node is queued again (a fix case, a mismatch from the review, a follow-up that starts at PROVE), the model node runs first with the same input, and the laws node waits for it.
 
 **laws** (opus) reads `SPEC.md` and writes:
 
@@ -268,6 +270,10 @@ The program checks: at least one task, each task has `Repo:` and `Files:`, and e
 
 The plan agent never installs packages and never changes code.
 
+**The conformance tables.** Before the plan node starts, the program builds one table for each operation of the model. An operation is a def whose line in `model.md` names the code or a rule. It gets a table when each parameter has a finite list of values: an enum type of the model (each constructor has no field), `Bool`, or `Nat` or `U32` with the values under `## Values` of the map. The program compiles the model to JavaScript (`bend MODEL.bend -o model.mjs`), runs the def with node for each list of input values, and writes `laws/tables/<def>.json`: the parameters, the result type, and one row for each list of input values, with `in` and `out`, or with `error` when the model stops. A constructor with no field is its name in the table. `laws/tables/index.json` lists the tables, and the operations with no table with the reason. A table has at most 10000 rows. The program checks the text of the model again before each build, and it runs no model that the model check refuses: a model with an import of host code gets no table. When Bend or node cannot build the tables, the run has no table and the log has a notice: this never fails a node.
+
+The plan task lists the tables, and the operations with no table. For each table the plan has one line under `## Conformance`: `- <def> | <repo> | <path of the table file> | <path of the test file>`. One task of that repo names both paths in `Files:`, and it writes a test that reads the table file, calls the real code for each row, and compares. The program fails the plan try when a table has no line or more than one, when a line names a def with no table, when a path leaves the repo, when the table path does not end with `.json`, or when no task names both files.
+
 The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` tasks, and every earlier task of the same repo that shares at least one path in `Files:`. Paths are compared after `path.Clean`. So 2 tasks run at the same time only when neither needs the other and they share no file.
 
 ### 4. EXECUTE
@@ -275,6 +281,7 @@ The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` ta
 1. **setup** (program), one node before the code nodes. For each repo that a task names, the program asks the coordinator for the setup command: install the packages with the lock file as it is, make the code that git ignores and the build needs, or none. The command passes the command check (see "The command check"), takes a heavy slot of the queue, and runs in the worktree. Its output goes to `setup/<repo>.txt`, and the result to `setup.json`. In a forge worktree, a setup that changes a file in git is undone: a file in git gets its git version, and a new file is removed. In a worktree that forge did not make, such as the main checkout (`--here`) or the user's own linked worktree, the program puts nothing back. Each repo of the run records whether forge made its worktree (`ownWorktree` in `run.json`); a run from before this field puts nothing back. Either way, the coordinator is asked once more with the reason. A setup command that ran and failed stays failed, even when the second answer is none. A refused or failed command also gets one more ask. A setup that still fails never stops the round: the tests of that repo are "not run" with the reason. A round that already has code nodes, such as a round from before this step, gets no setup node.
 2. **code-<task>** (sonnet), one node per task. A node starts when its deps are done. The deps are set by the plan rule in "3. PLAN": tasks that share no file and need nothing from each other run at the same time, and at most 4 agent nodes run at a time. Working folder: the worktree of the task's repo. The agent writes the code and the tests of the task. It runs only the tests of its own files. When other tasks run at the same time, the task text says so. The agent then touches only the files of its task, and it writes a test of another file that fails under `## Notes`.
 3. **tests** (program). For each repo with changed files, the program runs the test command one time and saves the output in `tests/<repo>.txt`.
+   - The conformance tables: when the plan is done, the program writes each table file into its repo, at the path of the plan, so that a code agent can read it. Before each test run, the program builds the tables again from the model and writes the table files again. It keeps a copy of each conformance test when a code node is done, and when a fix node of the review is done. Before each test run it puts a conformance test back when it differs from that copy, with a notice in the log. So a fix node for failing tests can change neither a table nor a conformance test: it must change the code. A failed conformance test is a failed test as any other. The table files and the tests are part of the commit of the round.
    - The command comes from `<main>/.forge/config.json` (`test`). Else the coordinator names it, with the changed files, and with the `## Test commands` line of an old plan as a hint. The command passes the command check. A refused answer goes back to the coordinator once. When the coordinator gives no usable answer, the plan line or the package manager rule below applies.
    - The test run takes a ci slot of the queue first. Its time limit starts after the slot is granted.
    - A repo whose setup failed is "not run" with the setup reason.

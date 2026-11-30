@@ -494,6 +494,8 @@ var (
 	typeName        = regexp.MustCompile(`^type ([A-Za-z_][A-Za-z0-9_.]*)`)
 	constructorName = regexp.MustCompile(`^[ \t]+([A-Z][A-Za-z0-9_]*)\{`)
 	unsafeMark      = regexp.MustCompile(`@unsafe\b`)
+	unsafeDef       = regexp.MustCompile(`^def\s+[A-Za-z_][A-Za-z0-9_.]*\?\s*\(`)
+	importLine      = regexp.MustCompile(`^\s*import\s`)
 	floatType       = regexp.MustCompile(`\bF32\b`)
 )
 
@@ -536,21 +538,26 @@ func Constructors(text string) []string {
 }
 
 // ModelProblems returns the problems of a model text that the program refuses with no Bend run: a def marked
-// @unsafe, which is outside the proof guarantees, and the float type F32, which is wrong for an amount or a count.
-// Comments do not count.
+// @unsafe or written as `def name?(`, which is outside the proof guarantees, the float type F32, which is wrong for
+// an amount or a count, and an import other than `import Base`. The program runs the compiled model, so a model
+// never imports another module or host code. Comments do not count.
 func ModelProblems(text string) []string {
-	hasUnsafe, hasFloat := false, false
+	hasUnsafe, hasFloat, hasImport := false, false, false
 	for _, raw := range strings.Split(text, "\n") {
 		line := stripComment(raw)
-		hasUnsafe = hasUnsafe || unsafeMark.MatchString(line)
+		hasUnsafe = hasUnsafe || unsafeMark.MatchString(line) || unsafeDef.MatchString(line)
 		hasFloat = hasFloat || floatType.MatchString(line)
+		hasImport = hasImport || (importLine.MatchString(line) && strings.TrimSpace(line) != "import Base")
 	}
 	var problems []string
 	if hasUnsafe {
-		problems = append(problems, "the model has @unsafe: a def with @unsafe is outside the proof guarantees")
+		problems = append(problems, "the model has @unsafe, or its short form `def name?(`: such a def is outside the proof guarantees")
 	}
 	if hasFloat {
 		problems = append(problems, "the model has the float type F32: use Nat or U32 for an amount or a count")
+	}
+	if hasImport {
+		problems = append(problems, "the model has an import other than `import Base`: a model is one file of pure defs, and it imports no other module and no host code")
 	}
 	return problems
 }

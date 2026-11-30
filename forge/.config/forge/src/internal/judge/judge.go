@@ -67,6 +67,16 @@ type Task struct {
 type Plan struct {
 	Tasks        []Task
 	TestCommands map[string]string
+	Conformance  []ConformLine
+}
+
+// ConformLine is one line under "## Conformance" of a plan: the def of the model, the repo, the path of the table
+// file in the repo, and the path of the test file that reads the table.
+type ConformLine struct {
+	Def     string
+	Repo    string
+	Fixture string
+	Test    string
 }
 
 // Review is the parsed form of a review output.
@@ -314,7 +324,7 @@ func ParseLaws(text string) ([]Law, []TestLine, []string) {
 	return laws, tests, problems
 }
 
-// ParsePlan reads the tasks and the test commands of plan.impl.md.
+// ParsePlan reads the tasks, the test commands, and the conformance lines of plan.impl.md.
 // A task is a heading of level 2 to 4 that starts with T<n>.
 func ParsePlan(text string) (Plan, []string) {
 	plan := Plan{TestCommands: map[string]string{}}
@@ -368,6 +378,19 @@ func ParsePlan(text string) (Plan, []string) {
 				continue
 			}
 			plan.TestCommands[repo] = cmd
+		}
+	}
+	if body, ok := Section(text, "Conformance"); ok {
+		for _, line := range listLines(body) {
+			parts := strings.Split(line, "|")
+			for i := range parts {
+				parts[i] = strings.Trim(parts[i], "` \t")
+			}
+			if len(parts) != 4 || parts[0] == "" || parts[1] == "" || parts[2] == "" || parts[3] == "" {
+				problems = append(problems, "bad line under Conformance: "+line+" (write it as `- def | repo | path of the table file | path of the test file`)")
+				continue
+			}
+			plan.Conformance = append(plan.Conformance, ConformLine{Def: parts[0], Repo: parts[1], Fixture: parts[2], Test: parts[3]})
 		}
 	}
 	return plan, problems

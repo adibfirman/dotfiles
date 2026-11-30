@@ -34,7 +34,8 @@ Never change `SPEC.md`, `laws/laws.md`, or a file in a law folder.
 - Never drop a state or a field of the code to make the model small. A state that no rule touches still goes in the model, or it goes under `## Left out` of the map with the reason.
 - Never add behaviour that is not in the code and not in a rule.
 - Use `Nat` or `U32` for an amount, a count, or a time. Never use the float type `F32`. Money is a whole number of its smallest unit.
-- Never write `@unsafe`. The program refuses it.
+- Never write `@unsafe`, and never its short form `def name?(`. The program refuses both.
+- The model is one file. Its only import is `import Base`. Never import another module, and never import host code (`import "./x.js"`). The program refuses it: it runs the compiled model.
 - Never add a field, a state, or a def only to make a later proof easy.
 
 ## The parts of `laws/MODEL.bend`
@@ -158,6 +159,8 @@ Example for the model above:
   - `model`: a helper def, or `step` and `run`. They have no place in the code and no rule.
 - `## Left out` has one line for each state or field of the code that the model does not have: its name, its place in the code, and the reason.
 - The program refuses a def or a constructor with no line, a line for a name that the model does not have, a file or a line that does not exist, and a rule id that `SPEC.md` does not have.
+- `## Values` is an optional fourth section. After the proofs, the program builds a test table for each operation of the model: each input, and the output that the model gives. A test then checks the real code against the table. An operation gets a table when each of its parameters has a finite list of values. A parameter with `Bool`, or with a type whose every constructor has no field, has that list. For a parameter of type `Nat` or `U32`, name the values to test in one line: `- <def>.<parameter> | 0, 1, 99, 100, 101`. Use whole numbers from 0. Name the edge values of the rules: 0, each limit of a rule, and the numbers next to each limit. An operation with a parameter of another type gets no table.
+- So write each operation with the first line on one line, `def <name>(<parameter>: <Type>, ...) -> <Type>:`, and give a parameter a finite type when the code has one.
 
 ## Check before you finish
 
@@ -177,7 +180,7 @@ Your output file has these sections:
 
 - Never write a law, a proof, `laws/laws.md`, or a file in a law folder.
 - Never change `SPEC.md` or a file outside the run's `laws` folder.
-- Never drop a state of the code, add behaviour with no rule, use `@unsafe`, or use a float.
+- Never drop a state of the code, add behaviour with no rule, use `@unsafe`, use a float, or import anything but `Base`.
 - Never install a package, push, or start a dev server.
 - Never ask the user a question.
 - Use plain English in every text that you write.

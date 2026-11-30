@@ -470,7 +470,8 @@ func TestDefNamesAndConstructors(t *testing.T) {
 	}
 }
 
-// TestModelProblems checks that the program refuses @unsafe and the float type in a model, and not in a comment.
+// TestModelProblems checks that the program refuses @unsafe in both forms, the float type, and an import other than
+// Base in a model, and not in a comment.
 func TestModelProblems(t *testing.T) {
 	cases := []struct {
 		name string
@@ -481,6 +482,10 @@ func TestModelProblems(t *testing.T) {
 		{"@unsafe on a def", "@unsafe\ndef loop(n: Nat) -> Nat:\n  loop(n)\n", "@unsafe"},
 		{"a float field", "type Order is Data:\n  O{total: F32}\n", "F32"},
 		{"both words only in a comment", "# no @unsafe and no F32 here\ndef cancel(s: Status) -> Status:\n  s\n", ""},
+		{"the short form of @unsafe", "def loop?(n: Nat) -> Nat:\n  loop(n)\n", "def name?("},
+		{"an import of host code in a def", "import Base\n\ndef leak(x: Nat) -> IO(Nat):\n  import \"./leak.js\"\n", "import other than"},
+		{"an import of another module", "import Base\nimport ./other.bend as O\n", "import other than"},
+		{"only the import of Base", "import Base\n\ndef cancel(s: Status) -> Status:\n  s\n", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

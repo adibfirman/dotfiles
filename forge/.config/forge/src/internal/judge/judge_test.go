@@ -353,3 +353,28 @@ func TestStepsForYou(t *testing.T) {
 		})
 	}
 }
+
+// TestParsePlanConformance checks the lines under ## Conformance: a good line gives its 4 fields, a line with
+// another number of fields is a problem, and the section is not part of the last task.
+func TestParsePlanConformance(t *testing.T) {
+	const tasksText = "## Tasks\n### T1: Add the test\nRepo: app\nFiles: a.go\nSteps:\n1. x\n\n"
+	plan, problems := ParsePlan(tasksText + "## Conformance\n- cancel | app | `testdata/cancel.json` | order_conformance_test.go\n")
+	if len(problems) != 0 {
+		t.Fatalf("problems = %v, want none", problems)
+	}
+	want := ConformLine{Def: "cancel", Repo: "app", Fixture: "testdata/cancel.json", Test: "order_conformance_test.go"}
+	if len(plan.Conformance) != 1 || plan.Conformance[0] != want {
+		t.Fatalf("conformance = %+v, want %+v", plan.Conformance, want)
+	}
+	if len(plan.Tasks) != 1 || !strings.Contains(plan.Tasks[0].Body, "1. x") || strings.Contains(plan.Tasks[0].Body, "Conformance") {
+		t.Fatalf("tasks = %+v, want one task with its steps and without the conformance section", plan.Tasks)
+	}
+	_, problems = ParsePlan(tasksText + "## Conformance\n- cancel | app | testdata/cancel.json\n")
+	if len(problems) != 1 || !strings.Contains(problems[0], "bad line under Conformance") {
+		t.Fatalf("problems = %v, want one bad line", problems)
+	}
+	plan, problems = ParsePlan(tasksText + "## Conformance\n- none\n")
+	if len(problems) != 0 || len(plan.Conformance) != 0 {
+		t.Fatalf("a section with none gives %v and %+v, want nothing", problems, plan.Conformance)
+	}
+}

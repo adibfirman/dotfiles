@@ -90,6 +90,8 @@ type Deps struct {
 	// Live receives the live log of the driver: a header, then one line per event of the log file.
 	// Nil prints nothing.
 	Live io.Writer
+	// TableRows builds the rows of the conformance tables. Nil compiles the model with Bend and runs it with node.
+	TableRows func(lawsDir string, defs []bendx.TableDef) (map[string][]bendx.Row, error)
 
 	// idle holds when the current idle wait of each agent started. The key is the node try.
 	// A wait starts at the reminder, or at the first idle state after the agent worked again.
