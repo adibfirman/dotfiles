@@ -22,6 +22,37 @@ export const LIMITS = {
   max_reviews: [1, 5],
 };
 
+// The theme colors that the herdr docs list. A mod reads only these.
+export const DOCUMENTED_COLORS = [
+  "popover",
+  "foreground",
+  "dim",
+  "hover",
+  "input",
+  "background",
+  "border",
+  "muted",
+  "raised",
+  "accent",
+  "accent_foreground",
+  "blocked",
+];
+
+// The documented color for an error text and an invalid border.
+export const ERROR_COLOR = "blocked";
+
+export function flipValue(v) {
+  return !v;
+}
+
+export function toggleEdit(key) {
+  return (s) => ({ ...s, [key]: flipValue(s[key]) });
+}
+
+export function dialogView(bad, failed) {
+  return { hint: Boolean(bad), error: Boolean(failed) };
+}
+
 const CHANNEL_RE = /^#\S+$/;
 
 export function validChannels(list) {

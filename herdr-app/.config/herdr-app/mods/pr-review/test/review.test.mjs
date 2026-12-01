@@ -90,10 +90,10 @@ test("R96: no result and no agent gives failed", () => {
   assert.equal(AGENT_GONE, "the agent stopped without a result");
 });
 
-test("R97: only a waiting patch finishes the review", () => {
+test("R97: a waiting or failed patch finishes the review", () => {
   assert.equal(isFinished({ step: "waiting" }), true);
   assert.equal(isFinished({ step: "asks" }), false);
-  assert.equal(isFinished({ step: "failed" }), false);
+  assert.equal(isFinished({ step: "failed" }), true);
   assert.equal(isFinished(null), false);
 });
 
@@ -116,7 +116,7 @@ test("R99: fail patch", () => {
 test("R89, R90, R96: the poll skips a cloning card that has no workspace", () => {
   const source = readFileSync(new URL("../review-run.js", import.meta.url), "utf8");
   const body = source.slice(source.indexOf("export async function pollReviews"), source.indexOf("export async function dropCard"));
-  const skip = body.indexOf('if (card.step === "cloning" && !card.workspace) continue;');
+  const skip = body.indexOf('isPolled(c.step, Boolean(c.workspace))');
   assert.ok(skip > -1);
   assert.ok(skip < body.indexOf("readTextFile"));
   assert.ok(skip < body.indexOf("setCard"));

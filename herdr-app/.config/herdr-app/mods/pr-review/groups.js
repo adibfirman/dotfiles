@@ -7,19 +7,52 @@ export const GROUPS = ["Needs you", "Inbox", "Reviewing", "Waiting"];
 
 export const EMPTY_TEXT = "no PRs to review";
 
+export const BOX_GROUPS = ["Needs you", "Inbox", "Reviewing"];
+
+export function anyNews(card) {
+  return card.new_commits > 0 || card.new_comments > 0 || card.dismissed === true;
+}
+
 export function needsYou(card) {
   if (card.step === "asks" || card.step === "failed") return true;
-  if (card.step === "waiting") {
-    return card.new_commits > 0 || card.new_comments > 0 || card.dismissed === true;
-  }
+  if (card.step === "waiting") return anyNews(card);
   return false;
 }
 
-export function columnOf(card) {
-  if (needsYou(card)) return "Needs you";
-  if (card.step === "inbox") return "Inbox";
-  if (card.step === "waiting") return "Waiting";
+export function quietGroup(step) {
+  if (step === "inbox") return "Inbox";
+  if (step === "waiting") return "Waiting";
   return "Reviewing";
+}
+
+export function pickGroup(ny, step) {
+  return ny ? "Needs you" : quietGroup(step);
+}
+
+export function columnOf(card) {
+  return pickGroup(needsYou(card), card.step);
+}
+
+export function groupOf(card) {
+  return columnOf(card);
+}
+
+export function boxes(cards) {
+  return BOX_GROUPS.map((name) => ({
+    name,
+    count: cards.filter((c) => columnOf(c) === name).length,
+  }));
+}
+
+export function sidebarMode(narrow, folded) {
+  if (narrow) return "rail";
+  if (folded) return "folded";
+  return "open";
+}
+
+export function boxClick(name) {
+  if (BOX_GROUPS.includes(name) || name === "Waiting") return "open-board";
+  return undefined;
 }
 
 function changedAtMs(card) {
@@ -64,4 +97,11 @@ export function cardLabel(card) {
 
 export function railCount(cards) {
   return cards.filter((c) => columnOf(c) === "Needs you").length;
+}
+
+export function sidebarView(cards, narrow, folded) {
+  const mode = sidebarMode(narrow, folded);
+  if (mode === "rail") return { mode, text: String(railCount(cards)) };
+  if (mode === "folded") return { mode, header: headerText(cards.length) };
+  return { mode, header: headerText(cards.length), boxes: boxes(cards) };
 }

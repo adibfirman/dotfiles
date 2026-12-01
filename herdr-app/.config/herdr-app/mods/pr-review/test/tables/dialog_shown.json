@@ -1,0 +1,26 @@
+{
+  "def": "dialog_shown",
+  "source": "R20",
+  "note": "The forge program wrote this file from the model. Do not edit it. Each row has the input values of the operation in parameter order, and the output that the model gives. A constructor with no field is its name. A constructor with fields is an object with \"$\" and its fields. When the model stops for an input, the row has \"error\" and no \"out\".",
+  "params": [
+    {
+      "name": "confirmed",
+      "type": "Bool"
+    }
+  ],
+  "result": "Bool",
+  "rows": [
+    {
+      "in": [
+        true
+      ],
+      "out": false
+    },
+    {
+      "in": [
+        false
+      ],
+      "out": true
+    }
+  ]
+}

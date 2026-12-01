@@ -10,7 +10,7 @@ import {
   fetchSince, renderFetchBrief, parseFetchResult, addMentions, finishFetch, failFetch,
 } from "./fetch.js";
 import { runGh } from "./github.js";
-import { insideRoot } from "./review.js";
+import { closeArgs, insideRoot } from "./review.js";
 import { removeDir } from "./review-run.js";
 import { dataRoot, editBoard, currentBoard, currentSettings, status, setStatus } from "./io.js";
 import { cardKey } from "./board.js";
@@ -24,7 +24,7 @@ function fetchFolder() {
 
 async function closeFetchSpace(id) {
   const space = spaces().find((s) => s.id === id || s.name === FETCH_SPACE);
-  if (space) await run("space.close", { id: space.id });
+  if (space) await run("space.close", closeArgs("fetch", space.id));
 }
 
 /** Closes the fetch space, deletes the folder, and clears the running flag. */

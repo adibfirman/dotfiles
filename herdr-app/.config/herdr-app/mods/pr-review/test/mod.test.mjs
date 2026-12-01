@@ -18,6 +18,7 @@ const pureFiles = [
   "review.js",
   "timers.js",
   "alerts.js",
+  "review-clean.js",
 ];
 
 function read(name) {
@@ -85,10 +86,10 @@ test("R56: no file of the mod folder names a mandor path", () => {
   assert.deepEqual(bad, []);
 });
 
-test("R98: review-run.js and fetch-run.js guard every rm", () => {
-  for (const name of ["review-run.js", "fetch-run.js"]) {
+test("R98: review-run.js, fetch-run.js and review-clean.js guard every rm", () => {
+  for (const name of ["review-run.js", "fetch-run.js", "review-clean.js"]) {
     const text = read(name);
-    const usesGuard = /safeRemoveArgs\(|insideRoot\(/.test(text);
+    const usesGuard = /safeRemoveArgs\(|insideRoot\(|sessionRemoveArgs\(/.test(text);
     if (text.includes('"rm"')) {
       assert.ok(usesGuard, `${name} uses "rm" without safeRemoveArgs or insideRoot`);
     }

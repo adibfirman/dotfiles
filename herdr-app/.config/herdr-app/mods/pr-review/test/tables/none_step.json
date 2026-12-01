@@ -1,0 +1,270 @@
+{
+  "def": "none_step",
+  "source": "herdr-app/.config/herdr-app/mods/pr-review/review.js:98",
+  "note": "The forge program wrote this file from the model. Do not edit it. Each row has the input values of the operation in parameter order, and the output that the model gives. A constructor with no field is its name. A constructor with fields is an object with \"$\" and its fields. When the model stops for an input, the row has \"error\" and no \"out\".",
+  "params": [
+    {
+      "name": "cur",
+      "type": "Step"
+    },
+    {
+      "name": "a",
+      "type": "AgentState"
+    }
+  ],
+  "result": "Step",
+  "rows": [
+    {
+      "in": [
+        "Inbox",
+        "AgGone"
+      ],
+      "out": "Failed"
+    },
+    {
+      "in": [
+        "Inbox",
+        "AgWorking"
+      ],
+      "out": "Reviewing"
+    },
+    {
+      "in": [
+        "Inbox",
+        "AgBlocked"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Inbox",
+        "AgIdle"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Inbox",
+        "AgDone"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Inbox",
+        "AgOther"
+      ],
+      "out": "Inbox"
+    },
+    {
+      "in": [
+        "Cloning",
+        "AgGone"
+      ],
+      "out": "Failed"
+    },
+    {
+      "in": [
+        "Cloning",
+        "AgWorking"
+      ],
+      "out": "Reviewing"
+    },
+    {
+      "in": [
+        "Cloning",
+        "AgBlocked"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Cloning",
+        "AgIdle"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Cloning",
+        "AgDone"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Cloning",
+        "AgOther"
+      ],
+      "out": "Cloning"
+    },
+    {
+      "in": [
+        "Reviewing",
+        "AgGone"
+      ],
+      "out": "Failed"
+    },
+    {
+      "in": [
+        "Reviewing",
+        "AgWorking"
+      ],
+      "out": "Reviewing"
+    },
+    {
+      "in": [
+        "Reviewing",
+        "AgBlocked"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Reviewing",
+        "AgIdle"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Reviewing",
+        "AgDone"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Reviewing",
+        "AgOther"
+      ],
+      "out": "Reviewing"
+    },
+    {
+      "in": [
+        "Asks",
+        "AgGone"
+      ],
+      "out": "Failed"
+    },
+    {
+      "in": [
+        "Asks",
+        "AgWorking"
+      ],
+      "out": "Reviewing"
+    },
+    {
+      "in": [
+        "Asks",
+        "AgBlocked"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Asks",
+        "AgIdle"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Asks",
+        "AgDone"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Asks",
+        "AgOther"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Waiting",
+        "AgGone"
+      ],
+      "out": "Failed"
+    },
+    {
+      "in": [
+        "Waiting",
+        "AgWorking"
+      ],
+      "out": "Reviewing"
+    },
+    {
+      "in": [
+        "Waiting",
+        "AgBlocked"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Waiting",
+        "AgIdle"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Waiting",
+        "AgDone"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Waiting",
+        "AgOther"
+      ],
+      "out": "Waiting"
+    },
+    {
+      "in": [
+        "Failed",
+        "AgGone"
+      ],
+      "out": "Failed"
+    },
+    {
+      "in": [
+        "Failed",
+        "AgWorking"
+      ],
+      "out": "Reviewing"
+    },
+    {
+      "in": [
+        "Failed",
+        "AgBlocked"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Failed",
+        "AgIdle"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Failed",
+        "AgDone"
+      ],
+      "out": "Asks"
+    },
+    {
+      "in": [
+        "Failed",
+        "AgOther"
+      ],
+      "out": "Failed"
+    }
+  ]
+}

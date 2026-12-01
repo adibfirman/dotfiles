@@ -10,12 +10,14 @@ import { theme, openOverlay, run, shared, setShared, layout, props } from "herdr
 import { BoardView } from "./board-view.js";
 import { SettingsView } from "./settings-view.js";
 import { startEngine } from "./engine.js";
-import { groupCards, visibleGroups, groupTitle, cardLabel, headerText, EMPTY_TEXT, railCount } from "./groups.js";
-import { currentBoard, loadBoard, sendCommand } from "./io.js";
-import { cardKey } from "./board.js";
+import { sidebarView, boxClick, headerText, railCount } from "./groups.js";
+import { currentBoard, loadBoard } from "./io.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
+
+// The icon of each box in the sidebar.
+const BOX_ICONS = { "Needs you": "circle-alert", Inbox: "git-pull-request", Reviewing: "loader-circle" };
 
 const PARTS = { board: BoardView, settings: SettingsView };
 // The board window writes a heartbeat to shared "pr-review.window" ({ id, at }). Herdr tells a mod nothing when a
@@ -76,15 +78,13 @@ export default class PrReview extends View {
     openOverlay({ mod: "pr-review", kind: "dialog", width: 520, height: 560, props: { part: "settings" } });
   }
 
-  row(t, card) {
-    const key = cardKey(card.pr);
-    return v_flex().id(`reviews-card-${key}`).px(8).py(4).rounded(6).cursor_pointer().hover((s) => s.bg(t.foreground + "14"))
-      .on_click(() => {
-        this.openBoard();
-        sendCommand("select", { key });
-      })
-      .child(div().text_size(12).truncate().text_color(t.foreground).child(cardLabel(card)))
-      .child(div().text_size(11).truncate().text_color(t.dim).child(String(card.title ?? "")));
+  box(t, b) {
+    return v_flex().id(`reviews-box-${b.name}`).flex_1().min_w(0).items_center().gap(4).py(8).rounded(6).cursor_pointer()
+      .hover((s) => s.bg(t.foreground + "14"))
+      .on_click(() => { if (boxClick(b.name) === "open-board") this.openBoard(); })
+      .child(ico(BOX_ICONS[b.name], 14))
+      .child(div().text_size(11).truncate().text_color(t.muted).child(b.name))
+      .child(div().text_size(14).font_semibold().text_color(t.foreground).child(String(b.count)));
   }
 
   render() {
@@ -92,9 +92,9 @@ export default class PrReview extends View {
     const t = theme();
     const collapsed = narrow();
     const cards = currentBoard().cards;
-    const groups = visibleGroups(groupCards(cards));
     const st = shared("sidebar.folded") ?? {};
     const folded = !collapsed && st.reviews === true;
+    const view = sidebarView(cards, collapsed, folded);
     const toggleFold = (_e, cx) => {
       const next = { ...st };
       if (folded) delete next.reviews;
@@ -119,10 +119,7 @@ export default class PrReview extends View {
           .when(!collapsed, (el) => el.child(ico(`chevron-${folded ? "right" : "down"}`, 11)))
           .child(review))
         .when(!collapsed, (el) => el.child(settingsBtn)))
-      .when(!collapsed && !folded, (el) => el.child(v_flex().id("reviews-list").flex_1().min_h(0).px(10).pt(6).pb(10).gap(2).overflow_y_scrollbar().mode("always")
-        .when(!cards.length, (e) => e.child(div().px(8).text_size(12).text_color(t.dim).child(EMPTY_TEXT)))
-        .children(groups.map((g) => v_flex().gap(2).mb(6)
-          .child(div().px(8).py(2).text_size(11).font_semibold().text_color(t.muted).child(groupTitle(g)))
-          .children(g.cards.map((c) => this.row(t, c)))))));
+      .when(view.mode === "open", (el) => el.child(h_flex().id("reviews-boxes").px(10).pt(6).pb(10).gap(8)
+        .children(view.boxes.map((b) => this.box(t, b)))));
   }
 }

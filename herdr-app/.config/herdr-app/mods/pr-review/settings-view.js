@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, closeOverlay } from "herdr";
-import { channelsText, parseChannels, step } from "./settings.js";
+import { ERROR_COLOR, channelsText, dialogView, parseChannels, step, toggleEdit } from "./settings.js";
 import { currentSettings, saveSettings } from "./io.js";
 
 // row, stepper and toggle are copied from omarchy-settings/controls.js: a mod does not import from another mod folder.
@@ -117,7 +117,7 @@ export class SettingsView extends View {
   }
 
   flip(key, cx) {
-    this.save((s) => ({ ...s, [key]: !s[key] }), cx);
+    this.save(toggleEdit(key), cx);
   }
 
   move(key, dir, cx) {
@@ -146,6 +146,7 @@ export class SettingsView extends View {
   render() {
     const t = theme();
     const s = currentSettings();
+    const view = dialogView(this.channelsBad, Boolean(this.error));
     return v_flex()
       .id("pr-review-settings")
       .w_full()
@@ -185,14 +186,14 @@ export class SettingsView extends View {
             .items_center()
             .rounded(0)
             .border_1()
-            .border_color(this.channelsBad ? t.error : t.input)
+            .border_color(this.channelsBad ? t[ERROR_COLOR] : t.input)
             .bg(t.background)
             .text_size(13)
             .text_color(t.foreground),
         ),
       )
-      .when(this.channelsBad, (el) => el.child(div().pt(6).text_size(12).text_color(t.error).child(CHANNELS_HINT)))
+      .when(view.hint, (el) => el.child(div().pt(6).text_size(12).text_color(t[ERROR_COLOR]).child(CHANNELS_HINT)))
       .children(TAIL_TOGGLES.map((def) => this.toggleRow(t, s, def)))
-      .when(Boolean(this.error), (el) => el.child(div().pt(8).text_size(12).text_color(t.error).child(this.error)));
+      .when(view.error, (el) => el.child(div().pt(8).text_size(12).text_color(t[ERROR_COLOR]).child(this.error)));
   }
 }
