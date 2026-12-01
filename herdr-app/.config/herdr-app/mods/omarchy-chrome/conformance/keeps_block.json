@@ -1,50 +1,44 @@
 {
-  "def": "quiet_group",
-  "source": "herdr-app/.config/herdr-app/mods/pr-review/groups.js:20",
+  "def": "keeps_block",
+  "source": "herdr-app/.config/herdr-app/layouts/omarchy.json:103",
   "note": "The forge program wrote this file from the model. Do not edit it. Each row has the input values of the operation in parameter order, and the output that the model gives. A constructor with no field is its name. A constructor with fields is an object with \"$\" and its fields. When the model stops for an input, the row has \"error\" and no \"out\".",
   "params": [
     {
-      "name": "step",
-      "type": "Step"
+      "name": "s",
+      "type": "Sec"
     }
   ],
-  "result": "Group",
+  "result": "Bool",
   "rows": [
     {
       "in": [
-        "Inbox"
+        "Spaces"
       ],
-      "out": "GInbox"
+      "out": true
     },
     {
       "in": [
-        "Cloning"
+        "Runs"
       ],
-      "out": "GReviewing"
+      "out": true
     },
     {
       "in": [
-        "Reviewing"
+        "Reviews"
       ],
-      "out": "GReviewing"
+      "out": false
     },
     {
       "in": [
-        "Asks"
+        "Agents"
       ],
-      "out": "GReviewing"
+      "out": true
     },
     {
       "in": [
-        "Waiting"
+        "Footer"
       ],
-      "out": "GWaiting"
-    },
-    {
-      "in": [
-        "Failed"
-      ],
-      "out": "GReviewing"
+      "out": true
     }
   ]
 }

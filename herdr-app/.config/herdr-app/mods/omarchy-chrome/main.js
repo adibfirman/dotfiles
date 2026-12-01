@@ -19,7 +19,7 @@ const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 function syncFolds() {
   if (!props()?.footer) return;
   const sizes = {};
-  for (const id of ["spaces", "runs", "reviews", "agents"]) {
+  for (const id of ["spaces", "runs", "agents"]) {
     const node = find(layout(), id);
     if (node) sizes[id] = node.size;
   }

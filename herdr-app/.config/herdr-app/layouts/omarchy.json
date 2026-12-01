@@ -101,22 +101,6 @@
               }
             },
             {
-              "id": "reviews",
-              "type": "block",
-              "content": {
-                "mod": "pr-review"
-              },
-              "size": {
-                "px": 40
-              },
-              "min": 40,
-              "background": "chrome",
-              "border": {
-                "width": 2,
-                "color": "border"
-              }
-            },
-            {
               "id": "agents",
               "type": "block",
               "content": {

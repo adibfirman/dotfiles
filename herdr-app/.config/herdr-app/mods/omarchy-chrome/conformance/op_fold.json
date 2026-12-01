@@ -1,0 +1,123 @@
+{
+  "def": "op_fold",
+  "source": "herdr-app/.config/herdr-app/mods/omarchy-chrome/fold.js:24",
+  "note": "The forge program wrote this file from the model. Do not edit it. Each row has the input values of the operation in parameter order, and the output that the model gives. A constructor with no field is its name. A constructor with fields is an object with \"$\" and its fields. When the model stops for an input, the row has \"error\" and no \"out\".",
+  "params": [
+    {
+      "name": "is_done",
+      "type": "Bool"
+    },
+    {
+      "name": "sec_v",
+      "type": "Sec"
+    }
+  ],
+  "result": "List\u003cOp\u003e",
+  "rows": [
+    {
+      "in": [
+        true,
+        "Spaces"
+      ],
+      "out": "Nil"
+    },
+    {
+      "in": [
+        true,
+        "Runs"
+      ],
+      "out": "Nil"
+    },
+    {
+      "in": [
+        true,
+        "Reviews"
+      ],
+      "out": "Nil"
+    },
+    {
+      "in": [
+        true,
+        "Agents"
+      ],
+      "out": "Nil"
+    },
+    {
+      "in": [
+        true,
+        "Footer"
+      ],
+      "out": "Nil"
+    },
+    {
+      "in": [
+        false,
+        "Spaces"
+      ],
+      "out": {
+        "$": "Con",
+        "head": {
+          "$": "OpFold",
+          "sec": "Spaces"
+        },
+        "tail": "Nil"
+      }
+    },
+    {
+      "in": [
+        false,
+        "Runs"
+      ],
+      "out": {
+        "$": "Con",
+        "head": {
+          "$": "OpFold",
+          "sec": "Runs"
+        },
+        "tail": "Nil"
+      }
+    },
+    {
+      "in": [
+        false,
+        "Reviews"
+      ],
+      "out": {
+        "$": "Con",
+        "head": {
+          "$": "OpFold",
+          "sec": "Reviews"
+        },
+        "tail": "Nil"
+      }
+    },
+    {
+      "in": [
+        false,
+        "Agents"
+      ],
+      "out": {
+        "$": "Con",
+        "head": {
+          "$": "OpFold",
+          "sec": "Agents"
+        },
+        "tail": "Nil"
+      }
+    },
+    {
+      "in": [
+        false,
+        "Footer"
+      ],
+      "out": {
+        "$": "Con",
+        "head": {
+          "$": "OpFold",
+          "sec": "Footer"
+        },
+        "tail": "Nil"
+      }
+    }
+  ]
+}

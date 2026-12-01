@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isFolded, toggled, chevronName, heightOps, FOLDED_PX, SECTIONS } from "../fold.js";
 
-const open = { spaces: { weight: 2 }, runs: { weight: 1 }, reviews: { weight: 1 }, agents: { weight: 2 } };
+const open = { spaces: { weight: 2 }, runs: { weight: 1 }, agents: { weight: 2 } };
 
 test("R9 toggle keeps the other sections", () => {
   const state = { runs: true };
@@ -19,10 +19,11 @@ test("R11 narrow shows every section open", () => {
 });
 
 test("R10 same saved state gives the same fold after a restart", () => {
-  const saved = JSON.parse(JSON.stringify({ reviews: true }));
-  assert.equal(isFolded(saved, "reviews", false), true);
-  assert.equal(isFolded(JSON.parse(JSON.stringify(saved)), "reviews", false), true);
-  assert.equal(isFolded(undefined, "reviews", false), false);
+  assert.ok("agents" in SECTIONS);
+  const saved = JSON.parse(JSON.stringify({ agents: true }));
+  assert.equal(isFolded(saved, "agents", false), true);
+  assert.equal(isFolded(JSON.parse(JSON.stringify(saved)), "agents", false), true);
+  assert.equal(isFolded(undefined, "agents", false), false);
 });
 
 test("R5 chevron points down when open and right when folded", () => {

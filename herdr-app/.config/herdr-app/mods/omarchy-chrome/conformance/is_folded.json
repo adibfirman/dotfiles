@@ -1,38 +1,46 @@
 {
-  "def": "click_box",
-  "source": "R15",
+  "def": "is_folded",
+  "source": "herdr-app/.config/herdr-app/mods/omarchy-chrome/fold.js:6",
   "note": "The forge program wrote this file from the model. Do not edit it. Each row has the input values of the operation in parameter order, and the output that the model gives. A constructor with no field is its name. A constructor with fields is an object with \"$\" and its fields. When the model stops for an input, the row has \"error\" and no \"out\".",
   "params": [
     {
-      "name": "g",
-      "type": "Group"
+      "name": "narrow",
+      "type": "Bool"
+    },
+    {
+      "name": "saved",
+      "type": "Bool"
     }
   ],
-  "result": "Act",
+  "result": "Bool",
   "rows": [
     {
       "in": [
-        "GNeedsYou"
+        true,
+        true
       ],
-      "out": "OpenBoard"
+      "out": false
     },
     {
       "in": [
-        "GInbox"
+        true,
+        false
       ],
-      "out": "OpenBoard"
+      "out": false
     },
     {
       "in": [
-        "GReviewing"
+        false,
+        true
       ],
-      "out": "OpenBoard"
+      "out": true
     },
     {
       "in": [
-        "GWaiting"
+        false,
+        false
       ],
-      "out": "OpenBoard"
+      "out": false
     }
   ]
 }
