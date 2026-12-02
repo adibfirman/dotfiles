@@ -94,32 +94,33 @@ var commands map[string]handler
 
 func init() {
 	commands = map[string]handler{
-		"start":    cmdStart,
-		"drive":    cmdDrive,
-		"status":   cmdStatus,
-		"runs":     cmdRuns,
-		"followup": cmdFollowup,
-		"ask":      cmdAsk,
-		"chat":     cmdChat,
-		"rename":   cmdRename,
-		"stop":     cmdStop,
-		"resume":   cmdResume,
-		"remove":   cmdRemove,
-		"bend":     cmdBend,
-		"doctor":   cmdDoctor,
-		"models":   cmdModels,
-		"settings": cmdSettings,
-		"approve":  cmdApprove,
-		"build":    cmdBuild,
-		"help":     cmdHelp,
-		"refs":     cmdRefs,
-		"slot":     cmdSlot,
+		"start":        cmdStart,
+		"drive":        cmdDrive,
+		"status":       cmdStatus,
+		"runs":         cmdRuns,
+		"followup":     cmdFollowup,
+		"ask":          cmdAsk,
+		"chat":         cmdChat,
+		"chat-session": cmdChatSession,
+		"rename":       cmdRename,
+		"stop":         cmdStop,
+		"resume":       cmdResume,
+		"remove":       cmdRemove,
+		"bend":         cmdBend,
+		"doctor":       cmdDoctor,
+		"models":       cmdModels,
+		"settings":     cmdSettings,
+		"approve":      cmdApprove,
+		"build":        cmdBuild,
+		"help":         cmdHelp,
+		"refs":         cmdRefs,
+		"slot":         cmdSlot,
 	}
 }
 
 // agentDenied lists the commands that only the user may run. An agent gets a refusal for them.
 var agentDenied = map[string]bool{
-	"start": true, "followup": true, "chat": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "build": true, "drive": true,
+	"start": true, "followup": true, "chat": true, "chat-session": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "build": true, "drive": true,
 }
 
 // usage is the command list. It is the command list of SPEC.md.

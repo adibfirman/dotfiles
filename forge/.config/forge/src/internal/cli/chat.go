@@ -165,7 +165,8 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, message 
 	}
 	settingsPath := filepath.Join(place, "chat-settings.json")
 	settings, err := json.MarshalIndent(map[string]any{
-		"env": map[string]string{"FORGE_RUN": run.Dir, "PATH": rules.AgentPath(e.loginPath)},
+		"env":   map[string]string{"FORGE_RUN": run.Dir, "PATH": rules.AgentPath(e.loginPath)},
+		"hooks": e.chatSessionHook(place),
 	}, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("encode chat settings: %w", err)
