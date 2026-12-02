@@ -762,26 +762,50 @@ func withRetry[T any](d Deps, f func() (T, error)) (T, error) {
 	}
 }
 
+// fetchOne fetches one source, with the retry of a short network error and the size check of a binary part.
+func fetchOne(src, cwd string, d Deps) (fetched, error) {
+	r, err := withRetry(d, func() (fetched, error) { return d.fetchRef(src, cwd) })
+	if err != nil {
+		return fetched{}, err
+	}
+	for _, p := range r.parts {
+		if p.binary && len(p.bytes) > BinaryLimit {
+			return fetched{}, fmt.Errorf("%s is %d bytes; the limit for an image or PDF is %d", p.title, len(p.bytes), BinaryLimit)
+		}
+	}
+	return r, nil
+}
+
 // fetchAll fetches every source first. Any failure returns an error and nothing is written.
 // The error names the source that failed.
 func fetchAll(sources []string, cwd string, d Deps) ([]fetched, error) {
 	out := make([]fetched, 0, len(sources))
 	for i, src := range sources {
-		r, err := withRetry(d, func() (fetched, error) { return d.fetchRef(src, cwd) })
-		if err == nil {
-			for _, p := range r.parts {
-				if p.binary && len(p.bytes) > BinaryLimit {
-					err = fmt.Errorf("%s is %d bytes; the limit for an image or PDF is %d", p.title, len(p.bytes), BinaryLimit)
-					break
-				}
-			}
-		}
+		r, err := fetchOne(src, cwd, d)
 		if err != nil {
 			return nil, fmt.Errorf("ref %d of %d failed: %s: %v", i+1, len(sources), src, err)
 		}
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// notFetched is the line that a note gets when its source could not be fetched.
+const notFetched = "not fetched: "
+
+// fetchOrNote fetches every source. A source that fails becomes a note: its line, then the cause.
+// So one source that forge cannot read never stops a start or a follow-up.
+func fetchOrNote(sources []string, cwd string, d Deps) []fetched {
+	out := make([]fetched, 0, len(sources))
+	for _, src := range sources {
+		r, err := fetchOne(src, cwd, d)
+		if err != nil {
+			line := strings.TrimSpace(src)
+			r = fetched{source: line, kind: KindNote, parts: []part{{title: noteTitle(line), text: line + "\n\n" + notFetched + err.Error(), source: line}}}
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // refsDir returns the references folder of a run.
@@ -857,18 +881,15 @@ func Add(runDir string, refList []string, d Deps) ([]Item, error) {
 	return AddFrom(runDir, refList, cwd, d)
 }
 
-// AddFrom fetches the references all or nothing, then writes them into <runDir>/refs/ and rewrites INDEX.md.
-// A relative file path starts from cwd. A failed fetch writes nothing.
+// AddFrom fetches the references, then writes them into <runDir>/refs/ and rewrites INDEX.md.
+// A relative file path starts from cwd. A source that fails is stored as a note with the cause (see fetchOrNote).
 func AddFrom(runDir string, refList []string, cwd string, d Deps) ([]Item, error) {
 	if len(refList) == 0 {
 		return []Item{}, nil
 	}
-	got, err := fetchAll(refList, cwd, d)
-	if err != nil {
-		return nil, err
-	}
+	got := fetchOrNote(refList, cwd, d)
 	var added []Item
-	err = withLock(runDir, func() error {
+	err := withLock(runDir, func() error {
 		var werr error
 		added, werr = writeFetched(runDir, got, d)
 		return werr
@@ -879,7 +900,7 @@ func AddFrom(runDir string, refList []string, cwd string, d Deps) ([]Item, error
 	return added, nil
 }
 
-// Refresh fetches reference n again from its saved source, with the same guards as AddFrom.
+// Refresh fetches reference n again from its saved source. Unlike AddFrom, a failed fetch is an error.
 // The new copy gets a new number and the old one stays. A failed fetch writes nothing.
 // An unknown number is an error that names it. A source that gives several parts stores all of them;
 // Refresh returns the first new item.

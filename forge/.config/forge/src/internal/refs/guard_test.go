@@ -54,9 +54,9 @@ func TestConfluenceWithoutHostIsRefusedWithoutRequest(t *testing.T) {
 	env := map[string]string{"CONFLUENCE_USER_NAME": "u", "CONFLUENCE_API_TOKEN": "tok"}
 	net := &fakeNet{routes: map[string]route{}, hits: map[string]int{}}
 	d, _ := testDeps(t, net, env)
-	_, err := AddFrom(newRun(t), []string{"https://acme.atlassian.net/wiki/spaces/X/pages/123/T"}, t.TempDir(), d)
-	if err == nil || !strings.Contains(err.Error(), "no Confluence host is set") {
-		t.Fatalf("AddFrom error = %v, want the no Confluence host error", err)
+	body := failedNote(t, newRun(t), []string{"https://acme.atlassian.net/wiki/spaces/X/pages/123/T"}, t.TempDir(), d)
+	if !strings.Contains(body, "no Confluence host is set") {
+		t.Fatalf("note = %q, want the no Confluence host cause", body)
 	}
 	if len(net.hits) != 0 {
 		t.Errorf("requests made = %v, want none", net.hits)

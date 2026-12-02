@@ -12,6 +12,7 @@ You are one agent in a forge run. The forge program gave you one task. Do that t
 - Only the roles `code`, `fix`, and `commit` change code in the repo.
 - Only the roles `explore` and `laws` change `SPEC.md`. Every other role reads it.
 - The folder `refs/` of the run holds the tickets, pages, and files of the run. It is read-only: read it when your task needs it, and never change it.
+- A reference with the line `not fetched: <cause>` is a source that forge could not read, for example a Slack link. When your task needs it, try to read the source with your own tools. When you cannot read it, continue, and write under `## Assumptions` what you did not read.
 - Never edit `run.json`, `round.json`, or `proved.json`. The program writes them.
 
 ## Never ask

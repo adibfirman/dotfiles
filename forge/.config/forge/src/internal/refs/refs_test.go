@@ -136,11 +136,11 @@ func TestHtmlAndADFToText(t *testing.T) {
 	}
 }
 
-func TestRefusedConnectionIsAnError(t *testing.T) {
+func TestRefusedConnectionBecomesANote(t *testing.T) {
 	d, _ := testDeps(t, nil, nil)
-	_, err := AddFrom(newRun(t), []string{"http://localhost:1/nothing"}, t.TempDir(), d)
-	if err == nil || !strings.Contains(err.Error(), "localhost:1") {
-		t.Fatalf("want an error that names the URL, got %v", err)
+	body := failedNote(t, newRun(t), []string{"http://localhost:1/nothing"}, t.TempDir(), d)
+	if !strings.Contains(body, "not fetched: http://localhost:1/nothing: ") {
+		t.Fatalf("note = %q, want the cause after the URL", body)
 	}
 }
 
@@ -204,7 +204,7 @@ func boolStr(b bool) string {
 	return "false"
 }
 
-func TestLongTextIsCutAndMissingFileRefused(t *testing.T) {
+func TestLongTextIsCutAndMissingFileIsANote(t *testing.T) {
 	cwd, run := t.TempDir(), newRun(t)
 	d, _ := testDeps(t, nil, nil)
 	must(t, os.WriteFile(filepath.Join(cwd, "big.txt"), []byte(strings.Repeat("x", TextLimit+50)), 0o644))
@@ -213,9 +213,8 @@ func TestLongTextIsCutAndMissingFileRefused(t *testing.T) {
 	if !added[0].Cut {
 		t.Errorf("long text was not cut")
 	}
-	_, err = AddFrom(run, []string{"./nope.md"}, cwd, d)
-	if err == nil || !strings.Contains(err.Error(), "not a file") {
-		t.Errorf("missing file: got %v", err)
+	if body := failedNote(t, run, []string{"./nope.md"}, cwd, d); !strings.Contains(body, "not a file") {
+		t.Errorf("missing file: note = %q", body)
 	}
 }
 
@@ -249,7 +248,7 @@ func TestConcurrentAddsGetDifferentNumbers(t *testing.T) {
 	}
 }
 
-func TestLockIsFreeAfterFailedAdd(t *testing.T) {
+func TestLockIsFreeAfterAdd(t *testing.T) {
 	cwd, run := t.TempDir(), newRun(t)
 	d, _ := testDeps(t, nil, nil)
 	must(t, os.WriteFile(filepath.Join(cwd, "ok.md"), []byte("fine"), 0o644))
@@ -258,11 +257,9 @@ func TestLockIsFreeAfterFailedAdd(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(run, ".lock")); !os.IsNotExist(err) {
 		t.Fatalf("lock folder after add is still there")
 	}
-	if _, err := AddFrom(run, []string{"./missing.md"}, cwd, d); err == nil {
-		t.Fatal("missing file: want an error")
-	}
+	failedNote(t, run, []string{"./missing.md"}, cwd, d)
 	if _, err := os.Stat(filepath.Join(run, ".lock")); !os.IsNotExist(err) {
-		t.Fatalf("lock folder after failed add is still there")
+		t.Fatalf("lock folder after an add with a failed source is still there")
 	}
 }
 
@@ -272,9 +269,8 @@ func TestTransientErrorIsRetriedTwice(t *testing.T) {
 	}}
 	cwd, run := t.TempDir(), newRun(t)
 	d, sleeps := testDeps(t, net, map[string]string{"FORGE_REF_RETRY_MS": "7,9"})
-	_, err := AddFrom(run, []string{"https://flaky.example.com/x"}, cwd, d)
-	if err == nil || !strings.Contains(err.Error(), "ref 1 of 1 failed") {
-		t.Fatalf("want a failed ref, got %v", err)
+	if body := failedNote(t, run, []string{"https://flaky.example.com/x"}, cwd, d); !strings.Contains(body, "HTTP 503") {
+		t.Fatalf("note = %q, want HTTP 503", body)
 	}
 	if net.hits["https://flaky.example.com/x"] != 3 {
 		t.Errorf("tries = %d, want 3", net.hits["https://flaky.example.com/x"])
@@ -289,55 +285,76 @@ func TestNotFoundIsNotRetried(t *testing.T) {
 		"https://docs.example.com/gone": {status: 404, body: []byte("no")},
 	}}
 	d, sleeps := testDeps(t, net, map[string]string{"FORGE_REF_RETRY_MS": "0,0"})
-	_, err := AddFrom(newRun(t), []string{"https://docs.example.com/gone"}, t.TempDir(), d)
-	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
-		t.Fatalf("want HTTP 404, got %v", err)
+	if body := failedNote(t, newRun(t), []string{"https://docs.example.com/gone"}, t.TempDir(), d); !strings.Contains(body, "HTTP 404") {
+		t.Fatalf("note = %q, want HTTP 404", body)
 	}
 	if net.hits["https://docs.example.com/gone"] != 1 || len(*sleeps) != 0 {
 		t.Errorf("404 was retried: hits %d, sleeps %v", net.hits["https://docs.example.com/gone"], *sleeps)
 	}
 }
 
-func TestOversizedImageIsRefused(t *testing.T) {
+func TestOversizedImageIsANote(t *testing.T) {
 	big := make([]byte, BinaryLimit+1)
 	net := &fakeNet{hits: map[string]int{}, routes: map[string]route{
 		"https://docs.example.com/huge.png": {status: 200, ctype: "image/png", body: big},
 	}}
 	d, _ := testDeps(t, net, nil)
-	_, err := AddFrom(newRun(t), []string{"https://docs.example.com/huge.png"}, t.TempDir(), d)
-	if err == nil || !strings.Contains(err.Error(), "the limit for an image or PDF is") {
-		t.Fatalf("want the size refusal, got %v", err)
+	run := newRun(t)
+	if body := failedNote(t, run, []string{"https://docs.example.com/huge.png"}, t.TempDir(), d); !strings.Contains(body, "the limit for an image or PDF is") {
+		t.Fatalf("note = %q, want the size limit", body)
+	}
+	files, err := os.ReadDir(filepath.Join(run, "refs"))
+	must(t, err)
+	for _, f := range files {
+		if info, err := f.Info(); err != nil || info.Size() > 10_000 {
+			t.Errorf("%s holds the image bytes", f.Name())
+		}
 	}
 }
 
-func TestLoginPageIsAFailure(t *testing.T) {
+func TestLoginPageIsANote(t *testing.T) {
 	net := &fakeNet{hits: map[string]int{}, routes: map[string]route{
 		"https://docs.example.com/login": {status: 200, ctype: "text/html", body: []byte(`<html><head><title>Sign in - Docs</title></head><body><form><input type="password"></form></body></html>`)},
 	}}
 	d, _ := testDeps(t, net, nil)
-	_, err := AddFrom(newRun(t), []string{"https://docs.example.com/login"}, t.TempDir(), d)
-	if err == nil || !strings.Contains(err.Error(), "looks like a login page") {
-		t.Fatalf("want the login refusal, got %v", err)
+	body := failedNote(t, newRun(t), []string{"https://docs.example.com/login"}, t.TempDir(), d)
+	if !strings.Contains(body, "looks like a login page") || strings.Contains(body, "password") {
+		t.Fatalf("note = %q, want the cause and no page text", body)
 	}
 }
 
-func TestAddIsAllOrNothing(t *testing.T) {
+// TestFailedSourceDoesNotStopTheOthers checks the rule of a source that forge cannot fetch: the other sources
+// are stored as usual, and the failed one is a note with its line and the cause, listed in INDEX.md.
+func TestFailedSourceDoesNotStopTheOthers(t *testing.T) {
+	const slack = "https://acme.slack.com/archives/C1/p1"
 	net := &fakeNet{hits: map[string]int{}, routes: map[string]route{
 		"https://docs.example.com/ok": {status: 200, ctype: "text/plain", body: []byte("fine")},
+		slack:                         {status: 403, body: []byte("no")},
 	}}
 	run := newRun(t)
 	d, _ := testDeps(t, net, nil)
-	_, err := AddFrom(run, []string{"https://docs.example.com/ok", "https://docs.example.com/gone"}, t.TempDir(), d)
-	if err == nil || !strings.Contains(err.Error(), "ref 2 of 2 failed") {
-		t.Fatalf("want ref 2 failed, got %v", err)
-	}
-	list, err := List(run)
+	added, err := AddFrom(run, []string{slack, "https://docs.example.com/ok"}, t.TempDir(), d)
 	must(t, err)
-	if len(list) != 0 {
-		t.Errorf("a failed add wrote %d refs", len(list))
+	if len(added) != 2 || added[0].Kind != KindNote || added[1].Kind != KindURL {
+		t.Fatalf("added = %+v, want a note then a url", added)
 	}
-	if _, err := os.Stat(filepath.Join(run, "refs")); !os.IsNotExist(err) {
-		t.Errorf("a failed add made the refs folder")
+	if added[0].Title != slack || added[0].Source != slack {
+		t.Errorf("note = %+v, want the link as title and source", added[0])
+	}
+	note, err := os.ReadFile(filepath.Join(run, "refs", added[0].File))
+	must(t, err)
+	if !strings.Contains(string(note), slack+"\n\nnot fetched: "+slack+": HTTP 403") {
+		t.Errorf("note file = %q", note)
+	}
+	ok, err := os.ReadFile(filepath.Join(run, "refs", added[1].File))
+	must(t, err)
+	if !strings.Contains(string(ok), "fine") {
+		t.Errorf("second ref = %q, want its content", ok)
+	}
+	index, err := os.ReadFile(filepath.Join(run, "refs", "INDEX.md"))
+	must(t, err)
+	if !strings.Contains(string(index), "(note, 0 KB). Source: "+slack) {
+		t.Errorf("INDEX.md = %q", index)
 	}
 }
 
@@ -392,6 +409,27 @@ func TestCredentialFromShellOnlyWhenMissing(t *testing.T) {
 	if got := d.cred("JIRA_API_TOKEN"); got != "" {
 		t.Errorf("FORGE_NO_SHELL_ENV: got %q", got)
 	}
+}
+
+// failedNote adds the sources to a run and returns the file text of the last one, which must be a note
+// with the "not fetched" line: the form that a source takes when forge cannot fetch it.
+func failedNote(t *testing.T, run string, sources []string, cwd string, d Deps) string {
+	t.Helper()
+	added, err := AddFrom(run, sources, cwd, d)
+	must(t, err)
+	if len(added) != len(sources) {
+		t.Fatalf("added %d refs for %d sources: %+v", len(added), len(sources), added)
+	}
+	last := added[len(added)-1]
+	if last.Kind != KindNote || last.Binary {
+		t.Fatalf("last ref = %+v, want a text note", last)
+	}
+	body, err := os.ReadFile(filepath.Join(run, "refs", last.File))
+	must(t, err)
+	if !strings.Contains(string(body), "\n\nnot fetched: ") {
+		t.Fatalf("note file = %q, want the not fetched line", body)
+	}
+	return string(body)
 }
 
 func must(t *testing.T, err error) {
@@ -469,19 +507,15 @@ func TestBareNameFileOrNote(t *testing.T) {
 	}
 }
 
-func TestPrefixLineNeverNote(t *testing.T) {
+// TestPrefixLineIsAlwaysAPath checks that a line with a path prefix is read as a path: a missing file is the
+// "not a file" failure, never a plain note.
+func TestPrefixLineIsAlwaysAPath(t *testing.T) {
 	home, cwd := t.TempDir(), t.TempDir()
 	d, _ := testDeps(t, nil, map[string]string{"HOME": home})
 	for _, line := range []string{"./nope.md", "../nope.md", "/nonexistent/nope.md", "~/nope-forge-test.md"} {
 		run := newRun(t)
-		_, err := AddFrom(run, []string{line}, cwd, d)
-		if err == nil || !strings.Contains(err.Error(), "not a file") {
-			t.Errorf("%q: want not a file, got %v", line, err)
-		}
-		list, lerr := List(run)
-		must(t, lerr)
-		if len(list) != 0 {
-			t.Errorf("%q: saved %d refs", line, len(list))
+		if body := failedNote(t, run, []string{line}, cwd, d); !strings.Contains(body, "not fetched: not a file") {
+			t.Errorf("%q: note = %q, want not a file", line, body)
 		}
 	}
 	must(t, os.WriteFile(filepath.Join(home, "ok.md"), []byte("fine"), 0o644))
@@ -489,18 +523,5 @@ func TestPrefixLineNeverNote(t *testing.T) {
 	must(t, err)
 	if len(added) != 1 || added[0].Kind != KindFile {
 		t.Fatalf("~/ok.md = %+v, want file", added)
-	}
-}
-
-func TestFailedLineStoresNothing(t *testing.T) {
-	cwd, run := t.TempDir(), newRun(t)
-	d, _ := testDeps(t, nil, nil)
-	if _, err := AddFrom(run, []string{"a note", "./nope.md"}, cwd, d); err == nil {
-		t.Fatal("want an error")
-	}
-	list, err := List(run)
-	must(t, err)
-	if len(list) != 0 {
-		t.Errorf("a failed add stored %d refs", len(list))
 	}
 }

@@ -51,7 +51,7 @@ func cmdFollowup(e Env, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// The references are fetched first: a failed one sends no follow-up.
+	// The references are fetched first. A source that fails is stored as a note and the follow-up still goes.
 	refList := f.all("ref")
 	if old {
 		return e.followupOld(run.Dir, text, start, explore, refList, out)

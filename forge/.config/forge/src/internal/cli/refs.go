@@ -27,7 +27,8 @@ func (e Env) refDeps() refs.Deps {
 	return refs.DefaultDeps()
 }
 
-// fetchRefs fetches each list into the run folder, in order. A failed fetch returns its error.
+// fetchRefs fetches each list into the run folder, in order. A source that fails is stored as a note,
+// so the error here is a failed write, not a failed fetch.
 func (e Env) fetchRefs(runDir string, reqs []refReq) ([]refs.Item, error) {
 	added := []refs.Item{}
 	for _, r := range reqs {

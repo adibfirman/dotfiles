@@ -76,8 +76,9 @@ func TestStartWithRefsWritesFilesAndIndex(t *testing.T) {
 	}
 }
 
-// TestStartWithFailedRefLeavesNoRun checks that a failed fetch makes no run folder and names the reference and the cause.
-func TestStartWithFailedRefLeavesNoRun(t *testing.T) {
+// TestStartWithFailedRefStillStarts checks that a reference that forge cannot fetch does not stop the start:
+// the run exists, and the reference is a note with the link and the cause.
+func TestStartWithFailedRefStillStarts(t *testing.T) {
 	repo := newRepo(t)
 	e, _ := testEnv(t, repo, nil)
 	e.Refs = noNetRefs()
@@ -85,17 +86,17 @@ func TestStartWithFailedRefLeavesNoRun(t *testing.T) {
 	writeFile(t, req, "# Failed ref\n")
 
 	code, _, errOut := runCmd(e, "start", req, "--here", "--no-drive", "--ref", "https://docs.invalid/page")
-	if code != 1 {
-		t.Fatalf("exit %d, want 1: %s", code, errOut)
+	if code != 0 {
+		t.Fatalf("exit %d, want 0: %s", code, errOut)
 	}
-	if !strings.Contains(errOut, "ref 1 of 1 failed: https://docs.invalid/page") {
-		t.Errorf("stderr = %q", errOut)
+	dir := filepath.Join(repo, ".forge", "runs", "local-failed-ref")
+	items, err := refs.List(dir)
+	if err != nil || len(items) != 1 || items[0].Kind != refs.KindNote {
+		t.Fatalf("refs = %+v, %v, want one note", items, err)
 	}
-	if _, err := os.Stat(filepath.Join(repo, ".forge", "runs", "local-failed-ref")); !os.IsNotExist(err) {
-		t.Errorf("run folder still exists after the failed start")
-	}
-	if entries, err := store.Entries(); err != nil || len(entries) != 0 {
-		t.Errorf("registry still lists %+v, %v", entries, err)
+	note, err := os.ReadFile(filepath.Join(dir, "refs", items[0].File))
+	if err != nil || !strings.Contains(string(note), "https://docs.invalid/page\n\nnot fetched: ") || !strings.Contains(string(note), "no such host") {
+		t.Errorf("note = %q, %v", note, err)
 	}
 }
 

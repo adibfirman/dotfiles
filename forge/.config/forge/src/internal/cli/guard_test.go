@@ -49,32 +49,6 @@ func branchExists(repo, branch string) bool {
 	return exec.Command("git", "-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
 }
 
-// TestStartWithBadRefLeavesNothing checks that a failed reference fetch makes no run folder, temp folder,
-// worktree folder, or branch, even when the start names a workspace repo.
-func TestStartWithBadRefLeavesNothing(t *testing.T) {
-	ws, app := newWorkspace(t)
-	e, h := testEnv(t, ws, nil)
-	e.Refs = noNetRefs()
-	e.Herdr = func(string, ...string) (string, error) {
-		t.Error("herdr was called")
-		return "", nil
-	}
-	req := filepath.Join(t.TempDir(), "req.md")
-	writeFile(t, req, "# Bad ref\n")
-	code, _, errOut := runCmd(e, "start", req, "--branch", "feat/bad", "--repo", "app", "--no-drive", "--ref", "https://docs.invalid/page")
-	if code != 1 || !strings.Contains(errOut, "ref 1 of 1 failed") {
-		t.Fatalf("exit %d, stderr %q", code, errOut)
-	}
-	emptyOrMissing(t, filepath.Join(ws, ".forge", "runs"))
-	emptyOrMissing(t, filepath.Join(ws, "worktrees"))
-	if branchExists(app, "feat/bad") {
-		t.Error("branch feat/bad was made")
-	}
-	if len(h.runs) != 0 {
-		t.Errorf("hc run was called %d times", len(h.runs))
-	}
-}
-
 // TestLaterFailureRemovesWorktreeAndBranch checks that a failed registry write removes the worktree and the
 // branch that the start made, and the run folder.
 func TestLaterFailureRemovesWorktreeAndBranch(t *testing.T) {
