@@ -92,12 +92,12 @@ func TestExplore(t *testing.T) {
 			unwant: []string{"## Follow-up", "Mode: me"},
 		},
 		{
-			name: "me mode asks in the terminal",
+			name: "me mode never asks in the terminal",
 			in: ExploreInput{
 				Mode: "me", RequestPath: "/run/request.md", SpecPath: "/run/SPEC.md",
 				OutputPath: "/run/out.md", Worktree: "/ws/wt/app", Repos: repos,
 			},
-			want:   []string{"Mode: me", "Ask the user your questions in your terminal"},
+			want:   []string{"Mode: me", "Never ask in your terminal", "MORE: answers"},
 			unwant: []string{"Never ask."},
 		},
 		{

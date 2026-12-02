@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"forge/internal/bendx"
 	"forge/internal/coord"
@@ -333,6 +334,32 @@ func cmdApprove(e Env, args []string, out io.Writer) error {
 	return nil
 }
 
+// cmdAnswer continues a round that waits for the answers of the user to the choice questions of mode me, and
+// starts the driver again. Only the user runs it: an agent gets a refusal.
+func cmdAnswer(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"run"}, nil)
+	if err != nil {
+		return err
+	}
+	run, old, err := e.findRun(f.get("run"))
+	if err != nil {
+		return err
+	}
+	if old {
+		return refusef("an old run has no questions to answer")
+	}
+	if err := drive.Answer(run); err != nil {
+		return refusef("%v", err)
+	}
+	started, err := e.startDriver(run)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "the answers are in, and the round continues")
+	writeDriverLine(out, started)
+	return nil
+}
+
 // cmdDrive runs the driver loop of a run. forge starts it in its own terminal.
 func cmdDrive(e Env, args []string, out io.Writer) error {
 	f, err := parseArgs(args, []string{"run"}, nil)
@@ -356,26 +383,55 @@ func cmdDrive(e Env, args []string, out io.Writer) error {
 	return err
 }
 
-// tellChatAboutWait sends one message to the live chat of the run when the newest round waits for the user: for
-// the approval of its laws, or for a choice on its proof cases. So the chat shows the file to the user. It does
-// nothing when no chat runs.
+// chatBusyWait is how long tellChatAboutWait waits for a chat that works before it sends its message anyway.
+const chatBusyWait = 2 * time.Minute
+
+// chatBusyPoll is the time between two looks at a chat that works.
+const chatBusyPoll = 5 * time.Second
+
+// waitMessage returns the chat message for a round that waits for the user, or "" when the round does not wait
+// for one of the known reasons.
+func waitMessage(run store.Run, r store.Round) string {
+	switch {
+	case drive.WaitsForAnswers(r):
+		return "The explore step of this run has choice questions for me. Read " + run.AsksPath() + " and show me the facts and each question with its options and the recommendation. Then ask me for my answers."
+	case drive.WaitsForApproval(r):
+		return "The laws of this run wait for my approval. Read " + drive.ProposalPath(run) + " and show me each proposed law with its intent, its reason, and its Bend text. Then ask me: approve, or what must change."
+	case drive.WaitsForProofCases(r):
+		return "The proofs of this run found a problem with a law. Read " + drive.CasesPath(run) + " and show me each case with its use case. Then ask me for my choice for each case."
+	case drive.WaitsForPublish(r):
+		return "Forge could not push a branch or open its pull request. Read " + strings.Join(drive.PublishErrorPaths(run, r), " and ") + " and show me the command, the error, and the likely cause. Then propose a fix and ask me before you apply it."
+	}
+	return ""
+}
+
+// tellChatAboutWait gives the chat of the run one message when the newest round waits for the user: for the
+// answers to the questions of mode me, for the approval of its laws, for a choice on its proof cases, or after a
+// failed publish. So the
+// chat shows the file to the user. A live chat gets the message when it does not work, or after chatBusyWait.
+// With no live chat, a new chat starts in the background with the message as its first prompt.
 func (e Env) tellChatAboutWait(run store.Run, out io.Writer) {
 	r, ok, err := store.LatestRound(run)
 	if err != nil || !ok {
 		return
 	}
-	var message string
-	switch {
-	case drive.WaitsForApproval(r):
-		message = "The laws of this run wait for my approval. Read " + drive.ProposalPath(run) + " and show me each proposed law with its intent, its reason, and its Bend text. Then ask me: approve, or what must change."
-	case drive.WaitsForProofCases(r):
-		message = "The proofs of this run found a problem with a law. Read " + drive.CasesPath(run) + " and show me each case with its use case. Then ask me for my choice for each case."
-	default:
+	message := waitMessage(run, r)
+	if message == "" {
 		return
 	}
 	chat, err := readChatFile(run.Dir)
-	if err != nil || chat.Terminal == "" || !hc.IsLive(e.Hc, chat.Terminal) {
+	if err != nil {
+		fmt.Fprintf(out, "could not tell the chat that the round waits: %v\n", err)
 		return
+	}
+	if chat.Terminal == "" || !hc.IsLive(e.Hc, chat.Terminal) {
+		if _, err := e.startChat(run, run.Dir, run.Worktree, chat, message, true); err != nil {
+			fmt.Fprintf(out, "could not start the chat for the round that waits: %v\n", err)
+		}
+		return
+	}
+	for waited := time.Duration(0); waited < chatBusyWait && hc.AgentState(e.Hc, chat.Terminal, nil) == hc.Working; waited += chatBusyPoll {
+		time.Sleep(chatBusyPoll)
 	}
 	if err := e.Hc.Send(chat.Terminal, message); err != nil {
 		fmt.Fprintf(out, "could not tell the chat that the round waits: %v\n", err)

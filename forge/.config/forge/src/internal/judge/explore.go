@@ -105,9 +105,19 @@ func SkillProblems(text string) []string {
 
 // WantsMoreFacts reports whether the output has the line MORE: facts, in any case.
 func WantsMoreFacts(text string) bool {
+	return wantsMore(text, "facts")
+}
+
+// WantsAnswers reports whether the output has the line MORE: answers, in any case.
+func WantsAnswers(text string) bool {
+	return wantsMore(text, "answers")
+}
+
+// wantsMore reports whether the output has the line MORE: <what>, in any case.
+func wantsMore(text, what string) bool {
 	re := labelPattern("MORE")
 	for _, line := range maskedLines(text) {
-		if v, ok := labelValue(line, re); ok && strings.EqualFold(v, "facts") {
+		if v, ok := labelValue(line, re); ok && strings.EqualFold(v, what) {
 			return true
 		}
 	}

@@ -68,6 +68,8 @@ const (
 	KindReview NodeKind = "review"
 	// KindCommit commits the changes of one repo.
 	KindCommit NodeKind = "commit"
+	// KindPublish pushes the branch of one repo and opens or updates its pull request.
+	KindPublish NodeKind = "publish"
 	// KindReport writes the report of the round.
 	KindReport NodeKind = "report"
 )
@@ -433,8 +435,13 @@ func (r Run) FactPath(k, n int) string {
 	return filepath.Join(r.ExploreDir(), "facts", fmt.Sprintf("r%d-q%d.md", k, n))
 }
 
-// AnswersPath returns the path of answers.md, where mode me writes the answers of the user.
+// AnswersPath returns the path of answers.md. In mode me it holds the choice questions and the answers of the
+// user. The chat of the run writes it.
 func (r Run) AnswersPath() string { return filepath.Join(r.ExploreDir(), "answers.md") }
+
+// AsksPath returns the path of questions-for-you.md, where the explore node of mode me writes the choice
+// questions that the user must answer.
+func (r Run) AsksPath() string { return filepath.Join(r.ExploreDir(), "questions-for-you.md") }
 
 // TestsOutPath returns the path of the tests output file of round n, which the tests node writes.
 func (r Run) TestsOutPath(round int) string {

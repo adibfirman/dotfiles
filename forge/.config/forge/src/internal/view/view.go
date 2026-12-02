@@ -556,6 +556,7 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 	explore, models, laws, proofs := group("explore"), group("model"), group("laws"), group("proof")
 	plan, setup, code, tests := group("plan"), group("setup"), group("code"), group("tests")
 	reviews, commits, report := group("review"), group("commit"), group("report")
+	publishes := group("publish")
 
 	var edges [][2]string
 	pairs := func(from, to []NodeInfo) {
@@ -621,7 +622,17 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 
 	pairs(tests, reviews)
 	pairs(reviews, commits)
-	pairs(commits, report)
+	// A publish node follows the commit nodes, or the review when no repo has a commit node. The report is last.
+	beforePublish := commits
+	if len(commits) == 0 {
+		beforePublish = reviews
+	}
+	pairs(beforePublish, publishes)
+	if len(publishes) > 0 {
+		pairs(publishes, report)
+	} else {
+		pairs(commits, report)
+	}
 	if edges == nil {
 		edges = [][2]string{}
 	}

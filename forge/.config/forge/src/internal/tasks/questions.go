@@ -12,7 +12,7 @@ func Questions(in QuestionsInput) string {
 	fmt.Fprintf(&b, "Mode: %s\n", in.Mode)
 	choice := "The explore node decides the choice questions."
 	if in.Mode == "me" {
-		choice = "The explore node asks the user the choice questions."
+		choice = "The explore node sends the choice questions to the user."
 	}
 	b.WriteString("Never ask the user. Write the questions to the file. " + choice + "\n")
 	fmt.Fprintf(&b, "\nRequest file: %s\n", in.RequestPath)

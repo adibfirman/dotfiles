@@ -111,6 +111,7 @@ func init() {
 		"models":       cmdModels,
 		"settings":     cmdSettings,
 		"approve":      cmdApprove,
+		"answer":       cmdAnswer,
 		"build":        cmdBuild,
 		"help":         cmdHelp,
 		"refs":         cmdRefs,
@@ -120,7 +121,7 @@ func init() {
 
 // agentDenied lists the commands that only the user may run. An agent gets a refusal for them.
 var agentDenied = map[string]bool{
-	"start": true, "followup": true, "chat": true, "chat-session": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "build": true, "drive": true,
+	"start": true, "followup": true, "chat": true, "chat-session": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "build": true, "drive": true,
 }
 
 // usage is the command list. It is the command list of SPEC.md.
@@ -138,6 +139,7 @@ forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<t
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"]   start the driver again. A stopped round continues. With --note, the model node and the laws node run again with the note.
 forge approve [--run <dir>]        approve the proposed laws of a round that waits for the approval. The round continues.
+forge answer [--run <dir>]         continue a round that waits for your answers to the questions of mode me. Write the answers file first.
 forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it, then delete the run folder. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
 forge doctor                       check hc, claude, bend, git, herdr

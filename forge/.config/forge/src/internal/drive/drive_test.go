@@ -690,20 +690,6 @@ func TestIdleAgentGetsOneReminderThenFails(t *testing.T) {
 			t.Fatalf("last error = %q", got)
 		}
 	})
-	t.Run("explore in mode me waits", func(t *testing.T) {
-		e := newEnv(t, "me")
-		e.toExplore()
-		e.ag.nodeState["explore"] = hc.Idle
-		e.tick()
-		e.clock = e.clock.Add(3 * time.Minute)
-		e.tick()
-		if len(e.ag.nudged) != 0 {
-			t.Fatalf("mode me got %d reminders, want none", len(e.ag.nudged))
-		}
-		if got := e.node("explore").LastError; got != "" {
-			t.Fatalf("mode me failed a try: %q", got)
-		}
-	})
 }
 
 // TestGoneTerminalFailsTry checks that a closed terminal with no output is a failed try.
@@ -1019,6 +1005,32 @@ func TestCommitPRPathPerRepo(t *testing.T) {
 	}
 }
 
+// TestFollowupCommitTaskCoversTheWholeBranch checks the commit task of a follow-up round: it names the commit range
+// of the pull request and the pull request text of the earlier round. Round 1 has no earlier text.
+func TestFollowupCommitTaskCoversTheWholeBranch(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.finishSimple()
+	writeTo(t, e.run.PRPath(1), "# fix: add the row\n")
+	node := store.Node{ID: "commit-app", Kind: store.KindCommit, Repo: "app"}
+	rangeLine := "git log " + e.run.Repos[0].BaseCommit + "..HEAD"
+
+	first, err := buildCommit(e.run, store.Round{N: 1, Nodes: []store.Node{node}}, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(first, rangeLine) || strings.Contains(first, "Pull request text of the earlier round") {
+		t.Fatalf("round 1 task: want the range and no earlier text:\n%s", first)
+	}
+	second, err := buildCommit(e.run, store.Round{N: 2, Nodes: []store.Node{node}}, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Pull request text of the earlier round, input for the new text: " + e.run.PRPath(1); !strings.Contains(second, rangeLine) || !strings.Contains(second, want) {
+		t.Fatalf("round 2 task lacks the range or %q:\n%s", want, second)
+	}
+}
+
 // TestProofTaskEndsWithOutputNote checks that the proof task ends with the note about result.md.
 func TestProofTaskEndsWithOutputNote(t *testing.T) {
 	e := newEnv(t, "auto")
@@ -1116,32 +1128,67 @@ func TestForeignCommitGivesNoCommitNode(t *testing.T) {
 	}
 }
 
-// TestCommitWithNoNewCommitFailsAfterForeignCommit checks that a commit node that makes no commit fails,
-// even when a foreign commit moved HEAD before the node started.
-func TestCommitWithNoNewCommitFailsAfterForeignCommit(t *testing.T) {
-	e := newEnv(t, "auto")
-	base := gitOut(t, e.run.Main, "rev-parse", "HEAD")
-	e.writeCode()
-	// Another session commits the round's file, so the worktree is clean before the commit node starts.
-	e.commitAll()
-	node := store.Node{ID: "commit-app", Kind: store.KindCommit, Repo: "app"}
-	if err := snapshotStart(e.run, 1, node); err != nil {
-		t.Fatal(err)
+// TestCommitWithNothingLeftIsDone checks a commit node whose changes are gone before a commit is made, as when a
+// commit hook formats the files back to HEAD. The node is done with no commit, and the log names the files.
+func TestCommitWithNothingLeftIsDone(t *testing.T) {
+	reviewPass := "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n"
+	commitStarts := func(e *env) int {
+		n := 0
+		for _, id := range e.ag.nodesStarted() {
+			if id == "commit-app" {
+				n++
+			}
+		}
+		return n
 	}
-	r := store.Round{N: 1, BaseCommits: map[string]string{"app": base}, Nodes: []store.Node{node}}
-	problem, err := checkCommit(e.run, r, node)
-	if err != nil {
-		t.Fatal(err)
+	wantDone := func(t *testing.T, e *env) {
+		t.Helper()
+		if got := e.node("commit-app"); got.Status != store.NodeDone {
+			t.Fatalf("commit-app = %s (%s), want done", got.Status, got.LastError)
+		}
+		if r := e.latest(); r.Status != store.RoundDone {
+			t.Fatalf("round = %s, want done", r.Status)
+		}
+		var note string
+		for _, l := range e.logLines("notice") {
+			if l.Node == "commit-app" {
+				note = l.Text
+			}
+		}
+		if !strings.Contains(note, "nothing to commit") || !strings.Contains(note, "x.txt") {
+			t.Fatalf("notice = %q, want nothing to commit with the file x.txt", note)
+		}
 	}
-	if !strings.Contains(problem, "no commit was made") {
-		t.Fatalf("check = %q, want the no commit was made failure", problem)
-	}
-	// A commit that this node makes after its start passes the check.
-	writeTo(t, filepath.Join(e.run.Worktree, "y.txt"), "own\n")
-	e.commitAll()
-	if problem, err := checkCommit(e.run, r, node); err != nil || problem != "" {
-		t.Fatalf("check after the node's own commit = %q, %v; want no problem", problem, err)
-	}
+	t.Run("the agent reports done with no commit", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.config("true")
+		e.toReview()
+		e.out("review", reviewPass)
+		e.tick()
+		if err := os.Remove(filepath.Join(e.run.Worktree, "x.txt")); err != nil {
+			t.Fatal(err)
+		}
+		e.out("commit-app", "STATUS: done\n")
+		e.tick()
+		wantDone(t, e)
+	})
+	t.Run("a later try starts no agent", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.config("true")
+		e.toReview()
+		e.out("review", reviewPass)
+		e.tick()
+		if err := os.Remove(filepath.Join(e.run.Worktree, "x.txt")); err != nil {
+			t.Fatal(err)
+		}
+		e.out("commit-app", "STATUS: failed: the commit hook prevented an empty commit\n")
+		e.tick()
+		e.tick()
+		wantDone(t, e)
+		if got := commitStarts(e); got != 1 {
+			t.Fatalf("commit-app agent starts = %d, want 1", got)
+		}
+	})
 }
 
 // TestSecondMismatchResumeRunsReviewAgain checks that a round stopped by the second mismatch runs the review

@@ -24,7 +24,7 @@ Format:
 ## all (one shared worktree: never switch its branch or stash other agents' work)
 - deny: git checkout, git switch, git stash
 
-## all (a PR is the user's: no agent edits an open PR)
+## all (only the publish node of the program edits a PR: no agent pushes, opens, or edits one)
 - deny: gh pr edit
 
 ## questions, fact, explore, model, laws, proof, plan, code, review (only the commit role commits: the others never add, commit, or merge)

@@ -80,8 +80,8 @@ func silentNode(run *store.Run, d *Deps, r *store.Round, id, out string) (bool, 
 		return true, failTry(run, d, r, id, "the terminal closed with no output")
 	}
 	key := fmt.Sprintf("%s|%d|%s|%d", run.Dir, r.N, id, node.Tries)
-	if state != hc.Idle || (id == "explore" && exploreMode(*run, *r) == "me") {
-		// The agent works or waits on purpose: the next idle state starts a new wait.
+	if state != hc.Idle {
+		// The agent works: the next idle state starts a new wait.
 		delete(d.idle, key)
 		return false, nil
 	}
@@ -113,6 +113,9 @@ func judgeDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	node := r.Node(id)
 	if node.Kind == store.KindProof {
 		return judgeProof(run, d, r, id, text)
+	}
+	if node.Kind == store.KindExplore && judge.WantsAnswers(text) {
+		return askUser(run, d, r, id)
 	}
 	if node.Kind == store.KindExplore && judge.WantsMoreFacts(text) {
 		// While the fact round 2 nodes are not all done, the re-run of explore is already planned: do nothing.
@@ -592,9 +595,9 @@ func addRepo(run *store.Run, d *Deps, r *store.Round, name string) (string, erro
 	return "", logLine(run, d, r.N, "", "notice", "added repo "+name+" on branch "+run.Branch)
 }
 
-// checkCommit checks that the commit node left a clean worktree and moved HEAD.
-// HEAD must differ from the HEAD that the repo had when the commit node started, not from the round base:
-// a commit from another session that is already in the branch does not count as the commit of this node.
+// checkCommit checks the result of a commit node: no file may be left in the worktree after it.
+// A clean worktree with the HEAD of the node start has nothing left to commit, for example after a commit hook
+// formatted the files back to HEAD. That is not a failure: the node is done with no commit.
 func checkCommit(run store.Run, r store.Round, node store.Node) (string, error) {
 	rp := repoByName(run, node.Repo)
 	if rp == nil {
@@ -607,18 +610,48 @@ func checkCommit(run store.Run, r store.Round, node store.Node) (string, error) 
 	if len(left) > 0 {
 		return "files are left after the commit: " + strings.Join(left, ", "), nil
 	}
+	return "", nil
+}
+
+// commitStartFilesPath is the file that lists the changed files of the repo when the commit node started.
+func commitStartFilesPath(run store.Run, n int, id string) string {
+	return filepath.Join(run.RoundDir(n), id+".files")
+}
+
+// madeNoCommit reports whether a commit node ends with no commit: the worktree is clean and HEAD is the HEAD
+// of the node start.
+func madeNoCommit(run store.Run, r store.Round, node store.Node) (bool, error) {
+	rp := repoByName(run, node.Repo)
+	if rp == nil {
+		return false, fmt.Errorf("commit node %s names repo %s, which is not in the run", node.ID, node.Repo)
+	}
+	left, err := gitx.Dirty(rp.Worktree)
+	if err != nil || len(left) > 0 {
+		return false, err
+	}
 	start, err := commitStartHead(run, r, node)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	head, err := gitx.Head(rp.Worktree)
 	if err != nil {
+		return false, err
+	}
+	return head == start, nil
+}
+
+// noCommitText is the log text of a commit node that ends with no commit. It names the files that were changed
+// when the node started, so a hook that took a change back leaves a trace.
+func noCommitText(run store.Run, n int, id string) (string, error) {
+	text, err := readOptional(commitStartFilesPath(run, n, id))
+	if err != nil {
 		return "", err
 	}
-	if head == start {
-		return "no commit was made: HEAD did not move from the HEAD at the start of the commit node", nil
+	files := splitLines(text)
+	if len(files) == 0 {
+		return "nothing to commit: the worktree equals HEAD", nil
 	}
-	return "", nil
+	return "nothing to commit: the worktree equals HEAD. Changed at the start of the node: " + strings.Join(files, ", "), nil
 }
 
 // commitStartHeadPath is the file that holds the HEAD of a commit node when the node started.
@@ -873,6 +906,20 @@ func completeNode(run *store.Run, d *Deps, r *store.Round, id, text string) erro
 	if node.Kind == store.KindCommit {
 		if err := recordHeadAfter(*run, *r, *node); err != nil {
 			return err
+		}
+		nothing, err := madeNoCommit(*run, *r, *node)
+		if err != nil {
+			return err
+		}
+		if nothing {
+			note, err := noCommitText(*run, r.N, id)
+			if err != nil {
+				return err
+			}
+			node.Summary = "nothing to commit"
+			if err := logLine(run, d, r.N, id, "notice", note); err != nil {
+				return err
+			}
 		}
 	}
 	if err := logLine(run, d, r.N, id, "done", node.Title); err != nil {
@@ -1219,7 +1266,8 @@ func reproveOnce(run *store.Run, d *Deps, r *store.Round, mismatch string) error
 	return nil
 }
 
-// finishExecute adds one commit node for each repo with changes, then the report.
+// finishExecute adds one commit node for each repo with changes, then one publish node for each repo that may be
+// published, then the report.
 func finishExecute(run *store.Run, d *Deps, r *store.Round) error {
 	names, err := changedNames(*run, *r)
 	if err != nil {
@@ -1239,8 +1287,19 @@ func finishExecute(run *store.Run, d *Deps, r *store.Round) error {
 	if len(commits) == 0 {
 		commits = []string{"review"}
 	}
-	if r.Node("report") == nil {
+	publishes, err := addPublishNodes(*run, r, commits)
+	if err != nil {
+		return err
+	}
+	report := r.Node("report")
+	switch {
+	case report == nil && len(publishes) > 0:
+		r.Upsert(newNode("report", store.StepExecute, store.KindReport, publishes))
+	case report == nil:
 		r.Upsert(newNode("report", store.StepExecute, store.KindReport, commits))
+	case len(publishes) > 0 && report.Status == store.NodeWaiting:
+		// A publish node that came after the report node was made: the report waits for it too.
+		report.Deps = publishes
 	}
 	return nil
 }
@@ -1651,6 +1710,16 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 			return err
 		}
 	}
+	if node.Kind == store.KindCommit {
+		// A repo with nothing left to commit needs no agent: the program ends the node.
+		nothing, err := madeNoCommit(*run, *r, node)
+		if err != nil {
+			return err
+		}
+		if nothing {
+			return completeNode(run, d, r, id, "")
+		}
+	}
 	task, err := taskFor(run, d, r, node)
 	if err != nil {
 		return err
@@ -1703,6 +1772,13 @@ func snapshotStart(run store.Run, n int, node store.Node) error {
 		}
 		head, err := gitx.Head(rp.Worktree)
 		if err != nil {
+			return err
+		}
+		dirty, err := gitx.Dirty(rp.Worktree)
+		if err != nil {
+			return err
+		}
+		if err := writeText(commitStartFilesPath(run, n, node.ID), strings.Join(dirty, "\n")+"\n"); err != nil {
 			return err
 		}
 		return writeText(commitStartHeadPath(run, n, node.ID), head+"\n")
@@ -2160,7 +2236,13 @@ func buildCommit(run store.Run, r store.Round, node store.Node) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	earlier, err := earlierPRPath(run, r, node.Repo)
+	if err != nil {
+		return "", err
+	}
 	return tasks.Commit(tasks.CommitInput{
+		RunBaseCommit:  rp.BaseCommit,
+		EarlierPRPath:  earlier,
 		Repo:           repoRef(*rp),
 		Branch:         run.Branch,
 		BaseCommit:     base,
@@ -2170,6 +2252,27 @@ func buildCommit(run store.Run, r store.Round, node store.Node) (string, error) 
 		PRPath:         prPath(run, r, node.Repo),
 		OutputPath:     run.OutPath(r.N, node.ID),
 	}), nil
+}
+
+// earlierPRPath returns the pull request text that the newest earlier round wrote for a repo, or "" when no
+// earlier round has one. A follow-up round reads it, so that the new text covers the whole branch.
+func earlierPRPath(run store.Run, r store.Round, repo string) (string, error) {
+	for m := r.N - 1; m >= 1; m-- {
+		if !exists(run.RoundPath(m)) {
+			continue
+		}
+		prev, err := store.LoadRound(run, m)
+		if err != nil {
+			return "", err
+		}
+		if prev.Node("commit-"+repo) == nil {
+			continue
+		}
+		if p := prPath(run, prev, repo); exists(p) {
+			return p, nil
+		}
+	}
+	return "", nil
 }
 
 // testLine describes the test result of one repo for the commit task.
@@ -2392,12 +2495,14 @@ func anyNotDone(r store.Round, step store.Step) bool {
 
 // runningKindOK reports whether a node kind can be started by the driver as an agent.
 func isProgram(kind store.NodeKind) bool {
-	return kind == store.KindSetup || kind == store.KindTests || kind == store.KindReport
+	return kind == store.KindSetup || kind == store.KindTests || kind == store.KindReport || kind == store.KindPublish
 }
 
-// runProgram runs a program node to its end: the setup, the tests, or the report.
+// runProgram runs a program node to its end: the setup, the tests, a publish, or the report.
 func runProgram(run *store.Run, d *Deps, r *store.Round, id string) error {
 	switch r.Node(id).Kind {
+	case store.KindPublish:
+		return runPublish(run, d, r, id)
 	case store.KindSetup:
 		return runSetup(run, d, r)
 	case store.KindTests:
@@ -2406,10 +2511,14 @@ func runProgram(run *store.Run, d *Deps, r *store.Round, id string) error {
 	return runReport(run, d, r)
 }
 
-// exploreMode returns the explore mode of the round: a follow-up can ask for me, else the run mode.
+// exploreMode returns the explore mode of the round. A follow-up round is in mode auto, unless the follow-up asks
+// for me. Round 1 has the mode of the run.
 func exploreMode(run store.Run, r store.Round) string {
-	if r.Followup != nil && r.Followup.Explore == "me" {
-		return "me"
+	if r.Followup != nil {
+		if r.Followup.Explore == "me" {
+			return "me"
+		}
+		return "auto"
 	}
 	if run.Explore == "" {
 		return "auto"

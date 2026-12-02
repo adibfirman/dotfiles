@@ -14,7 +14,7 @@ func TestQuestionsChoiceSentenceByMode(t *testing.T) {
 		not  string
 	}{
 		{"auto", "The explore node decides the choice questions.", "asks the user"},
-		{"me", "The explore node asks the user the choice questions.", "decides the choice questions"},
+		{"me", "The explore node sends the choice questions to the user.", "decides the choice questions"},
 	}
 	for _, c := range cases {
 		got := Questions(QuestionsInput{Mode: c.mode, QuestionsPath: "q.md", OutputPath: "out.md"})

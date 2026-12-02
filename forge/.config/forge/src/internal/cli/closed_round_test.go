@@ -55,16 +55,12 @@ func TestStatusShowsClosedRoundThenRunningRound(t *testing.T) {
 
 // TestNeedsUserFalseWhenNewestRoundRuns checks that a closed round does not make the run need the user.
 func TestNeedsUserFalseWhenNewestRoundRuns(t *testing.T) {
-	repo := newRepo(t)
-	e, _ := testEnv(t, repo, nil)
-	dir := startNoDrive(t, e, "# Needs run\n")
-	run := loadRunFile(t, dir)
 	running := store.Round{N: 2, Status: store.RoundRunning}
-	if needsUser(run, running, true) {
+	if needsUser(running, true) {
 		t.Fatal("needsUser is true for a run whose newest round runs")
 	}
 	closed := store.Round{N: 1, Status: store.RoundStopped, Closed: true}
-	if !needsUser(run, closed, true) {
+	if !needsUser(closed, true) {
 		t.Fatal("needsUser is false for a stopped round: the check is too weak")
 	}
 }

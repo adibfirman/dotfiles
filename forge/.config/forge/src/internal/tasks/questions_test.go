@@ -78,7 +78,7 @@ func TestExploreFactFlow(t *testing.T) {
 		got := Explore(in)
 		assertContains(t, got, []string{
 			"Fact round: 1", "/run/explore/questions-r1.md", "/run/explore/facts",
-			"/run/explore/facts/r1-q1.md", "/run/explore/facts/r1-q2.md", "/run/explore/answers.md",
+			"/run/explore/facts/r1-q1.md", "/run/explore/facts/r1-q2.md",
 			"write them to `/run/explore/questions-r2.md` as `Q<n> [fact]: ...` lines",
 			"add the line `MORE: facts` to your output, and do not write the spec yet.",
 			"Do no deep code search yourself",
@@ -96,25 +96,24 @@ func TestExploreFactFlow(t *testing.T) {
 		})
 		assertNotContains(t, got, []string{"MORE: facts"})
 	})
-	t.Run("mode me with facts asks the choice questions and writes answers", func(t *testing.T) {
+	t.Run("mode me writes the choice questions to the asks file and reads the answers file", func(t *testing.T) {
 		in := base
 		in.Mode = "me"
+		in.AsksPath = "/run/explore/questions-for-you.md"
 		in.NextQuestionsPath = "/run/explore/questions-r2.md"
 		got := Explore(in)
 		assertContains(t, got, []string{
-			"Show the facts first. Then ask the choice questions in rounds of at most 5",
-			"Write each question and the answer of the user to the answers file",
+			"Never ask in your terminal",
+			"Add the line `MORE: answers` to your output and write no spec",
+			"Asks file (you write your open choice questions here): /run/explore/questions-for-you.md",
+			"Answers file (the chat of the run writes it, you only read it): /run/explore/answers.md",
 		})
-		assertNotContains(t, got, []string{"Ask the user your questions in your terminal"})
 	})
-	t.Run("no fact paths keeps the old text", func(t *testing.T) {
-		old := ExploreInput{
-			Mode: "me", RequestPath: "/run/request.md", SpecPath: "/run/SPEC.md",
-			OutputPath: "/run/out.md", Worktree: "/ws/wt/app", Repos: repos,
-		}
-		got := Explore(old)
-		assertContains(t, got, []string{"Ask the user your questions in your terminal"})
-		assertNotContains(t, got, []string{"Questions and facts of this run", "MORE: facts"})
+	t.Run("mode auto names no asks file and no answers file", func(t *testing.T) {
+		in := base
+		in.AsksPath = "/run/explore/questions-for-you.md"
+		got := Explore(in)
+		assertNotContains(t, got, []string{"questions-for-you.md", "answers.md", "MORE: answers"})
 	})
 }
 

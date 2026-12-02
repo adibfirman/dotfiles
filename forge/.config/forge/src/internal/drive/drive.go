@@ -87,6 +87,8 @@ type Deps struct {
 	Fetch bool
 	// RunCommand runs a program such as herdr. The driver does not call it in this brief.
 	RunCommand func(name string, args ...string) (string, error)
+	// Gh runs gh in a folder for the publish node. Nil runs the real binary.
+	Gh func(dir string, args ...string) (string, error)
 	// Live receives the live log of the driver: a header, then one line per event of the log file.
 	// Nil prints nothing.
 	Live io.Writer
@@ -416,6 +418,9 @@ func Resume(run store.Run) error {
 	}
 	if r.Closed {
 		return fmt.Errorf("a closed round cannot resume: send a follow-up")
+	}
+	if WaitsForAnswers(r) {
+		return fmt.Errorf("the round waits for answers: write them to %s, then run forge answer", run.AnswersPath())
 	}
 	reason := r.StopReason
 	r.Status = store.RoundRunning

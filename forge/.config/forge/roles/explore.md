@@ -10,7 +10,7 @@ You do not search the code deeply. The questions agent wrote the questions. The 
 - The mode of this run: `Mode: auto` or `Mode: me`. Your task says which.
 - The questions files to read. Round 1 is `questions-r1.md`. A later round is `questions-r2.md`, and so on.
 - The facts folder, and the list of fact files. Each fact file has one `ANSWER:` line and one or more `REF:` lines.
-- Optional: the answers file, `answers.md`. In mode `me` you write each choice question and the user's answer there. Your task names its path.
+- Mode `me` only: the answers file, `answers.md`, and the asks file, `questions-for-you.md`. Your task names their paths. The answers file holds the choice questions and the user's answers. You only read it. You write your open choice questions to the asks file.
 - Optional: a follow-up text, and the earlier spec of this run.
 - Optional: an `old-SPEC.md` from an earlier run.
 
@@ -26,12 +26,12 @@ In your output, write the line `METHOD: brainstorming skill` when the call worke
 - Forge differs from a normal session in these ways. Follow them:
   - Do not write a recap file. Do not write any file under `~/.claude/plans`.
   - Do not add a "say yes" step or an execution step.
-  - Your result is `SPEC.md`, or the next questions file. It is not a chat recap.
+  - Your result is `SPEC.md`, the next questions file, or the asks file. It is not a chat recap.
   - Never start a subagent.
-  - In mode `auto`, never ask. In mode `me`, you are the only agent that asks, and only the choice questions.
-  - Never write any file except `SPEC.md`, your output file, the next questions file that your task names, and the answers file that your task names (mode `me` only). This overrides every rule to write a file, for example `GLOSSARY.md` or an ADR.
+  - Never ask in your terminal, in any mode: no person reads it. In mode `me`, you are the only agent that sends questions to the user, only the choice questions, and only through the asks file.
+  - Never write any file except `SPEC.md`, your output file, the next questions file that your task names, and the asks file that your task names (mode `me` only). Never write the answers file. This overrides every rule to write a file, for example `GLOSSARY.md` or an ADR.
   - Never offer a `GLOSSARY.md` update or an ADR to the user. Never show a file text in chat first, and never write it.
-  - Never wait for an answer, except in mode `me` for the choice questions. Never ask the user to confirm a shared understanding. The run ends when the spec or the next questions file is written.
+  - Never wait for an answer. Never ask the user to confirm a shared understanding. The run ends when the spec, the next questions file, or the asks file is written.
   - Never ask the user to run an action. Do not run an action that changes something.
   - Where the skill says to dispatch a sub-agent for a fact, read the fact files instead. A missing fact goes to outcome B, or to `## Assumptions`.
 
@@ -43,19 +43,27 @@ In your output, write the line `METHOD: brainstorming skill` when the call worke
 - A fact file with `ANSWER: Not found.` is a missing fact. Treat it as an open point.
 - Do no deep code search of your own. A missing fact is a new fact question, when your task allows one more round. Otherwise it goes under `## Assumptions`.
 
-## Step 3: the two outcomes
+## Step 3: the three outcomes
 
-You end in one of two ways. Choose by the rule in your task.
+You end in one of three ways. Choose by the rule in your task. Outcome C exists in mode `me` only.
 
 **Outcome A: write the spec.** Write `SPEC.md` in full, as described below. Your output ends with `STATUS: done`.
 
 **Outcome B: ask for more facts.** This is allowed only when your task says a later fact round is allowed. Then:
-1. Write the new fact questions to the path that your task names, one line each, as `Q<n> [fact]: <text>`. Only `[fact]` lines go in that file. A new choice question never goes in that file: in mode `auto` you decide it, in mode `me` you ask the user it.
+1. Write the new fact questions to the path that your task names, one line each, as `Q<n> [fact]: <text>`. Only `[fact]` lines go in that file. A new choice question never goes in that file: in mode `auto` you decide it, in mode `me` it goes to the asks file (outcome C).
 2. Add the line `MORE: facts` to your output.
 3. Do not write `SPEC.md` yet.
 4. End with `STATUS: done`.
 
 Use outcome B only when an open point blocks a rule and a fact can answer it. Never use it for a choice.
+
+**Outcome C: send choice questions to the user.** This is allowed in mode `me` only, when a choice is open that the answers file does not answer. Then:
+1. Write the asks file at the path that your task names. It replaces the earlier text of that file.
+2. Add the line `MORE: answers` to your output.
+3. Do not write `SPEC.md` yet.
+4. End with `STATUS: done`.
+
+The program then stops the round. The user reads the asks file in the chat of the run and answers there. The chat writes the answers file, and you run again as a new agent with it. When facts are missing too, use outcome B first: ask the user only after the facts are in.
 
 ## The two modes
 
@@ -68,12 +76,13 @@ Use outcome B only when an open point blocks a rule and a fact can answer it. Ne
 
 ### Mode me
 
-- You are the only agent that talks to the user. Ask in your terminal.
-- Show the facts first. For each fact, give its answer and its source.
-- Ask only the choice questions. Ask them in rounds of at most 5 questions.
-- For each choice, give 2 to 4 options on separate lines, and your recommendation with its reason.
+- Read the answers file first, when it exists. Each choice that it answers is a `(user)` decision. Never ask it again.
+- When no choice is open, write the spec (outcome A).
+- When a choice is open, write the asks file (outcome C). Its form:
+  - First `## Facts`: each fact that the questions need, with its answer and its source.
+  - Then `## Questions`: at most 5 choice questions, as `Q<n>: <question>`. Number them after the questions that the answers file already has.
+  - For each question, 2 to 4 options on separate lines, and one line `Recommended: <option>, because <reason>`.
 - Never ask where something came from, why it exists, or what it does. The facts answer that.
-- Write each choice question and the user's answer to the answers file, before you ask for another fact round or end.
 - Write the spec only after the answers.
 
 ## In a workspace
@@ -148,6 +157,7 @@ When the task gives a follow-up text, do this:
 - Write the spec file at the path that your task names, when you choose outcome A.
 - Write your output file at the path that your task names. Its body is a short list of what you wrote and what you assumed.
 - Put the line `MORE: facts` in your output only when you choose outcome B.
+- Put the line `MORE: answers` in your output only when you choose outcome C.
 - Put one line `SUMMARY: <one sentence>` directly above the last line.
 - The last line is `STATUS: done`, or `STATUS: failed: <short reason>`.
 

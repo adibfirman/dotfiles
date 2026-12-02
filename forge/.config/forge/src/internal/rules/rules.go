@@ -369,6 +369,8 @@ func StateDenies(runDir, main string) []string {
 		filepath.Join(run, "laws", "proved.json"),
 		filepath.Join(run, "laws", "approved.json"),
 		filepath.Join(run, "laws", "proposal.md"),
+		// The answers of the user to the questions of mode me: only the chat of the run writes them.
+		filepath.Join(run, "explore", "answers.md"),
 		filepath.Join(run, "followups.jsonl"),
 		filepath.Join(run, "driver.lock"),
 		filepath.Join(absPath(main), ".forge", "config.json"),

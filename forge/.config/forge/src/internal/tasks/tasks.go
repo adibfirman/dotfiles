@@ -87,7 +87,8 @@ type ExploreInput struct {
 	QuestionsPaths    []string // the questions files to read, round 1 first
 	FactsDir          string   // the folder of the fact files
 	FactFiles         []string // the fact files that the fact nodes wrote
-	AnswersPath       string   // the answers file that mode me writes
+	AnswersPath       string   // the answers file of mode me: the questions and the answers of the user
+	AsksPath          string   // the file where mode me writes the choice questions for the user
 	FactRound         int      // the fact round that the explore node follows
 	LastRound         bool     // true when no more fact round is allowed
 	NextQuestionsPath string   // the questions file of the next fact round, when LastRound is false
@@ -240,7 +241,11 @@ type CommitInput struct {
 	RecentSubjects []string // newest first, as git log prints them
 	TestLine       string
 	PRPath         string
-	OutputPath     string
+	// RunBaseCommit is the commit of the repo at the start of the run. The pull request holds every commit after it.
+	RunBaseCommit string
+	// EarlierPRPath is the pull request text of the newest earlier round for this repo, empty when there is none.
+	EarlierPRPath string
+	OutputPath    string
 }
 
 // WithRetry adds the section about earlier tries to a task text.
@@ -265,7 +270,7 @@ func Explore(in ExploreInput) string {
 	var b strings.Builder
 	b.WriteString("# Task: explore the request\n\n")
 	fmt.Fprintf(&b, "Mode: %s\n", in.Mode)
-	b.WriteString(exploreModeFor(in))
+	b.WriteString(exploreMode(in.Mode))
 	fmt.Fprintf(&b, "\nRequest file: %s\n", in.RequestPath)
 	fmt.Fprintf(&b, "Working folder (the worktree): %s\n", in.Worktree)
 	fmt.Fprintf(&b, "Spec to write: %s\n", in.SpecPath)
@@ -545,6 +550,12 @@ func Commit(in CommitInput) string {
 	bullets(&b, subjects)
 	fmt.Fprintf(&b, "\nTest result for PR.md: %s\n", in.TestLine)
 	fmt.Fprintf(&b, "Write the pull request text to: %s\n", in.PRPath)
+	if in.RunBaseCommit != "" {
+		fmt.Fprintf(&b, "The pull request holds every commit of the branch since the start of the run: `git log %s..HEAD`. Write PR.md for all of them, not only for your commit.\n", in.RunBaseCommit)
+	}
+	if in.EarlierPRPath != "" {
+		fmt.Fprintf(&b, "Pull request text of the earlier round, input for the new text: %s\n", in.EarlierPRPath)
+	}
 	fmt.Fprintf(&b, "Your output file: %s\n", in.OutputPath)
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
@@ -589,6 +600,11 @@ func Title(kind string, law string, lawTitle string, taskID string, taskTitle st
 			return "Commit the changes"
 		}
 		return "Commit " + repo
+	case "publish":
+		if repo == "" {
+			return "Push and open the pull request"
+		}
+		return "Publish " + repo
 	case "report":
 		return "Write the report"
 	}
@@ -601,19 +617,10 @@ func exploreMode(mode string) string {
 	case "auto":
 		return "Never ask. Decide each open point with the most careful reading. Record each decision with its reason under ## Decisions, and list each open point under ## Assumptions.\n"
 	case "me":
-		return "Ask the user your questions in your terminal, in rounds of at most 5 questions. Show the facts first. Wait for the answers, then write the spec.\n"
+		return "Never ask in your terminal: no person reads it. Write your open choice questions to the asks file, at most 5, with the facts first. Add the line `MORE: answers` to your output and write no spec. The user answers in the chat of the run, and you run again with the answers file.\n"
 	default:
 		return fmt.Sprintf("The mode %q is not known. Treat it as mode auto.\n", mode)
 	}
-}
-
-// exploreModeFor returns the mode rule of the explore task. The fact flow changes the rule of mode me:
-// the explore node asks the choice questions, and the answers go to the answers file.
-func exploreModeFor(in ExploreInput) string {
-	if in.Mode == "me" && len(in.QuestionsPaths) > 0 {
-		return "Show the facts first. Then ask the choice questions in rounds of at most 5, in the question format of the brainstorming skill. Write each question and the answer of the user to the answers file. Then write the spec, or ask for one more fact round.\n"
-	}
-	return exploreMode(in.Mode)
 }
 
 // exploreFacts writes the part of the explore task that names the questions and the facts of the round.
@@ -625,8 +632,10 @@ func exploreFacts(b *strings.Builder, in ExploreInput) {
 	fmt.Fprintf(b, "Facts folder: %s\n", in.FactsDir)
 	b.WriteString("Fact files to read:\n")
 	bullets(b, in.FactFiles)
-	if in.AnswersPath != "" {
-		fmt.Fprintf(b, "Answers file (mode me only, you write it): %s\n", in.AnswersPath)
+	if in.Mode == "me" {
+		fmt.Fprintf(b, "Answers file (the chat of the run writes it, you only read it): %s\n", in.AnswersPath)
+		fmt.Fprintf(b, "Asks file (you write your open choice questions here): %s\n", in.AsksPath)
+		b.WriteString("Read the answers file first, when it exists. A choice that it answers is a `(user)` decision. Ask only a choice that it does not answer.\n")
 	}
 	b.WriteString("Do no deep code search yourself. The fact nodes did the search. A fact that is missing is a new fact question, when the round allows it.\n")
 	if in.LastRound {

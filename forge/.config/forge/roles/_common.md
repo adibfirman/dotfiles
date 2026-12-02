@@ -17,7 +17,7 @@ You are one agent in a forge run. The forge program gave you one task. Do that t
 ## Never ask
 
 - No person reads your chat. Never ask a question and never wait for an answer.
-- The one exception is a role file that says to ask the user in its terminal. Only then, follow that role file.
+- A role file can say to write questions for the user to a file. Then write that file and end: the program shows the questions to the user, and you never wait.
 - When something is unclear, pick the most careful reading. Write it under `## Assumptions` in your output, and go on.
 
 ## Earlier tries

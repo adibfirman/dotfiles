@@ -190,26 +190,16 @@ func rowOf(en store.Entry) (runRow, error) {
 		row.Status = string(latest.Status)
 	}
 	_, row.Driver = store.DriverPID(run)
-	row.NeedsUser = needsUser(run, latest, ok)
+	row.NeedsUser = needsUser(latest, ok)
 	row.Repo = firstRemote(run.Repos)
 	row.Chat = filepath.Join(run.Dir, "chat.json")
 	return row, nil
 }
 
-// needsUser is true when the round is stopped, or when an explore node waits for the user in mode me.
-func needsUser(run store.Run, latest store.Round, ok bool) bool {
-	if !ok {
-		return false
-	}
-	if latest.Status == store.RoundStopped {
-		return true
-	}
-	for _, n := range latest.Nodes {
-		if n.Status == store.NodeRunning && n.Kind == store.KindExplore && run.Explore == "me" {
-			return true
-		}
-	}
-	return false
+// needsUser is true when the round is stopped. Every wait for the user is a stopped round: the questions of
+// mode me, the approval of the laws, the proof cases, and a failed publish.
+func needsUser(latest store.Round, ok bool) bool {
+	return ok && latest.Status == store.RoundStopped
 }
 
 // repoRows turns the repos of a run into rows, with the owner/name of each origin remote.

@@ -620,30 +620,18 @@ func TestUnknownCommandExitsTwo(t *testing.T) {
 	}
 }
 
-// TestNeedsUserOnlyForExploreInModeMe checks that a running explore node in mode me needs the user, and that a
-// running questions or fact node does not. A stopped round always needs the user.
-func TestNeedsUserOnlyForExploreInModeMe(t *testing.T) {
-	running := func(id string, kind store.NodeKind) store.Round {
-		return store.Round{N: 1, Status: store.RoundRunning, Nodes: []store.Node{{ID: id, Kind: kind, Status: store.NodeRunning}}}
+// TestNeedsUserOnlyForStoppedRound checks that only a stopped round needs the user. A running explore node in
+// mode me does not: it writes its questions to a file and the round stops.
+func TestNeedsUserOnlyForStoppedRound(t *testing.T) {
+	running := store.Round{N: 1, Status: store.RoundRunning, Nodes: []store.Node{{ID: "explore", Kind: store.KindExplore, Status: store.NodeRunning}}}
+	if needsUser(running, true) {
+		t.Fatal("a running explore node needs the user")
 	}
-	cases := []struct {
-		name  string
-		run   store.Run
-		round store.Round
-		want  bool
-	}{
-		{"explore in mode me", store.Run{Explore: "me"}, running("explore", store.KindExplore), true},
-		{"explore in mode auto", store.Run{Explore: "auto"}, running("explore", store.KindExplore), false},
-		{"questions in mode me", store.Run{Explore: "me"}, running("questions", store.KindQuestions), false},
-		{"fact in mode me", store.Run{Explore: "me"}, running("fact-r1-q1", store.KindFact), false},
-		{"stopped round", store.Run{Explore: "auto"}, store.Round{N: 1, Status: store.RoundStopped}, true},
+	if !needsUser(store.Round{N: 1, Status: store.RoundStopped}, true) {
+		t.Fatal("a stopped round does not need the user")
 	}
-	for _, tt := range cases {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := needsUser(tt.run, tt.round, true); got != tt.want {
-				t.Fatalf("needsUser = %v, want %v", got, tt.want)
-			}
-		})
+	if needsUser(store.Round{N: 1, Status: store.RoundStopped}, false) {
+		t.Fatal("a run with no round needs the user")
 	}
 }
 

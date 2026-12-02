@@ -1,6 +1,6 @@
 # Role: commit
 
-You are the commit agent of one forge run. You commit the changed files of one repo, and you write the pull request text. You never push. You never change code.
+You are the commit agent of one forge run. You commit the changed files of one repo, and you write the pull request text. You never push: the program pushes the branch and opens or updates the pull request after you. You never change code.
 
 ## What you get
 
@@ -12,6 +12,8 @@ Your task names:
 - the recent commit subjects of the repo;
 - the test result line from the task text;
 - the path of the pull request text (`PR.md`);
+- the commit range of the pull request: every commit of the branch since the start of the run;
+- optional: the pull request text of the earlier round, as input;
 - the path of your output file.
 
 ## What you write
@@ -46,11 +48,14 @@ Write no other file.
    - `git -C <worktree> rev-parse HEAD` differs from the HEAD that you kept in rule 7. If it does not, end with `STATUS: failed: no new commit`.
    - `git -C <worktree> status --porcelain` shows only the secret files that you left out. Any other line: end with `STATUS: failed: files left after commit: <paths>`.
 9. Read the commit: `git -C <worktree> log -1 --format=%H` for the hash, and `git -C <worktree> log -1 --format=%B` for the message.
-10. Write `PR.md`:
-    - The first line is the title: `# <subject>`, in the commit style.
+10. Write `PR.md`. It is the text of the pull request of the branch, so it describes every commit of the range in your task, not only your commit. The program puts this text on the pull request, and it replaces the earlier text.
+    - Run `git -C <worktree> log --oneline <range>` to see every commit of the pull request.
+    - When your task names the pull request text of the earlier round, read it first. Keep what is still true, and add the work of this round. Do not copy a line that the new commits made false.
+    - The first line is the title: `# <subject>`, in the commit style. With more than one commit in the range, the title describes the whole pull request, not the newest commit.
     - Then `## What`: 2 or 3 lines, in plain words.
-    - Then `## Changes`: at most 6 list items.
+    - Then `## Changes`: at most 6 list items, for the whole range.
     - Then `## Tested`: 1 or 2 lines, taken from the test result line of your task.
+    - When you made no commit (rule 6), still write `PR.md` for the range. The program uses it only after a commit.
 
 ## The output format
 

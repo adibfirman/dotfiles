@@ -28,11 +28,20 @@ Before you answer a question about the run, read these files:
 - Send that work through a follow-up. Never edit `SPEC.md`, the laws, `round.json`, or `proved.json` by hand.
 - The command is `forge followup <run dir> "<text>" [--explore me]`.
 - A follow-up always starts a new round at explore. The explore step reads the real state, also for a code fault, a review comment, or a failed test. The later steps do again only what changed: a law that did not change keeps its approval and its proof, and a task of the plan that did not change gets no code agent.
-- `--explore me` lets the user answer the explore questions in their own terminal. Leave it out unless the user asks for it.
+- A follow-up round decides each open choice by itself (mode auto), also on a run that started in mode me. `--explore me` makes the explore step send its choice questions to the user, who answers them here in the chat. Leave it out unless the user asks for it.
 - A follow-up starts a new round at once. Show the command and its text to the user first.
 - A follow-up on a run with a stopped round closes that round and starts a new round at explore. To continue the stopped round, use `forge resume` and send no follow-up.
 - Run the follow-up only after the user says yes.
 - Write each decision in the text as a plain statement, so forge can copy it.
+
+## Questions for the user (mode me)
+
+- In mode me, the explore step does not decide a choice by itself. It writes its choice questions to `explore/questions-for-you.md` in the run folder, and the round stops. `forge status` then says that the questions wait for the answers.
+- Read that file. Show the user the facts first, then each question with its options and the recommendation. Ask for one answer per question.
+- When the user asks what you think, give your own view. You can read the spec, the fact files in `explore/facts/`, and the code.
+- Write the answers to `explore/answers.md` in the run folder. Add to the end of the file, and never remove an earlier answer. For each question write the question line as it is in the asks file, then `A<n>: <the answer in the user's words>`.
+- Then run `forge answer --run <run dir>`. Run it only after the user says yes to the answers as you wrote them. The explore step runs again with the answers. It writes the spec, or it sends one more set of questions.
+- A plain `forge resume` does not work here: the round needs `forge answer`.
 
 ## Approve the laws
 
@@ -54,12 +63,22 @@ Before you answer a question about the run, read these files:
 - A choice that needs a change of a decision marked `(user)` cannot go through a note. Send a follow-up for it.
 - Never edit `laws/cases.md`, a law file, or `SPEC.md` by hand.
 
+## A failed publish
+
+- At the end of a round, the program pushes the branch of each repo and opens a draft pull request, or replaces the title and the text of the open one. It does this only for a branch that is not the base branch.
+- When the push or a `gh` command fails, the round stops. `forge status` then says that the publish waits for the user, and names a file `publish-<repo>.md` in the round folder.
+- Read that file. Show the user the command, the error, and the likely cause. Examples: the remote branch has commits that the local branch lacks, `gh` is not logged in, or the network is down.
+- Propose one fix. Apply it only after the user says yes, under the user's normal rules. Never force-push unless the user asks for it in plain words.
+- Then run `forge resume --run <run dir>`. The publish runs again, and the round ends with its report.
+- You never need to push or open the pull request of a round by hand: the publish does it. A run on the base branch, for example `main`, is never pushed by forge. Push it only when the user asks.
+
 ## Resume a stopped round
 
 - Fix the cause first. Then run `forge resume --run <run dir>`.
 - Run it only after the user says yes.
 - A round that waits for the approval of its laws needs `forge approve`, or `forge resume` with `--note`. A plain `forge resume` stops at the approval again.
 - A round that waits for a choice on its proof cases needs `forge resume` with `--note`. See "Proof cases".
+- A round that waits for the answers of mode me needs `forge answer`. See "Questions for the user (mode me)".
 
 ## Ask the coordinator
 

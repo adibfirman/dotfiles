@@ -194,6 +194,10 @@ func buildReport(run store.Run, r store.Round) string {
 		writeSection(&b, "Tests not run", notRun)
 	}
 	writeSection(&b, "What changed", whatChanged(run, r))
+	// The published section appears only when the round has a publish node.
+	if lines := publishLines(r); len(lines) > 0 {
+		writeSection(&b, "Published", lines)
+	}
 	writeSection(&b, "Proofs", proofLines(run))
 	writeCover(&b, run, r)
 	writeSection(&b, "Coordinator decisions", decisionLines(r))

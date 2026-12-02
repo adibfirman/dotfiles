@@ -211,7 +211,7 @@ func setAsideExplore(run store.Run, n int) error {
 		return fmt.Errorf("list the questions files: %w", err)
 	}
 	made := false
-	for _, src := range append(questions, factsDir(run), run.AnswersPath()) {
+	for _, src := range append(questions, factsDir(run), run.AnswersPath(), run.AsksPath()) {
 		if !exists(src) {
 			continue
 		}
@@ -348,6 +348,7 @@ func buildExplore(run store.Run, r store.Round, node store.Node) (string, error)
 		RepoFolders:       folders,
 		FactsDir:          factsDir(run),
 		AnswersPath:       run.AnswersPath(),
+		AsksPath:          run.AsksPath(),
 		FactRound:         k,
 		LastRound:         k >= 2,
 		NextQuestionsPath: run.QuestionsPath(k + 1),

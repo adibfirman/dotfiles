@@ -158,3 +158,19 @@ func TestBuildSetupEdges(t *testing.T) {
 		t.Errorf("node order: setup at %d, code-T1 at %d, want setup first", setupAt, codeAt)
 	}
 }
+
+// TestBuildPublishEdges checks the arrows of a round with a publish node: commit → publish → report, and no
+// arrow from the commit straight to the report.
+func TestBuildPublishEdges(t *testing.T) {
+	round := store.Round{N: 1, Start: store.StepExecute, Status: store.RoundRunning, Step: store.StepExecute, Nodes: []store.Node{
+		mkNode("review", store.StepExecute, store.KindReview, store.NodeDone, 1),
+		mkNode("commit-app", store.StepExecute, store.KindCommit, store.NodeDone, 1),
+		mkNode("publish-app", store.StepExecute, store.KindPublish, store.NodeWaiting, 0),
+		mkNode("report", store.StepExecute, store.KindReport, store.NodeWaiting, 0),
+	}}
+	st := Build(store.Run{ID: "run-1"}, []store.Round{round}, 0, "")
+	want := [][2]string{{"review", "commit-app"}, {"commit-app", "publish-app"}, {"publish-app", "report"}}
+	if !reflect.DeepEqual(st.Edges, want) {
+		t.Errorf("edges = %v, want %v", st.Edges, want)
+	}
+}
