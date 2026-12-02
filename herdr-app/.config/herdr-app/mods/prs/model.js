@@ -116,42 +116,31 @@ export function ago(iso, now = Date.now()) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-/**
- * One step for a Push or Create PR the user clicked: running (the command), done (the result), or failed
- * (the first error line; the full output as `tip`). `action`: { kind, status, cmd, out, result }.
- */
-export function actionStep(action, label) {
-  if (action.status === "running") return { label, sub: action.cmd, status: "running" };
-  if (action.status === "done") return { label, sub: action.result ?? "", status: "done" };
-  const out = String(action.out ?? "").trim();
-  return { label, sub: out.split("\n").find((l) => l.trim()) ?? "failed", status: "failed", tip: out };
-}
+/** The note on a step that forge does by itself when a round ends. */
+const FORGE_DOES = "forge does this when the round ends";
 
 /**
- * Before a PR: Push, Open draft PR, then CI, review, and merge to come. `ahead`: commits not on any remote
- * (null: unknown). `action`: the Push or Create PR the user clicked last, if any.
+ * Before a PR: Push, Open draft PR, then CI, review, and merge to come. The steps only show the state: forge pushes
+ * the branch and opens the draft PR at the end of a round. `ahead`: commits not on any remote (null: unknown).
  */
 function beforePr(opts) {
-  const { ahead = null, base = "main", action = null } = opts;
-  const push = action?.kind === "push" ? actionStep(action, action.status === "done" ? "Pushed" : "Push")
-    : ahead === 0 ? { label: "Pushed", sub: "everything is on GitHub", status: "done" }
-    : { label: "Push", sub: ahead ? `${ahead} not pushed` : "not pushed yet", status: "todo" };
-  const open = action?.kind === "create" ? actionStep(action, action.status === "done" ? "Draft PR opened" : "Open draft PR")
-    : { label: "Open draft PR", sub: "", status: "todo" };
+  const { ahead = null, base = "main" } = opts;
+  const push = ahead === 0 ? { label: "Pushed", sub: "everything is on GitHub", status: "done" }
+    : { label: "Push", sub: ahead ? `${ahead} not pushed: ${FORGE_DOES}` : `not pushed yet: ${FORGE_DOES}`, status: "todo" };
+  const open = { label: "Open draft PR", sub: FORGE_DOES, status: "todo" };
   return [push, open, { label: "CI", sub: "", status: "todo" }, { label: "Review", sub: "", status: "todo" }, { label: `Merge into ${base}`, sub: "", status: "todo" }];
 }
 
 /**
  * The detail timeline: [{ label, sub, status: "done" | "running" | "failed" | "todo", tip? }].
- * pr null: the steps before a PR (opts: ahead, base, action). With a PR, a push the user clicked (or commits
- * not pushed yet) shows right after "PR opened".
+ * pr null: the steps before a PR (opts: ahead, base). With a PR, commits that are not pushed yet show right after
+ * "PR opened".
  */
 export function timeline(pr, now = Date.now(), opts = {}) {
   if (!pr) return beforePr(opts);
   const steps = [{ label: "PR opened", sub: ago(pr.createdAt, now), status: "done" }];
-  const { ahead = null, action = null } = opts;
-  if (action?.kind === "push") steps.push(actionStep(action, action.status === "done" ? "Pushed" : "Push"));
-  else if (ahead) steps.push({ label: "Push", sub: `${ahead} not pushed`, status: "todo" });
+  const { ahead = null } = opts;
+  if (ahead) steps.push({ label: "Push", sub: `${ahead} not pushed: ${FORGE_DOES}`, status: "todo" });
   const ci = pr.ci;
   steps.push({
     label: ci.status === "failed" ? "CI failed" : ci.status === "running" ? "CI running" : ci.status === "passed" ? "CI passed" : "No CI",
@@ -451,11 +440,6 @@ export function activity(pr, detail) {
   return out;
 }
 
-/** The base branch for a new PR: the first non-empty string among the candidates, else "main". */
-export function prBase(...candidates) {
-  return candidates.find((c) => typeof c === "string" && c !== "") ?? "main";
-}
-
 /**
  * The owner space of a forge run as { id, name, tooltip }, for the Space link in the PR detail header.
  * runs is the shared forge.runs (array of { dir, space }, may be null). spaceList is spaces() ({ id, name }).
@@ -593,7 +577,7 @@ export function goTarget(runs, spaceList, dir, worktrees, repo, head, paneList, 
 }
 
 /**
- * The view to show again from prs.cache when the PR tab opens, as { items, local, at, open, sub, details, actions },
+ * The view to show again from prs.cache when the PR tab opens, as { items, local, at, open, sub, details },
  * or null when run is missing or the cache belongs to another run. Rows, local, and details always stay, so the list
  * draws at once. reset true (the user opened the tab) clears open and puts sub back on "overview"; reset false
  * (a chat reopen) keeps both.
@@ -607,6 +591,5 @@ export function restoreView(cache, run, reset) {
     open: reset ? null : cache.open ?? null,
     sub: reset ? "overview" : cache.sub ?? "overview",
     details: cache.details ?? [],
-    actions: cache.actions ?? [],
   };
 }

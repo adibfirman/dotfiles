@@ -13,14 +13,15 @@ export function openState(win0, dir, tab) {
 
 // The layout of the run window. Left: the run's live chat terminal, else the chat area (forge-window part agent).
 // Top: the bar. Right: one forge-window view that holds the tabs and the nested content (graph, pull requests, or references).
-export function runWindowLayout({ f, tb, term, title }) {
+// With hidden true the right block is left out, so the chat has the full width, and the bar gets the prop
+// panelHidden: it then shows the button that brings the panel back.
+export function runWindowLayout({ f, tb, term, title, hidden = false }) {
   const panel = { background: "background", border: { width: 1, color: "border" }, radius: 8 };
+  const left = { type: "block", size: { weight: 1 }, min: 260, ...panel, content: term ? { terminal: term } : { mod: "forge-window", props: { part: "agent", run: f.dir } } };
+  const right = { type: "block", size: { weight: 1 }, min: 420, content: { mod: "forge-window", props: { part: "right", run: f.dir, worktree: f.worktree, tab: tb, ...(f.old ? { old: true } : {}) } } };
   return { type: "column", background: "chrome", children: [
-    { type: "block", size: { px: 40 }, content: { mod: "forge-window", props: { part: "bar", title, run: f.dir } } },
-    { type: "row", size: { weight: 1 }, padding: 8, gap: 8, children: [
-      { type: "block", size: { weight: 1 }, min: 260, ...panel, content: term ? { terminal: term } : { mod: "forge-window", props: { part: "agent", run: f.dir } } },
-      { type: "block", size: { weight: 1 }, min: 420, content: { mod: "forge-window", props: { part: "right", run: f.dir, worktree: f.worktree, tab: tb, ...(f.old ? { old: true } : {}) } } },
-    ] },
+    { type: "block", size: { px: 40 }, content: { mod: "forge-window", props: { part: "bar", title, run: f.dir, ...(hidden ? { panelHidden: true } : {}) } } },
+    { type: "row", size: { weight: 1 }, padding: 8, gap: 8, children: hidden ? [left] : [left, right] },
   ] };
 }
 

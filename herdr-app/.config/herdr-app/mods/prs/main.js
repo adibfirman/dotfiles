@@ -10,7 +10,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
-import { BUSY_BEAT_MS, activity, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, overview, parseWorktrees, prBase, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
+import { BUSY_BEAT_MS, activity, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, overview, parseWorktrees, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
 import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -29,10 +29,6 @@ const twice = async (f) => {
   }
 };
 
-// Push the current branch to the same name on origin and make that its upstream. Always this form: a branch
-// made from origin/<base> can track the base, and a plain push would then aim at the base (git refuses).
-const pushHead = (cwd) => exec("git", ["push", "-u", "origin", "HEAD"], { cwd, timeout: 120_000 }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e), stdout: "" }));
-
 // A loading placeholder: a grey bar with a lighter band that slides across it and back (a shimmer). w: px, or
 // null for the full width.
 const shimmer = (t, w, h = 12) => div().h(h).flex_none().relative().overflow_hidden().rounded(4).bg(alpha(t.foreground, 0.06))
@@ -47,16 +43,10 @@ export default class Prs extends View {
       details: new Map(), detailLoading: null, detailError: null, busy: null, config: {},
       // The checks list (closed at first), and the opened folds of the activity list (resolved threads, older commits).
       checksOpen: false, unfolded: new Set() });
-    // The Push or Create PR the user clicked last, per item: { kind, status, cmd, out, result, at }. Shown as a
-    // Progress step until a refresh shows the new state (done), or until the next action (failed).
-    this.actions = new Map();
     const v = restoreView(shared("prs.cache"), this.run, given0.reset === true);
     if (v) {
       Object.assign(this, { items: v.items, local: new Map(v.local), at: v.at, open: v.open,
         sub: v.sub, details: new Map(v.details) });
-      // A step still "running" in the cache lost its task when the last window closed (a handoff or ×).
-      this.actions = new Map(v.actions.map(([k, a]) => [k, a.status === "running"
-        ? { ...a, status: "failed", out: "The window closed while this ran. Check GitHub, then try again." } : a]));
       // A reset opens the list: the cache holds open: null at once.
       if (given0.reset === true) this.saveCache();
     }
@@ -77,7 +67,7 @@ export default class Prs extends View {
   // shared "prs.cache": this run's list, details, open row, and sub-tab (one run only). Written only when it changed.
   saveCache() {
     if (!this.run) return;
-    const c = { run: this.run, at: this.at, items: this.items, local: [...this.local], open: this.open, sub: this.sub, details: [...this.details], actions: [...this.actions] };
+    const c = { run: this.run, at: this.at, items: this.items, local: [...this.local], open: this.open, sub: this.sub, details: [...this.details] };
     const key = JSON.stringify(c);
     if (key === this.cacheKey) return;
     this.cacheKey = key;
@@ -99,14 +89,13 @@ export default class Prs extends View {
         if (this.open && !items.some((i) => i.key === this.open)) this.open = null;
         this.error = null;
         this.at = new Date().toISOString();
-        this.local = await this.localInfo(items);
-        // A done action has served its purpose once the refreshed data shows it: nothing left to push, or a PR.
-        for (const [key, a] of this.actions) {
-          if (a.status !== "done") continue;
-          const it = items.find((i) => i.key === key);
-          if ((a.kind === "push" && this.local.get(key)?.ahead === 0) || (a.kind === "create" && it?.pr)) this.actions.delete(key);
-        }
+        // The rows show now. The git state of each row comes in as its own checks finish.
+        cx.notify();
         if (this.open) this.loadDetail(cx, this.open);
+        this.local = await this.localInfo(items, (key, info) => {
+          this.local.set(key, info);
+          cx.notify();
+        });
       } catch (e) {
         this.error = String(e?.message ?? e);
       } finally {
@@ -135,30 +124,35 @@ export default class Prs extends View {
   }
 
   // For each row: its worktree, how far it is ahead, its branch and the repo's default branch, and its forge state.
-  async localInfo(items) {
-    const local = new Map();
-    for (const item of items) {
+  // The rows are read at the same time, and so are the 4 git calls of one row. onRow(key, info) gets each row as
+  // soon as it is read. The map that comes back has the rows in the order of items.
+  async localInfo(items, onRow) {
+    const rows = await Promise.all(items.map(async (item) => {
       const cwd = item.fr?.worktree ?? null;
-      if (!cwd) continue;
+      if (!cwd) return null;
       const git = async (args) => {
         const r = await exec("git", args, { cwd }).catch(() => null);
         return r?.code === 0 ? r.stdout.trim() : null;
       };
-      // Commits on no remote branch: right before the first push (no upstream yet) and after it.
-      const ahead = await git(["rev-list", "--count", "HEAD", "--not", "--remotes"]);
-      // A run on the default branch commits straight to it, so it has no PR.
-      const branch = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
-      const def = await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-      // Any worktree of the repo lists all its worktrees, so this is the list of the row's repo.
-      const wt = await git(["worktree", "list", "--porcelain"]);
+      const [ahead, branch, def, wt] = await Promise.all([
+        // Commits on no remote branch: right before the first push (no upstream yet) and after it.
+        git(["rev-list", "--count", "HEAD", "--not", "--remotes"]),
+        // A run on the default branch commits straight to it, so it has no PR.
+        git(["rev-parse", "--abbrev-ref", "HEAD"]),
+        git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]),
+        // Any worktree of the repo lists all its worktrees, so this is the list of the row's repo.
+        git(["worktree", "list", "--porcelain"]),
+      ]);
       const repoName = (item.pr?.repo ?? item.fr?.repo ?? "").split("/").pop();
-      local.set(item.key, {
+      const info = {
         worktrees: wt ? parseWorktrees(wt).map((w) => ({ ...w, repo: repoName })) : [],
         cwd, ahead: ahead === null ? null : Number(ahead), branch, base: def ? def.replace(/^origin\//, "") : "main",
         forge: { dir: item.fr.runDir ?? item.fr.dir, main: item.fr.main, ticket: item.fr.ticket, status: item.fr.status ?? null },
-      });
-    }
-    return local;
+      };
+      onRow?.(item.key, info);
+      return [item.key, info];
+    }));
+    return new Map(rows.filter(Boolean));
   }
 
   // The detail data for one row with a PR: on open, and on each refresh while it is open.
@@ -232,7 +226,7 @@ export default class Prs extends View {
   }
 
   // One action at a time. shared "prs.busy" = { run, label, at } while it runs: the window's tabs lock, because a tab
-  // switch closes this copy, and herdr cancels a closed copy's unfinished task (a Create PR could stop after the push).
+  // switch closes this copy, and herdr cancels a closed copy's unfinished task.
   task(cx, label, work) {
     if (this.busy) return;
     this.busy = label;
@@ -250,50 +244,6 @@ export default class Prs extends View {
       this.saveCache();
       notify({ title: label.replace(/^./, (c) => c.toUpperCase()), body: String(res.body ?? "").slice(0, 300) || "Done.", level: res.ok ? "success" : "error" });
       this.refresh(cx);
-    });
-  }
-
-  // Record the clicked action as a Progress step, run it, then mark it done or failed.
-  act(cx, item, kind, cmd, label, work) {
-    if (this.busy) return;
-    this.actions.set(item.key, { kind, status: "running", cmd, at: Date.now() });
-    this.saveCache();
-    this.task(cx, label, async () => {
-      const res = await work();
-      this.actions.set(item.key, { kind, status: res.ok ? "done" : "failed", cmd, out: res.body, result: res.result, at: Date.now() });
-      return res;
-    });
-  }
-
-  push(cx, item, l) {
-    const n = l.ahead;
-    this.act(cx, item, "push", "git push -u origin HEAD", "push", async () => {
-      const r = await pushHead(l.cwd);
-      const result = n ? `pushed ${n} commit${n === 1 ? "" : "s"}` : "pushed";
-      return { ok: r.code === 0, body: (r.stderr || r.stdout).trim(), result };
-    });
-  }
-
-  // A draft PR from the current cycle's exec/PR.md (the title from its first line).
-  createPr(cx, item, l) {
-    this.act(cx, item, "create", "git push -u origin HEAD, then gh pr create --draft", "create PR", async () => {
-      const runDir = item.fr.runDir ?? item.fr.dir;
-      const cycleDir = `${runDir}/rounds/${String(item.fr.round ?? 1).padStart(3, "0")}`;
-      const own = item.fr.repoName ? await readTextFile(`${cycleDir}/PR-${item.fr.repoName}.md`) : null;
-      const text = own ?? (await readTextFile(`${cycleDir}/PR.md`));
-      if (item.fr.old === true || !text) return { ok: false, body: "This run has no PR text yet" };
-      const [first, ...rest] = text.split("\n");
-      const bodyFile = `${cycleDir}/PR.body-${item.fr.repoName ?? "run"}.md`;
-      await writeTextFile(bodyFile, rest.join("\n").trim() + "\n", await readTextFile(bodyFile));
-      const meta = JSON.parse((await readTextFile(`${runDir}/run.json`)) ?? "{}");
-      const base = prBase(item.fr.repoName ? meta.repos?.find((x) => x.name === item.fr.repoName)?.base : meta.base, l?.base);
-      // gh needs the branch on GitHub first: push it (a no-op when it is up to date), then name it as the head.
-      const pushed = await pushHead(l.cwd);
-      if (pushed.code !== 0) return { ok: false, body: `push failed: ${(pushed.stderr || pushed.stdout).trim()}` };
-      const head = (await exec("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: l.cwd })).stdout.trim();
-      const r = await exec("gh", ["pr", "create", "--draft", "--base", base, "--head", head, "--title", first.replace(/^#\s*/, "").trim(), "--body-file", bodyFile], { cwd: l.cwd, timeout: 120_000 });
-      const num = /\/pull\/(\d+)/.exec(r.stdout ?? "")?.[1];
-      return { ok: r.code === 0, body: (r.code === 0 ? r.stdout : r.stderr || r.stdout).trim(), result: num ? `PR #${num} opened` : "draft PR opened" };
     });
   }
 
@@ -427,8 +377,6 @@ export default class Prs extends View {
     const ticketUrl = ticket && this.config.ticketUrl ? this.config.ticketUrl.replace("{key}", ticket) : null;
     const canSend = Boolean(pr && l?.forge) && pr.state === "OPEN" && (pr.ci.status === "failed" || pr.unresolved > 0 || pr.reviewDecision === "CHANGES_REQUESTED");
     const onBase = Boolean(l?.branch) && l.branch === l.base;
-    const canCreate = !pr && Boolean(fr?.repo) && l?.forge?.status === "done" && !onBase;
-    const canPush = Boolean(l) && (pr ? pr.state === "OPEN" : Boolean(fr?.repo)) && l.ahead !== 0;
     const icon = pr ? stateIcon(pr) : null;
     const counts = d ? annotationCounts(d.files, d.annotations ?? []) : { failure: 0, warning: 0 };
     const head = v_flex().flex_none().gap(4).px(14).pt(12).pb(8)
@@ -446,8 +394,9 @@ export default class Prs extends View {
       body.when(onBase, (e) => e.child(div().text_size(12).text_color(t.muted).child(l.ahead
         ? `On ${l.base}: commits go straight to ${l.base}, so there is no PR. ${l.ahead} not pushed yet.`
         : `On ${l.base}: commits go straight to ${l.base}, so there is no PR. Everything is pushed.`)));
-      // Progress shows only before a PR: the push and the draft PR to come. With a PR, the Overview tells its story.
-      this.steps(t, body, fr?.repo && !onBase ? timeline(null, Date.now(), { ahead: l?.ahead ?? null, base: l?.base ?? "main", action: this.actions.get(item.key) ?? null }) : []);
+      // Progress shows only before a PR: the push and the draft PR to come. Forge does both when a round ends.
+      // With a PR, the Overview tells its story.
+      this.steps(t, body, fr?.repo && !onBase ? timeline(null, Date.now(), { ahead: l?.ahead ?? null, base: l?.base ?? "main" }) : []);
     } else if (this.sub === "commits") this.commits(t, body, pr, d, item.key);
     else if (this.sub === "files") this.files(t, body, pr, d, item.key);
     else this.overviewTab(t, body, pr, d, item.key);
@@ -470,7 +419,12 @@ export default class Prs extends View {
           .on_click((_e, cx) => { this.open = null; this.saveCache(); cx.notify(); }).child(ico("chevron-left", 13)).child("List"))
         .child(h_flex().gap(12).items_center()
           .when(Boolean(target), (e) => e.child(h_flex().id("prs-space").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().tooltip(target.tooltip).on_click(() => this.goTo(target)).child("Space").child(ico("layers", 12))))
-          .when(Boolean(pr), (e) => e.child(h_flex().id("prs-gh").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().on_click(() => this.openUrl(pr.url)).child("GitHub").child(ico("external-link", 12))))))
+          .when(Boolean(pr), (e) => e.child(h_flex().id("prs-gh").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().on_click(() => this.openUrl(pr.url)).child("GitHub").child(ico("external-link", 12))))
+          // The same refresh as the list header: the rows, then this pull request. A click while it loads does nothing.
+          .child(h_flex().id("prs-detail-refresh").gap(4).items_center().text_size(12).text_color(t.muted)
+            .tooltip(this.loading ? "Loading…" : this.at ? `Updated ${ago(this.at)}` : "Refresh")
+            .when(!this.loading, (x) => x.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refresh(cx)))
+            .child("Refresh").child(ico(this.loading ? "spinner" : "refresh-cw", 12)))))
       .child(head)
       .when(Boolean(pr), (e) => e.child(h_flex().flex_none().px(10).gap(2).border_b(1).border_color(t.border)
         .child(this.subTab(t, "overview", "Overview", null))
@@ -479,8 +433,6 @@ export default class Prs extends View {
       .child(body)
       .child(h_flex().h(44).flex_none().px(12).gap(8).items_center().justify_end().border_t(1).border_color(t.border)
         .when(Boolean(this.busy), (e) => e.child(div().flex_1().text_size(11.5).text_color(t.working).child(`${this.busy}…`)))
-        .when(canPush, (e) => e.child(this.button(t, "prs-push", l.ahead === null ? "Push" : `Push ${l.ahead}`, (cx) => this.push(cx, item, l))))
-        .when(canCreate, (e) => e.child(this.button(t, "prs-create", "Create PR", (cx) => this.createPr(cx, item, l), true)))
         .when(canSend, (e) => e.child(div().id("prs-chat-tip").tooltip("Collects the failed checks and open review threads, and opens the run chat with them. You pick what to fix there.")
           .child(this.button(t, "prs-chat", "Send to chat", (cx) => this.sendToChat(cx, pr, l), true)))));
   }
@@ -685,8 +637,8 @@ export default class Prs extends View {
         .on_click(() => this.openUrl(a.url)).child("View details")));
   }
 
-  // Progress, only before a PR: the push and the draft PR to come. A clicked Push or Create PR shows as its step
-  // (the command, the result, the error, the full output on hover).
+  // Progress, only before a PR: the push and the draft PR to come. Forge does both at the end of a round, so the
+  // steps only show the state.
   steps(t, body, steps) {
     body.when(steps.length > 0, (e) => e.child(div().pt(6).text_size(11.5).text_color(t.dim).child("Progress"))
       .children(steps.map((st, i) => h_flex().id(`step-${i}`).gap(8).items_center().child(this.stepIcon(t, st.status))
