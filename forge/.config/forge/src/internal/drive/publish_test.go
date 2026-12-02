@@ -99,18 +99,23 @@ func TestPublishPushesAndOpensDraftPR(t *testing.T) {
 	}
 }
 
-// TestPublishReplacesTextOfOpenPR checks the publish of a repo whose branch has an open pull request: no new
-// pull request, and the title and the body are replaced.
-func TestPublishReplacesTextOfOpenPR(t *testing.T) {
-	e, gh, _ := publishEnv(t)
+// TestPublishLeavesOpenPRAsItIs checks the publish of a repo whose branch has an open pull request: the commit
+// is on origin, no new pull request is made, and the open one keeps its title and its body.
+func TestPublishLeavesOpenPRAsItIs(t *testing.T) {
+	e, gh, origin := publishEnv(t)
 	gh.open = `[{"number":7,"url":"https://github.com/o/app/pull/7"}]`
 	e.toPublish()
 	if gh.called("create") != nil {
 		t.Fatal("gh pr create ran for a branch with an open pull request")
 	}
-	edit := strings.Join(gh.called("edit"), " ")
-	if !strings.Contains(edit, "pr edit 7 --title fix: add the row --body-file") {
-		t.Fatalf("gh pr edit = %q", edit)
+	if edit := gh.called("edit"); edit != nil {
+		t.Fatalf("gh pr edit ran for an open pull request: %q", edit)
+	}
+	if got, want := gitOut(t, origin, "rev-parse", "refs/heads/fix/INT-1"), gitOut(t, e.run.Worktree, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("origin has %s, want the HEAD %s", got, want)
+	}
+	if got := e.node("publish-app").Summary; !strings.Contains(got, "stays as it is: https://github.com/o/app/pull/7") {
+		t.Fatalf("publish summary = %q", got)
 	}
 }
 

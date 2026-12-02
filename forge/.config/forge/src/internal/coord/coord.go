@@ -625,9 +625,13 @@ const setupRules = `Task: choose the setup command. Setup gets a new git worktre
 `
 
 // testRules tell the coordinator how to choose the test command.
-const testRules = `Task: choose the test command. It runs the tests of the code that the changed files touch, the same way the CI of the repo runs them.
-- Prefer the test script of the repo or the test step of its CI.
-- Test only the packages or folders of the changed files when the tool allows it, for example go test ./packages/ga4/...
+const testRules = `Task: choose the test command. It runs only the tests of the changed files, with the test tool that the CI of the repo uses.
+- Use the test tool of the repo: its test script or the test step of its CI.
+- Run only the tests of the changed files. Never run the tests of the whole repo when the tool can run fewer.
+  - A tool that finds the tests of a file: give it the changed files, for example jest --findRelatedTests <changed files> --passWithNoTests, or vitest related --run <changed files>.
+  - A tool that tests by package: name only the packages of the changed files, for example go test ./packages/ga4/...
+  - Any other tool: name the test files that cover the changed files, not their folders.
+- Leave out a changed file that is deleted. Put a path with a space or a bracket in single quotes.
 - Name only packages that build in a new worktree after the setup.
 - Answer none when the repo has no tests.
 

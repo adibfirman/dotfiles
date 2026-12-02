@@ -183,9 +183,9 @@ type publishStep struct {
 }
 
 // publishRepo pushes the branch of a repo and makes its pull request match the round. It pushes HEAD to origin.
-// With no open pull request for the branch, it opens a draft one. With an open one, it replaces the title and
-// the body, but only when this round wrote a pull request text for the repo. It returns the summary of what it
-// did, or the step that failed.
+// With no open pull request for the branch, it opens a draft one, with the pull request text of the round. An
+// open pull request is never changed: its title and its body can hold the edits of the user. It returns the
+// summary of what it did, or the step that failed.
 func publishRepo(run store.Run, d *Deps, r store.Round, rp store.Repo) (string, *publishStep) {
 	fail := func(command string, err error) (string, *publishStep) {
 		return "", &publishStep{command: command, err: err}
@@ -217,6 +217,9 @@ func publishRepo(run store.Run, d *Deps, r store.Round, rp store.Repo) (string, 
 	if err := json.Unmarshal([]byte(out), &open); err != nil {
 		return fail("gh "+strings.Join(listArgs, " "), fmt.Errorf("the answer is not JSON: %w", err))
 	}
+	if len(open) > 0 {
+		return fmt.Sprintf("pushed to %s. The pull request stays as it is: %s", branch, open[0].URL), nil
+	}
 	// The pull request text of the round describes the commit of the round. With no commit, it is not used.
 	title, body, hasText := "", "", false
 	if committed {
@@ -229,16 +232,6 @@ func publishRepo(run store.Run, d *Deps, r store.Round, rp store.Repo) (string, 
 		if err := writeText(bodyPath, body); err != nil {
 			return fail("write "+bodyPath, err)
 		}
-	}
-	if len(open) > 0 {
-		if !hasText {
-			return fmt.Sprintf("pushed to %s. The pull request stays as it is: %s", branch, open[0].URL), nil
-		}
-		args := []string{"pr", "edit", fmt.Sprint(open[0].Number), "--title", title, "--body-file", bodyPath}
-		if _, err := d.gh(rp.Worktree, args...); err != nil {
-			return fail("gh "+strings.Join(args, " "), err)
-		}
-		return fmt.Sprintf("pushed to %s, and the pull request has the new text: %s", branch, open[0].URL), nil
 	}
 	args := []string{"pr", "create", "--draft", "--base", strings.TrimPrefix(firstNonEmpty(rp.Base, "main"), "origin/"), "--head", branch}
 	if hasText {

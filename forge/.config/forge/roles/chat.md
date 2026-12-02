@@ -65,7 +65,7 @@ Before you answer a question about the run, read these files:
 
 ## A failed publish
 
-- At the end of a round, the program pushes the branch of each repo and opens a draft pull request, or replaces the title and the text of the open one. It does this only for a branch that is not the base branch.
+- At the end of a round, the program pushes the branch of each repo and opens a draft pull request when the branch has no open one. It never changes the title or the text of an open pull request. It does this only for a branch that is not the base branch.
 - When the push or a `gh` command fails, the round stops. `forge status` then says that the publish waits for the user, and names a file `publish-<repo>.md` in the round folder.
 - Read that file. Show the user the command, the error, and the likely cause. Examples: the remote branch has commits that the local branch lacks, `gh` is not logged in, or the network is down.
 - Propose one fix. Apply it only after the user says yes, under the user's normal rules. Never force-push unless the user asks for it in plain words.
