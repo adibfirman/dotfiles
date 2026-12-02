@@ -122,12 +122,3 @@ test("R155 releaseOpen: a normal finish frees the slot", () => {
   assert.equal(claimOpen(freed, 1001).go, true);
 });
 
-
-test("runWindowLayout: a hidden panel leaves only the chat block, and tells the bar", () => {
-  const shown = runWindowLayout({ f, tb: "pr", term: "t7", title: "T" });
-  assert.equal(shown.children[1].children.length, 2);
-  assert.equal("panelHidden" in shown.children[0].content.props, false);
-  const hidden = runWindowLayout({ f, tb: "pr", term: "t7", title: "T", hidden: true });
-  assert.deepEqual(hidden.children[1].children.map((c) => c.content), [{ terminal: "t7" }]);
-  assert.equal(hidden.children[0].content.props.panelHidden, true);
-});

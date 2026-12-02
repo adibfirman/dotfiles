@@ -95,9 +95,7 @@ async function openRunWindowNow(job, gen) {
   if (!isCurrentOpen(slot, gen)) return;
   // A round click or a tab click made during the wait is kept: read the window again.
   ({ tb, round } = openState(shared("forge.window"), f.dir, job.tab));
-  // The hide button of the run window (forge-window) keeps its choice per run in shared "forge.panelHidden".
-  const hidden = shared("forge.panelHidden")?.[f.dir] === true;
-  const win = runWindowLayout({ f, tb, term, title, hidden });
+  const win = runWindowLayout({ f, tb, term, title });
   // Herdr replaces a window with the same key in its place, so a chat change needs no close first.
   const id = openOverlay({ kind: "window", key: "forge-run-window", width: 0.9, height: 0.88, layout: win });
   setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round });

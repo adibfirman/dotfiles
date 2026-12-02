@@ -23,7 +23,6 @@ import Prs from "./prs/main.js";
 import { busyLive } from "./prs/model.js";
 import Refs from "./forge-refs/main.js";
 import { tabClick, tabName, rightChange } from "./tabs.js";
-import { PANEL_HIDDEN, toggledPanel } from "./panel.js";
 import { chatLabel } from "./chat.js";
 import { keptStatus, statusSlot } from "./status.js";
 
@@ -52,14 +51,6 @@ const shownRound = (p) => {
 function patchWindow(p, patch) {
   const win = shared("forge.window");
   if (win?.run === p.run) setShared("forge.window", { ...win, ...patch });
-}
-
-// Hides or shows the right panel of this run's window. The choice is kept per run. forge-runs builds the layout, so
-// it gets a request in shared "forge.open": it opens the window again in its place, with the same tab.
-function togglePanel(p) {
-  setShared(PANEL_HIDDEN, toggledPanel(shared(PANEL_HIDDEN), p.run));
-  const win = shared("forge.window");
-  setShared("forge.open", { dir: p.run, tab: win?.run === p.run ? win.tab ?? "graph" : "graph", at: Date.now() });
 }
 
 // The arrow head of an edge that ends at `end` and comes from `before` (screen px). The line stops at `stop`.
@@ -318,13 +309,6 @@ export default class ForgeWindow extends View {
       .child(label);
   }
 
-  // A square button with one icon and a tooltip, as the close button of the bar.
-  iconButton(t, id, icon, tip, onClick) {
-    return div().id(id).flex_none().w(26).h(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
-      .on_click(() => onClick()).child(ico(icon, 15));
-  }
-
   note(t, text) {
     return div().size_full().flex().items_center().justify_center().p(20).text_color(t.dim).child(text);
   }
@@ -370,8 +354,6 @@ export default class ForgeWindow extends View {
       .child(div().flex_none().px(7).py(1).rounded(10).text_size(11).bg(alpha(color, 0.16)).text_color(color).tooltip(this.error ?? (reason || words)).child(words))
       .when(Boolean(second), (e) => e.child(second))
       .when(st?.status === "stopped" && !stale && !st.run?.old, (e) => e.child(this.button(t, "fw-resume", "Resume", (cx) => this.resume(cx), true)))
-      // The right panel is hidden: the button that brings it back is here, because the tabs row is gone with it.
-      .when(p.panelHidden === true, (e) => e.child(this.iconButton(t, "fw-panel-show", "panel-right-open", "Show panel", () => togglePanel(p))))
       .child(div().id("fw-close").flex_none().w(26).h(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close the window (ctrl-s esc)")
         // Closed by you: the sidebar stops reopening it. cmd-escape can bring it back.
@@ -422,9 +404,7 @@ export default class ForgeWindow extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(item("fw-tab-graph", "Graph", "graph"))
       .child(item("fw-tab-pr", "Pull request", "pr"))
-      .child(item("fw-tab-refs", "References", "refs"))
-      .child(div().flex_1())
-      .child(this.iconButton(t, "fw-panel-hide", "panel-right-close", "Hide panel", () => togglePanel(p)));
+      .child(item("fw-tab-refs", "References", "refs"));
   }
 
   // The round button, floating at the top left of the graph (it stays put when the graph is panned or zoomed). It
