@@ -198,7 +198,7 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, message 
 		Cwd:      cwd,
 		Label:    run.ID + "/chat",
 		Detached: true,
-		Argv:     argv,
+		Argv:     loginShellArgv(e.env("SHELL"), argv),
 	})
 	if err != nil {
 		return "", refusef("start the chat: %v", err)
@@ -211,6 +211,17 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, message 
 	// stays on the terminal, where the user sees it.
 	agent.New(e.Hc).AcceptTrust(terminal, dirs)
 	return terminal, nil
+}
+
+// loginShellArgv returns argv started by the user's login shell, as an interactive shell. So the program gets the
+// values of the user's shell files, for example the secrets that an MCP server of the registry reads from the
+// environment. The shell replaces itself with the program. The arguments are passed as they are: the shell
+// reads no argument as code, and it uses no alias.
+func loginShellArgv(shell string, argv []string) []string {
+	if shell == "" {
+		shell = "/bin/zsh"
+	}
+	return append([]string{shell, "-ilc", `exec "$@"`, "forge-chat"}, argv...)
 }
 
 // chatPrompt returns the chat prompt: the role text, then the paths of this run and the status now.

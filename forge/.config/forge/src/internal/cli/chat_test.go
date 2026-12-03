@@ -94,10 +94,11 @@ func TestChatStartsTerminalInWorktree(t *testing.T) {
 	if opts.Name != chatName(run) || opts.Cwd != run.Worktree || opts.Label != run.ID+"/chat" || !opts.Detached {
 		t.Fatalf("run options = %+v, want name %q, cwd %q, label %q, detached", opts, chatName(run), run.Worktree, run.ID+"/chat")
 	}
-	argv := opts.Argv
-	if argv[0] != "claude" {
-		t.Fatalf("argv[0] = %q, want claude", argv[0])
+	// The login shell starts claude, so that claude has the values of the user's shell files.
+	if want := []string{"/bin/zsh", "-ilc", `exec "$@"`, "forge-chat", "claude"}; !slices.Equal(opts.Argv[:min(5, len(opts.Argv))], want) {
+		t.Fatalf("argv starts with %q, want %q", opts.Argv[:min(5, len(opts.Argv))], want)
 	}
+	argv := opts.Argv[4:]
 	for _, banned := range []string{"--permission-mode", "--disallowedTools"} {
 		if slices.Contains(argv, banned) {
 			t.Fatalf("argv has %s: the chat is not a forge agent", banned)
