@@ -54,9 +54,11 @@ type RepoCmd struct {
 }
 
 // ReviewRepo is a repo under review, with its uncommitted changed files.
+// ConformTests lists the conformance tests of the repo. Git ignores them, so they are not in ChangedFiles.
 type ReviewRepo struct {
 	RepoRef
 	ChangedFiles []string
+	ConformTests []string
 }
 
 // TestResult is the outcome of the test run of a round.
@@ -429,9 +431,10 @@ func writeTables(b *strings.Builder, tables []TableRef, noTable []string) {
 		for _, t := range tables {
 			fmt.Fprintf(b, "- %s (source: %s): %s, %d rows\n", t.Def, t.Source, t.Path, t.Rows)
 		}
+		b.WriteString("A table file stays in the run folder. No copy of it goes into a repo. A test reads it at `$FORGE_RUN/laws/tables/<def>.json`: the program sets the variable `FORGE_RUN` to the run folder for each test run.\n")
 		b.WriteString("For each table, the plan needs two things:\n")
-		b.WriteString("- One line under `## Conformance`, at the end of the plan: `- <def> | <repo> | <path of the table file in the repo> | <path of the test file in the repo>`. The table file is a `.json` file next to the tests of that code. The program writes it. No task edits it.\n")
-		b.WriteString("- One task that names both paths in `Files:`. The task writes the test in the test framework of the repo. The test reads the table file, calls the real code of the operation for each row, and compares the result with the row.\n")
+		b.WriteString("- One line under `## Conformance`, at the end of the plan: `- <def> | <repo> | <path of the test file in the repo>`. The file name of the test has the word `forgeconf`, for example `cancel_forgeconf_test.go` or `cancel.forgeconf.test.ts`. Git ignores such a file, so it is in no commit.\n")
+		b.WriteString("- One task that names the test path in `Files:`. The task writes the test in the test framework of the repo. The test reads the table file, calls the real code of the operation for each row, and compares the result with the row. The test file holds no other test.\n")
 	}
 	if len(noTable) > 0 {
 		b.WriteString("\n## Operations of the model with no table\n")
@@ -513,6 +516,12 @@ func Review(in ReviewInput) string {
 		b.WriteString("  Changed files of the round (uncommitted; some can be new and not tracked by git, so `git diff` does not show them: read those files in full):\n")
 		for _, f := range r.ChangedFiles {
 			fmt.Fprintf(&b, "  %s\n", f)
+		}
+		if len(r.ConformTests) > 0 {
+			b.WriteString("  Conformance tests of the round (git ignores them, so they are in no diff and in no commit: read each one in full, and check it as the role file says):\n")
+			for _, f := range r.ConformTests {
+				fmt.Fprintf(&b, "  %s\n", f)
+			}
 		}
 	}
 	fmt.Fprintf(&b, "\nSpec: %s\n", in.SpecPath)

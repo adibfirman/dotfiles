@@ -354,24 +354,25 @@ func TestStepsForYou(t *testing.T) {
 	}
 }
 
-// TestParsePlanConformance checks the lines under ## Conformance: a good line gives its 4 fields, a line with
-// another number of fields is a problem, and the section is not part of the last task.
+// TestParsePlanConformance checks the lines under ## Conformance: a good line gives its 3 fields, a line with
+// another number of fields is a problem, and the section is not part of the last task. A line of the old shape,
+// with the path of a table file in the repo, is such a problem.
 func TestParsePlanConformance(t *testing.T) {
 	const tasksText = "## Tasks\n### T1: Add the test\nRepo: app\nFiles: a.go\nSteps:\n1. x\n\n"
-	plan, problems := ParsePlan(tasksText + "## Conformance\n- cancel | app | `testdata/cancel.json` | order_conformance_test.go\n")
+	plan, problems := ParsePlan(tasksText + "## Conformance\n- cancel | app | `order_forgeconf_test.go`\n")
 	if len(problems) != 0 {
 		t.Fatalf("problems = %v, want none", problems)
 	}
-	want := ConformLine{Def: "cancel", Repo: "app", Fixture: "testdata/cancel.json", Test: "order_conformance_test.go"}
+	want := ConformLine{Def: "cancel", Repo: "app", Test: "order_forgeconf_test.go"}
 	if len(plan.Conformance) != 1 || plan.Conformance[0] != want {
 		t.Fatalf("conformance = %+v, want %+v", plan.Conformance, want)
 	}
 	if len(plan.Tasks) != 1 || !strings.Contains(plan.Tasks[0].Body, "1. x") || strings.Contains(plan.Tasks[0].Body, "Conformance") {
 		t.Fatalf("tasks = %+v, want one task with its steps and without the conformance section", plan.Tasks)
 	}
-	_, problems = ParsePlan(tasksText + "## Conformance\n- cancel | app | testdata/cancel.json\n")
-	if len(problems) != 1 || !strings.Contains(problems[0], "bad line under Conformance") {
-		t.Fatalf("problems = %v, want one bad line", problems)
+	plan, problems = ParsePlan(tasksText + "## Conformance\n- cancel | app | testdata/cancel.json | order_conformance_test.go\n")
+	if len(problems) != 1 || !strings.Contains(problems[0], "bad line under Conformance") || len(plan.Conformance) != 0 {
+		t.Fatalf("a line of the old shape gives %v and %+v, want one bad line and no conformance line", problems, plan.Conformance)
 	}
 	plan, problems = ParsePlan(tasksText + "## Conformance\n- none\n")
 	if len(problems) != 0 || len(plan.Conformance) != 0 {

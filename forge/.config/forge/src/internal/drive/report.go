@@ -26,7 +26,7 @@ func testsPath(run store.Run, n int) string {
 // runTests runs the test command of each repo with changes and saves tests.json.
 // A failed run adds the fix-tests node, and the tests wait for that fix.
 func runTests(run *store.Run, d *Deps, r *store.Round) error {
-	// At each test run the tables, the table files in the repos, and the conformance tests are the ones of the program.
+	// At each test run the tables and the conformance tests are the ones of the program.
 	if err := prepareConformance(run, d, r); err != nil {
 		return err
 	}
@@ -50,14 +50,22 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 		// with the plan line as a hint, and the program checks it.
 		cmd := gitx.ConfigTestCommand(run.Main, name)
 		if cmd == "" {
+			// Git ignores a conformance test, so it is not in the list of changed files. The program adds it, and
+			// the test command runs it too.
+			changed, _ := gitx.Dirty(rp.Worktree)
+			hidden, err := repoConformTests(*run, r.N, name)
+			if err != nil {
+				return err
+			}
 			var reason string
-			cmd, reason = testCommandFor(*run, d, r.N, *rp, strings.TrimSpace(plan.TestCommands[name]))
+			cmd, reason = testCommandFor(*run, d, r.N, *rp, strings.TrimSpace(plan.TestCommands[name]), append(changed, hidden...))
 			if cmd == "" {
 				recs[name] = testRecord{Reason: reason}
 				continue
 			}
 		}
-		ok, err := gitx.RunTests(rp.Worktree, cmd, d.AgentPath, run.TestsPath(r.N, name), d.timeout())
+		// The test run gets the run folder as FORGE_RUN: a conformance test reads its table from there.
+		ok, err := gitx.RunTests(rp.Worktree, cmd, d.AgentPath, run.TestsPath(r.N, name), d.timeout(), "FORGE_RUN="+run.Dir)
 		if err != nil {
 			return err
 		}

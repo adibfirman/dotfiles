@@ -2,11 +2,16 @@ package drive
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"forge/internal/bendx"
+	"forge/internal/store"
 )
 
 // conformModel has the operation cancel, with one enum parameter, and the operation add_fee, with a number
@@ -17,8 +22,18 @@ const conformModel = "type Status is Data:\n  Pending{}\n  Cancelled{}\n\ndef dr
 // names no values for add_fee, so add_fee gets no table.
 const conformMap = "## Defs\n- draft_keeps | model\n- cancel | R1\n- add_fee | R2\n\n## States\n- Status.Pending | R1\n- Status.Cancelled | R1\n\n## Left out\n"
 
-// conformPlan is a plan with the conformance line of cancel, and with the table file and the test file in its task.
-const conformPlan = "## Tasks\n### T1: Add the row\nRepo: app\nFiles: x.txt, testdata/cancel.json, cancel_test.txt\nSteps:\n1. Write x.txt\nTests: R1\n\n## Conformance\n- cancel | app | testdata/cancel.json | cancel_test.txt\n"
+// conformTestFile is the conformance test of cancel in the plan of the tests. Its folder has no other file, so the
+// tests can see that the program also deletes the folder.
+const conformTestFile = "checks/cancel_forgeconf_test.txt"
+
+// conformPlan is a plan with the conformance line of cancel, and with the test file in its task.
+const conformPlan = "## Tasks\n### T1: Add the row\nRepo: app\nFiles: x.txt, " + conformTestFile + "\nSteps:\n1. Write x.txt\nTests: R1\n\n## Conformance\n- cancel | app | " + conformTestFile + "\n"
+
+// conformTestText is the conformance test that the code agent of the tests writes.
+const conformTestText = "the test of the code task\n"
+
+// reviewPass is a review output that passes, for a run with no law.
+const reviewPass = "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n"
 
 // fakeRows makes the driver use fixed rows for the table of cancel, with no Bend and no node. It returns the list
 // of the defs that the program asked for at the last build.
@@ -34,6 +49,12 @@ func (e *env) fakeRows() *[]bendx.TableDef {
 	return asked
 }
 
+// hideConformTests gives the repo of the test the ignore line for the conformance tests. On a real machine, the
+// user ignore file of git has this line.
+func (e *env) hideConformTests() {
+	writeTo(e.t, filepath.Join(e.run.Main, ".git", "info", "exclude"), "*forgeconf*\n")
+}
+
 // toPlanWithTable runs round 1 with no law up to the running plan node, with the model that has the operation cancel.
 func (e *env) toPlanWithTable() {
 	e.t.Helper()
@@ -45,6 +66,104 @@ func (e *env) toPlanWithTable() {
 	e.writeLaws(noLawsText)
 	e.out("laws", "STATUS: done\n")
 	e.tick()
+}
+
+// toCodeWithTable runs round 1 up to the running code node of T1, with the given plan and the table of cancel.
+func (e *env) toCodeWithTable(plan string) {
+	e.t.Helper()
+	e.fakeRows()
+	e.hideConformTests()
+	e.toPlanWithTable()
+	writeTo(e.t, e.run.PlanPath(e.latest().N), plan)
+	e.out("plan", "SUMMARY: plan written\nSTATUS: done\n")
+	e.tick()
+}
+
+// codeDoneWithTest writes the code and the conformance test of T1, as the code agent does, and ends the code node.
+func (e *env) codeDoneWithTest() {
+	e.t.Helper()
+	e.writeCode()
+	writeTo(e.t, e.conformTest(), conformTestText)
+	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
+	e.tick()
+}
+
+// conformTest returns the path of the conformance test in the worktree.
+func (e *env) conformTest() string {
+	return filepath.Join(e.run.Worktree, filepath.FromSlash(conformTestFile))
+}
+
+// conformCopy returns the path of the copy of the conformance test in the run folder.
+func (e *env) conformCopy() string {
+	return conformCopyPath(e.run, "app", conformTestFile)
+}
+
+// finishWithTable runs round 1 to its end with the conformance plan: the code and the test are committed work of
+// the round, and the round is done.
+func (e *env) finishWithTable() {
+	e.t.Helper()
+	e.toCodeWithTable(conformPlan)
+	e.codeDoneWithTest()
+	e.out("review", reviewPass)
+	e.tick()
+	e.commitAll()
+	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
+	e.tick()
+	if r := e.latest(); r.Status != store.RoundDone {
+		e.t.Fatalf("round 1 = %s %q, want done", r.Status, r.StopReason)
+	}
+}
+
+// toPlanOfRoundTwoWithTable finishes round 1 with the conformance plan, sends a follow-up, and runs round 2 from
+// explore to the done plan node, with the same plan. before runs between the two rounds.
+func (e *env) toPlanOfRoundTwoWithTable(before func()) {
+	e.t.Helper()
+	e.config("true")
+	e.finishWithTable()
+	before()
+	if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also add the name", Start: "explore"}); err != nil {
+		e.t.Fatal(err)
+	}
+	e.tick()
+	e.tick()
+	writeTo(e.t, e.run.QuestionsPath(1), questionsNoFacts)
+	e.out("questions", "SUMMARY: questions listed\nSTATUS: done\n")
+	e.tick()
+	e.out("explore", "SUMMARY: spec read\nSTATUS: done\n")
+	e.tick()
+	e.modelDoneWith(conformModel, conformMap)
+	e.writeLaws(noLawsText)
+	e.out("laws", "SUMMARY: laws written\nSTATUS: done\n")
+	e.tick()
+	writeTo(e.t, e.run.PlanPath(2), conformPlan)
+	e.out("plan", "SUMMARY: plan written\nSTATUS: done\n")
+	e.tick()
+}
+
+// worktreeFiles returns each file and folder of the worktree, with the path from its root. It leaves out the
+// folders .git and .forge.
+func (e *env) worktreeFiles() []string {
+	e.t.Helper()
+	var out []string
+	err := filepath.WalkDir(e.run.Worktree, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(e.run.Worktree, p)
+		if rel == "." {
+			return nil
+		}
+		if d.IsDir() && (rel == ".git" || rel == ".forge") {
+			return filepath.SkipDir
+		}
+		out = append(out, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // TestThePlanTaskNamesTheConformanceTable checks that the program builds a table only for an operation with a
@@ -77,62 +196,318 @@ func TestThePlanTaskNamesTheConformanceTable(t *testing.T) {
 // TestAPlanWithNoConformanceLineFailsItsTry checks that a plan with no line for a table is a failed try.
 func TestAPlanWithNoConformanceLineFailsItsTry(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.fakeRows()
-	e.toPlanWithTable()
-	writeTo(t, e.run.PlanPath(e.latest().N), planText)
-	e.out("plan", "SUMMARY: plan written\nSTATUS: done\n")
-	e.tick()
+	e.toCodeWithTable(planText)
 	if got := e.node("plan").LastError; !strings.Contains(got, "the plan has 0 lines under ## Conformance for the table of cancel") {
 		t.Fatalf("plan last error = %q, want the missing conformance line", got)
 	}
 }
 
-// TestTheProgramWritesTheTableAndGuardsTheConformanceTest checks that the table file goes into the repo when the
-// plan is done, and that a fix for failing tests can change neither the table file nor the conformance test: the
-// program puts both back before the tests run again.
-func TestTheProgramWritesTheTableAndGuardsTheConformanceTest(t *testing.T) {
-	e := newEnv(t, "auto")
-	e.fakeRows()
-	e.config("exit 1")
-	e.toPlanWithTable()
-	writeTo(t, e.run.PlanPath(e.latest().N), conformPlan)
-	e.out("plan", "SUMMARY: plan written\nSTATUS: done\n")
-	e.tick()
-	fixture := filepath.Join(e.run.Worktree, "testdata", "cancel.json")
-	table := readFile(t, tablePath(e.run, "cancel"))
-	if got := readFile(t, fixture); got != table {
-		t.Fatalf("the table file in the repo differs from the table of the program:\n%s", got)
-	}
+// TestAPlanWithAConformanceTestThatGitCanSeeFailsItsTry checks the two guards that keep a conformance test out of
+// the commits of a repo: the file name must have the word forgeconf, and git must ignore the path.
+func TestAPlanWithAConformanceTestThatGitCanSeeFailsItsTry(t *testing.T) {
+	// The ignore file of the user of this machine must not hide the path of the second case.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Run("a file name with no forgeconf", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.toCodeWithTable(strings.ReplaceAll(conformPlan, conformTestFile, "checks/cancel_test.txt"))
+		if got := e.node("plan").LastError; !strings.Contains(got, "must have the word forgeconf") {
+			t.Fatalf("plan last error = %q, want the missing word forgeconf", got)
+		}
+	})
+	t.Run("a path that git does not ignore", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.fakeRows()
+		e.toPlanWithTable()
+		writeTo(t, e.run.PlanPath(e.latest().N), conformPlan)
+		e.out("plan", "SUMMARY: plan written\nSTATUS: done\n")
+		e.tick()
+		if got := e.node("plan").LastError; !strings.Contains(got, "git does not ignore the test file "+conformTestFile) {
+			t.Fatalf("plan last error = %q, want the path that git does not ignore", got)
+		}
+	})
+}
 
-	test := filepath.Join(e.run.Worktree, "cancel_test.txt")
+// TestACodeNodeThatWritesNoConformanceTestFailsItsTry checks that the code node of a conformance task is a failed
+// try when the test is not at the path of the plan: the program has nothing to guard then.
+func TestACodeNodeThatWritesNoConformanceTestFailsItsTry(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toCodeWithTable(conformPlan)
 	e.writeCode()
-	writeTo(t, test, "the test of the code task\n")
+	writeTo(t, filepath.Join(e.run.Worktree, "other", "cancel_forgeconf_test.txt"), conformTestText)
 	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
 	e.tick()
+	if got := e.node("code-t1").LastError; !strings.Contains(got, "the conformance test is missing at the path of the plan: "+conformTestFile) {
+		t.Fatalf("code-t1 last error = %q, want the missing conformance test", got)
+	}
+}
+
+// TestTheProgramGuardsTheConformanceTestAndKeepsItOutOfTheRepo follows one conformance test through a round. No
+// table file goes into the repo. A fix for failing tests cannot change the test: the program puts it back before
+// the tests run again. The review gets the test in its own list. When the review is done, the test leaves the
+// worktree, so the commit node does not see it, and the run folder keeps the copy.
+func TestTheProgramGuardsTheConformanceTestAndKeepsItOutOfTheRepo(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("exit 1")
+	e.toCodeWithTable(conformPlan)
+	if got := e.worktreeFiles(); !slices.Equal(got, []string{".gitignore", "README.md"}) {
+		t.Fatalf("the worktree has %v after the plan, want no file of the program", got)
+	}
+
+	e.codeDoneWithTest()
 	if last := e.ag.starts[len(e.ag.starts)-1]; last.Node != "fix-tests" {
 		t.Fatalf("last start = %s, want fix-tests after the failed test run", last.Node)
 	}
+	if got := readFile(t, e.conformCopy()); got != conformTestText {
+		t.Fatalf("the copy in the run folder = %q, want the test of the code task", got)
+	}
 
-	// The fix agent changes the conformance test and the table file, so that the tests pass.
-	writeTo(t, test, "a test that always passes\n")
-	writeTo(t, fixture, "{}\n")
+	// The fix agent changes the conformance test, so that the tests pass.
+	writeTo(t, e.conformTest(), "a test that always passes\n")
 	e.config("true")
 	e.out("fix-tests", "SUMMARY: fixed\nSTATUS: done\n")
 	e.tick()
-	if got := readFile(t, test); got != "the test of the code task\n" {
+	if got := readFile(t, e.conformTest()); got != conformTestText {
 		t.Fatalf("the conformance test = %q, want the test of the code task: the program puts it back", got)
-	}
-	if got := readFile(t, fixture); got != table {
-		t.Fatalf("the table file in the repo was not written again:\n%s", got)
 	}
 	found := false
 	for _, l := range e.logLines("notice") {
-		if l.Node == "tests" && strings.Contains(l.Text, "the conformance test cancel_test.txt changed after its task") {
+		if l.Node == "tests" && strings.Contains(l.Text, "the conformance test "+conformTestFile+" changed after its task") {
 			found = true
 		}
 	}
 	if !found {
 		t.Fatalf("the notice that the program put the conformance test back is missing")
+	}
+
+	review := e.lastStart("review").Task
+	if !strings.Contains(review, "Conformance tests of the round") || strings.Count(review, conformTestFile) != 1 {
+		t.Fatalf("the review task must name the conformance test one time, in its own list:\n%s", review)
+	}
+
+	e.out("review", reviewPass)
+	e.tick()
+	if got := e.worktreeFiles(); !slices.Equal(got, []string{".gitignore", "README.md", "x.txt"}) {
+		t.Fatalf("the worktree has %v after the review, want only the code of the round", got)
+	}
+	if got := readFile(t, e.conformCopy()); got != conformTestText {
+		t.Fatalf("the copy in the run folder = %q after the review, want the test of the code task", got)
+	}
+	if commit := e.lastStart("commit-app").Task; strings.Contains(commit, "forgeconf") || !strings.Contains(commit, "x.txt") {
+		t.Fatalf("the commit task must name x.txt and no conformance test:\n%s", commit)
+	}
+}
+
+// TestTheTestRunGetsTheConformanceTestAndTheRunFolder checks the two things that a hidden conformance test needs
+// from the test run: the question for the test command names the test with the changed files, and the command
+// gets the run folder as FORGE_RUN, where the table is.
+func TestTheTestRunGetsTheConformanceTestAndTheRunFolder(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toCodeWithTable(conformPlan + "\n## Test commands\n- app: test -f \"$FORGE_RUN/laws/tables/cancel.json\"\n")
+	e.codeDoneWithTest()
+	var changed []string
+	for _, in := range e.co.commandInputs {
+		if in.Kind == "test" {
+			changed = in.Changed
+		}
+	}
+	if !slices.Contains(changed, conformTestFile) || !slices.Contains(changed, "x.txt") {
+		t.Fatalf("the test command question has the changed files %v, want x.txt and %s", changed, conformTestFile)
+	}
+	if last := e.ag.starts[len(e.ag.starts)-1]; last.Node != "review" {
+		t.Fatalf("last start = %s, want review: the test command finds the table through FORGE_RUN\n%s", last.Node, readFile(t, e.run.TestsPath(1, "app")))
+	}
+}
+
+// TestAStoppedRoundLeavesNoConformanceTestAndTheNextNodePutsItBack checks that a stop takes the conformance test
+// out of the worktree, and that the next agent node of the resumed round gets it back from the run folder.
+func TestAStoppedRoundLeavesNoConformanceTestAndTheNextNodePutsItBack(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toCodeWithTable(conformPlan)
+	e.codeDoneWithTest()
+	if got := e.node("review").Status; got != store.NodeRunning {
+		t.Fatalf("review status = %s, want running", got)
+	}
+	if err := Stop(e.run, e.d, "stopped by the user"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.worktreeFiles(); !slices.Equal(got, []string{".gitignore", "README.md", "x.txt"}) {
+		t.Fatalf("the worktree has %v after the stop, want no conformance test", got)
+	}
+	if err := Resume(e.run); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	if got := e.node("review").Status; got != store.NodeRunning {
+		t.Fatalf("review status after the resume = %s, want running", got)
+	}
+	if got := readFile(t, e.conformTest()); got != conformTestText {
+		t.Fatalf("the conformance test = %q after the resume, want the test of the code task", got)
+	}
+}
+
+// TestAStopKeepsAConformanceTestThatHasNoCopy checks that the program deletes no test that it cannot put back: a
+// test that a stopped code agent wrote has no copy in the run folder yet, so it stays in the worktree.
+func TestAStopKeepsAConformanceTestThatHasNoCopy(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toCodeWithTable(conformPlan)
+	writeTo(t, e.conformTest(), "half of a test\n")
+	if err := Stop(e.run, e.d, "stopped by the user"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, e.conformTest()); got != "half of a test\n" {
+		t.Fatalf("the conformance test = %q after the stop, want the text of the stopped agent", got)
+	}
+}
+
+// TestAKeptTaskGetsItsConformanceTestFromTheRunFolder checks a follow-up round whose conformance task did not
+// change: no code agent runs for it, and the test comes back from the run folder, so the review can read it.
+func TestAKeptTaskGetsItsConformanceTestFromTheRunFolder(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toPlanOfRoundTwoWithTable(func() {})
+	if kept := e.node("code-t1"); kept.Status != store.NodeDone || !strings.Contains(kept.Summary, "kept from round 1") {
+		t.Fatalf("code-t1 = %s %q, want done and kept from round 1", kept.Status, kept.Summary)
+	}
+	if got := e.node("review").Status; got != store.NodeRunning {
+		t.Fatalf("review status = %s, want running", got)
+	}
+	if got := readFile(t, e.conformTest()); got != conformTestText {
+		t.Fatalf("the conformance test = %q in round 2, want the test from the run folder", got)
+	}
+}
+
+// TestAKeptTaskWithNoCopyOfItsConformanceTestRunsAgain checks that a conformance task is not kept when the run
+// folder has no copy of its test: then no test could run, so the code agent writes the test again.
+func TestAKeptTaskWithNoCopyOfItsConformanceTestRunsAgain(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toPlanOfRoundTwoWithTable(func() {
+		if err := os.Remove(e.conformCopy()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := e.node("code-t1"); got.Status != store.NodeRunning || got.Summary != "" {
+		t.Fatalf("code-t1 = %s %q, want running with no note: its conformance test has no copy", got.Status, got.Summary)
+	}
+}
+
+// TestConformRunsTheConformanceTestsOnTheCodeAsItIsNow checks forge conform after a finished round: it is refused
+// while the round runs, it puts the test and the table in place for the run, it reports a repo whose code no longer
+// matches, and it leaves no test in the worktree.
+func TestConformRunsTheConformanceTestsOnTheCodeAsItIsNow(t *testing.T) {
+	e := newEnv(t, "auto")
+	// The command passes only when the table, the conformance test, and the row of the code are all there.
+	e.config(`test -f "$FORGE_RUN/laws/tables/cancel.json" && test -f ` + conformTestFile + ` && grep -q row x.txt`)
+	e.toCodeWithTable(conformPlan)
+	if _, err := Conform(e.run, e.d); err == nil || !strings.Contains(err.Error(), "the round is running") {
+		t.Fatalf("Conform on a running round gives %v, want a refusal", err)
+	}
+	e.codeDoneWithTest()
+	e.out("review", reviewPass)
+	e.tick()
+	e.commitAll()
+	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
+	e.tick()
+
+	// A change by hand, for example a wrong fix of a rebase conflict, takes the row out of the code.
+	writeTo(t, filepath.Join(e.run.Worktree, "x.txt"), "broken\n")
+	results, err := Conform(e.run, e.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Repo != "app" || !results[0].Ran || results[0].OK || !slices.Equal(results[0].Tests, []string{conformTestFile}) {
+		t.Fatalf("results = %+v, want one failed run of repo app with its conformance test", results)
+	}
+	if fileExists(e.conformTest()) {
+		t.Fatalf("the conformance test is still in the worktree after forge conform")
+	}
+
+	writeTo(t, filepath.Join(e.run.Worktree, "x.txt"), "row\n")
+	results, err = Conform(e.run, e.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || !results[0].Ran || !results[0].OK {
+		t.Fatalf("results = %+v, want one passed run after the code has its row again", results)
+	}
+}
+
+// TestConformIsRefusedWhenItCannotKnowTheTests checks the two cases where forge conform would find no test to run,
+// and "the run has no conformance test" would be a wrong answer: the tables cannot be built, and the plan has a
+// conformance line of the old shape, with a table path.
+func TestConformIsRefusedWhenItCannotKnowTheTests(t *testing.T) {
+	t.Run("the tables cannot be built", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.config("true")
+		e.finishWithTable()
+		e.d.TableRows = func(string, []bendx.TableDef) (map[string][]bendx.Row, error) {
+			return nil, errors.New("node is not on the PATH")
+		}
+		results, err := Conform(e.run, e.d)
+		if err == nil || !strings.Contains(err.Error(), "the tables could not be built") || !strings.Contains(err.Error(), "node is not on the PATH") {
+			t.Fatalf("Conform = %+v, %v; want a refusal that names the build problem", results, err)
+		}
+		if fileExists(e.conformTest()) {
+			t.Fatalf("the conformance test is in the worktree after a refused forge conform")
+		}
+	})
+	t.Run("a conformance line of the old shape", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.config("true")
+		e.finishWithTable()
+		writeTo(t, e.run.PlanPath(1), strings.Replace(conformPlan, "- cancel | app | ", "- cancel | app | testdata/cancel.json | ", 1))
+		results, err := Conform(e.run, e.d)
+		if err == nil || !strings.Contains(err.Error(), "bad line under Conformance") {
+			t.Fatalf("Conform = %+v, %v; want a refusal that names the bad line", results, err)
+		}
+	})
+}
+
+// TestAStopGoesOnWhenAConformanceTestCannotBeDeleted checks that a problem with a conformance test never keeps a
+// round from its stop: the round is stopped, and the log says that the tests stay.
+func TestAStopGoesOnWhenAConformanceTestCannotBeDeleted(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toCodeWithTable(conformPlan)
+	e.codeDoneWithTest()
+	// A folder at the path of the test cannot be read as a file.
+	if err := os.Remove(e.conformTest()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(e.conformTest(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Stop(e.run, e.d, "stopped by the user"); err != nil {
+		t.Fatalf("Stop = %v, want a stopped round", err)
+	}
+	if got := e.latest().Status; got != store.RoundStopped {
+		t.Fatalf("round status = %s, want stopped", got)
+	}
+	found := false
+	for _, l := range e.logLines("notice") {
+		if strings.Contains(l.Text, "the conformance tests stay in the worktrees") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the notice that the conformance tests stay is missing")
+	}
+}
+
+// TestRemoveConformTestsDeletesATestWithNoCopy checks what forge remove needs: the run folder goes away, so each
+// conformance test leaves its worktree, also one that has no copy.
+func TestRemoveConformTestsDeletesATestWithNoCopy(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.toCodeWithTable(conformPlan)
+	writeTo(t, e.conformTest(), "half of a test\n")
+	if err := RemoveConformTests(e.run); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.worktreeFiles(); !slices.Equal(got, []string{".gitignore", "README.md"}) {
+		t.Fatalf("the worktree has %v, want no conformance test and no empty folder of it", got)
 	}
 }
 

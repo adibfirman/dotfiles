@@ -149,6 +149,8 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 		return checkLaws(*run, d, *r)
 	case store.KindPlan:
 		return checkPlan(run, d, r)
+	case store.KindCode:
+		return checkCode(*run, *r, node)
 	case store.KindReview:
 		laws, _, err := lawsList(*run)
 		if err != nil {
@@ -561,6 +563,32 @@ func checkPlan(run *store.Run, d *Deps, r *store.Round) (string, error) {
 			return problem, nil
 		}
 	}
+	// Git must ignore each conformance test, so that no commit of a repo gets a forge file. The check runs here,
+	// when each repo of the plan has its worktree.
+	hidden, err := ignoreProblems(*run, plan)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(hidden, "; "), nil
+}
+
+// checkCode checks the result of a code node: each conformance test that its task names must be in the worktree,
+// at the path of the plan. A test at another path has no copy in the run folder, and the program cannot guard it.
+func checkCode(run store.Run, r store.Round, node store.Node) (string, error) {
+	if node.Task == "" || node.ID == "code-followup" {
+		return "", nil
+	}
+	task, err := findTask(run, r.N, node.Task)
+	if err != nil {
+		return "", err
+	}
+	missing, err := missingConformTests(run, r.N, task)
+	if err != nil {
+		return "", err
+	}
+	if len(missing) > 0 {
+		return "the conformance test is missing at the path of the plan: " + strings.Join(missing, ", "), nil
+	}
 	return "", nil
 }
 
@@ -941,11 +969,8 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 		if strings.EqualFold(lastValue(text, "CODE"), "wrong") {
 			return codeWrong(run, d, r)
 		}
-	case store.KindPlan:
-		// The table files go into the repos before the code nodes start, so that a code agent can read them.
-		return writeFixtures(*run, r.N)
 	case store.KindCode:
-		// A code node may write a conformance test. The program keeps a copy of it.
+		// A code node may write a conformance test. The program keeps a copy of it in the run folder.
 		return keepConformTests(*run, r.N)
 	case store.KindReview:
 		return afterReview(run, d, r, text)
@@ -1267,8 +1292,12 @@ func reproveOnce(run *store.Run, d *Deps, r *store.Round, mismatch string) error
 }
 
 // finishExecute adds one commit node for each repo with changes, then one publish node for each repo that may be
-// published, then the report.
+// published, then the report. The conformance tests leave the worktrees first: the review was the last node that
+// needs them.
 func finishExecute(run *store.Run, d *Deps, r *store.Round) error {
+	if err := dropConformTestsOrNote(run, d, r); err != nil {
+		return err
+	}
 	names, err := changedNames(*run, *r)
 	if err != nil {
 		return err
@@ -1502,6 +1531,10 @@ func addCodeNodes(run *store.Run, d *Deps, r *store.Round) error {
 	if err != nil {
 		return err
 	}
+	// A conformance test that an earlier round left in a worktree gets its copy in the run folder now.
+	if err := adoptConformTests(*run, r.N); err != nil {
+		return err
+	}
 	deps := judge.CodeDeps(plan)
 	for _, t := range plan.Tasks {
 		var needs []string
@@ -1515,7 +1548,12 @@ func addCodeNodes(run *store.Run, d *Deps, r *store.Round) error {
 		n.Repo = t.Repo
 		n.Task = t.ID
 		n.Title = tasks.Title("code", "", "", t.ID, t.Title, "")
-		if body, ok := done[t.ID]; ok && body == strings.TrimSpace(t.Body) {
+		// A task whose conformance test has no copy in the run folder is not kept: its agent writes the test again.
+		copies, err := hasConformCopies(*run, r.N, t)
+		if err != nil {
+			return err
+		}
+		if body, ok := done[t.ID]; ok && body == strings.TrimSpace(t.Body) && copies {
 			// The task has the same text as in the last plan, and its code node is done there. So no agent runs.
 			n.Status = store.NodeDone
 			n.Summary = fmt.Sprintf("kept from round %d: the task did not change", from)
@@ -1526,8 +1564,7 @@ func addCodeNodes(run *store.Run, d *Deps, r *store.Round) error {
 		}
 		r.Upsert(n)
 	}
-	// A conformance test of an earlier round is in the repo before any agent runs. The program keeps a copy of it now.
-	return keepConformTests(*run, r.N)
+	return nil
 }
 
 // doneTasks returns the text of each task of the newest earlier plan whose code node is done in the round of that
@@ -1702,6 +1739,13 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 	}
 	if node.Kind == store.KindQuestions {
 		if err := setAsideExplore(*run, r.N); err != nil {
+			return err
+		}
+	}
+	if node.Kind == store.KindCode || node.Kind == store.KindFix || node.Kind == store.KindReview {
+		// These agents work with the conformance tests, so each test that is not in its worktree comes from the run
+		// folder now. A test that is there stays as it is: another code agent may still write it.
+		if err := putConformTests(run, d, r, false); err != nil {
 			return err
 		}
 	}
@@ -2204,7 +2248,12 @@ func buildReview(run store.Run, r store.Round, node store.Node) (string, error) 
 		if err != nil {
 			return "", err
 		}
-		repos = append(repos, tasks.ReviewRepo{RepoRef: repoRef(*rp), ChangedFiles: files})
+		// Git ignores a conformance test, so the list of changed files does not have it. The review reads it too.
+		hidden, err := repoConformTests(run, r.N, name)
+		if err != nil {
+			return "", err
+		}
+		repos = append(repos, tasks.ReviewRepo{RepoRef: repoRef(*rp), ChangedFiles: files, ConformTests: hidden})
 	}
 	tests, err := testResult(run, r.N)
 	if err != nil {

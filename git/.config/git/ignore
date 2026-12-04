@@ -14,3 +14,7 @@
 
 # forge run state (specs, events, refs, agent outputs): stays on disk, never committed
 .forge/
+
+# forge conformance tests: the file name has the word forgeconf. forge puts them in a worktree only while it
+# works there, and they are never committed
+*forgeconf*

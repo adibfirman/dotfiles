@@ -402,6 +402,25 @@ func TestReviewListsChangedFiles(t *testing.T) {
 	})
 }
 
+// TestReviewListsTheConformanceTests checks that the review task names the conformance tests in their own list,
+// because git ignores them and no diff shows them. A repo with no conformance test gets no such list.
+func TestReviewListsTheConformanceTests(t *testing.T) {
+	in := ReviewInput{
+		Repos: []ReviewRepo{{
+			RepoRef:      RepoRef{Name: "app", Worktree: "/ws/wt/app"},
+			ChangedFiles: []string{"src/order.go"},
+			ConformTests: []string{"src/cancel_forgeconf_test.go"},
+		}},
+		SpecPath: "/run/SPEC.md", LawsPath: "/run/laws/laws.md",
+		OutputPath: "/run/rounds/001/out/review.md", Tests: TestResult{Status: "passed"},
+	}
+	assertContains(t, Review(in), []string{
+		"Conformance tests of the round (git ignores them, so they are in no diff and in no commit: read each one in full, and check it as the role file says):\n  src/cancel_forgeconf_test.go\n",
+	})
+	in.Repos[0].ConformTests = nil
+	assertNotContains(t, Review(in), []string{"Conformance tests of the round"})
+}
+
 func TestCommit(t *testing.T) {
 	var subjects []string
 	for i := 1; i <= 12; i++ {
@@ -544,8 +563,11 @@ func TestPlanTaskListsTheConformanceTables(t *testing.T) {
 	assertContains(t, Plan(with), []string{
 		"## Conformance tables",
 		"- cancel (source: src/order.ts:42): /run/laws/tables/cancel.json, 5 rows",
-		"`- <def> | <repo> | <path of the table file in the repo> | <path of the test file in the repo>`",
-		"One task that names both paths in `Files:`.",
+		"`- <def> | <repo> | <path of the test file in the repo>`",
+		"No copy of it goes into a repo.",
+		"`$FORGE_RUN/laws/tables/<def>.json`",
+		"The file name of the test has the word `forgeconf`",
+		"One task that names the test path in `Files:`.",
 		"## Operations of the model with no table",
 		"- add_fee: the parameter total has the type Nat",
 	})

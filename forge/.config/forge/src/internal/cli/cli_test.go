@@ -592,14 +592,15 @@ func TestRemoveDeletesNewRunAndRefusesOld(t *testing.T) {
 	}
 }
 
-// TestAgentCannotChangeRuns checks that an agent node is refused for start and followup, and the driver is not.
+// TestAgentCannotChangeRuns checks that an agent node is refused for start, followup, and conform, and the driver
+// is not.
 func TestAgentCannotChangeRuns(t *testing.T) {
 	repo := newRepo(t)
 	file := filepath.Join(t.TempDir(), "req.md")
 	writeFile(t, file, "# Agent check\n")
 
 	agent, _ := testEnv(t, repo, map[string]string{"FORGE_NODE": "code-t1-t1"})
-	for _, args := range [][]string{{"start", file, "--here", "--no-drive"}, {"followup", repo, "text"}} {
+	for _, args := range [][]string{{"start", file, "--here", "--no-drive"}, {"followup", repo, "text"}, {"conform", "--run", repo}} {
 		code, _, errOut := runCmd(agent, args...)
 		if code != 1 || !strings.Contains(errOut, "this command is for the user, not for an agent") {
 			t.Fatalf("%v as an agent: exit %d, stderr %q", args, code, errOut)

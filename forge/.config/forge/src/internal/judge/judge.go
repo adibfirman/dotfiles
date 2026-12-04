@@ -70,13 +70,12 @@ type Plan struct {
 	Conformance  []ConformLine
 }
 
-// ConformLine is one line under "## Conformance" of a plan: the def of the model, the repo, the path of the table
-// file in the repo, and the path of the test file that reads the table.
+// ConformLine is one line under "## Conformance" of a plan: the def of the model, the repo, and the path of the
+// test file that reads the table of the def. The table itself is only in the run folder.
 type ConformLine struct {
-	Def     string
-	Repo    string
-	Fixture string
-	Test    string
+	Def  string
+	Repo string
+	Test string
 }
 
 // Review is the parsed form of a review output.
@@ -386,11 +385,11 @@ func ParsePlan(text string) (Plan, []string) {
 			for i := range parts {
 				parts[i] = strings.Trim(parts[i], "` \t")
 			}
-			if len(parts) != 4 || parts[0] == "" || parts[1] == "" || parts[2] == "" || parts[3] == "" {
-				problems = append(problems, "bad line under Conformance: "+line+" (write it as `- def | repo | path of the table file | path of the test file`)")
+			if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+				problems = append(problems, "bad line under Conformance: "+line+" (write it as `- def | repo | path of the test file`; the line names no table file)")
 				continue
 			}
-			plan.Conformance = append(plan.Conformance, ConformLine{Def: parts[0], Repo: parts[1], Fixture: parts[2], Test: parts[3]})
+			plan.Conformance = append(plan.Conformance, ConformLine{Def: parts[0], Repo: parts[1], Test: parts[2]})
 		}
 	}
 	return plan, problems

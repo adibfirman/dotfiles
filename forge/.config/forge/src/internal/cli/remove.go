@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"forge/internal/drive"
 	"forge/internal/gitx"
 	"forge/internal/hc"
 	"forge/internal/store"
@@ -269,6 +270,11 @@ func (e Env) executeRemove(run store.Run, plan removePlan, force bool, out io.Wr
 		return err
 	}
 	e.killRunTerminals(run, plan.Agents, out)
+	// The run folder goes away, so a worktree that stays must not keep a conformance test of the run. A problem
+	// here never keeps a run: a run with a broken folder must still be removable.
+	if err := drive.RemoveConformTests(run); err != nil {
+		fmt.Fprintf(out, "could not delete the conformance tests from the worktrees: %v\n", err)
+	}
 	var failed []string
 	for _, d := range plan.Delete {
 		if !exists(d.Path) {

@@ -8,6 +8,7 @@ Your task names:
 
 - each repo to review, with its worktree path;
 - the changed files of each repo: the uncommitted changes of the round;
+- the conformance tests of each repo, when the round has one. Git ignores them, so no diff shows them;
 - the path of `SPEC.md` and the path of `laws/laws.md`;
 - the test output, when the task gives it;
 - the path of your output file.
@@ -27,6 +28,7 @@ Write only your output file, at the path that your task names.
      - a new type error or build error;
      - a rule of `SPEC.md` that the change does not meet;
      - a law of `laws/laws.md` that no code keeps: its line under `## Laws in the code` says plain `none`, with no `kept by`. Write it as `laws/laws.md:<line of the law>: no code keeps the law <slug>`, and say what code must keep it.
+     - a conformance test that does not do its work. See rule 8.
    - A failing test is a must fix only when it links to a file that the diff changes. The link holds when the failing test file is changed, or the failure output names a changed file, or the failing test calls a changed file.
    - Every other finding is a comment.
    - Every must fix names its file, its line, and what to change.
@@ -46,6 +48,12 @@ Write only your output file, at the path that your task names.
    Do not look for a way to avoid the `fix` verdict. The fix node will change nothing, and then the program asks the coordinator, which stops the round for the user.
 6. Name the code that keeps each law. Read `laws/laws.md`. For each law, find the code that keeps it: the check, the lock, the order of calls, or the guard that makes the law true in the real code. Read the code to find it. Do not guess a line. The code can be in the diff or outside it. A law that code outside the diff keeps still gets its line. For a run with more than one repo, start the path with the repo name and a slash, for example `app/src/cart.ts:40`. For a run with one repo, the path is from the worktree of that repo.
 7. When you cannot read the diff, or a named file or path does not exist, end with `STATUS: failed: <reason>`.
+8. Read each conformance test that your task lists, in full. A conformance test is a test file with the word `forgeconf` in its name. It checks the real code against a table of the model. The table is at `$FORGE_RUN/laws/tables/<def>.json` in the run folder. Git ignores the test, so it is in no diff and in no commit. That is correct, and it is not a finding. Each of these points is a must fix, with the path and the line of the test:
+   - the test does not read its table through the variable `FORGE_RUN`, or it has a copy of the rows;
+   - the test does not call the real code of the operation for each row, or it does not compare the result with `out`;
+   - the test skips a row, skips itself, or passes when `FORGE_RUN` is not set;
+   - the test file holds a normal test, which git would then not keep;
+   - a table file, or a copy of one, is in the repo.
 
 ## The output format
 

@@ -462,15 +462,36 @@ func ConfigTestCommand(main, repo string) string {
 	return cfg.Test.Command
 }
 
-// RunTests runs a test command with a ci slot of the machine-wide queue. See RunCommand.
-func RunTests(worktree, command, path, outFile string, timeout time.Duration) (bool, error) {
-	return RunCommand(worktree, command, path, outFile, timeout, slot.ClassCI, "forge tests: "+command)
+// Ignored reports whether git ignores the path rel of the worktree. The path does not have to exist.
+func Ignored(worktree, rel string) (bool, error) {
+	cmd := exec.Command("git", "check-ignore", "-q", "--", rel)
+	cmd.Dir = worktree
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		return true, nil
+	}
+	// Exit code 1 means that no ignore rule matches the path. Any other code is a git error.
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("%s: %w: %s", cmd.String(), err, strings.TrimSpace(stderr.String()))
+}
+
+// RunTests runs a test command with a ci slot of the machine-wide queue. Each entry of env is one more NAME=value
+// of the command: the driver gives the run folder as FORGE_RUN, so that a conformance test finds the tables of the
+// run. See RunCommand.
+func RunTests(worktree, command, path, outFile string, timeout time.Duration, env ...string) (bool, error) {
+	return RunCommand(worktree, command, path, outFile, timeout, slot.ClassCI, "forge tests: "+command, env...)
 }
 
 // RunCommand runs command with /bin/sh in the worktree, with PATH set to path and CI=1, after it gets a slot
 // of the class in the machine-wide queue. Stdout and stderr go to outFile. It returns ok for exit code 0.
-// A timeout is a failed run. The error is only for a command that could not start.
-func RunCommand(worktree, command, path, outFile string, timeout time.Duration, class slot.Class, label string) (bool, error) {
+// A timeout is a failed run. The error is only for a command that could not start. Each entry of env is one more
+// NAME=value of the command.
+func RunCommand(worktree, command, path, outFile string, timeout time.Duration, class slot.Class, label string, env ...string) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(outFile), 0o755); err != nil {
 		return false, fmt.Errorf("create the folder of %s: %w", outFile, err)
 	}
@@ -490,6 +511,7 @@ func RunCommand(worktree, command, path, outFile string, timeout time.Duration, 
 	// FORGE_NODE=tests marks the command as a test run, so a forge command in it is refused.
 	// FORGE_SLOT_HELD=1 tells the shims inside that this run already holds a slot.
 	cmd.Env = append(withoutEnv(os.Environ(), "FORGE_NODE"), "PATH="+path, "CI=1", "FORGE_NODE=tests", "FORGE_SLOT_HELD=1")
+	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	// The command gets its own process group, so a timeout kills its children too.

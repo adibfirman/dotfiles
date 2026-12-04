@@ -251,10 +251,10 @@ func commandRefusal(run store.Run, d *Deps, rp store.Repo, command string) strin
 }
 
 // testCommandFor asks the coordinator for the test command of one repo, with the plan test line as a hint.
-// A refused answer goes back to the coordinator once, with the reason. When the coordinator gives no usable
-// answer, the old choice applies: the plan line, then the test script of package.json.
-func testCommandFor(run store.Run, d *Deps, n int, rp store.Repo, hint string) (string, string) {
-	changed, _ := gitx.Dirty(rp.Worktree)
+// changed lists the files whose tests the command must run. A refused answer goes back to the coordinator once,
+// with the reason. When the coordinator gives no usable answer, the old choice applies: the plan line, then the
+// test script of package.json.
+func testCommandFor(run store.Run, d *Deps, n int, rp store.Repo, hint string, changed []string) (string, string) {
 	ask := coord.CommandInput{Kind: "test", Repo: rp.Name, Worktree: rp.Worktree, PlanPath: newestPlan(run, n), Hint: hint, Changed: changed}
 	for try := 1; try <= commandAsks; try++ {
 		answer := d.Coord.Command(context.Background(), ask)

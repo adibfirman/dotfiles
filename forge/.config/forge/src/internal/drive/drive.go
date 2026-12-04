@@ -479,6 +479,10 @@ func stopRound(run *store.Run, d *Deps, r *store.Round, reason string) error {
 	if err := logLine(run, d, r.N, "", "stop", reason); err != nil {
 		return err
 	}
+	// A stopped round leaves no forge file in a worktree. The next agent node of the round puts the tests back.
+	if err := dropConformTestsOrNote(run, d, r); err != nil {
+		return err
+	}
 	if err := store.SaveRound(*run, *r); err != nil {
 		return err
 	}
