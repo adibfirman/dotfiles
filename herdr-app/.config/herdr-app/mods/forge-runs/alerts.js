@@ -85,6 +85,20 @@ export function chatToast(kind) {
   return null;
 }
 
+/**
+ * The unread map after one look at a run: { [run folder]: true }. A chat turn that ends (`kind` is set) marks the
+ * run, but not while its window is open. An open window clears the run. No change gives the same object back.
+ */
+export function unreadAfter(unread, dir, kind, openRun) {
+  const map = unread && typeof unread === "object" ? unread : {};
+  if (openRun === dir) {
+    if (!map[dir]) return map;
+    return Object.fromEntries(Object.entries(map).filter(([d]) => d !== dir));
+  }
+  if (!kind || map[dir]) return map;
+  return { ...map, [dir]: true };
+}
+
 /** The toast for a run event of `announce` and `notices`. Any other kind gives null. */
 export function runToast(kind, text) {
   if (kind === "needs") return { title: "Forge needs you", extra: "", level: "error", sound: "blocked" };

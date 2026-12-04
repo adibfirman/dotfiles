@@ -15,9 +15,10 @@ export function chatWorking(status) {
   return word === "working";
 }
 
-// The row mark: a spinner while the chat works, else the run state. The needs-you mark wins over the spinner.
+// The row mark: a spinner while the chat works, else the run state. The spinner wins over the needs-you mark:
+// a stopped run always needs you, and its chat is where you answer it.
 export function rowMark(f, working, t) {
   const s = runState(f, t);
-  if (f.needsUser || !working) return { ...s, spin: false };
+  if (!working) return { ...s, spin: false };
   return { mark: "spinner", color: t.working, spin: true };
 }

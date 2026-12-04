@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile, appHome, playSound } from "herdr";
-import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, runToast, toastArgs } from "./alerts.js";
+import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, unreadAfter, runToast, toastArgs } from "./alerts.js";
 import { orphans, branchText, branchLines } from "./spaces.js";
 import { openState, runWindowLayout, queueOpen, dropOpen, claimOpen, isCurrentOpen, releaseOpen } from "./window.js";
 import { rowMark, chatWorking } from "./mark.js";
@@ -56,6 +56,14 @@ async function chatTerminal(f) {
 let slot = { busy: false, gen: 0, at: null };
 let pendingOpen = null;
 
+// Chat unread: forge.unread holds the runs whose chat turn ended while their window was not open.
+// An open window (openRun === dir) clears the run.
+function markUnread(dir, kind, openRun) {
+  const saved = shared("forge.unread") ?? {};
+  const now = unreadAfter(saved, dir, kind, openRun);
+  if (now !== saved) setShared("forge.unread", now);
+}
+
 function openRunWindow(f, tab, opts = {}) {
   return runJob({ f, tab, timer: opts.timer === true, onlyRun: opts.onlyRun ?? null, mark: shared("forge.closed") ?? 0 });
 }
@@ -99,6 +107,7 @@ async function openRunWindowNow(job, gen) {
   // Herdr replaces a window with the same key in its place, so a chat change needs no close first.
   const id = openOverlay({ kind: "window", key: "forge-run-window", width: 0.9, height: 0.88, layout: win });
   setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round });
+  markUnread(f.dir, null, f.dir);
 }
 
 // Closes the run window like its ×: forge.lastWindow keeps the run and the tab, and a cleared forge.window stops
@@ -232,7 +241,7 @@ export default class ForgeRuns extends View {
       this.primed = true;
       this.forge = next;
       this.publish();
-      const key = JSON.stringify(next.map((f) => [f.dir, f.title, f.status, f.step, f.round, f.needsUser, f.branch, this.working.has(f.dir)]));
+      const key = JSON.stringify(next.map((f) => [f.dir, f.title, f.status, f.step, f.round, f.needsUser, f.branch, !!shared("forge.unread")?.[f.dir], this.working.has(f.dir)]));
       if (key === this.forgeKey) return;
       this.forgeKey = key;
       cx.notify();
@@ -417,6 +426,7 @@ export default class ForgeRuns extends View {
 
   // Chat turns: a toast and a sound when a run's chat terminal goes to done or blocked. A new terminal gives no alert.
   // The status is saved before the toast, so a reload does not show it twice. The first poll only records.
+  // The same turn end marks the run's chat as unread, unless the run's window is open.
   async chatAlerts(next) {
     const working = new Set();
     for (const f of next) {
@@ -429,13 +439,14 @@ export default class ForgeRuns extends View {
       const was = saved[f.dir];
       const prev = was?.terminal === addr ? was.status : null;
       setShared("forge.chatPoll", { ...saved, [f.dir]: { terminal: addr, status: term.status } });
-      if (!this.primed) continue;
-      const kind = chatEvent(prev, term.status);
+      const kind = this.primed ? chatEvent(prev, term.status) : null;
+      markUnread(f.dir, kind, shared("forge.window")?.run ?? null);
       if (!kind) continue;
       this.tell(f, chatToast(kind));
     }
     this.working = working;
     this.dropGone("forge.chatPoll", next);
+    this.dropGone("forge.unread", next);
   }
 
   // Rename: `forge rename --run <dir> "<title>"` changes only the title this list shows (not the ticket or the folder).
@@ -470,7 +481,9 @@ export default class ForgeRuns extends View {
     const word = statusWord(f);
     const open = shared("forge.window")?.run === f.dir;
     const owner = sp.find((s) => s.id === owners.get(f.dir));
-    const head = `${f.title || f.ticket} · ${branchText(f, "no branch")} · ${word} · ${owner ? `space ${owner.name}` : "no space"}${f.needsUser ? " · needs you: open the run window" : ""}`;
+    // Unread: the chat turn ended while this run's window was not open. The title is bright until you open the window.
+    const unread = !open && !!shared("forge.unread")?.[f.dir];
+    const head = `${f.title || f.ticket} · ${branchText(f, "no branch")} · ${word} · ${owner ? `space ${owner.name}` : "no space"}${spin ? " · chat working" : ""}${unread ? " · chat unread" : ""}${f.needsUser ? " · needs you: open the run window" : ""}`;
     // A workspace whose repos are on 2 or more branches lists each repo's branch on its own line (omarchy-tabs also uses \n in a tooltip).
     const tip = [head, ...branchLines(f)].join("\n");
     if (collapsed) {
@@ -496,7 +509,7 @@ export default class ForgeRuns extends View {
           ? div().h(20).px(4).flex().items_center().rounded(4).border_1().border_color(t.accent).bg(t.background)
             .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.renaming = null; cx.notify(); } })
             .child(Input.new(this.renameIn).h_full().text_size(12))
-          : div().truncate().child(f.title || f.ticket))
+          : div().truncate().when(unread, (e) => e.text_color(t.foreground)).child(f.title || f.ticket))
         .child(div().truncate().text_size(10.5).text_color(t.dim).child(`${branchText(f, "no branch")} · ${word}`)))
       .children(this.menuItems(f, t));
   }

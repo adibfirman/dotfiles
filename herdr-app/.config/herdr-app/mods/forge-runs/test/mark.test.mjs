@@ -27,8 +27,10 @@ test("R181 rowMark: no live chat keeps the run state mark", () => {
   }
 });
 
-test("R182 rowMark: needsUser keeps circle-alert while the chat works", () => {
-  assert.deepEqual(rowMark({ needsUser: true }, true, t), { mark: "circle-alert", color: "b", spin: false });
+test("R182 rowMark: a working chat shows the spinner on a needsUser run, and circle-alert comes back after", () => {
+  const f = { needsUser: true, status: "stopped" };
+  assert.deepEqual(rowMark(f, true, t), spinner);
+  assert.deepEqual(rowMark(f, false, t), { mark: "circle-alert", color: "b", spin: false });
 });
 
 test("R184 rowMark: it reads only its own arguments", () => {
