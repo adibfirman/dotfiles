@@ -6,6 +6,7 @@
 - Browser automation is Level 3. Do not run `playwright-cli` or the Claude in Chrome tools on your own. Ask me first, then run it through `coder`.
 - Save screenshots and videos from `playwright-cli` in `~/Downloads/playwright-cli`. Create the folder if it does not exist. Snapshots stay in `.playwright-cli/` in the project folder.
 - Browser: always `playwright-cli attach --extension=chrome` (my Chrome, through the Playwright MCP Bridge extension) or `playwright-cli open --browser=chrome`. Never run `playwright-cli install-browser`, and never `open` without `--browser`. The bundled Chromium lags behind Chrome stable and runs without a sandbox. The env var `PLAYWRIGHT_MCP_PROFILE_DIR_NAME` picks the Chrome profile. Its value is in `~/.zshrc_secrets`. Until the shell restarts, pass it inline before `attach`. After `attach`, run every command with `-s=chrome`.
+- Reuse the open browser session. Before a browser step, run `playwright-cli list`. When the `chrome` session is attached, run every command with `-s=chrome` and pick the existing tab with `tab-select`. Do not run `attach` again. Run `attach` only when no session is attached, and ask me first.
 - Claude in Chrome: use its tools only when I started the session with `claude --chrome`. Same Level 3 rule.
 - For code search or go to definition, delegate to the `coder` subagent. It uses the fff tools.
 
