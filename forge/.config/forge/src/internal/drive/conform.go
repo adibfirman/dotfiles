@@ -226,11 +226,39 @@ func hasConformWord(p string) bool {
 	return strings.Contains(path.Base(path.Clean(p)), conformWord)
 }
 
-// ignoreProblems checks that git ignores each conformance test path of a plan, in the worktree of its repo. A path
-// that git can see would go into a commit of the repo. It runs after the plan check added each new repo of the plan.
+// planConformFiles returns the files of a plan that are forge files, one entry for each file: the test file of each
+// conformance line, and each other file with the word forgeconf in its name that a task names in Files. Such a
+// file is a helper that only the conformance tests use. Its Def is "". Two lines can name the same test file, for
+// two tables: the Def of that entry is the def of the first line.
+func planConformFiles(plan judge.Plan) []judge.ConformLine {
+	seen := map[string]bool{}
+	var out []judge.ConformLine
+	add := func(cl judge.ConformLine) {
+		key := cl.Repo + "\x00" + path.Clean(cl.Test)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, cl)
+		}
+	}
+	for _, cl := range plan.Conformance {
+		add(cl)
+	}
+	for _, t := range plan.Tasks {
+		for _, f := range t.Files {
+			if hasConformWord(f) {
+				add(judge.ConformLine{Repo: t.Repo, Test: f})
+			}
+		}
+	}
+	return out
+}
+
+// ignoreProblems checks that git ignores each conformance file of a plan, in the worktree of its repo: each test,
+// and each helper. A path that git can see would go into a commit of the repo. It runs after the plan check added
+// each new repo of the plan.
 func ignoreProblems(run store.Run, plan judge.Plan) ([]string, error) {
 	var problems []string
-	for _, cl := range plan.Conformance {
+	for _, cl := range planConformFiles(plan) {
 		rp := repoByName(run, cl.Repo)
 		if rp == nil || !inRepo(cl.Test) {
 			continue
@@ -240,7 +268,7 @@ func ignoreProblems(run store.Run, plan judge.Plan) ([]string, error) {
 			return nil, err
 		}
 		if !ignored {
-			problems = append(problems, fmt.Sprintf("git does not ignore the test file %s of %s in repo %s: the user ignore file of git needs the line *%s*", cl.Test, cl.Def, cl.Repo, conformWord))
+			problems = append(problems, fmt.Sprintf("git does not ignore the conformance file %s in repo %s: the user ignore file of git needs the line *%s*", cl.Test, cl.Repo, conformWord))
 		}
 	}
 	return problems, nil
@@ -272,9 +300,12 @@ func taskHasFile(t judge.Task, rel string) bool {
 	return false
 }
 
-// conformLines returns the conformance lines of the newest plan up to round n that the program can use: the def has
-// a table, the test path stays inside the repo and has the word forgeconf, and the repo is in the run.
-func conformLines(run store.Run, n int) ([]judge.ConformLine, error) {
+// conformTests returns the conformance files of the newest plan up to round n that the program can use, one entry
+// for each file. These are the files that the program keeps out of git: it keeps a copy of each in the run folder,
+// puts it into its worktree while forge works there, and deletes it again. A test file is used when its def has a
+// table. Each file must stay inside its repo, have the word forgeconf in its name, and name a repo of the run. A
+// helper, with the Def "", is used when a task names it in Files.
+func conformTests(run store.Run, n int) ([]judge.ConformLine, error) {
 	planPath := newestPlan(run, n)
 	if planPath == "" {
 		return nil, nil
@@ -285,34 +316,18 @@ func conformLines(run store.Run, n int) ([]judge.ConformLine, error) {
 	}
 	plan, _ := judge.ParsePlan(text)
 	var out []judge.ConformLine
-	for _, cl := range plan.Conformance {
-		if exists(tablePath(run, cl.Def)) && inRepo(cl.Test) && hasConformWord(cl.Test) && repoByName(run, cl.Repo) != nil {
+	for _, cl := range planConformFiles(plan) {
+		if cl.Def != "" && !exists(tablePath(run, cl.Def)) {
+			continue
+		}
+		if inRepo(cl.Test) && hasConformWord(cl.Test) && repoByName(run, cl.Repo) != nil {
 			out = append(out, cl)
 		}
 	}
 	return out, nil
 }
 
-// conformTests returns the conformance test files of the newest plan up to round n, one entry for each file. Two
-// lines can name the same test file, for two tables. The Def of an entry is the def of its first line.
-func conformTests(run store.Run, n int) ([]judge.ConformLine, error) {
-	lines, err := conformLines(run, n)
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	var out []judge.ConformLine
-	for _, cl := range lines {
-		key := cl.Repo + "\x00" + path.Clean(cl.Test)
-		if !seen[key] {
-			seen[key] = true
-			out = append(out, cl)
-		}
-	}
-	return out, nil
-}
-
-// repoConformTests returns the conformance test paths of one repo that are on disk in its worktree now.
+// repoConformTests returns the conformance file paths of one repo that are on disk in its worktree now.
 func repoConformTests(run store.Run, n int, repo string) ([]string, error) {
 	tests, err := conformTests(run, n)
 	if err != nil {
@@ -559,7 +574,8 @@ func prepareConformance(run *store.Run, d *Deps, r *store.Round) error {
 // ConformResult is the result of the conformance tests of one repo, for forge conform.
 type ConformResult struct {
 	Repo string
-	// Tests lists the conformance test files of the repo that the run covers.
+	// Tests lists the conformance files of the repo that the run covers: the tests, and the helpers that only
+	// they use.
 	Tests   []string
 	Command string
 	Ran     bool

@@ -44,10 +44,10 @@ func cmdConform(e Env, args []string, out io.Writer) error {
 			notPassed++
 			fmt.Fprintf(out, "%s: not run: %s\n", res.Repo, res.Reason)
 		case res.OK:
-			fmt.Fprintf(out, "%s: passed: %d conformance test files, command: %s\n", res.Repo, len(res.Tests), res.Command)
+			fmt.Fprintf(out, "%s: passed: %d conformance files, command: %s\n", res.Repo, len(res.Tests), res.Command)
 		default:
 			notPassed++
-			fmt.Fprintf(out, "%s: failed: %d conformance test files, command: %s\n", res.Repo, len(res.Tests), res.Command)
+			fmt.Fprintf(out, "%s: failed: %d conformance files, command: %s\n", res.Repo, len(res.Tests), res.Command)
 			fmt.Fprintf(out, "full output: %s\n", res.Output)
 			if text, err := os.ReadFile(res.Output); err == nil {
 				fmt.Fprintln(out, strings.TrimRight(judge.Tail(string(text), conformTailLines), "\n"))

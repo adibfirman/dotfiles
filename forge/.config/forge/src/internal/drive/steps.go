@@ -572,8 +572,9 @@ func checkPlan(run *store.Run, d *Deps, r *store.Round) (string, error) {
 	return strings.Join(hidden, "; "), nil
 }
 
-// checkCode checks the result of a code node: each conformance test that its task names must be in the worktree,
-// at the path of the plan. A test at another path has no copy in the run folder, and the program cannot guard it.
+// checkCode checks the result of a code node: each conformance file that its task names must be in the worktree,
+// at the path of the plan: each test, and each helper. A file at another path has no copy in the run folder, and the
+// program cannot guard it.
 func checkCode(run store.Run, r store.Round, node store.Node) (string, error) {
 	if node.Task == "" || node.ID == "code-followup" {
 		return "", nil
@@ -587,7 +588,7 @@ func checkCode(run store.Run, r store.Round, node store.Node) (string, error) {
 		return "", err
 	}
 	if len(missing) > 0 {
-		return "the conformance test is missing at the path of the plan: " + strings.Join(missing, ", "), nil
+		return "a conformance file is missing at the path of the plan: " + strings.Join(missing, ", "), nil
 	}
 	return "", nil
 }

@@ -568,6 +568,7 @@ func TestPlanTaskListsTheConformanceTables(t *testing.T) {
 		"`$FORGE_RUN/laws/tables/<def>.json`",
 		"The file name of the test has the word `forgeconf`",
 		"One task that names the test path in `Files:`.",
+		"A helper that only the conformance tests use is a file of its own, with the word `forgeconf` in its file name",
 		"## Operations of the model with no table",
 		"- add_fee: the parameter total has the type Nat",
 	})

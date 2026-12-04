@@ -435,6 +435,7 @@ func writeTables(b *strings.Builder, tables []TableRef, noTable []string) {
 		b.WriteString("For each table, the plan needs two things:\n")
 		b.WriteString("- One line under `## Conformance`, at the end of the plan: `- <def> | <repo> | <path of the test file in the repo>`. The file name of the test has the word `forgeconf`, for example `cancel_forgeconf_test.go` or `cancel.forgeconf.test.ts`. Git ignores such a file, so it is in no commit.\n")
 		b.WriteString("- One task that names the test path in `Files:`. The task writes the test in the test framework of the repo. The test reads the table file, calls the real code of the operation for each row, and compares the result with the row. The test file holds no other test.\n")
+		b.WriteString("A helper that only the conformance tests use is a file of its own, with the word `forgeconf` in its file name, for example `conformance_helper_forgeconf_test.go` or `order-run.forgeconf.tsx`. The task that writes it names it in `Files:`. The program keeps it out of git in the same way as a conformance test. No normal test and no code of the repo uses such a file.\n")
 	}
 	if len(noTable) > 0 {
 		b.WriteString("\n## Operations of the model with no table\n")

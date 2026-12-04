@@ -222,7 +222,7 @@ func TestAPlanWithAConformanceTestThatGitCanSeeFailsItsTry(t *testing.T) {
 		writeTo(t, e.run.PlanPath(e.latest().N), conformPlan)
 		e.out("plan", "SUMMARY: plan written\nSTATUS: done\n")
 		e.tick()
-		if got := e.node("plan").LastError; !strings.Contains(got, "git does not ignore the test file "+conformTestFile) {
+		if got := e.node("plan").LastError; !strings.Contains(got, "git does not ignore the conformance file "+conformTestFile) {
 			t.Fatalf("plan last error = %q, want the path that git does not ignore", got)
 		}
 	})
@@ -238,7 +238,7 @@ func TestACodeNodeThatWritesNoConformanceTestFailsItsTry(t *testing.T) {
 	writeTo(t, filepath.Join(e.run.Worktree, "other", "cancel_forgeconf_test.txt"), conformTestText)
 	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
 	e.tick()
-	if got := e.node("code-t1").LastError; !strings.Contains(got, "the conformance test is missing at the path of the plan: "+conformTestFile) {
+	if got := e.node("code-t1").LastError; !strings.Contains(got, "a conformance file is missing at the path of the plan: "+conformTestFile) {
 		t.Fatalf("code-t1 last error = %q, want the missing conformance test", got)
 	}
 }
@@ -297,6 +297,63 @@ func TestTheProgramGuardsTheConformanceTestAndKeepsItOutOfTheRepo(t *testing.T) 
 	if commit := e.lastStart("commit-app").Task; strings.Contains(commit, "forgeconf") || !strings.Contains(commit, "x.txt") {
 		t.Fatalf("the commit task must name x.txt and no conformance test:\n%s", commit)
 	}
+}
+
+// conformHelperFile is a helper that only the conformance test of the tests uses. No conformance line names it:
+// the task names it in Files.
+const conformHelperFile = "checks/rows.forgeconf.txt"
+
+// TestAConformanceHelperIsKeptOutOfTheRepoLikeATest follows a helper file through a round. The program treats a
+// file with forgeconf in its name that a task names in Files as a conformance test: the code node must write it,
+// the run folder gets its copy, the review gets it in its list, and it leaves the worktree when the review is done.
+// A stop takes it out of the worktree, and the next agent node puts it back.
+func TestAConformanceHelperIsKeptOutOfTheRepoLikeATest(t *testing.T) {
+	plan := strings.Replace(conformPlan, "Files: x.txt, ", "Files: x.txt, "+conformHelperFile+", ", 1)
+	helper := func(e *env) string { return filepath.Join(e.run.Worktree, filepath.FromSlash(conformHelperFile)) }
+
+	t.Run("a code node that writes no helper fails its try", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.config("true")
+		e.toCodeWithTable(plan)
+		e.codeDoneWithTest()
+		if got := e.node("code-t1").LastError; !strings.Contains(got, "a conformance file is missing at the path of the plan: "+conformHelperFile) {
+			t.Fatalf("code-t1 last error = %q, want the missing helper", got)
+		}
+	})
+
+	t.Run("the helper has a copy, is in the review list, and leaves the worktree", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.config("true")
+		e.toCodeWithTable(plan)
+		writeTo(t, helper(e), "the helper of the code task\n")
+		e.codeDoneWithTest()
+		if got := readFile(t, conformCopyPath(e.run, "app", conformHelperFile)); got != "the helper of the code task\n" {
+			t.Fatalf("the copy of the helper in the run folder = %q, want the helper of the code task", got)
+		}
+		if review := e.lastStart("review").Task; strings.Count(review, conformHelperFile) != 1 || strings.Count(review, conformTestFile) != 1 {
+			t.Fatalf("the review task must name the helper and the test one time each:\n%s", review)
+		}
+
+		if err := Stop(e.run, e.d, "stopped by the user"); err != nil {
+			t.Fatal(err)
+		}
+		if fileExists(helper(e)) {
+			t.Fatalf("the helper is still in the worktree after the stop")
+		}
+		if err := Resume(e.run); err != nil {
+			t.Fatal(err)
+		}
+		e.tick()
+		if got := readFile(t, helper(e)); got != "the helper of the code task\n" {
+			t.Fatalf("the helper = %q after the resume, want the helper of the code task", got)
+		}
+
+		e.out("review", reviewPass)
+		e.tick()
+		if got := e.worktreeFiles(); !slices.Equal(got, []string{".gitignore", "README.md", "x.txt"}) {
+			t.Fatalf("the worktree has %v after the review, want only the code of the round", got)
+		}
+	})
 }
 
 // TestTheTestRunGetsTheConformanceTestAndTheRunFolder checks the two things that a hidden conformance test needs

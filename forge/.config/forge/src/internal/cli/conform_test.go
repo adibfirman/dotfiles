@@ -38,7 +38,7 @@ func TestConformCommand(t *testing.T) {
 
 	writeFile(t, config, `{"test":{"command":"test -f `+test+`"}}`)
 	code, out, errOut = runCmd(e, "conform", "--run", run.Dir)
-	if code != 0 || !strings.Contains(out, repo.Name+": passed: 1 conformance test files") {
+	if code != 0 || !strings.Contains(out, repo.Name+": passed: 1 conformance files") {
 		t.Fatalf("conform with a passing test: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 	}
 }
