@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget, runPrField, runPrNode, prUrlLines, addPrArgs } from "../model.js";
+import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prState, restoreView, reviewWord, metaLine, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget, runPrField, runPrNode, prUrlLines, addPrArgs } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -147,6 +147,17 @@ test("stateIcon and reviewWord", () => {
   assert.equal(stateIcon(normalize(node({ isDraft: true }))).label, "Draft");
   assert.equal(reviewWord(normalize(node({ reviewDecision: "CHANGES_REQUESTED" }))), "Changes requested");
   assert.equal(reviewWord(normalize(node())), "");
+});
+
+test("metaLine: the repo name only with many rows, the branch as head → base, the review word only when open", () => {
+  const now = Date.parse("2026-11-18T10:00:00Z");
+  const pr = normalize(node({ author: { login: "kim" }, reviewDecision: "APPROVED" }));
+  assert.deepEqual(metaLine(pr, true, now), { lead: "shop #7", branch: "fix/ABC-123 → main", tail: "kim opened 3d ago · Approved" });
+  assert.equal(metaLine(pr, false, now).lead, "#7");
+  assert.equal(metaLine(normalize(node({ author: { login: "kim" }, reviewDecision: "APPROVED", state: "MERGED" })), false, now).tail, "kim opened 3d ago");
+  assert.equal(metaLine(normalize(node()), false, now).tail, "opened 3d ago");
+  assert.equal(metaLine(normalize(node({ baseRefName: null })), false, now).branch, "fix/ABC-123");
+  assert.equal(metaLine(normalize(node({ headRefName: null })), false, now).branch, "");
 });
 
 test("hunkTail: the last lines with their numbers and signs", () => {

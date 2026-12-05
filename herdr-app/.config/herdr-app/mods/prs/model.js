@@ -195,6 +195,20 @@ export function reviewWord(pr) {
   return "";
 }
 
+/**
+ * The second line of a list row, in 3 parts, so the view can cut the branch part alone and the author still shows:
+ * lead `repo #number` (the repo name only when many), branch `head → base`, tail `author opened X ago · review`.
+ * The review word shows only on an open pull request.
+ */
+export function metaLine(pr, many, now = Date.now()) {
+  const review = pr.state === "OPEN" ? reviewWord(pr) : "";
+  return {
+    lead: `${many ? `${String(pr.repo ?? "").split("/")[1] ?? ""} ` : ""}#${pr.number}`,
+    branch: pr.head ? (pr.base ? `${pr.head} → ${pr.base}` : pr.head) : "",
+    tail: `${pr.author ? `${pr.author} ` : ""}opened ${ago(pr.createdAt, now)}${review ? ` · ${review}` : ""}`,
+  };
+}
+
 /** Failed first, then running, passed, and skipped; the order inside each group stays. */
 export function sortChecks(checks) {
   const rank = { failed: 0, running: 1, passed: 2, skipped: 3 };

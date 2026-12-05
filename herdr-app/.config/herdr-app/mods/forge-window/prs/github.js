@@ -23,23 +23,20 @@ async function gh(args, timeout = 60_000) {
   return r.stdout;
 }
 
+// The list call of one row answers in 1 to 5 seconds. A call that hangs must not hold the list for a minute.
+const LIST_TIMEOUT_MS = 15_000;
+
 /**
- * The PR of each row of a forge run, in one call: one aliased field per row. A row with a number (prNumber, from
+ * The PR of one row of a forge run, in its own call. The list asks all its rows at the same time: a row shows as
+ * soon as GitHub answers it, and a failed call repeats for that row only. A row with a number (prNumber, from
  * `forge pr add`) gets that pull request. Any other row gets the newest PR (any state) of its branch.
- * Returns Map<row dir, pr>. A row with no repo, or with neither a branch nor a number, is skipped.
+ * Returns the pr, or null for a row with no pull request, with no repo, or with neither a branch nor a number.
  */
-export async function fetchRunPrs(runs) {
-  const asked = runs.filter((r) => r.repo && (r.branch || r.prNumber));
-  if (!asked.length) return new Map();
-  const fields = asked.map((r, i) => runPrField(r, i));
-  const out = await gh(["api", "graphql", "-f", `query=query { ${fields.join("\n")} }\n${FRAGMENT}`]);
-  const data = JSON.parse(out).data ?? {};
-  const map = new Map();
-  asked.forEach((r, i) => {
-    const node = runPrNode(data[`r${i}`]);
-    if (node) map.set(r.dir, normalize(node));
-  });
-  return map;
+export async function fetchRunPr(row) {
+  if (!row.repo || !(row.branch || row.prNumber)) return null;
+  const out = await gh(["api", "graphql", "-f", `query=query { ${runPrField(row, 0)} }\n${FRAGMENT}`], LIST_TIMEOUT_MS);
+  const node = runPrNode(JSON.parse(out).data?.r0);
+  return node ? normalize(node) : null;
 }
 
 /**

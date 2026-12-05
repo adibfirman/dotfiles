@@ -11,8 +11,8 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, exec, readTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
-import { BUSY_BEAT_MS, activity, addPrArgs, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, overview, parseWorktrees, prState, prUrlLines, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
-import { fetchPrDetail, fetchRunPrs } from "./github.js";
+import { BUSY_BEAT_MS, activity, addPrArgs, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, metaLine, overview, parseWorktrees, prState, prUrlLines, restoreView, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
+import { fetchPrDetail, fetchRunPr } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -40,7 +40,7 @@ export default class Prs extends View {
   init(props0, cx) {
     const given0 = props0 ?? given() ?? {};
     this.run = given0.run ?? null;
-    Object.assign(this, { items: [], local: new Map(), error: null, loading: false, at: null, open: null, sub: "overview",
+    Object.assign(this, { items: [], local: new Map(), error: null, loading: false, pending: 0, at: null, open: null, sub: "overview",
       details: new Map(), detailLoading: null, detailError: null, busy: null, config: {},
       // The checks list (closed at first), and the opened folds of the activity list (resolved threads, older commits).
       checksOpen: false, unfolded: new Set(),
@@ -88,42 +88,76 @@ export default class Prs extends View {
     cx.spawn(async (cx) => {
       try {
         // Ticket links come from an untracked local file, so no company URL lives in dotfiles.
-        this.config = JSON.parse((await readTextFile(`${appHome()}/data/prs/config.json`)) ?? "{}");
-        const items = await this.runItems();
-        this.items = items;
-        if (this.open && !items.some((i) => i.key === this.open)) this.open = null;
-        this.error = null;
-        this.at = new Date().toISOString();
-        // The rows show now. The git state of each row comes in as its own checks finish.
+        const [config, rows] = await Promise.all([readTextFile(`${appHome()}/data/prs/config.json`), this.runRows()]);
+        this.config = JSON.parse(config ?? "{}");
+        // A row keeps its last pull request until its own call answers.
+        const old = new Map(this.items.map((i) => [i.key, i.pr]));
+        const empty = !this.items.length;
+        const got = new Map(), errors = [];
+        const item = (x) => ({ key: x.dir, fr: x, pr: got.has(x.dir) ? got.get(x.dir) : old.get(x.dir) ?? null });
+        if (this.open && !rows.some((x) => x.dir === this.open)) this.open = null;
+        // With no list yet, each row that has no answer yet is a placeholder row.
+        this.pending = empty ? rows.length : 0;
         cx.notify();
+        // The list, the git state of each row, and the open pull request load at the same time.
         if (this.open) this.loadDetail(cx, this.open);
-        this.local = await this.localInfo(items, (key, info) => {
+        const local = this.localInfo(rows.map(item), (key, info) => {
           this.local.set(key, info);
           cx.notify();
         });
+        await Promise.all(rows.map(async (x) => {
+          try {
+            got.set(x.dir, await twice(() => fetchRunPr(x)));
+          } catch (e) {
+            errors.push(String(e?.message ?? e));
+          }
+          // With no list yet: the rows that answered, in list order. With a list: the row changes in its place, and
+          // the order changes one time, at the end.
+          if (empty) {
+            this.items = this.ordered(rows.filter((r) => got.has(r.dir)).map(item));
+            this.pending = rows.length - got.size - errors.length;
+          } else {
+            this.items = this.items.map((i) => (i.key === x.dir ? item(x) : i));
+          }
+          cx.notify();
+        }));
+        // A row whose call failed keeps its last pull request.
+        this.items = this.ordered(rows.map(item));
+        this.pending = 0;
+        this.error = errors.length ? `${errors.length} of ${rows.length} rows did not load: ${errors[0]}` : null;
+        if (got.size || !rows.length) this.at = new Date().toISOString();
+        cx.notify();
+        // The open row got another pull request (or its first one): its detail loads for that one.
+        const now = this.open ? got.get(this.open) : null;
+        if (now && now.url !== old.get(this.open)?.url) this.loadDetail(cx, this.open);
+        this.local = await local;
       } catch (e) {
         this.error = String(e?.message ?? e);
       } finally {
         await this.writeState();
         this.loading = false;
+        this.pending = 0;
         this.saveCache();
         cx.notify();
       }
     });
   }
 
-  // This run's rows, each with its newest PR (open, merged, or closed). A workspace run gives one row per repo in
-  // it; a repo run (or a workspace run with no repo yet) one row. PRs first, most urgent first.
-  async runItems() {
+  // This run's rows. A workspace run gives one row per repo in it; a repo run (or a workspace run with no repo yet)
+  // one row.
+  async runRows() {
     const r = await exec(forgeBin(), ["runs", "--json"], { timeout: 30_000 });
     if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "forge runs failed");
     const fr = JSON.parse(r.stdout).find((x) => x.dir === this.run);
     if (!fr) throw new Error("This run is not in `forge runs`.");
-    const rows = fr.mode === "workspace" && fr.repos?.length
+    return fr.mode === "workspace" && fr.repos?.length
       ? fr.repos.map((rp) => ({ ...fr, dir: `${fr.dir}#${rp.name}`, runDir: fr.dir, repo: rp.remote, branch: rp.branch, worktree: rp.worktree, repoName: rp.name, prNumber: rp.pr ?? null, title: `${fr.title || fr.ticket} · ${rp.name}` }))
       : [{ ...fr, runDir: fr.dir }];
-    const prs = await twice(() => fetchRunPrs(rows));
-    const items = rows.map((x) => ({ key: x.dir, fr: x, pr: prs.get(x.dir) ?? null }));
+  }
+
+  // The rows in list order: each row with its newest PR (open, merged, or closed) first, most urgent first, then the
+  // rows with no PR.
+  ordered(items) {
     const withPr = sortPrs(items.filter((i) => i.pr).map((i) => i.pr)).map((pr) => items.find((i) => i.pr === pr));
     return [...withPr, ...items.filter((i) => !i.pr)];
   }
@@ -329,7 +363,7 @@ export default class Prs extends View {
 
   list(t) {
     const first = this.loading && !this.items.length && !this.error;
-    const many = this.items.length > 1;
+    const many = this.items.length + this.pending > 1;
     // Only a workspace run takes a pull request that exists already (`forge pr add` refuses a repo run).
     const canAdd = this.items.some((i) => i.fr?.mode === "workspace");
     return v_flex().size_full().min_h(0)
@@ -340,12 +374,13 @@ export default class Prs extends View {
         .when(canAdd, (e) => e.child(this.button(t, "prs-add", "Add", (cx) => this.openAdd(cx), true)))
         .child(div().id("prs-refresh").w(24).h(24).flex().items_center().justify_center().rounded(5).text_size(12).text_color(t.muted).cursor_pointer()
           .hover((s) => s.bg(t.hover)).tooltip(this.loading ? "Loading…" : this.at ? `Updated ${ago(this.at)}` : "Refresh").on_click((_e, cx) => this.refresh(cx))
-          .child(ico(this.loading ? "spinner" : "refresh-cw", 13))))
+          .child(ico(this.loading ? "spinner" : "refresh-cw", 13).when(this.loading, (e) => e.spin(900)))))
       .when(Boolean(this.error), (e) => e.child(div().px(14).py(6).text_size(11).text_color(t.blocked).child(this.error)))
       .child(v_flex().id("prs-list").flex_1().min_h(0).overflow_y_scrollbar()
-        .when(first, (e) => e.children([0, 1, 2].map((i) => v_flex().id(`prs-skel-${i}`).gap(6).px(14).py(10).border_b(1).border_color(t.border)
-          .child(shimmer(t, 260, 13)).child(shimmer(t, 180, 10)))))
         .children(this.items.map((i) => this.row(t, i, many)))
+        // Before the rows are known: 3 placeholder rows. After that: one for each row that has no answer yet.
+        .children(Array.from({ length: first ? 3 : this.pending }, (_, i) => v_flex().id(`prs-skel-${i}`).gap(6).px(14).py(10).border_b(1).border_color(t.border)
+          .child(shimmer(t, 260, 13)).child(shimmer(t, 180, 10))))
         .when(!this.items.length && !this.loading && !this.error, (e) => e.child(div().p(12).text_color(t.dim).child("This run has no branch for a PR yet.")))
         .when(this.addOpen && canAdd, (e) => e.child(this.addRow(t))));
   }
@@ -361,8 +396,9 @@ export default class Prs extends View {
       .when(Boolean(this.addError), (e) => e.child(div().text_size(11).text_color(t.blocked).child(this.addError)));
   }
 
-  // One list row, GitHub style: the state icon, the title and labels, then `#number · author opened X ago ·
-  // review · checks n/m`, and the comment count on the right. many: show the repo name (a workspace run).
+  // One list row, GitHub style: the state icon, the title and labels, then `#number · head → base · author opened
+  // X ago · review · checks n/m`, and the comment count on the right. many: show the repo name (a workspace run).
+  // A long branch is cut alone, so the author still shows; its tooltip has the full text.
   row(t, item, many) {
     const { pr, fr } = item, l = this.local.get(item.key);
     const line = h_flex().id(`row-${item.key}`).gap(10).px(14).py(9).items_start().border_b(1).border_color(t.border).cursor_pointer()
@@ -376,7 +412,7 @@ export default class Prs extends View {
             .child(`No PR yet · ${fr.repo?.split("/")[1] ?? "local repo"} · ${fr.branch ?? "?"}${l?.ahead ? ` · ${l.ahead} not pushed` : ""}`)));
     }
     const icon = stateIcon(pr);
-    const review = pr.state === "OPEN" ? reviewWord(pr) : "";
+    const meta = metaLine(pr, many);
     const ci = pr.ci.total ? `${pr.ci.passed}/${pr.ci.total}` : "";
     const ciIcon = pr.ci.status === "failed" ? "x" : pr.ci.status === "running" ? "loader-circle" : "check";
     const ciColor = pr.ci.status === "failed" ? t.blocked : pr.ci.status === "running" ? t.working : t.done;
@@ -387,7 +423,10 @@ export default class Prs extends View {
           .child(div().font_semibold().truncate().child(pr.title))
           .children(pr.labels.map((lb, i) => this.label(t, `lb-${item.key}-${i}`, lb))))
         .child(h_flex().gap(4).items_center().min_w(0).text_size(11.5).text_color(t.dim)
-          .child(div().truncate().child(`${many ? `${pr.repo.split("/")[1]} ` : ""}#${pr.number}${pr.author ? ` · ${pr.author}` : ""} opened ${ago(pr.createdAt)}${review ? ` · ${review}` : ""}`))
+          .child(div().flex_none().child(meta.lead))
+          .when(Boolean(meta.branch), (e) => e.child(div().flex_none().child("·")).child(div().max_w(260).min_w(0).truncate().tooltip(meta.branch).child(meta.branch)))
+          .child(div().flex_none().child("·"))
+          .child(div().min_w(0).truncate().child(meta.tail))
           .when(Boolean(ci), (e) => e.child(h_flex().flex_none().gap(3).items_center().text_color(ciColor).child("·").child(ico(ciIcon, 11)).child(ci)))))
       .when(pr.comments > 0, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.muted).child(ico("message-square", 12)).child(String(pr.comments))));
   }
@@ -460,7 +499,7 @@ export default class Prs extends View {
           .child(h_flex().id("prs-detail-refresh").gap(4).items_center().text_size(12).text_color(t.muted)
             .tooltip(this.loading ? "Loading…" : this.at ? `Updated ${ago(this.at)}` : "Refresh")
             .when(!this.loading, (x) => x.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refresh(cx)))
-            .child("Refresh").child(ico(this.loading ? "spinner" : "refresh-cw", 12)))))
+            .child("Refresh").child(ico(this.loading ? "spinner" : "refresh-cw", 12).when(this.loading, (e) => e.spin(900))))))
       .child(head)
       .when(Boolean(pr), (e) => e.child(h_flex().flex_none().px(10).gap(2).border_b(1).border_color(t.border)
         .child(this.subTab(t, "overview", "Overview", null))
