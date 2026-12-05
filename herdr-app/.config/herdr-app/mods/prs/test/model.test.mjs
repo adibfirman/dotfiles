@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget } from "../model.js";
+import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget, runPrField, runPrNode, prUrlLines, addPrArgs, followupHint } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -578,3 +578,50 @@ test("R165 R169 busyLive: the check ignores the run, so the caller compares run"
 test("R162 beat is shorter than stale", () => {
   assert.ok(BUSY_BEAT_MS * 2 < BUSY_STALE_MS);
 });
+
+test("runPrField: a row with a number asks for that pull request, any other row for the newest one of its branch", () => {
+  const byNumber = runPrField({ repo: "acme/shop", branch: "feat/x", prNumber: 7 }, 2);
+  assert.equal(byNumber, 'r2: repository(owner: "acme", name: "shop") { pullRequest(number: 7) { ...P } }');
+  const byBranch = runPrField({ repo: "acme/shop", branch: "feat/x", prNumber: null }, 0);
+  assert.match(byBranch, /^r0: repository\(owner: "acme", name: "shop"\) \{\s+pullRequests\(headRefName: "feat\/x", first: 1, /);
+  assert.ok(!byBranch.includes("pullRequest(number"));
+});
+
+test("runPrField: a number that is no whole number above 0 never goes into the query", () => {
+  for (const prNumber of [0, -1, 1.5, "7) { id } x: pullRequest(number: 1", undefined, NaN]) {
+    const field = runPrField({ repo: "acme/shop", branch: "feat/x", prNumber }, 0);
+    assert.ok(field.includes('pullRequests(headRefName: "feat/x"'), `prNumber ${String(prNumber)} must fall back to the branch`);
+    assert.ok(!field.includes("pullRequest(number"), `prNumber ${String(prNumber)} went into the query`);
+  }
+  assert.ok(runPrField({ repo: "acme/shop", branch: "feat/x", prNumber: "12" }, 0).includes("pullRequest(number: 12)"));
+});
+
+test("runPrNode reads the pull request of both field shapes", () => {
+  assert.deepEqual(runPrNode({ pullRequest: { number: 7 } }), { number: 7 });
+  assert.deepEqual(runPrNode({ pullRequests: { nodes: [{ number: 9 }, { number: 8 }] } }), { number: 9 });
+  assert.equal(runPrNode({ pullRequests: { nodes: [] } }), null);
+  assert.equal(runPrNode({ pullRequest: null }), null);
+  assert.equal(runPrNode(undefined), null);
+});
+
+test("prUrlLines splits the add box into pull request URLs and other lines", () => {
+  const text = "  https://github.com/acme/shop/pull/7  \n\nhttps://github.com/acme/shop/pull/7\nhttps://github.com/acme/shop/pull/8/files\nACME-12\nhttp://github.com/acme/shop/pull/9\n--yes\n";
+  assert.deepEqual(prUrlLines(text), {
+    urls: ["https://github.com/acme/shop/pull/7", "https://github.com/acme/shop/pull/8/files"],
+    bad: ["ACME-12", "http://github.com/acme/shop/pull/9", "--yes"],
+  });
+  assert.deepEqual(prUrlLines(""), { urls: [], bad: [] });
+  assert.deepEqual(prUrlLines(null), { urls: [], bad: [] });
+});
+
+test("addPrArgs ends the flags before the URLs", () => {
+  assert.deepEqual(addPrArgs("/ws/.forge/runs/r1", ["https://github.com/acme/shop/pull/7"]),
+    ["pr", "add", "--run", "/ws/.forge/runs/r1", "--", "https://github.com/acme/shop/pull/7"]);
+});
+
+test("followupHint names the repo entry of the pull request as the target", () => {
+  assert.equal(followupHint("/run", "shop-pr-7", "/run/inbox/pr-7.md"), 'forge followup /run --target shop-pr-7 "$(cat /run/inbox/pr-7.md)"');
+  assert.equal(followupHint("/run", null, "/run/inbox/pr-7.md"), 'forge followup /run "$(cat /run/inbox/pr-7.md)"');
+  assert.ok(!followupHint("/run", "shop", "/f.md").includes("--source"), "forge refuses --source");
+});
+

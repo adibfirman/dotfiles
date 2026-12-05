@@ -1,6 +1,6 @@
 // GitHub reads for the prs mod, through the gh CLI (the user's own login). Read only.
 import { exec } from "herdr";
-import { detailOf, normalize } from "./model.js";
+import { detailOf, normalize, runPrField, runPrNode } from "./model.js";
 
 // The PR fields the list and the detail view show.
 const FRAGMENT = `fragment P on PullRequest {
@@ -24,22 +24,19 @@ async function gh(args, timeout = 60_000) {
 }
 
 /**
- * The newest PR (any state) for each forge run's branch, in one call: one aliased field per run.
- * Returns Map<run dir, pr>. A run with no repo or branch is skipped.
+ * The PR of each row of a forge run, in one call: one aliased field per row. A row with a number (prNumber, from
+ * `forge pr add`) gets that pull request. Any other row gets the newest PR (any state) of its branch.
+ * Returns Map<row dir, pr>. A row with no repo, or with neither a branch nor a number, is skipped.
  */
 export async function fetchRunPrs(runs) {
-  const asked = runs.filter((r) => r.repo && r.branch);
+  const asked = runs.filter((r) => r.repo && (r.branch || r.prNumber));
   if (!asked.length) return new Map();
-  const fields = asked.map((r, i) => {
-    const [owner, name] = r.repo.split("/");
-    return `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
-      pullRequests(headRefName: ${JSON.stringify(r.branch)}, first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { ...P } } }`;
-  });
+  const fields = asked.map((r, i) => runPrField(r, i));
   const out = await gh(["api", "graphql", "-f", `query=query { ${fields.join("\n")} }\n${FRAGMENT}`]);
   const data = JSON.parse(out).data ?? {};
   const map = new Map();
   asked.forEach((r, i) => {
-    const node = data[`r${i}`]?.pullRequests?.nodes?.[0];
+    const node = runPrNode(data[`r${i}`]);
     if (node) map.set(r.dir, normalize(node));
   });
   return map;

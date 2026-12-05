@@ -411,7 +411,7 @@ forge pr remove <pull request url> [--run <dir>] [--force]
 
 Both commands are refused for an agent, for a run in repo mode, for a pull request from a fork, for a branch that is checked out in the main checkout of its repo, while a driver of the run is live, and while a round runs. The driver saves `run.json` from its own copy, so a change of the repo entries during a round would be lost.
 
-`forge runs --json` gives `pr` for each repo entry that has a number. The "Pull request" tab of the run window asks GitHub for that pull request by its number. An entry with no number shows the newest pull request of its branch.
+`forge runs --json` gives `pr` for each repo entry that has a number. The "Pull request" tab of the run window asks GitHub for that pull request by its number. An entry with no number shows the newest pull request of its branch. In a workspace run the tab has an Add button: it takes the URLs of pull requests, one per line, and runs `forge pr add` with them. A refusal of the command shows under the text box. "Send to chat" of a pull request writes the repo entry of that pull request into the findings file, as the target of a follow-up.
 
 ## The chat
 

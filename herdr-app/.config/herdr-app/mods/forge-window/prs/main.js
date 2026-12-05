@@ -1,5 +1,6 @@
 // prs: the Pull request tab of a forge run window (props.run). The list shows this run's pull requests: one row per
-// repo (a workspace run has several), any state, and a row for a repo with no PR yet. A row opens its detail:
+// repo (a workspace run has several), any state, and a row for a repo with no PR yet. A workspace run has an Add
+// button: it gives the run a pull request that exists already, with `forge pr add`. A row opens its detail:
 // Overview (the Checks, Comments, and Approvals box, every check on a click, then the activity list), Commits, and
 // Files changed.
 // The window makes this view when the Pull request tab is clicked and releases it when another tab is clicked, so the
@@ -7,10 +8,10 @@
 // data (commits, files, check times, required checks, reviewers asked) loads when a row opens. The last list, the
 // details, and where you were live in shared "prs.cache" for this run: a reopened window draws them at once.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, TextView } from "gpui-base";
+import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
-import { BUSY_BEAT_MS, activity, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, overview, parseWorktrees, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
+import { BUSY_BEAT_MS, activity, addPrArgs, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, followupHint, goTarget, overview, parseWorktrees, prState, prUrlLines, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
 import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -42,7 +43,11 @@ export default class Prs extends View {
     Object.assign(this, { items: [], local: new Map(), error: null, loading: false, at: null, open: null, sub: "overview",
       details: new Map(), detailLoading: null, detailError: null, busy: null, config: {},
       // The checks list (closed at first), and the opened folds of the activity list (resolved threads, older commits).
-      checksOpen: false, unfolded: new Set() });
+      checksOpen: false, unfolded: new Set(),
+      // The add row of the list: open or not, and the error of the last add.
+      addOpen: false, addError: null });
+    this.form = TextareaState.new({ placeholder: "The URL of a pull request that exists already (one per line)", rows: 1 });
+    this.form.set_auto_grow(1, 6);
     const v = restoreView(shared("prs.cache"), this.run, given0.reset === true);
     if (v) {
       Object.assign(this, { items: v.items, local: new Map(v.local), at: v.at, open: v.open,
@@ -115,7 +120,7 @@ export default class Prs extends View {
     const fr = JSON.parse(r.stdout).find((x) => x.dir === this.run);
     if (!fr) throw new Error("This run is not in `forge runs`.");
     const rows = fr.mode === "workspace" && fr.repos?.length
-      ? fr.repos.map((rp) => ({ ...fr, dir: `${fr.dir}#${rp.name}`, runDir: fr.dir, repo: rp.remote, branch: rp.branch, worktree: rp.worktree, repoName: rp.name, title: `${fr.title || fr.ticket} · ${rp.name}` }))
+      ? fr.repos.map((rp) => ({ ...fr, dir: `${fr.dir}#${rp.name}`, runDir: fr.dir, repo: rp.remote, branch: rp.branch, worktree: rp.worktree, repoName: rp.name, prNumber: rp.pr ?? null, title: `${fr.title || fr.ticket} · ${rp.name}` }))
       : [{ ...fr, runDir: fr.dir }];
     const prs = await twice(() => fetchRunPrs(rows));
     const items = rows.map((x) => ({ key: x.dir, fr: x, pr: prs.get(x.dir) ?? null }));
@@ -247,11 +252,60 @@ export default class Prs extends View {
     });
   }
 
+  // The Add button: the add row opens at the end of the list, empty, with the cursor in it.
+  openAdd(cx) {
+    if (this.addOpen) return;
+    this.addOpen = true;
+    this.addError = null;
+    this.form.set_value("");
+    cx.notify();
+    this.form.focus();
+  }
+
+  // The Cancel button: the row closes and the typed text goes. No command runs. Not while an action runs.
+  cancelAdd(cx) {
+    if (this.busy) return;
+    this.addOpen = false;
+    this.addError = null;
+    this.form.set_value("");
+    cx.notify();
+  }
+
+  // Send the typed URLs to `forge pr add`: the run gets the pull request, with the worktree of its branch. On
+  // success the row closes and the list loads again. On a refusal the row and the typed text stay, with the reason.
+  saveAdd(cx) {
+    if (this.busy) return;
+    const { urls, bad } = prUrlLines(this.form.value());
+    if (bad.length || !urls.length) {
+      this.addError = bad.length ? `Not the URL of a pull request: ${bad[0]}` : "Type the URL of a pull request.";
+      cx.notify();
+      return;
+    }
+    const sent = this.form.value();
+    this.addError = null;
+    this.task(cx, "add pull request", async () => {
+      const r = await exec(forgeBin(), addPrArgs(this.run, urls), { timeout: 180_000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+      if (r.code !== 0) {
+        this.addError = (r.stderr || r.stdout || "").trim() || "forge pr add failed";
+        return { ok: false, body: this.addError };
+      }
+      // Close the row only when the user has not typed since the add began.
+      if (this.form.value() === sent) {
+        this.addOpen = false;
+        this.form.set_value("");
+      }
+      return { ok: true, body: (r.stdout || "").trim().split("\n").pop() };
+    });
+  }
+
   // The failing checks' logs and the open review threads, collected into a file and handed to the run chat
-  // (the one place for follow-ups): it reads them with the user, who decides what to fix.
-  sendToChat(cx, pr, l) {
+  // (the one place for follow-ups): it reads them with the user, who decides what to fix. fr is the row of the
+  // run: in a workspace run its repo name is the target of a follow-up for this pull request.
+  sendToChat(cx, pr, l, fr) {
     this.task(cx, "send to chat", async () => {
-      const parts = [`# ${pr.repo}#${pr.number}: ${pr.title}`, "", `Branch \`${pr.head}\` → \`${pr.base}\`. ${pr.url}`, ""];
+      const target = fr?.repoName ?? null;
+      const parts = [`# ${pr.repo}#${pr.number}: ${pr.title}`, "", `Branch \`${pr.head}\` → \`${pr.base}\`. ${pr.url}`, "",
+        ...(target ? [`Repo of the run: \`${target}\`. A follow-up for this pull request names it as its target: \`--target ${target}\`.`, ""] : [])];
       const what = [];
       const failed = pr.checks.filter((c) => c.status === "failed");
       if (failed.length) {
@@ -271,7 +325,7 @@ export default class Prs extends View {
       const file = `${inbox}/pr-${pr.number}-${Date.now()}.md`;
       await exec("mkdir", ["-p", inbox]);
       await writeTextFile(file, parts.join("\n") + "\n", null);
-      notify({ title: "PR findings saved", body: `Send them to forge: forge followup ${l.forge.dir} --source pr "$(cat ${file})"`, level: "success" });
+      notify({ title: "PR findings saved", body: `Send them to forge: ${followupHint(l.forge.dir, target, file)}`, level: "success" });
       // The sidebar's projects list opens the run window.
       setShared("forge.open", { dir: l.forge.dir, at: Date.now() });
       return { ok: true, body: file };
@@ -299,20 +353,25 @@ export default class Prs extends View {
     return div().w(18).h(18).flex_none().flex().items_center().justify_center().rounded_full().bg(alpha(c, 0.18)).text_color(c).child(ico(ch, 11));
   }
 
-  button(t, id, label, f, primary = false) {
+  // A dim button is off: half faded, and it takes no click.
+  button(t, id, label, f, primary = false, dim = false) {
     return div().id(id).h(26).px(10).flex().items_center().rounded(6).text_size(12).cursor_pointer()
       .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground).hover((s) => s.bg(primary ? t.solid : t.hover))
-      .on_click((_e, cx) => f(cx)).child(label);
+      .on_click((_e, cx) => f(cx)).child(label)
+      .when(dim, (e) => e.opacity(0.5).disabled(true));
   }
 
   list(t) {
     const first = this.loading && !this.items.length && !this.error;
     const many = this.items.length > 1;
+    // Only a workspace run takes a pull request that exists already (`forge pr add` refuses a repo run).
+    const canAdd = this.items.some((i) => i.fr?.mode === "workspace");
     return v_flex().size_full().min_h(0)
       .child(h_flex().h(44).flex_none().px(12).gap(6).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Pull requests"))
         .child(div().px(6).rounded(5).bg(t.raised).text_size(11).text_color(t.muted).child(String(this.items.filter((i) => i.pr).length)))
         .child(div().flex_1())
+        .when(canAdd, (e) => e.child(this.button(t, "prs-add", "Add", (cx) => this.openAdd(cx), true)))
         .child(div().id("prs-refresh").w(24).h(24).flex().items_center().justify_center().rounded(5).text_size(12).text_color(t.muted).cursor_pointer()
           .hover((s) => s.bg(t.hover)).tooltip(this.loading ? "Loading…" : this.at ? `Updated ${ago(this.at)}` : "Refresh").on_click((_e, cx) => this.refresh(cx))
           .child(ico(this.loading ? "spinner" : "refresh-cw", 13))))
@@ -321,7 +380,19 @@ export default class Prs extends View {
         .when(first, (e) => e.children([0, 1, 2].map((i) => v_flex().id(`prs-skel-${i}`).gap(6).px(14).py(10).border_b(1).border_color(t.border)
           .child(shimmer(t, 260, 13)).child(shimmer(t, 180, 10)))))
         .children(this.items.map((i) => this.row(t, i, many)))
-        .when(!this.items.length && !this.loading && !this.error, (e) => e.child(div().p(12).text_color(t.dim).child("This run has no branch for a PR yet."))));
+        .when(!this.items.length && !this.loading && !this.error, (e) => e.child(div().p(12).text_color(t.dim).child("This run has no branch for a PR yet.")))
+        .when(this.addOpen && canAdd, (e) => e.child(this.addRow(t))));
+  }
+
+  // The add row: the last row of the list. The text box, Save and Cancel, and the reason of a refusal under them.
+  addRow(t) {
+    const off = Boolean(this.busy);
+    return v_flex().id("prs-add-row").gap(6).px(14).py(8).border_b(1).border_color(t.border)
+      .child(h_flex().gap(8).items_start()
+        .child(div().flex_1().min_w(0).px(10).py(8).rounded(6).border_1().border_color(t.input).bg(t.background).child(Textarea.new(this.form).text_size(12)))
+        .child(this.button(t, "prs-add-save", "Save", (cx) => this.saveAdd(cx), true, off))
+        .child(this.button(t, "prs-add-cancel", "Cancel", (cx) => this.cancelAdd(cx), false, off)))
+      .when(Boolean(this.addError), (e) => e.child(div().text_size(11).text_color(t.blocked).child(this.addError)));
   }
 
   // One list row, GitHub style: the state icon, the title and labels, then `#number · author opened X ago ·
@@ -434,7 +505,7 @@ export default class Prs extends View {
       .child(h_flex().h(44).flex_none().px(12).gap(8).items_center().justify_end().border_t(1).border_color(t.border)
         .when(Boolean(this.busy), (e) => e.child(div().flex_1().text_size(11.5).text_color(t.working).child(`${this.busy}…`)))
         .when(canSend, (e) => e.child(div().id("prs-chat-tip").tooltip("Collects the failed checks and open review threads, and opens the run chat with them. You pick what to fix there.")
-          .child(this.button(t, "prs-chat", "Send to chat", (cx) => this.sendToChat(cx, pr, l), true)))));
+          .child(this.button(t, "prs-chat", "Send to chat", (cx) => this.sendToChat(cx, pr, l, fr), true)))));
   }
 
   // The box (Checks, Comments, Approvals, each with a bar, like GitHub's merge box). A click on its Checks part

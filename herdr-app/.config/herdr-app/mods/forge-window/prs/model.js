@@ -593,3 +593,49 @@ export function restoreView(cache, run, reset) {
     details: cache.details ?? [],
   };
 }
+
+/**
+ * The GraphQL field that finds the pull request of one row, with the alias r<i>. A row with a number is a repo
+ * entry that `forge pr add` gave a pull request: the field asks for that one pull request. A row with no number
+ * asks for the newest pull request of its branch (any state). The number goes into the query only when it is a
+ * whole number above 0.
+ */
+export function runPrField(row, i) {
+  const [owner, name] = String(row.repo ?? "").split("/");
+  const repo = `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)})`;
+  const n = Number(row.prNumber);
+  if (Number.isInteger(n) && n > 0) return `${repo} { pullRequest(number: ${n}) { ...P } }`;
+  return `${repo} {
+      pullRequests(headRefName: ${JSON.stringify(row.branch)}, first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { ...P } } }`;
+}
+
+/** The pull request node in the answer to a runPrField field, or null when the row has no pull request. */
+export function runPrNode(field) {
+  return field?.pullRequest ?? field?.pullRequests?.nodes?.[0] ?? null;
+}
+
+const PR_URL = /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/\d+(?:[/?#]\S*)?$/;
+
+/**
+ * The lines of the add box, split in two: `urls`, the lines that are the URL of a pull request, each one time, and
+ * `bad`, the other lines that are not empty. `forge pr add` gets only the urls, and only when bad is empty.
+ */
+export function prUrlLines(text) {
+  const urls = [], bad = [];
+  for (const line of String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean)) {
+    if (!PR_URL.test(line)) bad.push(line);
+    else if (!urls.includes(line)) urls.push(line);
+  }
+  return { urls, bad };
+}
+
+/** The arguments of `forge pr add` for a run. "--" ends the flags, so no URL is read as a flag. */
+export const addPrArgs = (run, urls) => ["pr", "add", "--run", run, "--", ...urls];
+
+/**
+ * The command that sends saved pull request findings to forge as a follow-up. target is the repo entry of the
+ * pull request: a run with more than one repo needs it. A run with one repo gives no target.
+ */
+export function followupHint(dir, target, file) {
+  return `forge followup ${dir}${target ? ` --target ${target}` : ""} "$(cat ${file})"`;
+}
