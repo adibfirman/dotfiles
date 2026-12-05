@@ -69,22 +69,3 @@ const DETAIL = `query($owner: String!, $name: String!, $number: Int!) { reposito
     ... on StatusContext { context state targetUrl isRequired(pullRequestNumber: $number) }
   } } } } } }
 } } }`;
-
-/** Unresolved review threads with file, line, author, and the first comment. */
-export async function openThreads(pr) {
-  const [owner, name] = pr.repo.split("/");
-  const q = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    reviewThreads(first: 100) { nodes { isResolved path line comments(first: 1) { nodes { author { login } body } } } } } } }`;
-  const out = await gh(["api", "graphql", "-f", `query=${q}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr.number}`]);
-  return (JSON.parse(out).data?.repository?.pullRequest?.reviewThreads?.nodes ?? []).filter((t) => !t.isResolved).map((t) => ({
-    path: t.path, line: t.line, author: t.comments?.nodes?.[0]?.author?.login ?? "someone", body: t.comments?.nodes?.[0]?.body ?? "",
-  }));
-}
-
-/** The last lines of a failed GitHub Actions job log, from a check's details URL. */
-export async function failedLog(pr, url) {
-  const job = /\/actions\/runs\/\d+\/job\/(\d+)/.exec(url ?? "")?.[1];
-  if (!job) return null;
-  const out = await gh(["run", "view", "--repo", pr.repo, "--job", job, "--log-failed"], 120_000).catch(() => null);
-  return out ? out.split("\n").slice(-120).join("\n") : null;
-}

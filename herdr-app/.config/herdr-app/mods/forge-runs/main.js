@@ -293,7 +293,7 @@ export default class ForgeRuns extends View {
     setShared("forge.runs", list);
   }
 
-  // shared "forge.open" = {dir, tab, at}: another mod (the PR panel, the agents list, cmd-escape) asks for a run window.
+  // shared "forge.open" = {dir, tab, at}: another mod (the agents list, the Start dialog, cmd-escape) asks for a run window.
   openRequested(cx) {
     const o = shared("forge.open");
     if (!o?.at || o.at === this.openAt) return;
@@ -311,7 +311,7 @@ export default class ForgeRuns extends View {
     if (f) openRunWindow(f, o.tab ?? "graph");
   }
 
-  // setShared re-renders every mod, so render calls this: a request in "forge.open" (the agents list, the PR panel,
+  // setShared re-renders every mod, so render calls this: a request in "forge.open" (the agents list,
   // the Start dialog, cmd-escape) or a tab change in "forge.window" (the window's tabs) acts at once, not on the
   // next 2 s tick. It runs after the frame, not inside it. A run not in the list yet is left to openRequested
   // on the timer, which loads the list first.

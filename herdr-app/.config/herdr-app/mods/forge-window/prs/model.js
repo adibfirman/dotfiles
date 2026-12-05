@@ -631,11 +631,3 @@ export function prUrlLines(text) {
 
 /** The arguments of `forge pr add` for a run. "--" ends the flags, so no URL is read as a flag. */
 export const addPrArgs = (run, urls) => ["pr", "add", "--run", run, "--", ...urls];
-
-/**
- * The command that sends saved pull request findings to forge as a follow-up. target is the repo entry of the
- * pull request: a run with more than one repo needs it. A run with one repo gives no target.
- */
-export function followupHint(dir, target, file) {
-  return `forge followup ${dir}${target ? ` --target ${target}` : ""} "$(cat ${file})"`;
-}

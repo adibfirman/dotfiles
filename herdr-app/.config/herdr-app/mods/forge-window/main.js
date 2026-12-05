@@ -392,7 +392,7 @@ export default class ForgeWindow extends View {
         }).child(ico("x", 14)));
   }
 
-  // The three tabs. A Send to chat (shared "prs.busy") or an Add reference (shared "refs.busy") of this run locks the
+  // The three tabs. An Add of a pull request (shared "prs.busy") or an Add reference (shared "refs.busy") of this run locks the
   // switch: a switch would close it mid-way. Only a busy job of this run counts. A refs.busy older than 180 s (or with
   // no time, from before the time was kept) is a lock left by a quit app, so it does not count. A prs.busy with no `at`
   // or older than 10 s is a lock left by a cancelled task, so it does not count either.

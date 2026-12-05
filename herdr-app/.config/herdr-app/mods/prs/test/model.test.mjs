@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget, runPrField, runPrNode, prUrlLines, addPrArgs, followupHint } from "../model.js";
+import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prState, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget, runPrField, runPrNode, prUrlLines, addPrArgs } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -555,7 +555,7 @@ test("github.js: annotations only in the detail query, and no new GraphQL call",
   assert.ok(!fragment.includes("annotations"));
   const detail = src.slice(src.indexOf("const DETAIL"));
   assert.equal(detail.split("annotations(first: 100)").length - 1, 1);
-  assert.equal(src.split('"api", "graphql"').length - 1, 3);
+  assert.equal(src.split('"api", "graphql"').length - 1, 2);
 });
 
 test("R159 R169 busyLive: no time field is not a lock", () => {
@@ -617,11 +617,5 @@ test("prUrlLines splits the add box into pull request URLs and other lines", () 
 test("addPrArgs ends the flags before the URLs", () => {
   assert.deepEqual(addPrArgs("/ws/.forge/runs/r1", ["https://github.com/acme/shop/pull/7"]),
     ["pr", "add", "--run", "/ws/.forge/runs/r1", "--", "https://github.com/acme/shop/pull/7"]);
-});
-
-test("followupHint names the repo entry of the pull request as the target", () => {
-  assert.equal(followupHint("/run", "shop-pr-7", "/run/inbox/pr-7.md"), 'forge followup /run --target shop-pr-7 "$(cat /run/inbox/pr-7.md)"');
-  assert.equal(followupHint("/run", null, "/run/inbox/pr-7.md"), 'forge followup /run "$(cat /run/inbox/pr-7.md)"');
-  assert.ok(!followupHint("/run", "shop", "/f.md").includes("--source"), "forge refuses --source");
 });
 

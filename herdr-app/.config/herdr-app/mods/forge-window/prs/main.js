@@ -10,9 +10,9 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, exec, readTextFile, writeTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
-import { BUSY_BEAT_MS, activity, addPrArgs, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, followupHint, goTarget, overview, parseWorktrees, prState, prUrlLines, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
-import { failedLog, fetchPrDetail, fetchRunPrs, openThreads } from "./github.js";
+import { theme, exec, readTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
+import { BUSY_BEAT_MS, activity, addPrArgs, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, overview, parseWorktrees, prState, prUrlLines, restoreView, reviewWord, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
+import { fetchPrDetail, fetchRunPrs } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -298,40 +298,6 @@ export default class Prs extends View {
     });
   }
 
-  // The failing checks' logs and the open review threads, collected into a file and handed to the run chat
-  // (the one place for follow-ups): it reads them with the user, who decides what to fix. fr is the row of the
-  // run: in a workspace run its repo name is the target of a follow-up for this pull request.
-  sendToChat(cx, pr, l, fr) {
-    this.task(cx, "send to chat", async () => {
-      const target = fr?.repoName ?? null;
-      const parts = [`# ${pr.repo}#${pr.number}: ${pr.title}`, "", `Branch \`${pr.head}\` → \`${pr.base}\`. ${pr.url}`, "",
-        ...(target ? [`Repo of the run: \`${target}\`. A follow-up for this pull request names it as its target: \`--target ${target}\`.`, ""] : [])];
-      const what = [];
-      const failed = pr.checks.filter((c) => c.status === "failed");
-      if (failed.length) {
-        what.push(`CI failed (${failed.map((c) => c.name).join(", ")})`);
-        parts.push("## Failed checks", "");
-        for (const c of failed) {
-          const log = await failedLog(pr, c.url);
-          parts.push(`### ${c.name}`, "", c.url ?? "", "", ...(log ? ["```", log, "```", ""] : ["(no log found)", ""]));
-        }
-      }
-      if (pr.unresolved > 0 || pr.reviewDecision === "CHANGES_REQUESTED") {
-        const threads = await openThreads(pr);
-        what.push(`${threads.length} open review threads`);
-        parts.push("## Open review threads", "", ...threads.map((th) => `- \`${th.path}:${th.line ?? "?"}\` (${th.author}): ${th.body.replace(/\s+/g, " ").slice(0, 500)}`), "");
-      }
-      const inbox = `${l.forge.dir}/inbox`;
-      const file = `${inbox}/pr-${pr.number}-${Date.now()}.md`;
-      await exec("mkdir", ["-p", inbox]);
-      await writeTextFile(file, parts.join("\n") + "\n", null);
-      notify({ title: "PR findings saved", body: `Send them to forge: ${followupHint(l.forge.dir, target, file)}`, level: "success" });
-      // The sidebar's projects list opens the run window.
-      setShared("forge.open", { dir: l.forge.dir, at: Date.now() });
-      return { ok: true, body: file };
-    });
-  }
-
   // ---------------------------------------------------------------- view
 
   render(cx) {
@@ -446,7 +412,6 @@ export default class Prs extends View {
     const d = this.details.get(item.key) ?? null;
     const ticket = pr?.ticket ?? (fr && !fr.ticket.startsWith("local-") ? fr.ticket : null);
     const ticketUrl = ticket && this.config.ticketUrl ? this.config.ticketUrl.replace("{key}", ticket) : null;
-    const canSend = Boolean(pr && l?.forge) && pr.state === "OPEN" && (pr.ci.status === "failed" || pr.unresolved > 0 || pr.reviewDecision === "CHANGES_REQUESTED");
     const onBase = Boolean(l?.branch) && l.branch === l.base;
     const icon = pr ? stateIcon(pr) : null;
     const counts = d ? annotationCounts(d.files, d.annotations ?? []) : { failure: 0, warning: 0 };
@@ -502,10 +467,9 @@ export default class Prs extends View {
         .child(this.subTab(t, "commits", "Commits", d ? d.commitCount : null))
         .child(this.subTab(t, "files", "Files changed", d ? d.fileCount : pr.changedFiles))))
       .child(body)
-      .child(h_flex().h(44).flex_none().px(12).gap(8).items_center().justify_end().border_t(1).border_color(t.border)
-        .when(Boolean(this.busy), (e) => e.child(div().flex_1().text_size(11.5).text_color(t.working).child(`${this.busy}…`)))
-        .when(canSend, (e) => e.child(div().id("prs-chat-tip").tooltip("Collects the failed checks and open review threads, and opens the run chat with them. You pick what to fix there.")
-          .child(this.button(t, "prs-chat", "Send to chat", (cx) => this.sendToChat(cx, pr, l, fr), true)))));
+      // The foot shows only while an action of this tab runs, for example an Add that began in the list.
+      .when(Boolean(this.busy), (e) => e.child(h_flex().h(32).flex_none().px(12).items_center().border_t(1).border_color(t.border)
+        .child(div().flex_1().text_size(11.5).text_color(t.working).child(`${this.busy}…`))));
   }
 
   // The box (Checks, Comments, Approvals, each with a bar, like GitHub's merge box). A click on its Checks part
