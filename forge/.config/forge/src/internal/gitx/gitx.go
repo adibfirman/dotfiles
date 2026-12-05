@@ -100,6 +100,52 @@ func ValidBranch(name string) bool {
 	return err == nil
 }
 
+// BranchTree is the worktree of a branch that exists already, as BranchWorktree found or made it.
+type BranchTree struct {
+	// Path is the folder of the worktree.
+	Path string
+	// Made is true when BranchWorktree made the worktree. False means that the branch had one already.
+	Made bool
+	// Diverged is true when the local branch and the branch of origin each have a commit that the other lacks.
+	// The local branch then stays as it is.
+	Diverged bool
+}
+
+// BranchWorktree returns the worktree of a branch that exists already, for a pull request that a run adds. A
+// branch that has a worktree keeps it. Else the branch gets a new worktree at path: from the branch of origin
+// after a fetch, or from the local branch when there is one. A local branch that is behind origin moves forward.
+// A failed fetch is not an error, because a local branch still works. A branch in the main checkout of the repo
+// is refused: a run never shares or deletes that checkout.
+func BranchWorktree(repo, path, branch string) (BranchTree, error) {
+	if existing, ok := WorktreeOf(repo, branch); ok {
+		if samePath(existing, repo) {
+			return BranchTree{}, fmt.Errorf("the branch %s is checked out in the main checkout %s: switch that checkout to another branch first", branch, repo)
+		}
+		return BranchTree{Path: existing}, nil
+	}
+	_, _ = Git(repo, "fetch", "origin", branch)
+	onOrigin := refExists(repo, "refs/remotes/origin/"+branch)
+	tree := BranchTree{Path: path, Made: true}
+	switch {
+	case refExists(repo, "refs/heads/"+branch):
+		if _, err := Git(repo, "worktree", "add", path, branch); err != nil {
+			return BranchTree{}, fmt.Errorf("add worktree of %s: %w", branch, err)
+		}
+		if onOrigin {
+			// A fast-forward changes nothing when the local branch is ahead, and fails when the two diverged.
+			_, err := Git(path, "merge", "--ff-only", "origin/"+branch)
+			tree.Diverged = err != nil
+		}
+	case onOrigin:
+		if _, err := Git(repo, "worktree", "add", "--track", "-b", branch, path, "origin/"+branch); err != nil {
+			return BranchTree{}, fmt.Errorf("add worktree of %s from origin: %w", branch, err)
+		}
+	default:
+		return BranchTree{}, fmt.Errorf("the branch %s is not in the repo %s and not on its origin", branch, repo)
+	}
+	return tree, nil
+}
+
 // WorktreeOf returns the path of the worktree that has branch checked out, if there is one.
 func WorktreeOf(repo, branch string) (string, bool) {
 	out, err := Git(repo, "worktree", "list", "--porcelain")

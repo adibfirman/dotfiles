@@ -280,9 +280,17 @@ func newRunLines(b *strings.Builder, run store.Run) error {
 	}
 	fmt.Fprintf(b, "- Worktree of the run: %s\n", run.Worktree)
 	for _, r := range run.Repos {
-		fmt.Fprintf(b, "- Repo %s: %s (branch %s)\n", r.Name, r.Worktree, r.Branch)
+		fmt.Fprintf(b, "- Repo %s: %s (%s)\n", r.Name, r.Worktree, branchNote(r))
 	}
 	return nil
+}
+
+// branchNote names the branch of a repo entry, and its pull request when forge pr add recorded one.
+func branchNote(r store.Repo) string {
+	if r.PR > 0 {
+		return fmt.Sprintf("branch %s, pull request #%d", r.Branch, r.PR)
+	}
+	return "branch " + r.Branch
 }
 
 // oldRunLines writes the paths of an old run to the chat prompt, then the note on how to continue it.

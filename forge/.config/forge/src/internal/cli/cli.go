@@ -57,6 +57,8 @@ type Env struct {
 	NewDeps func(home string) drive.Deps
 	// Coord answers `forge ask`. Nil uses the claude coordinator.
 	Coord Asker
+	// Gh runs gh in a folder, for forge pr. Nil runs the real binary.
+	Gh func(dir string, args ...string) (string, error)
 	// Refs makes the outside calls of the references. Nil uses refs.DefaultDeps.
 	Refs *refs.Deps
 	// LoginPath reads the login shell PATH. Nil uses rules.LoginShellPath.
@@ -116,13 +118,14 @@ func init() {
 		"build":        cmdBuild,
 		"help":         cmdHelp,
 		"refs":         cmdRefs,
+		"pr":           cmdPr,
 		"slot":         cmdSlot,
 	}
 }
 
 // agentDenied lists the commands that only the user may run. An agent gets a refusal for them.
 var agentDenied = map[string]bool{
-	"start": true, "followup": true, "chat": true, "chat-session": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true,
+	"start": true, "followup": true, "chat": true, "chat-session": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true,
 }
 
 // usage is the command list. It is the command list of SPEC.md.
@@ -139,10 +142,12 @@ forge chat [--run <dir>] [--open] [--message <text>]   your own Claude in a term
 forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"]   start the driver again. A stopped round continues. With --note, the model node and the laws node run again with the note.
+forge pr add <pull request url>... [--run <dir>]   add a pull request that exists already to a workspace run. The run gets the worktree of its branch, so a later round can commit there and push to that pull request
+forge pr remove <pull request url> [--run <dir>] [--force]   take the pull request out of the run and delete its worktree. The pull request and the branch stay
 forge approve [--run <dir>]        approve the proposed laws of a round that waits for the approval. The round continues.
 forge answer [--run <dir>]         continue a round that waits for your answers to the questions of mode me. Write the answers file first.
 forge conform [--run <dir>]        run the conformance tests of the run on the code as it is now, for example after a rebase. It starts no round and changes no code. Exit code 1 when a repo does not pass.
-forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
+forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
 forge doctor                       check hc, claude, bend, git, herdr
 forge models

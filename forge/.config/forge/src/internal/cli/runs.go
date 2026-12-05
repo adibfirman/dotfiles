@@ -126,6 +126,8 @@ type repoRow struct {
 	Branch   string `json:"branch"`
 	Base     string `json:"base"`
 	Remote   string `json:"remote"`
+	// PR is the number of the pull request that `forge pr add` recorded for the entry. 0 means none.
+	PR int `json:"pr,omitempty"`
 }
 
 // cmdRuns lists every run on this machine: one line per run, or JSON with --json.
@@ -208,7 +210,7 @@ func repoRows(repos []store.Repo) []repoRow {
 	for _, r := range repos {
 		out = append(out, repoRow{
 			Name: r.Name, Path: r.Path, Worktree: r.Worktree, Branch: r.Branch,
-			Base: r.Base, Remote: ownerRepo(r.Path),
+			Base: r.Base, Remote: ownerRepo(r.Path), PR: r.PR,
 		})
 	}
 	return out

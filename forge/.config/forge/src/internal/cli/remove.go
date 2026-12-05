@@ -167,6 +167,35 @@ func otherRunWorktrees(run store.Run) (map[string]bool, error) {
 	return used, nil
 }
 
+// keepReason says why forge leaves the worktree of a repo entry alone, or "" when forge deletes it. used holds the
+// worktrees of the other runs, and others the terminals that are not part of the run.
+func keepReason(run store.Run, r store.Repo, used map[string]bool, others []hc.Terminal) string {
+	wt := r.Worktree
+	if wt == "" || filepath.Clean(wt) == filepath.Clean(r.Path) || filepath.Clean(wt) == filepath.Clean(run.Main) ||
+		(exists(wt) && !gitx.IsLinkedWorktree(wt)) {
+		return keepNotMade
+	}
+	// The worktree of an added pull request belongs to the run, also when it was there before `forge pr add`.
+	if !r.FromPR {
+		if run.Mode == "workspace" {
+			if filepath.Clean(wt) != filepath.Join(run.Main, "worktrees", run.ID, r.Name) {
+				return keepNotMade
+			}
+		} else if got, ok := gitx.WorktreeOf(r.Path, r.Branch); !ok || filepath.Clean(got) != filepath.Clean(wt) {
+			return keepNotMade
+		}
+	}
+	if used[filepath.Clean(wt)] {
+		return keepOtherRun
+	}
+	for _, t := range others {
+		if t.Cwd != "" && insidePath(t.Cwd, wt) {
+			return keepOtherPane
+		}
+	}
+	return ""
+}
+
 // buildRemovePlan decides what forge remove deletes and what it keeps. It changes nothing.
 func (e Env) buildRemovePlan(run store.Run) (removePlan, error) {
 	plan := removePlan{
@@ -190,37 +219,9 @@ func (e Env) buildRemovePlan(run store.Run) (removePlan, error) {
 		return plan, err
 	}
 	for _, r := range run.Repos {
-		keep := func(reason string) {
-			plan.Keep = append(plan.Keep, wtKeep{Path: r.Worktree, Reason: reason})
-		}
 		wt := r.Worktree
-		if wt == "" || filepath.Clean(wt) == filepath.Clean(r.Path) || filepath.Clean(wt) == filepath.Clean(run.Main) ||
-			(exists(wt) && !gitx.IsLinkedWorktree(wt)) {
-			keep(keepNotMade)
-			continue
-		}
-		if run.Mode == "workspace" {
-			if filepath.Clean(wt) != filepath.Join(run.Main, "worktrees", run.ID, r.Name) {
-				keep(keepNotMade)
-				continue
-			}
-		} else if got, ok := gitx.WorktreeOf(r.Path, r.Branch); !ok || filepath.Clean(got) != filepath.Clean(wt) {
-			keep(keepNotMade)
-			continue
-		}
-		if used[filepath.Clean(wt)] {
-			keep(keepOtherRun)
-			continue
-		}
-		busy := false
-		for _, t := range others {
-			if t.Cwd != "" && insidePath(t.Cwd, wt) {
-				busy = true
-				break
-			}
-		}
-		if busy {
-			keep(keepOtherPane)
+		if reason := keepReason(run, r, used, others); reason != "" {
+			plan.Keep = append(plan.Keep, wtKeep{Path: wt, Reason: reason})
 			continue
 		}
 		d := wtDelete{Path: wt, Branch: r.Branch, repo: r.Path}

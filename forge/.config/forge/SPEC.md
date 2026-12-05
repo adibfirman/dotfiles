@@ -91,6 +91,7 @@ This file describes the flow as it is now. It holds no history.
 - Mode repo: `repos` has one entry, and its `worktree` equals `worktree`.
 - Mode workspace: `repos` starts empty or with the repos named at the start. PLAN can name more repos. The program adds a worktree for each repo that a task names.
 - `from` is the folder of an old run, when this run was started from one.
+- An entry of `repos` can have `pr`, the number of a pull request that `forge pr add` recorded, and `fromPr`, which is true when `forge pr add` made the entry. See "Pull requests of a run".
 - The run id comes from the branch: lower case, each group of other characters than `a-z0-9` becomes one `-`. With no branch, it is `local-<slug of the title>`.
 
 ### round.json
@@ -389,6 +390,28 @@ forge followup <run> "<text>" [--explore me] [--ref <reference>]...
 6. A follow-up on a run whose newest round is stopped closes that round. The driver sets `closed` on the round, and its status stays `stopped`. Its stop reason becomes `closed by a follow-up: <the old stop reason>`, or `closed by a follow-up` when the old reason is empty. Each node keeps its state, and a terminal that a node still records is closed. The log of the closed round says `round <n> is closed: a follow-up starts round <n+1>`. The follow-up starts round n+1 at explore, whatever its start step is. The round log gives the reason, and the questions and explore tasks of round n+1 say that round n is closed and that its uncommitted changes are still in the worktree. A closed round cannot resume.
 7. A stopped round with no pending follow-up is not closed. The driver ends, and `forge resume` continues the round.
 
+## Pull requests of a run
+
+A round opens a draft pull request for each repo that it publishes. A run can also take a pull request that exists already, for example one that a teammate opened:
+
+```
+forge pr add <pull request url>... [--run <dir>]
+forge pr remove <pull request url> [--run <dir>] [--force]
+```
+
+1. `forge pr add` reads the pull request with `gh pr view`: its head branch, its base branch, and its state. The repo is the folder of the workspace whose `origin` is the owner and the name of the URL.
+2. When a repo entry of the run has that repo and that branch already, the entry only gets the number, in `pr`. The run works on that branch already.
+3. Else the run gets a new repo entry, named `<folder>-pr-<number>`, with `fromPr`. Its branch is the head branch of the pull request, and its base is the base branch. A branch that has a worktree keeps it, and the run uses that worktree. Else the program fetches the branch from `origin` and makes a worktree at `<main>/worktrees/<run-id>/<folder>-pr-<number>`. A local branch that is behind `origin` moves forward. A local branch that has its own commits stays as it is, and the command says so.
+4. The entry is a repo of the run in every step: a plan task names it in `Repo:`, a round can commit there, and the publish node pushes its branch to the pull request. The config file of the workspace names a repo by its folder, so the entry runs the test command of its repo.
+5. A merged or closed pull request can be added, so that it shows in the list of the run.
+6. `forge pr remove` takes the entry out of `run.json` and deletes its worktree. An entry of the run that only got a number loses the number, and its worktree stays.
+7. `forge remove` and `forge pr remove` delete the worktree of an added pull request also when the worktree was there before `forge pr add`: the pull request is part of the run. The other rules of `forge remove` hold: the main checkout stays, a worktree that another run or another terminal uses stays, and a worktree with uncommitted changes needs `--force`.
+8. The pull request on GitHub and the branch, local and on `origin`, always stay. Forge never closes a pull request and never deletes a branch.
+
+Both commands are refused for an agent, for a run in repo mode, for a pull request from a fork, for a branch that is checked out in the main checkout of its repo, while a driver of the run is live, and while a round runs. The driver saves `run.json` from its own copy, so a change of the repo entries during a round would be lost.
+
+`forge runs --json` gives `pr` for each repo entry that has a number. The "Pull request" tab of the run window asks GitHub for that pull request by its number. An entry with no number shows the newest pull request of its branch.
+
 ## The chat
 
 `forge chat` starts the user's own Claude in a herdr-app terminal, in the worktree of the run. The chat is not a forge agent: it has no forge mode, no node, no bypass mode, and no deny list. It starts with `--setting-sources user`, and with `--mcp-config <the MCP registry>` when that file exists, the same as the user's `claude` alias. The user's login shell starts it (`$SHELL -ilc 'exec "$@"'`, or `/bin/zsh` with no `SHELL`), so it has the values of the user's shell files, for example a secret that an MCP server reads from the environment. Its first prompt is `chat-prompt.md` in the run folder: the role text, then the paths of the run and its status at that time. A live chat is reused, and `--message` sends its text to that chat or starts a new chat with it. `--open` shows the chat terminal in herdr-app. The chat record is `chat.json` in the run folder. It holds the terminal and the session ID of the chat. The chat settings have a `SessionStart` hook that runs `forge chat-session --dir <chat folder>`. The hook saves a changed session ID in `chat.json`, so after `/clear` or `/resume` in the chat, the next `forge chat` resumes the session that the chat showed last. An old run has its own chat, whose prompt and `chat.json` go to `<state>/chats/<ticket>/` (`<state>` is the folder of the registry), because the old folder is read-only. The chat starts in the old worktree when it exists, else in the old main checkout, and its prompt names the old spec and the newest cycle and says how to continue with a follow-up.
@@ -431,10 +454,12 @@ forge chat [--run <dir>] [--open] [--message <text>]   your own Claude in a term
 forge rename [--run <dir>] "<title>"   change the title of a run
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"]   start the driver again. A stopped round continues. With --note, the model node and the laws node run again with the note.
+forge pr add <pull request url>... [--run <dir>]   add a pull request that exists already to a workspace run. The run gets the worktree of its branch, so a later round can commit there and push to that pull request
+forge pr remove <pull request url> [--run <dir>] [--force]   take the pull request out of the run and delete its worktree. The pull request and the branch stay
 forge approve [--run <dir>]        approve the proposed laws of a round that waits for the approval. The round continues.
 forge answer [--run <dir>]         continue a round that waits for your answers to the questions of mode me. Write the answers file first.
 forge conform [--run <dir>]        run the conformance tests of the run on the code as it is now, for example after a rebase. It starts no round and changes no code. Exit code 1 when a repo does not pass.
-forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
+forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
 forge doctor                       check hc, claude, bend, git, herdr
 forge models

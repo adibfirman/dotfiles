@@ -628,6 +628,24 @@ func TestTwoTablesShareOneConformanceTest(t *testing.T) {
 	}
 }
 
+// TestConformReadsTheConfigTestCommandByTheFolderOfTheRepo checks which entry of the config file forge conform
+// uses for a repo: the one of the folder of its main checkout, as a round does. Here the entry is named app, and
+// its folder has another name.
+func TestConformReadsTheConfigTestCommandByTheFolderOfTheRepo(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("true")
+	e.finishWithTable()
+	folder := filepath.Base(e.run.Main)
+	writeTo(t, filepath.Join(e.run.Main, ".forge", "config.json"), `{"test":{"command":"true"},"tests":{"`+folder+`":"exit 1"}}`)
+	results, err := Conform(e.run, e.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || !results[0].Ran || results[0].OK || results[0].Command != "exit 1" {
+		t.Fatalf("results = %+v, want one failed run with the test command of the folder %s", results, folder)
+	}
+}
+
 // TestConformIsRefusedWhenItCannotKnowTheTests checks the two cases where forge conform would find no test to run,
 // and "the run has no conformance test" would be a wrong answer: the tables cannot be built, and the plan has a
 // conformance line of the old shape, with a table path.

@@ -2007,3 +2007,17 @@ func TestReviewSkillsWithoutCodeReviewFailsTry(t *testing.T) {
 		t.Fatalf("review last error = %q, want the code-review rule", got)
 	}
 }
+
+// TestTheConfigTestCommandIsReadByTheFolderOfTheRepo checks which entry of the config file a repo gets. The key is
+// the folder of its main checkout, not the name of the repo entry: an entry of forge pr add is named
+// <folder>-pr-<number>, and it must run the test command of its repo. Here the entry is named app, and its folder
+// has another name.
+func TestTheConfigTestCommandIsReadByTheFolderOfTheRepo(t *testing.T) {
+	e := newEnv(t, "auto")
+	folder := filepath.Base(e.run.Main)
+	writeTo(t, filepath.Join(e.run.Main, ".forge", "config.json"), fmt.Sprintf(`{"test":{"command":"true"},"tests":{%q:"exit 1"}}`, folder))
+	e.toReviewWith(planText)
+	if last := e.ag.starts[len(e.ag.starts)-1]; last.Node != "fix-tests" {
+		t.Fatalf("last start = %s, want fix-tests: the test command of the folder %s fails", last.Node, folder)
+	}
+}

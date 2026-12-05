@@ -131,6 +131,22 @@ type Repo struct {
 	// OwnWorktree is true when forge made the worktree for this run. Only then may the setup put back files
 	// that it changed. A run from before this field reads false, so its setup never puts files back.
 	OwnWorktree bool `json:"ownWorktree,omitempty"`
+	// PR is the number of the pull request of the branch, when `forge pr add` recorded one. 0 means none: the
+	// pull request of the branch is then found by the name of the branch.
+	PR int `json:"pr,omitempty"`
+	// FromPR is true when `forge pr add` made this entry for a pull request that existed already. The entry has
+	// its own branch, and its name is not a folder of the workspace. `forge remove` deletes its worktree also
+	// when the worktree was there before the pull request was added.
+	FromPR bool `json:"fromPr,omitempty"`
+}
+
+// Folder returns the folder name of the main checkout of the repo. It is the name of the repo in the config file
+// of the workspace. An entry of `forge pr add` has another name than its folder.
+func (r Repo) Folder() string {
+	if r.Path == "" {
+		return r.Name
+	}
+	return filepath.Base(r.Path)
 }
 
 // Run is the record of one request. It is stored in run.json.

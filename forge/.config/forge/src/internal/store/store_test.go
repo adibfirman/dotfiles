@@ -501,3 +501,14 @@ func TestStateDirIsRegistryFolder(t *testing.T) {
 		t.Errorf("StateDir = %q, want %q", dir, filepath.Dir(path))
 	}
 }
+
+// TestRepoFolderIsTheFolderOfTheMainCheckout checks the name that the config file of a workspace uses for a repo.
+// An entry of forge pr add has another name than its folder. An entry with no path keeps its name.
+func TestRepoFolderIsTheFolderOfTheMainCheckout(t *testing.T) {
+	if got := (Repo{Name: "app-pr-7", Path: filepath.Join("ws", "app")}).Folder(); got != "app" {
+		t.Errorf("Folder() = %q, want app", got)
+	}
+	if got := (Repo{Name: "app"}).Folder(); got != "app" {
+		t.Errorf("Folder() of an entry with no path = %q, want app", got)
+	}
+}

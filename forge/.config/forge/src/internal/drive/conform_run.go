@@ -105,7 +105,7 @@ func Conform(run store.Run, d *Deps) (results []ConformResult, err error) {
 		res := ConformResult{Repo: rp.Name, Tests: named, Output: conformOutPath(run, rp.Name)}
 		if len(onDisk) != len(named) {
 			res.Reason = "the run folder has no copy of " + strings.Join(without(named, onDisk), ", ")
-		} else if res.Command = gitx.ConfigTestCommand(run.Main, rp.Name); res.Command == "" {
+		} else if res.Command = gitx.ConfigTestCommand(run.Main, rp.Folder()); res.Command == "" {
 			res.Command, res.Reason = testCommandFor(run, d, r.N, rp, strings.TrimSpace(plan.TestCommands[rp.Name]), onDisk)
 		}
 		if res.Command != "" {

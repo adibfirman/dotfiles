@@ -48,7 +48,7 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 		}
 		// The config command is the user's own and runs as written. Else the coordinator names the command,
 		// with the plan line as a hint, and the program checks it.
-		cmd := gitx.ConfigTestCommand(run.Main, name)
+		cmd := gitx.ConfigTestCommand(run.Main, rp.Folder())
 		if cmd == "" {
 			// Git ignores a conformance test, so it is not in the list of changed files. The program adds it, and
 			// the test command runs it too.
