@@ -9,13 +9,15 @@
 //             the round button ("Round n of total"): a click opens the rounds, newest first. A click on a row writes
 //             round in shared "forge.window". The shown round has a mark.
 //   "agent":  the chat area, when the run has no live chat terminal (forge-runs shows the terminal instead): a centered
-//             "Start a chat" button (`forge chat --open --run <dir>`), for an old run too.
+//             "Start a chat" button (`forge chat --open --run <dir>`), for an old run too. A new run also has a box
+//             for claude parameters, for example `--model fable`: the button passes them after "--", and the box
+//             first shows the ones that the chat keeps in chat.json.
 //   "output": the output file of a finished box (a click on it opens this window): the title and the path, then the file
 //             as text (a .md file as markdown with each line break kept, any other file as a code block). It re-reads the file every 8 s.
 // The data is `forge status --run <dir> [--round <n>] --json`. It loads on the 8 s timer of the old forge mod, on a
 // change of the run folder, and when the shown round changes. The window does not move: every part stops presses.
 import { View, div, svg, PathBuilder } from "gpui-kit";
-import { v_flex, h_flex, Popover, TextView } from "gpui-base";
+import { v_flex, h_flex, Popover, TextView, TextareaState, Textarea } from "gpui-base";
 import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
 import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutGraph, subLine, statusWords, cap, fenced, hardBreaks, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
 // Copies of ../prs and ../forge-refs: Herdr loads no file outside the mod folder. Edit the source, then copy (test/copies.test.mjs).
@@ -23,7 +25,7 @@ import Prs from "./prs/main.js";
 import { busyLive } from "./prs/model.js";
 import Refs from "./forge-refs/main.js";
 import { tabClick, tabName, rightChange } from "./tabs.js";
-import { chatLabel } from "./chat.js";
+import { chatLabel, chatArgs, keptParams } from "./chat.js";
 import { keptStatus, statusSlot } from "./status.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -111,10 +113,29 @@ export default class ForgeWindow extends View {
       cx.timer.every(8000, (cx) => this.loadFile(cx));
       return;
     }
+    if (p.part === "agent") {
+      // The parameter box of the chat. An old run has none: its chat.json is not in the run folder.
+      this.chatForm = TextareaState.new({ placeholder: "claude parameters, for example --model fable --effort high", rows: 1 });
+      this.chatForm.set_auto_grow(1, 3);
+      if (p.run && !p.old) this.loadChatParams(cx, p.run);
+      return;
+    }
     if (!p.run || !DATA_PARTS.has(p.part)) return;
     this.load(cx);
     cx.timer.every(8000, (cx) => this.load(cx));
     this.watch(cx);
+  }
+
+  // The box first shows the parameters that the chat of the run keeps. Text that the user typed meanwhile stays.
+  loadChatParams(cx, run) {
+    cx.spawn(async (cx) => {
+      const text = await readTextFile(`${run}/chat.json`).catch(() => null);
+      const kept = keptParams(text);
+      if (kept && !this.chatForm.value()) {
+        this.chatForm.set_value(kept);
+        try { cx.notify(); } catch {}
+      }
+    });
   }
 
   // The props of this view: the ones init got (a nested view has no props() of its own), else the window props.
@@ -240,7 +261,8 @@ export default class ForgeWindow extends View {
     });
   }
 
-  // Start (or reuse) the run chat: forge chat --open --run <dir>. forge-runs shows its terminal once chat.json names it.
+  // Start (or reuse) the run chat: forge chat --open --run <dir>, and for a new run the words of the parameter box
+  // after "--". forge-runs shows its terminal once chat.json names it.
   openChat(cx) {
     const p = this.given();
     if (!p.run || chatLabel(shared("forge.chat"), p.run, Date.now()).opening) return;
@@ -248,7 +270,7 @@ export default class ForgeWindow extends View {
     setShared("forge.chat", { run: p.run, state: "opening", at });
     cx.notify();
     cx.spawn(async (cx) => {
-      const r = await exec(forgeBin(), ["chat", "--open", "--run", p.run], { timeout: 60_000 }).catch((e) => ({ code: 1, stderr: String(e) }));
+      const r = await exec(forgeBin(), chatArgs(p.run, this.chatForm?.value() ?? "", p.old === true), { timeout: 60_000 }).catch((e) => ({ code: 1, stderr: String(e) }));
       const cur = shared("forge.chat");
       if (cur?.run === p.run && cur.at === at) {
         setShared("forge.chat", { run: p.run, state: r.code === 0 ? null : `error: ${(r.stderr || r.stdout || "").trim().slice(0, 200)}`, at });
@@ -327,8 +349,12 @@ export default class ForgeWindow extends View {
         .child(div().id("fw-chat").h(32).px(16).flex().items_center().rounded(6).text_size(12.5)
           .bg(t.solid).text_color(t.solid_foreground).when(!opening, (x) => x.cursor_pointer().hover((s) => s.opacity(0.9)).on_click((_e, cx) => this.openChat(cx)))
           .child(opening ? "Starting…" : "Start a chat"))
+        .when(!p.old && Boolean(this.chatForm), (e) => e.child(div().id("fw-chat-params").w(420).max_w(420).px(10).py(6).rounded(6).border_1().border_color(t.input).bg(t.background)
+          .child(Textarea.new(this.chatForm).text_size(12))))
         .child(div().max_w(420).text_size(11.5).text_color(failed ? t.blocked : t.dim).text_center()
-          .child(failed ? c.error : "Your own Claude, with this run as context. Ask about it, change code, or send a follow-up.")));
+          .child(failed ? c.error : p.old
+            ? "Your own Claude, with this run as context. Ask about it, change code, or send a follow-up."
+            : "Your own Claude, with this run as context. Ask about it, change code, or send a follow-up. The box takes parameters for claude: the chat keeps them for its next start.")));
   }
 
   // The bar: the run title, the branch, the status in words, the stop reason or the notice (one line each, the full text

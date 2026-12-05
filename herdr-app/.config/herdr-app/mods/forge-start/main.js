@@ -8,6 +8,8 @@ import { props, closeOverlay, theme, exec, home, readTextFile, writeTextFile, no
 import * as fs from "fs/promises";
 import { PASTE_SCRIPT, pasteLine, pasteName, requestText, slugOf, canSaveDraft, draftFile, draftRows, saveDraftFile, deleteDraftFile, removeDraftAfterStart, startArgs, startBlocked, parseRefs, branchText } from "./model.js";
 
+import { modelText } from "./model.js";
+
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
 
@@ -309,7 +311,7 @@ export default class ForgeStart extends View {
     return [capital(r.step) || "Running", t.working];
   }
 
-  // The read-only settings: the explore default and the models. Where to change them is named below.
+  // The read-only settings: the explore default, and the model and the effort of each role. Where to change them is named below.
   settingsView(t) {
     const s = this.settings;
     if (!s) return div().text_size(11.5).text_color(this.settingsError ? t.blocked : t.dim).child(this.settingsError ? `Settings: ${this.settingsError}` : this.space ? "Loading settings…" : "Pick a space to see its settings.");
@@ -320,9 +322,9 @@ export default class ForgeStart extends View {
       .child(heading("Models"))
       .children(Object.entries(s.models ?? {}).map(([role, model]) => h_flex().id(`fs-model-${role}`).gap(8).text_size(12)
         .child(div().w(112).flex_none().text_color(t.muted).child(role))
-        .child(div().text_color(t.foreground).child(String(model)))))
+        .child(div().text_color(t.foreground).child(modelText(model)))))
       .child(div().id("fs-settings-where").text_size(11.5).text_color(t.dim)
-        .child(`Change them in ${s.files.config} and ${s.files.models}.`));
+        .child(`The models hold for every run. Change them with the gear next to the plus of the forge list (file: ${s.files.models}). The explore default is in ${s.files.config}.`));
   }
 
   render(cx) {

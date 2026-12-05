@@ -264,3 +264,13 @@ test("pasteLine gives the path only for exit code 0", () => {
   assert.equal(pasteLine(2, "/p/a.png"), null);
   assert.equal(pasteLine(null, "/p/a.png"), null);
 });
+
+test("modelText: the model and the effort of a role on one line", async () => {
+  const { modelText } = await import("../model.js");
+  assert.equal(modelText({ model: "opus", effort: "high" }), "opus · effort high");
+  assert.equal(modelText({ model: "sonnet" }), "sonnet");
+  assert.equal(modelText({ effort: "low" }), "default · effort low");
+  assert.equal(modelText({}), "not set");
+  assert.equal(modelText("sonnet"), "sonnet");
+});
+

@@ -18,7 +18,7 @@ export function runWindowLayout({ f, tb, term, title }) {
   return { type: "column", background: "chrome", children: [
     { type: "block", size: { px: 40 }, content: { mod: "forge-window", props: { part: "bar", title, run: f.dir } } },
     { type: "row", size: { weight: 1 }, padding: 8, gap: 8, children: [
-      { type: "block", size: { weight: 1 }, min: 260, ...panel, content: term ? { terminal: term } : { mod: "forge-window", props: { part: "agent", run: f.dir } } },
+      { type: "block", size: { weight: 1 }, min: 260, ...panel, content: term ? { terminal: term } : { mod: "forge-window", props: { part: "agent", run: f.dir, ...(f.old ? { old: true } : {}) } } },
       { type: "block", size: { weight: 1 }, min: 420, content: { mod: "forge-window", props: { part: "right", run: f.dir, worktree: f.worktree, tab: tb, ...(f.old ? { old: true } : {}) } } },
     ] },
   ] };

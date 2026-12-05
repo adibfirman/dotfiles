@@ -547,6 +547,12 @@ export default class ForgeRuns extends View {
       .hover((s) => s.bg(t.foreground + "14").border_color(t.foreground + "40").text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); this.start(); })
       .tooltip("Forge: start a run (pick the space in the dialog)")
       .child(svg("mods/omarchy-chrome/plus.svg").size(14));
+    // The gear: the model and the effort of each forge role (the forge-models dialog). They hold for every run.
+    const gear = div().id("runs-models").size(22).flex_none().flex().items_center().justify_center().rounded(0).border(1).border_color(t.foreground + "00")
+      .hover((s) => s.bg(t.foreground + "14").border_color(t.foreground + "40").text_color(t.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "forge-models", kind: "dialog", width: 560, height: 640, props: {} }); })
+      .tooltip("Forge: the model and the effort of each role, for every run")
+      .child(svg("mods/omarchy-chrome/settings.svg").size(13));
     const st = shared("sidebar.folded") ?? {};
     const folded = !collapsed && st.runs === true;
     const flip = (_e, cx) => {
@@ -564,7 +570,8 @@ export default class ForgeRuns extends View {
           .child(ico(folded ? "chevron-right" : "chevron-down", 11))
           .child(ico("forge", 14))
           .child(`Forge's ${this.forge.length}`)))
-        .child(plus))
+        // The narrow sidebar has room for one button: the plus.
+        .child(collapsed ? plus : h_flex().flex_none().gap(2).items_center().child(gear).child(plus)))
       .when(!folded, (el) => el.child(v_flex().id("runs-list").flex_1().min_h(0).px(collapsed ? 0 : 10).pt(6).pb(10).gap(collapsed ? 6 : 2).when(collapsed, (el) => el.items_center()).overflow_y_scrollbar().mode("always")
         .when(!this.forge.length && !collapsed, (el) => el.child(div().px(8).text_size(12).text_color(t.dim).child("No runs. Use + to start one.")))
         .children(this.forge.map((f) => this.row(f, t, owners, sp, collapsed)))));

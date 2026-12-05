@@ -39,6 +39,12 @@ test("runWindowLayout: no terminal shows the agent part (R15)", () => {
   assert.deepEqual(leftOf(l), { mod: "forge-window", props: { part: "agent", run: "/runs/a" } });
 });
 
+test("runWindowLayout: the agent part of an old run knows that the run is old", () => {
+  // The agent part of an old run shows no parameter box, and its button passes no parameter.
+  const l = runWindowLayout({ f: { ...f, old: true }, tb: "graph", term: null, title: "T" });
+  assert.deepEqual(leftOf(l), { mod: "forge-window", props: { part: "agent", run: "/runs/a", old: true } });
+});
+
 test("runWindowLayout: the right block is one forge-window view with the tab (R8, R16)", () => {
   for (const tb of ["graph", "pr", "refs"]) {
     const r = rightOf(runWindowLayout({ f, tb, term: null, title: "T" }));

@@ -165,3 +165,15 @@ export function branchText(run, none) {
   if (branches.size === 1) return [...branches][0];
   return `workspace · ${branches.size} branches`;
 }
+
+/**
+ * One line for a person: the model and the effort of a role, as `forge settings --json` gives them in `models`.
+ * A copy of forge-models/model.js modelText: forge-start does not import from ../forge-models/.
+ */
+export function modelText(choice) {
+  if (typeof choice === "string") return choice;
+  const model = String(choice?.model ?? "");
+  const effort = String(choice?.effort ?? "");
+  if (!model && !effort) return "not set";
+  return effort ? `${model || "default"} · effort ${effort}` : model;
+}

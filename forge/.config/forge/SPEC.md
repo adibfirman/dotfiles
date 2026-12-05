@@ -546,9 +546,10 @@ Parallel agents must not run the machine out of memory together. Every heavy com
 
 Three herdr-app mods read `forge status --json` and `forge runs --json`.
 
-- **forge-start**: the start dialog. The request text, the repo or workspace, the explore mode, and the start.
-- **forge-runs**: the list of runs, new and old.
-- **forge-window**: the run window with 2 tabs, Graph and Pull request, and the list of rounds at the side.
+- **forge-start**: the start dialog. The request text, the repo or workspace, the explore mode, and the start. Its settings show the model and the effort of each role, read-only.
+- **forge-runs**: the list of runs, new and old. Its header has a plus, which opens the start dialog, and a gear, which opens the models dialog.
+- **forge-models**: the models dialog. It reads `forge settings --json` and shows one row for `default` and one for each role, with a model cell and an effort cell. A click on a cell steps to its next value: the model names `fable`, `opus`, `sonnet`, `haiku`, a full model name that the file has, and for a role the empty value, which takes the default. Save runs `forge models set` for each changed row, so it writes `models.json` in the forge home. Cancel and Escape write nothing.
+- **forge-window**: the run window with 2 tabs, Graph and Pull request, and the list of rounds at the side. With no live chat, the chat area has the button "Start a chat" and, for a run of the new format, a box for claude parameters. The box first shows the parameters that `chat.json` keeps. The button passes the words of the box to `forge chat` after `--`, cut at spaces, so an empty box makes the chat forget its kept parameters.
 
 The graph has 4 areas from left to right, one per step. A node shows its title and its status. A node never moves to another area. The graph shows the newest round. A click on an earlier round shows that round.
 

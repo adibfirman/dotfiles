@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHAT_TTL_MS, chatLabel } from "../chat.js";
+import { CHAT_TTL_MS, chatLabel, chatWords, chatArgs, keptParams } from "../chat.js";
 
 const EMPTY = { opening: false, error: null };
 const NOW = 10_000_000;
@@ -36,3 +36,28 @@ test("chatLabel: state null gives both empty", () => {
 test("chatLabel: an undefined entry gives both empty", () => {
   assert.deepEqual(chatLabel(undefined, "r1", NOW), EMPTY);
 });
+
+test("chatWords cuts the text of the parameter box at spaces", () => {
+  assert.deepEqual(chatWords("  --model fable\n --effort   high "), ["--model", "fable", "--effort", "high"]);
+  assert.deepEqual(chatWords(""), []);
+  assert.deepEqual(chatWords(null), []);
+});
+
+test("chatArgs: a new run passes the words of the box after --, also when the box is empty", () => {
+  assert.deepEqual(chatArgs("/ws/.forge/runs/r1", "--model fable", false), ["chat", "--open", "--run", "/ws/.forge/runs/r1", "--", "--model", "fable"]);
+  assert.deepEqual(chatArgs("/ws/.forge/runs/r1", "", false), ["chat", "--open", "--run", "/ws/.forge/runs/r1", "--"]);
+});
+
+test("chatArgs: an old run passes no parameter, so its chat keeps the ones that it has", () => {
+  assert.deepEqual(chatArgs("/old/run", "--model fable", true), ["chat", "--open", "--run", "/old/run"]);
+});
+
+test("keptParams reads the kept parameters of chat.json, and gives no text for a file with none", () => {
+  assert.equal(keptParams('{"terminal":"t1","session":"s","params":["--model","fable","--effort","high"]}'), "--model fable --effort high");
+  assert.equal(keptParams('{"terminal":"t1","session":"s"}'), "");
+  assert.equal(keptParams('{"params":"--model fable"}'), "");
+  assert.equal(keptParams('{"params":["--model",7,"fable"]}'), "--model fable");
+  assert.equal(keptParams("not JSON"), "");
+  assert.equal(keptParams(null), "");
+});
+

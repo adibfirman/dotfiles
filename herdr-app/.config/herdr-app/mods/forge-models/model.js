@@ -1,0 +1,77 @@
+// Pure logic for the forge-models mod: no herdr imports, so `node --test` can load it.
+// The data is `forge settings --json`: modelsFile (the models file as it is written), models (each agent role with
+// the default of the file filled in), modelRoles (the rows in order), and efforts (the levels a row can have).
+
+/** The model names that a row offers. A full model name that the file has is offered too. */
+export const MODEL_CHOICES = ["fable", "opus", "sonnet", "haiku"];
+
+export const DEFAULT_ROW = "default";
+const CHAT_ROW = "chat";
+
+/**
+ * The rows of the dialog, in order: the default row, then each role. A row is { role, model, effort }, with the
+ * values that the row has of its own. "" means that the row has no value of its own: a role then takes the value of
+ * the default row, and the default row then names no effort.
+ */
+export function rowsOf(settings) {
+  const file = settings?.modelsFile ?? {};
+  const own = file.roles ?? {};
+  const row = (role, c) => ({ role, model: String(c?.model ?? ""), effort: String(c?.effort ?? "") });
+  return [row(DEFAULT_ROW, file.default), ...(settings?.modelRoles ?? []).map((role) => row(role, own[role]))];
+}
+
+/** The values a cell can have, in the order that a click steps through them. "" is "no value of its own". */
+export function optionsOf(row, field, efforts, current) {
+  const list = field === "model" ? [...MODEL_CHOICES] : [...(efforts ?? [])];
+  if (current && !list.includes(current)) list.push(current);
+  // The default row always has a model. Every other cell can be empty.
+  return row.role === DEFAULT_ROW && field === "model" ? list : ["", ...list];
+}
+
+/** The value after `current` in the options: a click on a cell steps to it. A value that is not in the list steps to the first one. */
+export function nextOption(options, current) {
+  if (!options.length) return current;
+  return options[(options.indexOf(current) + 1) % options.length];
+}
+
+/**
+ * The text of a cell. A value of its own shows as it is. An empty cell of a role shows what the role gets from the
+ * default row. An empty cell of the chat shows that claude uses the user's own default. An empty effort of the
+ * default row shows that forge sends no effort.
+ */
+export function cellText(row, field, rows) {
+  const value = row[field];
+  if (value) return value;
+  if (row.role === DEFAULT_ROW) return "none";
+  if (row.role === CHAT_ROW) return "your default";
+  const base = rows.find((r) => r.role === DEFAULT_ROW)?.[field];
+  return base ? `default (${base})` : "default (none)";
+}
+
+/** The rows whose model or effort differ from the loaded ones. */
+export function changedRows(loaded, edited) {
+  return edited.filter((row) => {
+    const was = loaded.find((r) => r.role === row.role);
+    return !was || was.model !== row.model || was.effort !== row.effort;
+  });
+}
+
+/**
+ * The arguments of `forge models set` for one row. The word "default" takes a value away. The default row always
+ * names its model, because the command refuses a default row with no model.
+ */
+export function setArgs(row) {
+  const args = ["models", "set", row.role];
+  if (row.model || row.role !== DEFAULT_ROW) args.push("--model", row.model || "default");
+  args.push("--effort", row.effort || "default");
+  return args;
+}
+
+/** One line for a person: the model and the effort of a role, as `forge settings --json` gives them in `models`. */
+export function modelText(choice) {
+  if (typeof choice === "string") return choice;
+  const model = String(choice?.model ?? "");
+  const effort = String(choice?.effort ?? "");
+  if (!model && !effort) return "not set";
+  return effort ? `${model || "default"} · effort ${effort}` : model;
+}
