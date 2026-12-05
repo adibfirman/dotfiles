@@ -363,7 +363,7 @@ hc run --bg --json --name <name> --cwd <folder> --label forge=<run-id>/<round>/<
 - The system prompt file is `roles/_common.md`, then `roles/<role>.md`. `_common.md` has the line `FORGE MODE: on`.
 - The settings file sets `FORGE_RUN`, `FORGE_NODE`, and `PATH`. The PATH is `~/.bun/bin`, then the PATH of the login shell, then the PATH of the program.
 - MCP servers load only for `questions`, `fact`, `explore`, `plan`, `code`, and `fix`.
-- The deny rules are: `deny-floor.json`, the hard rules (`git push --force` and its forms), every `- deny:` line of the two `SOURCES.md` files, the repo scripts whose name has a word for an outside effect (deploy, release, publish, push, migrate, and so on) for each package manager and for `pm`, the tools `Agent`, `Task`, `AskUserQuestion`, and edits of `run.json`, `round.json`, `proved.json`, `followups.jsonl`, and `<main>/.forge/config.json`. Each `Bash(x:*)` rule also exists as `Bash(rtk x:*)` and `Bash(rtk proxy x:*)`.
+- The deny rules are: `deny-floor.json`, the hard rules (`git push --force` and its forms), every `- deny:` line of the two `SOURCES.md` files, the repo scripts whose name has a word for an outside effect (deploy, release, publish, push, migrate, and so on) for each package manager and for `pm`, the tools `Agent`, `Task`, `AskUserQuestion`, and edits of `run.json`, `round.json`, `proved.json`, `followups.jsonl`, `<main>/.forge/config.json`, the references in `refs/`, and the copies of the conformance tests in `conform/`. Each `Bash(x:*)` rule also exists as `Bash(rtk x:*)` and `Bash(rtk proxy x:*)`.
 - At start, the program answers the trust dialogs of Claude Code for the folders it passed, and for no other folder.
 - When a node ends, the program saves the screen and closes the terminal.
 
@@ -505,7 +505,7 @@ The graph has 4 areas from left to right, one per step. A node shows its title a
 - A deny rule matches the start of a command. A form such as `git -C <dir> push` or `gh -R <repo> pr create` is not caught.
 - The program checks that the mutant proof passes. It cannot check that the mutant law states the break of the law.
 - After a model change, the program check of an old proof reuses the mutant model of the earlier model. That mutant can differ from the new model in more than one rule.
-- The deny list covers the Edit tool for `run.json`, `round.json`, `proved.json`, and `refs/`. A shell command can still write them.
+- The deny list covers the Edit tool for `run.json`, `round.json`, `proved.json`, `refs/`, and `conform/` (the copies of the conformance tests). A shell command can still write them.
 - The program checks that a decision named by `none, kept by D<n>` exists in `SPEC.md`. It does not check that the decision really keeps the law.
 - A fix node that only creates an untracked file counts as a change, so the review loop does not stop on it.
 - A command for the user is refused for an agent by the variable `FORGE_NODE`. An agent that clears the variable inside a shell wrapper is not refused.
@@ -515,3 +515,4 @@ The graph has 4 areas from left to right, one per step. A node shows its title a
 - After a merge, nothing checks the laws: the CI of a repo has no conformance test.
 - The program checks that a conformance test is at the path of the plan. Only the review checks that the test reads its table and compares each row.
 - With the config test command, the program adds no conformance test to the command: the command of the user runs as written.
+- A driver that is killed hard, for example with `kill -9` or by a crash of the machine, runs no cleanup. A conformance test can then stay in a worktree. Git still ignores it, so it goes into no commit. The end of the next round, the next `forge conform`, or `forge remove` deletes it.

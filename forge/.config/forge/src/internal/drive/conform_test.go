@@ -565,6 +565,69 @@ func TestConformRunsTheConformanceTestsOnTheCodeAsItIsNow(t *testing.T) {
 	}
 }
 
+// twoTableModel is conformModel with one more operation that has a table: reopen.
+const twoTableModel = conformModel + "\ndef reopen(s: Status) -> Status:\n  Pending{}\n"
+
+// twoTableMap is the map of twoTableModel: cancel and reopen come from a rule, so both get a table.
+const twoTableMap = "## Defs\n- draft_keeps | model\n- cancel | R1\n- reopen | R1\n- add_fee | R2\n\n## States\n- Status.Pending | R1\n- Status.Cancelled | R1\n\n## Left out\n"
+
+// TestTwoTablesShareOneConformanceTest checks a plan whose two conformance lines name the same test file. The
+// program treats the file as one file: the review lists it one time, the run folder has one copy, and forge conform
+// runs it one time.
+func TestTwoTablesShareOneConformanceTest(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.config("test -f " + conformTestFile)
+	e.d.TableRows = func(lawsDir string, defs []bendx.TableDef) (map[string][]bendx.Row, error) {
+		row := []bendx.Row{{In: []json.RawMessage{json.RawMessage(`"Pending"`)}, Out: json.RawMessage(`"Cancelled"`)}}
+		return map[string][]bendx.Row{"cancel": row, "reopen": row}, nil
+	}
+	e.hideConformTests()
+	e.toExplore()
+	e.writeSpec(specText)
+	e.out("explore", "STATUS: done\n")
+	e.tick()
+	e.modelDoneWith(twoTableModel, twoTableMap)
+	e.writeLaws(noLawsText)
+	e.out("laws", "STATUS: done\n")
+	e.tick()
+	writeTo(t, e.run.PlanPath(1), conformPlan+"- reopen | app | "+conformTestFile+"\n")
+	e.out("plan", "SUMMARY: plan written\nSTATUS: done\n")
+	e.tick()
+	if got := e.node("plan"); got.Status != store.NodeDone {
+		t.Fatalf("plan = %s %q, want done: two tables can share one test file", got.Status, got.LastError)
+	}
+	for _, def := range []string{"cancel", "reopen"} {
+		if !fileExists(tablePath(e.run, def)) {
+			t.Fatalf("the run has no table of %s", def)
+		}
+	}
+
+	e.codeDoneWithTest()
+	review := e.lastStart("review").Task
+	if n := strings.Count(review, conformTestFile); n != 1 {
+		t.Fatalf("the review task names the shared conformance test %d times, want 1:\n%s", n, review)
+	}
+	e.out("review", reviewPass)
+	e.tick()
+	e.commitAll()
+	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
+	e.tick()
+	if r := e.latest(); r.Status != store.RoundDone {
+		t.Fatalf("round 1 = %s %q, want done", r.Status, r.StopReason)
+	}
+	if fileExists(e.conformTest()) || !fileExists(e.conformCopy()) {
+		t.Fatalf("after the round the shared test must be out of the worktree and in the run folder")
+	}
+
+	results, err := Conform(e.run, e.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || !results[0].OK || !slices.Equal(results[0].Tests, []string{conformTestFile}) {
+		t.Fatalf("results = %+v, want one passed run of repo app with the shared test one time", results)
+	}
+}
+
 // TestConformIsRefusedWhenItCannotKnowTheTests checks the two cases where forge conform would find no test to run,
 // and "the run has no conformance test" would be a wrong answer: the tables cannot be built, and the plan has a
 // conformance line of the old shape, with a table path.

@@ -308,6 +308,18 @@ func TestStateDeniesCoversRefs(t *testing.T) {
 	}
 }
 
+// TestStateDeniesCoversTheConformanceCopies checks that an agent cannot edit a copy of a conformance test in the
+// run folder: the program puts that copy back into the worktree, so a changed copy would pass as the test.
+func TestStateDeniesCoversTheConformanceCopies(t *testing.T) {
+	t.Parallel()
+	runDir := filepath.Join(t.TempDir(), "runs", "r1")
+	got := StateDenies(runDir, t.TempDir())
+	want := "Edit(//" + strings.TrimPrefix(filepath.Join(absPath(runDir), "conform"), "/") + "/**)"
+	if !slices.Contains(got, want) {
+		t.Errorf("StateDenies lacks %q: %q", want, got)
+	}
+}
+
 func TestDeny(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()

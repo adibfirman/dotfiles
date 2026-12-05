@@ -381,6 +381,9 @@ func StateDenies(runDir, main string) []string {
 	}
 	// The references are fetched once and read by every agent: no agent may change them.
 	rules = append(rules, "Edit(//"+strings.TrimPrefix(filepath.Join(run, "refs")+"/**", "/")+")")
+	// The copies of the conformance tests are what the program puts back into a worktree: only the program writes
+	// them. An agent writes a conformance test in the worktree of its repo.
+	rules = append(rules, "Edit(//"+strings.TrimPrefix(filepath.Join(run, "conform")+"/**", "/")+")")
 	return rules
 }
 
