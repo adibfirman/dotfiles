@@ -192,7 +192,7 @@ func tableRefs(run store.Run) ([]tasks.TableRef, []string, error) {
 
 // conformProblems checks the conformance lines of a plan against the tables of the run. Each table needs exactly
 // one line. The test path of a line stays inside the repo, its file name has the word forgeconf, and one task of
-// the repo names the path in Files.
+// the repo names the path in Files. A conformance gap is the one line of its table, and it names no test.
 func conformProblems(plan judge.Plan, idx tableIndex) []string {
 	var problems []string
 	lines := map[string]int{}
@@ -210,6 +210,8 @@ func conformProblems(plan judge.Plan, idx tableIndex) []string {
 		switch {
 		case !tables[cl.Def]:
 			problems = append(problems, fmt.Sprintf("the plan names %s under ## Conformance, and the run has no table for that def", cl.Def))
+		case cl.Gap != "":
+			// A gap has no test file, so the checks of the path do not apply.
 		case !inRepo(cl.Test):
 			problems = append(problems, fmt.Sprintf("the test file of %s must be a path inside the repo, and the plan names %s", cl.Def, cl.Test))
 		case !hasConformWord(cl.Test):
@@ -229,7 +231,7 @@ func hasConformWord(p string) bool {
 // planConformFiles returns the files of a plan that are forge files, one entry for each file: the test file of each
 // conformance line, and each other file with the word forgeconf in its name that a task names in Files. Such a
 // file is a helper that only the conformance tests use. Its Def is "". Two lines can name the same test file, for
-// two tables: the Def of that entry is the def of the first line.
+// two tables: the Def of that entry is the def of the first line. A conformance gap names no file.
 func planConformFiles(plan judge.Plan) []judge.ConformLine {
 	seen := map[string]bool{}
 	var out []judge.ConformLine
@@ -241,7 +243,9 @@ func planConformFiles(plan judge.Plan) []judge.ConformLine {
 		}
 	}
 	for _, cl := range plan.Conformance {
-		add(cl)
+		if cl.Gap == "" {
+			add(cl)
+		}
 	}
 	for _, t := range plan.Tasks {
 		for _, f := range t.Files {
@@ -306,21 +310,46 @@ func taskHasFile(t judge.Task, rel string) bool {
 // table. Each file must stay inside its repo, have the word forgeconf in its name, and name a repo of the run. A
 // helper, with the Def "", is used when a task names it in Files.
 func conformTests(run store.Run, n int) ([]judge.ConformLine, error) {
-	planPath := newestPlan(run, n)
-	if planPath == "" {
-		return nil, nil
-	}
-	text, err := readOptional(planPath)
+	plan, err := newestParsedPlan(run, n)
 	if err != nil {
 		return nil, err
 	}
-	plan, _ := judge.ParsePlan(text)
 	var out []judge.ConformLine
 	for _, cl := range planConformFiles(plan) {
 		if cl.Def != "" && !exists(tablePath(run, cl.Def)) {
 			continue
 		}
 		if inRepo(cl.Test) && hasConformWord(cl.Test) && repoByName(run, cl.Repo) != nil {
+			out = append(out, cl)
+		}
+	}
+	return out, nil
+}
+
+// newestParsedPlan returns the newest plan up to round n. A run with no plan gives an empty plan.
+func newestParsedPlan(run store.Run, n int) (judge.Plan, error) {
+	planPath := newestPlan(run, n)
+	if planPath == "" {
+		return judge.Plan{}, nil
+	}
+	text, err := readOptional(planPath)
+	if err != nil {
+		return judge.Plan{}, err
+	}
+	plan, _ := judge.ParsePlan(text)
+	return plan, nil
+}
+
+// conformGaps returns the conformance gaps of the newest plan up to round n. A gap is an operation with a table
+// and with no conformance test: the plan says why no test can reach its code with no change of the repo.
+func conformGaps(run store.Run, n int) ([]judge.ConformLine, error) {
+	plan, err := newestParsedPlan(run, n)
+	if err != nil {
+		return nil, err
+	}
+	var out []judge.ConformLine
+	for _, cl := range plan.Conformance {
+		if cl.Gap != "" {
 			out = append(out, cl)
 		}
 	}

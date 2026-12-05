@@ -72,10 +72,14 @@ type Plan struct {
 
 // ConformLine is one line under "## Conformance" of a plan: the def of the model, the repo, and the path of the
 // test file that reads the table of the def. The table itself is only in the run folder.
+//
+// A line can also be a conformance gap: `- def | repo | none: reason`. Then no test can reach the code of the def
+// with no change of the repo. Test is "" and Gap holds the reason.
 type ConformLine struct {
 	Def  string
 	Repo string
 	Test string
+	Gap  string
 }
 
 // Review is the parsed form of a review output.
@@ -381,18 +385,59 @@ func ParsePlan(text string) (Plan, []string) {
 	}
 	if body, ok := Section(text, "Conformance"); ok {
 		for _, line := range listLines(body) {
-			parts := strings.Split(line, "|")
+			// The third field of a gap is free text, so the line is cut only at its first two bars.
+			parts := strings.SplitN(line, "|", 3)
+			third := ""
+			if len(parts) == 3 {
+				third = strings.TrimSpace(parts[2])
+			}
 			for i := range parts {
 				parts[i] = strings.Trim(parts[i], "` \t")
 			}
 			if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
-				problems = append(problems, "bad line under Conformance: "+line+" (write it as `- def | repo | path of the test file`; the line names no table file)")
+				problems = append(problems, badConformLine(line))
 				continue
 			}
-			plan.Conformance = append(plan.Conformance, ConformLine{Def: parts[0], Repo: parts[1], Test: parts[2]})
+			// A reason can end with a name in backticks. Only a field that is in backticks as a whole loses them.
+			if strings.HasPrefix(third, "`") {
+				third = parts[2]
+			}
+			reason, gap := conformGapReason(third)
+			switch {
+			case gap && reason == "":
+				problems = append(problems, "a conformance gap needs a reason: "+line+" (write it as `- def | repo | none: why no test can reach the code with no change of the repo`)")
+			case gap:
+				plan.Conformance = append(plan.Conformance, ConformLine{Def: parts[0], Repo: parts[1], Gap: reason})
+			case strings.Contains(parts[2], "|"):
+				problems = append(problems, badConformLine(line))
+			default:
+				plan.Conformance = append(plan.Conformance, ConformLine{Def: parts[0], Repo: parts[1], Test: parts[2]})
+			}
 		}
 	}
 	return plan, problems
+}
+
+// badConformLine is the problem text of a conformance line with the wrong number of fields.
+func badConformLine(line string) string {
+	return "bad line under Conformance: " + line + " (write it as `- def | repo | path of the test file`; the line names no table file)"
+}
+
+// conformGapReason reads the third field of a conformance line. A field that is `none`, or that starts with
+// `none:`, is a conformance gap, and the text after the colon is its reason. Any other field is a test path.
+func conformGapReason(field string) (reason string, gap bool) {
+	rest, ok := strings.CutPrefix(field, "none")
+	if !ok {
+		return "", false
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return "", true
+	}
+	if rest, ok = strings.CutPrefix(rest, ":"); ok {
+		return strings.TrimSpace(rest), true
+	}
+	return "", false
 }
 
 // ParseReview reads the verdict, the compare result, and the two sections of a review.

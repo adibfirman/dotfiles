@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"forge/internal/bendx"
+	"forge/internal/judge"
 	"forge/internal/store"
 )
 
@@ -183,7 +184,7 @@ func TestThePlanTaskNamesTheConformanceTable(t *testing.T) {
 		}
 	}
 	task := e.lastStart("plan").Task
-	for _, want := range []string{"## Conformance tables", "- cancel (source: R1): " + tablePath(e.run, "cancel") + ", 2 rows", "## Operations of the model with no table", "- add_fee: the parameter total has the type Nat"} {
+	for _, want := range []string{"## Conformance tables", "- cancel (source: R1): " + tablePath(e.run, "cancel") + ", 2 rows", "## Operations of the model with no table", "- add_fee: the parameter total has the type Nat", "Never plan a change of the code of the repo only so that a conformance file can reach it", "`- <def> | <repo> | none: <reason>`"} {
 		if !strings.Contains(task, want) {
 			t.Fatalf("the plan task lacks %q:\n%s", want, task)
 		}
@@ -285,6 +286,9 @@ func TestTheProgramGuardsTheConformanceTestAndKeepsItOutOfTheRepo(t *testing.T) 
 	if !strings.Contains(review, "Conformance tests of the round") || strings.Count(review, conformTestFile) != 1 {
 		t.Fatalf("the review task must name the conformance test one time, in its own list:\n%s", review)
 	}
+	if strings.Contains(review, "## Conformance gaps") {
+		t.Fatalf("the review task has a section of conformance gaps, and the plan has a test for its table:\n%s", review)
+	}
 
 	e.out("review", reviewPass)
 	e.tick()
@@ -297,6 +301,76 @@ func TestTheProgramGuardsTheConformanceTestAndKeepsItOutOfTheRepo(t *testing.T) 
 	if commit := e.lastStart("commit-app").Task; strings.Contains(commit, "forgeconf") || !strings.Contains(commit, "x.txt") {
 		t.Fatalf("the commit task must name x.txt and no conformance test:\n%s", commit)
 	}
+}
+
+// conformGapReason is the reason of the conformance gap in the plan of the tests.
+const conformGapReason = "cancel is private, and its only caller needs a live queue"
+
+// conformGapPlan is a plan with a conformance gap for cancel: its task writes no conformance test.
+const conformGapPlan = "## Tasks\n### T1: Add the row\nRepo: app\nFiles: x.txt\nSteps:\n1. Write x.txt\nTests: R1\n\n## Conformance\n- cancel | app | none: " + conformGapReason + "\n"
+
+// TestAConformanceGapNeedsNoTestAndReachesTheReviewAndTheReport follows a conformance gap through a round. The plan
+// passes with no test file for the table. The program keeps no file for the gap. The review task and the report
+// name the gap with its reason, so that a person can see which operation no test compares with the model.
+func TestAConformanceGapNeedsNoTestAndReachesTheReviewAndTheReport(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toCodeWithTable(conformGapPlan)
+	if got := e.node("plan"); got.Status != store.NodeDone {
+		t.Fatalf("plan = %s %q, want done: a gap is the one line of its table", got.Status, got.LastError)
+	}
+	plan, _ := judge.ParsePlan(conformGapPlan)
+	if files := planConformFiles(plan); len(files) != 0 {
+		t.Fatalf("the plan has the conformance files %+v, want none: a gap names no file", files)
+	}
+
+	e.writeCode()
+	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
+	e.tick()
+	review := e.lastStart("review").Task
+	if want := "## Conformance gaps"; !strings.Contains(review, want) {
+		t.Fatalf("the review task lacks %q:\n%s", want, review)
+	}
+	if want := "- cancel (repo app), table " + tablePath(e.run, "cancel") + ": " + conformGapReason; !strings.Contains(review, want) {
+		t.Fatalf("the review task lacks %q:\n%s", want, review)
+	}
+	if strings.Contains(review, "Conformance tests of the round") {
+		t.Fatalf("the review task lists conformance tests, and the plan has none:\n%s", review)
+	}
+
+	e.out("review", reviewPass)
+	e.tick()
+	e.commitAll()
+	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
+	e.tick()
+	if r := e.latest(); r.Status != store.RoundDone {
+		t.Fatalf("round 1 = %s %q, want done", r.Status, r.StopReason)
+	}
+	report := readFile(t, e.run.ReportPath(1))
+	if want := "## Conformance gaps\n- cancel, repo app: no conformance test. " + conformGapReason + "\n"; !strings.Contains(report, want) {
+		t.Fatalf("the report lacks %q:\n%s", want, report)
+	}
+	if exists(filepath.Join(e.run.Dir, "conform", "tests")) {
+		t.Fatalf("the run folder has a copy of a conformance test, and the plan has none")
+	}
+}
+
+// TestAConformanceGapIsTheOneLineOfItsTable checks the two faults of a gap line that the plan check must catch: a
+// table with a gap and a test line has two lines, and a gap of a def with no table names nothing.
+func TestAConformanceGapIsTheOneLineOfItsTable(t *testing.T) {
+	t.Run("a gap and a test line for one table", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.toCodeWithTable(conformPlan + "- cancel | app | none: " + conformGapReason + "\n")
+		if got := e.node("plan").LastError; !strings.Contains(got, "the plan has 2 lines under ## Conformance for the table of cancel") {
+			t.Fatalf("plan last error = %q, want the two lines of cancel", got)
+		}
+	})
+	t.Run("a gap of a def with no table", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.toCodeWithTable(conformGapPlan + "- add_fee | app | none: add_fee has no public caller\n")
+		if got := e.node("plan").LastError; !strings.Contains(got, "the plan names add_fee under ## Conformance, and the run has no table for that def") {
+			t.Fatalf("plan last error = %q, want the def with no table", got)
+		}
+	})
 }
 
 // conformHelperFile is a helper that only the conformance test of the tests uses. No conformance line names it:

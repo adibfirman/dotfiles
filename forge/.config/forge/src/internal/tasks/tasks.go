@@ -232,6 +232,17 @@ type ReviewInput struct {
 	OutputPath string
 	Tests      TestResult
 	Gaps       []string // the slugs of the laws that are a proof gap
+	// ConformGaps lists the operations with a table and with no conformance test.
+	ConformGaps []ConformGap
+}
+
+// ConformGap is one operation of the model that has a table and no conformance test: the plan says why no test
+// can reach its code with no change of the repo.
+type ConformGap struct {
+	Def       string
+	Repo      string
+	Reason    string
+	TablePath string // the table file in the run folder
 }
 
 // CommitInput holds what the commit task of one repo needs.
@@ -436,6 +447,8 @@ func writeTables(b *strings.Builder, tables []TableRef, noTable []string) {
 		b.WriteString("- One line under `## Conformance`, at the end of the plan: `- <def> | <repo> | <path of the test file in the repo>`. The file name of the test has the word `forgeconf`, for example `cancel_forgeconf_test.go` or `cancel.forgeconf.test.ts`. Git ignores such a file, so it is in no commit.\n")
 		b.WriteString("- One task that names the test path in `Files:`. The task writes the test in the test framework of the repo. The test reads the table file, calls the real code of the operation for each row, and compares the result with the row. The test file holds no other test.\n")
 		b.WriteString("A helper that only the conformance tests use is a file of its own, with the word `forgeconf` in its file name, for example `conformance_helper_forgeconf_test.go` or `order-run.forgeconf.tsx`. The task that writes it names it in `Files:`. The program keeps it out of git in the same way as a conformance test. No normal test and no code of the repo uses such a file.\n")
+		b.WriteString("The conformance tests are files of forge: the repo must be the same with them and without them. Never plan a change of the code of the repo only so that a conformance file can reach it: no new export, no new parameter, and no test hook. A test reaches a private function through its nearest public caller.\n")
+		b.WriteString("When no test can reach an operation with no such change, plan no test for its table, and write its line as `- <def> | <repo> | none: <reason>`. That is a conformance gap: the review checks the code of the operation by hand, and the report lists the gap.\n")
 	}
 	if len(noTable) > 0 {
 		b.WriteString("\n## Operations of the model with no table\n")
@@ -537,8 +550,21 @@ func Review(in ReviewInput) string {
 		fmt.Fprintf(&b, "Test output: %s\n", p)
 	}
 	writeProofGaps(&b, in.Gaps)
+	writeConformGaps(&b, in.ConformGaps)
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
+}
+
+// writeConformGaps lists the operations with a table and with no conformance test, for the review.
+func writeConformGaps(b *strings.Builder, gaps []ConformGap) {
+	if len(gaps) == 0 {
+		return
+	}
+	b.WriteString("\n## Conformance gaps\n")
+	b.WriteString("The plan wrote no conformance test for each operation below. Its reason says why no test can reach the code with no change of the repo. Check each one as the role file says.\n")
+	for _, g := range gaps {
+		fmt.Fprintf(b, "- %s (repo %s), table %s: %s\n", g.Def, g.Repo, g.TablePath, g.Reason)
+	}
 }
 
 // Commit writes the task text of the commit node of one repo.

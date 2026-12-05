@@ -2260,13 +2260,22 @@ func buildReview(run store.Run, r store.Round, node store.Node) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	gaps, err := conformGaps(run, r.N)
+	if err != nil {
+		return "", err
+	}
+	var conformGapRefs []tasks.ConformGap
+	for _, cl := range gaps {
+		conformGapRefs = append(conformGapRefs, tasks.ConformGap{Def: cl.Def, Repo: cl.Repo, Reason: cl.Gap, TablePath: tablePath(run, cl.Def)})
+	}
 	return tasks.Review(tasks.ReviewInput{
-		Repos:      repos,
-		SpecPath:   run.SpecPath(),
-		LawsPath:   lawsMdPath(run),
-		OutputPath: run.OutPath(r.N, node.ID),
-		Tests:      tests,
-		Gaps:       proofGapSlugs(r),
+		Repos:       repos,
+		SpecPath:    run.SpecPath(),
+		LawsPath:    lawsMdPath(run),
+		OutputPath:  run.OutPath(r.N, node.ID),
+		Tests:       tests,
+		Gaps:        proofGapSlugs(r),
+		ConformGaps: conformGapRefs,
 	}), nil
 }
 

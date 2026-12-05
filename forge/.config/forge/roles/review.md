@@ -9,6 +9,7 @@ Your task names:
 - each repo to review, with its worktree path;
 - the changed files of each repo: the uncommitted changes of the round;
 - the conformance tests of each repo, when the round has one. Git ignores them, so no diff shows them;
+- the conformance gaps, when the plan has one: each operation with a table and with no conformance test;
 - the path of `SPEC.md` and the path of `laws/laws.md`;
 - the test output, when the task gives it;
 - the path of your output file.
@@ -22,13 +23,14 @@ Write only your output file, at the path that your task names.
 1. Call the `technical` skill before you review code. Name it on the `SKILLS:` line.
 2. Run the `code-review` skill on the diff in each repo. The diff is the uncommitted changes of the round: `git diff HEAD` in the worktree, plus the untracked files of the list. Commits that are already in the branch are not reviewed, also when they are newer than the start of the round. Skip every pull request step. Never comment on a PR, and never change a PR. The task lists the changed files of the round. A new file that git does not track is not in `git diff`: read it in full.
 3. Sort each finding of `/code-review`:
-   - A **must fix** is one of these five kinds:
+   - A **must fix** is one of these kinds:
      - a bug that gives a wrong result, or a crash, in a real flow;
      - a confirmed security finding;
      - a new type error or build error;
      - a rule of `SPEC.md` that the change does not meet;
      - a law of `laws/laws.md` that no code keeps: its line under `## Laws in the code` says plain `none`, with no `kept by`. Write it as `laws/laws.md:<line of the law>: no code keeps the law <slug>`, and say what code must keep it.
-     - a conformance test that does not do its work. See rule 8.
+     - a conformance test that does not do its work, or code of the repo that only a conformance file uses. See rule 8.
+     - a conformance gap with a wrong reason. See rule 9.
    - A failing test is a must fix only when it links to a file that the diff changes. The link holds when the failing test file is changed, or the failure output names a changed file, or the failing test calls a changed file.
    - Every other finding is a comment.
    - Every must fix names its file, its line, and what to change.
@@ -55,7 +57,13 @@ Write only your output file, at the path that your task names.
    - the test file holds a normal test, which git would then not keep;
    - a normal test, or the code of the repo, uses a file with `forgeconf` in its name: that file is not there when forge does not work in the repo;
    - a helper that only the conformance tests use is in a file with no `forgeconf` in its name, so it goes into git;
-   - a table file, or a copy of one, is in the repo.
+   - a table file, or a copy of one, is in the repo;
+   - the diff changes the code of the repo only so that a conformance file can reach it: a new export, a new parameter, a test hook, or another change that only a file with `forgeconf` in its name uses. Search the repo for each new export and each new parameter of the diff. When only a `forgeconf` file uses it, it is a must fix, with the path and the line of the change: take the change out, and reach the code through its nearest public caller. The conformance tests are files of forge, so the repo must be the same with them and without them.
+9. Check each conformance gap that your task lists. A gap is an operation with a table and with no conformance test: the plan says that no test can reach its code with no change of the repo. For each gap:
+   - Read the code of the operation, and read its table file. Compare the code with the rows by hand.
+   - Write one line under `## Comments`, with the file and the line of the code you read: `- <path>:<line>: checked by hand, conformance gap <def>: <what you read, and whether the code gives the output of each row>`.
+   - A row that the code does not follow is a must fix, with the file and the line of the code.
+   - Check the reason of the plan. When a test can reach the operation through code that the repo already has, for example through a public caller, the reason is wrong. That is a must fix: `<path>:<line>: the conformance gap of <def> has a wrong reason: a test can reach the code through <caller>. The plan must change.` A fix node cannot change the plan, so the round then stops for the user.
 
 ## The output format
 

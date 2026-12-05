@@ -197,6 +197,10 @@ func buildReport(run store.Run, r store.Round) string {
 	if gaps := proofGapLines(r); len(gaps) > 0 {
 		writeSection(&b, "Proof gaps", gaps)
 	}
+	// The conformance gaps appear only when the plan has one.
+	if gaps := conformGapLines(run, r.N); len(gaps) > 0 {
+		writeSection(&b, "Conformance gaps", gaps)
+	}
 	// The tests section appears only when a repo was not run.
 	if notRun := testsNotRun(run, r.N); len(notRun) > 0 {
 		writeSection(&b, "Tests not run", notRun)
@@ -235,6 +239,21 @@ func proofGapLines(r store.Round) []string {
 		if n.Kind == store.KindProof && n.Gap {
 			out = append(out, fmt.Sprintf("%s, %s: %s", n.Law, n.Title, strings.TrimPrefix(n.Summary, "proof gap: ")))
 		}
+	}
+	return out
+}
+
+// conformGapLines returns one line for each conformance gap of the newest plan up to round n: the def, the repo,
+// and the reason of the plan. No test compares the code of such an operation with the model. A plan that cannot be
+// read gives its error as the one line, so the report is always written.
+func conformGapLines(run store.Run, n int) []string {
+	gaps, err := conformGaps(run, n)
+	if err != nil {
+		return []string{"cannot read the conformance gaps of the plan: " + err.Error()}
+	}
+	var out []string
+	for _, cl := range gaps {
+		out = append(out, fmt.Sprintf("%s, repo %s: no conformance test. %s", cl.Def, cl.Repo, cl.Gap))
 	}
 	return out
 }

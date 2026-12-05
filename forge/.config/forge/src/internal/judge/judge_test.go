@@ -379,3 +379,33 @@ func TestParsePlanConformance(t *testing.T) {
 		t.Fatalf("a section with none gives %v and %+v, want nothing", problems, plan.Conformance)
 	}
 }
+
+// TestParsePlanConformanceGap checks the line of a conformance gap: `none:` in the third field, with a reason. The
+// reason is free text, so a bar in it is kept. A gap with no reason is a problem. A test path that only starts with
+// the letters of none is still a test path.
+func TestParsePlanConformanceGap(t *testing.T) {
+	const tasksText = "## Tasks\n### T1: Add the code\nRepo: app\nFiles: a.go\nSteps:\n1. x\n\n"
+	plan, problems := ParsePlan(tasksText + "## Conformance\n- cancel | app | none: cancel is private, and its caller needs a live queue | a socket\n")
+	if len(problems) != 0 {
+		t.Fatalf("problems = %v, want none", problems)
+	}
+	want := ConformLine{Def: "cancel", Repo: "app", Gap: "cancel is private, and its caller needs a live queue | a socket"}
+	if len(plan.Conformance) != 1 || plan.Conformance[0] != want {
+		t.Fatalf("conformance = %+v, want %+v", plan.Conformance, want)
+	}
+	plan, problems = ParsePlan(tasksText + "## Conformance\n- cancel | app | none: no caller of `cancel`\n- refund | app | `none: no caller`\n")
+	if len(problems) != 0 || len(plan.Conformance) != 2 || plan.Conformance[0].Gap != "no caller of `cancel`" || plan.Conformance[1].Gap != "no caller" {
+		t.Fatalf("reasons with backticks give %v and %+v, want the name in backticks kept, and the backticks around a whole field gone", problems, plan.Conformance)
+	}
+	for _, third := range []string{"none", "none:", "none:   "} {
+		plan, problems = ParsePlan(tasksText + "## Conformance\n- cancel | app | " + third + "\n")
+		if len(problems) != 1 || !strings.Contains(problems[0], "a conformance gap needs a reason") || len(plan.Conformance) != 0 {
+			t.Fatalf("the third field %q gives %v and %+v, want the missing reason and no conformance line", third, problems, plan.Conformance)
+		}
+	}
+	plan, problems = ParsePlan(tasksText + "## Conformance\n- cancel | app | nonesuch_forgeconf_test.go\n")
+	want = ConformLine{Def: "cancel", Repo: "app", Test: "nonesuch_forgeconf_test.go"}
+	if len(problems) != 0 || len(plan.Conformance) != 1 || plan.Conformance[0] != want {
+		t.Fatalf("a test path that starts with none gives %v and %+v, want %+v", problems, plan.Conformance, want)
+	}
+}

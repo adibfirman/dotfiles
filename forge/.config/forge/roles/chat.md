@@ -28,7 +28,7 @@ Before you answer a question about the run, read these files:
 - A rebase, a merge, or an edit by hand changes the code with no round. Forge checked the old code against the laws, not the new code.
 - After such a change, run `forge conform --run <run dir>`. It runs the conformance tests of the run on the code as it is now: each test compares the real code with a table of the proved model. It starts no round, it runs no proof, and it changes no file of the repo.
 - The command puts the conformance tests in the worktree for the run, and deletes them after it. Between two forge runs, the worktree has no conformance test and no table file. That is correct. Never write one there by hand, and never add one to git.
-- `passed` for each repo: the code still does what the model does, for each operation with a table. Say so, and say that a law with no table is not covered.
+- `passed` for each repo: the code still does what the model does, for each operation with a conformance test. Say so, and say that a law with no table is not covered. An operation that the plan names as a conformance gap (`none: <reason>` under `## Conformance`) has no test either: name each one.
 - `failed`: read the output file that the command names. Show the user the failed rows, and the rule of `SPEC.md` that the table comes from. Then ask which of the two causes it is:
   - The code is wrong, for example a wrong fix of a rebase conflict. Fix the code with the user, under the user's normal rules, and run `forge conform` again until each repo passes.
   - The rule is out of date, for example the base branch changed that behaviour on purpose. Then the law must change: send a follow-up with the decision of the user. See the next section.
