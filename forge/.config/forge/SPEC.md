@@ -1,6 +1,6 @@
 # forge
 
-forge takes a request and turns it into committed code. A Go program moves the work through 4 steps in a fixed order. Agents do the work of each step. The program checks each result. A coordinator (a sonnet call) is asked only when a node fails, when a result would stop the round, and when a case has no rule.
+forge takes a request and turns it into committed code. A Go program moves the work through 4 steps in a fixed order. Agents do the work of each step. The program checks each result. A coordinator (one model call) is asked only when a node fails, when a result would stop the round, and when a case has no rule.
 
 This file describes the flow as it is now. It holds no history.
 
@@ -11,7 +11,7 @@ This file describes the flow as it is now. It holds no history.
 - **step**: EXPLORE, PROVE, PLAN, or EXECUTE.
 - **node**: one unit of work in a step. An agent or the program does it.
 - **try**: one attempt of a node. A failed node gets a new try with more context.
-- **coordinator**: a headless `claude -p` call on sonnet. It reads and decides. It never edits a file.
+- **coordinator**: a headless `claude -p` call. It reads and decides. It never edits a file.
 - **driver**: the process `forge drive`. One driver per run. It is the only writer of `round.json`.
 
 ## Layout
@@ -19,7 +19,7 @@ This file describes the flow as it is now. It holds no history.
 ```
 ~/.config/forge/                 forge home ($FORGE_HOME)
   SPEC.md                        this file
-  models.md                      model for each role
+  models.json                    the model and the effort of each role, for every run
   deny-floor.json                commands and tools that no agent can use
   SOURCES.md                     extra deny lines
   roles/                         one prompt file for each role, and _common.md
@@ -139,19 +139,19 @@ A node:
 ## The steps
 
 ```
-1. EXPLORE   questions (opus)                    explore/questions-r1.md
-             fact-r1-q<n> (sonnet), one per fact question, up to 4 at a time   explore/facts/r1-q<n>.md
-             explore (opus)                      SPEC.md, or explore/questions-r2.md and MORE: facts
-             fact-r2-q<n> (sonnet)               explore/facts/r2-q<n>.md
-             explore (opus), again               SPEC.md
-2. PROVE     model (opus)                        laws/MODEL.bend, laws/model.md
-             laws (opus)                         laws/laws.md, <slug>/LAWS.bend
-             proof-<slug> (sonnet), one per law  PROOF.bend, mutant/, result.md
-3. PLAN      plan (sonnet)                       plan.impl.md
-4. EXECUTE   code-<task> (sonnet), in the order of the deps (see below)
+1. EXPLORE   questions                           explore/questions-r1.md
+             fact-r1-q<n>, one per fact question, up to 4 at a time   explore/facts/r1-q<n>.md
+             explore                             SPEC.md, or explore/questions-r2.md and MORE: facts
+             fact-r2-q<n>                        explore/facts/r2-q<n>.md
+             explore, again                      SPEC.md
+2. PROVE     model                               laws/MODEL.bend, laws/model.md
+             laws                                laws/laws.md, <slug>/LAWS.bend
+             proof-<slug>, one per law           PROOF.bend, mutant/, result.md
+3. PLAN      plan                                plan.impl.md
+4. EXECUTE   code-<task>, in the order of the deps (see below)
              tests (program)
-             review (sonnet)
-             commit (sonnet), one per repo with changes
+             review
+             commit, one per repo with changes
              report (program)
 ```
 
@@ -163,18 +163,18 @@ At most 4 agent nodes run at the same time. The proof nodes run in parallel. The
 
 Each file of this step is in the run folder under `explore/`. The working folder of each agent is the run's `worktree`.
 
-1. **questions** (opus). It lists the questions of the request in `explore/questions-r1.md`, one line for each question:
+1. **questions**. It lists the questions of the request in `explore/questions-r1.md`, one line for each question:
    - `Q<n> [fact]: <text>`: a question that the code, the git history, the docs, the references, or a tool can answer.
    - `Q<n> [choice]: <text>`: a question of product, scope, priority, or risk.
 
    It answers none of them. Its check: the file exists and parses, with no problem. Zero fact questions is allowed.
-2. **fact-r<k>-q<n>** (sonnet), one node for each fact question, up to 4 at a time. It finds the answer and writes `explore/facts/r<k>-q<n>.md`:
+2. **fact-r<k>-q<n>**, one node for each fact question, up to 4 at a time. It finds the answer and writes `explore/facts/r<k>-q<n>.md`:
    - a line `ANSWER: <one or two sentences>`;
    - a line `REF: <file:line, commit, link, or reference file>`, one for each source. `REF: none: <why>` when nothing can show it;
    - a section `## Detail` (optional), then `SUMMARY:` and `STATUS:`.
 
    Its check: the file has an `ANSWER:` line and at least one `REF:` line. Its deps are `questions`.
-3. **explore** (opus). Its deps are every fact node of round 1, or `questions` when there is none. Its task names the questions file and the facts folder. It does no deep code search of its own. Its output ends in one of two ways:
+3. **explore**. Its deps are every fact node of round 1, or `questions` when there is none. Its task names the questions file and the facts folder. It does no deep code search of its own. Its output ends in one of two ways:
    - `SPEC.md` is written. The old spec check below applies.
    - `explore/questions-r2.md` holds only new `[fact]` questions, and the output has the line `MORE: facts`.
 
@@ -202,14 +202,14 @@ The program checks: the file exists, `## Rules` has at least one `R<n>` line, an
 
 ### 2. PROVE
 
-**model** (opus) reads `SPEC.md` and the code that the rules touch, and writes:
+**model** reads `SPEC.md` and the code that the rules touch, and writes:
 
 - `laws/MODEL.bend`: one shared model with the state, one pure def for each operation, the events `Ev`, `init`, `step`, and `run`. It has no side effect.
 - `laws/model.md`: the map of the model. Under `## Defs` and `## States`, each def and each constructor names its source: a `path:line` of the code, a rule id `R<n>`, or the word `model` for a helper. Under `## Left out`, each state of the code that the model does not have, with its place in the code and the reason. An optional section `## Values` names the numbers to test for a `Nat` or `U32` parameter of an operation: `- <def>.<parameter> | 0, 1, 100`.
 
 The program checks, with no model involved: no `@unsafe` (also not as `def name?(`), no `F32`, and no import other than `import Base` in the model, each def and each constructor has a map line, each `path:line` exists in a worktree of the run, each rule id is in `SPEC.md`, and `bend MODEL.bend --check-only` prints `ALL PROOFS CHECK`. Then it keeps a copy of the model in the round folder. Only the model node writes the model: when a laws try changes `MODEL.bend`, the program puts the copy back, and the try fails. Each time the laws node is queued again (a note of the user, or a mismatch from the review), the model node runs first with the same input, and the laws node waits for it.
 
-**laws** (opus) reads `SPEC.md` and writes:
+**laws** reads `SPEC.md` and writes:
 
 - `laws/laws.md`: a section `## Laws` with one line per law, `- <slug> | <title> | R1, R3`, and a section `## Tests` with one line per rule that has no law, `- R2 | <what the test must show>`. A law about access has a 4th field `SEC`: `- <slug> | <title> | R5 | SEC`. A line with any other 4th field is a problem.
 - `laws/<slug>/LAWS.bend` for each law. It uses the model as `M.<name>`. A law is an equation on defs of the model, or an invariant def of the law file over `M.run`.
@@ -229,7 +229,7 @@ The program checks, with no model involved:
 
 **The approval of the laws.** Nothing is proved before the user approved the laws. Each law has a file `laws/<slug>/NOTE.md` with a line `Intent:` and a line `Why:`, in plain words, and the program refuses a law with no note. After each run of the laws node, the program compares the hash of `MODEL.bend` and of each `LAWS.bend` with `laws/approved.json`. When a law is new or changed, the program writes `laws/proposal.md` and stops the round. The proposal has each law with its state (new, changed since the last approval, or approved before), its intent, its reason, and the text of its `LAWS.bend`. Then it has the rules about logic that have no law, and the parts that the model leaves out or takes from a rule and not from the code. `forge approve` stores the hashes of every law in `approved.json` and continues the round. `forge resume --note "<text>"` runs the model node and the laws node again with the note, and the laws are proposed again. A plain `forge resume` stops at the approval again. A spec with no law never waits. A round whose laws node ended before the approval existed does not stop. When the chat of the run is live, the driver tells it that the laws wait. Mode `auto` and mode `me` have the same stop. No agent can edit `approved.json` or `proposal.md`.
 
-**proof-<slug>** (sonnet): one node for each law whose hashes differ from `proved.json`, or that is not in it. The agent writes `PROOF.bend`, the mutant model `mutant/MODEL.bend` (the model with one rule of one def changed, and every type kept), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`.
+**proof-<slug>**: one node for each law whose hashes differ from `proved.json`, or that is not in it. The agent writes `PROOF.bend`, the mutant model `mutant/MODEL.bend` (the model with one rule of one def changed, and every type kept), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`.
 
 A proof try has a time limit of 8 minutes. When a proof has no complete result after 8 minutes, the program closes its agent, and its law becomes a proof gap at once. This is not a failed try, and no coordinator call is made. A proof whose result is complete at that moment is judged as usual.
 
@@ -256,7 +256,7 @@ A plain `forge resume` runs the stopped proofs again with no change of the laws.
 
 ### 3. PLAN
 
-One node, `plan` (sonnet). Its working folder is the run's `worktree`. It reads the code and writes `rounds/<NNN>/plan.impl.md`:
+One node, `plan`. Its working folder is the run's `worktree`. It reads the code and writes `rounds/<NNN>/plan.impl.md`:
 
 ```
 # Plan
@@ -289,7 +289,7 @@ The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` ta
 ### 4. EXECUTE
 
 1. **setup** (program), one node before the code nodes. For each repo that a task names, the program asks the coordinator for the setup command: install the packages with the lock file as it is, make the code that git ignores and the build needs, or none. The command passes the command check (see "The command check"), takes a heavy slot of the queue, and runs in the worktree. Its output goes to `setup/<repo>.txt`, and the result to `setup.json`. In a forge worktree, a setup that changes a file in git is undone: a file in git gets its git version, and a new file is removed. In a worktree that forge did not make, such as the main checkout (`--here`) or the user's own linked worktree, the program puts nothing back. Each repo of the run records whether forge made its worktree (`ownWorktree` in `run.json`); a run from before this field puts nothing back. Either way, the coordinator is asked once more with the reason. A setup command that ran and failed stays failed, even when the second answer is none. A refused or failed command also gets one more ask. A setup that still fails never stops the round: the tests of that repo are "not run" with the reason. A round that already has code nodes, such as a round from before this step, gets no setup node.
-2. **code-<task>** (sonnet), one node per task. A task that an earlier round already did gets no agent: when the newest earlier plan has a task with the same id and the same text, and the code node of that task is done in that round, the new node is done at once with the note `kept from round <n>`. A node starts when its deps are done. The deps are set by the plan rule in "3. PLAN": tasks that share no file and need nothing from each other run at the same time, and at most 4 agent nodes run at a time. Working folder: the worktree of the task's repo. The agent writes the code and the tests of the task. It runs only the tests of its own files. When other tasks run at the same time, the task text says so. The agent then touches only the files of its task, and it writes a test of another file that fails under `## Notes`. The program checks one thing when a code node says done: each conformance test that the task names in `Files:` is in the worktree, at the path of the plan. A missing test is a failed try. A task is kept from an earlier round only when the run folder has a copy of each of its conformance tests.
+2. **code-<task>**, one node per task. A task that an earlier round already did gets no agent: when the newest earlier plan has a task with the same id and the same text, and the code node of that task is done in that round, the new node is done at once with the note `kept from round <n>`. A node starts when its deps are done. The deps are set by the plan rule in "3. PLAN": tasks that share no file and need nothing from each other run at the same time, and at most 4 agent nodes run at a time. Working folder: the worktree of the task's repo. The agent writes the code and the tests of the task. It runs only the tests of its own files. When other tasks run at the same time, the task text says so. The agent then touches only the files of its task, and it writes a test of another file that fails under `## Notes`. The program checks one thing when a code node says done: each conformance test that the task names in `Files:` is in the worktree, at the path of the plan. A missing test is a failed try. A task is kept from an earlier round only when the run folder has a copy of each of its conformance tests.
 3. **tests** (program). For each repo with changed files, the program runs the test command one time and saves the output in `tests/<repo>.txt`.
    - The conformance tests: the run folder has one copy of each test, in `conform/tests/<repo>/<path>`. The program saves the copy when a code node is done, and when a fix node of the review is done. Before each test run, the program builds the tables again from the model, and it puts a conformance test back when it is missing or differs from the copy, with a notice in the log for a changed test. So a fix node for failing tests can change neither a table nor a conformance test: it must change the code. A failed conformance test is a failed test as any other.
    - A conformance test is in a worktree only while forge works there. Before a code node, a fix node, or the review starts, the program puts each test that is not in its worktree there, from the run folder. When the review is done, and when the round stops, the program deletes each test from its worktree, and each folder that is empty then. It deletes a test only when the run folder has the same text: a test with no such copy stays, with a notice in the log. So the commit node sees no conformance test, and a worktree of a finished or stopped round has no forge file.
@@ -297,8 +297,8 @@ The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` ta
    - The test run takes a ci slot of the queue first. Its time limit starts after the slot is granted.
    - A repo whose setup failed is "not run" with the setup reason.
    - `none`, or no command found: the report starts with `## Tests not run` and the reason. The round continues.
-   - A failed run starts a **fix** node (sonnet) with the failing output, then the tests run again.
-4. **review** (sonnet) runs `/code-review` on the uncommitted changes of the round (`git diff HEAD` and the untracked files), in each repo. It also compares the diff with `SPEC.md` and the laws. Its task lists the conformance tests of each repo, because no diff shows them. The review reads each one: a test that does not read its table through `FORGE_RUN`, that does not compare each row, that skips rows, or that holds a normal test is a must fix. A change of the code of the repo that only a conformance file uses is a must fix too. Its task also lists the conformance gaps of the plan, and the review checks the code of each one by hand. Its output has:
+   - A failed run starts a **fix** node with the failing output, then the tests run again.
+4. **review** runs `/code-review` on the uncommitted changes of the round (`git diff HEAD` and the untracked files), in each repo. It also compares the diff with `SPEC.md` and the laws. Its task lists the conformance tests of each repo, because no diff shows them. The review reads each one: a test that does not read its table through `FORGE_RUN`, that does not compare each row, that skips rows, or that holds a normal test is a must fix. A change of the code of the repo that only a conformance file uses is a must fix too. Its task also lists the conformance gaps of the plan, and the review checks the code of each one by hand. Its output has:
    - `VERDICT: pass | fix`, and a section `## Must fix` when the verdict is `fix`.
    - `COMPARE: match | mismatch`, and a section `## Mismatch` when the code breaks a rule or adds a rule that no law or test line covers.
    - `SKILLS: <names, comma separated>`, the skills that the agent called. The program fails the try when the line is missing or does not name `code-review`.
@@ -306,7 +306,7 @@ The deps of a code node (see "4. EXECUTE") are the code nodes of its `After:` ta
    - `fix`: a **fix** node gets the findings. Then tests and review run again. When the review says `fix` after a fix node, and either the fix node changed no file, or a must fix is the same as a must fix of the review before, the coordinator is asked first (see "A stop from a result"). The fix node changed no file when the fingerprint of the worktrees is the same at its start and at its end. The fingerprint is the diff against HEAD plus the untracked files. A must fix is the same when its file and line are equal, and its first 8 words after them are equal, case and spaces ignored.
    - `mismatch`, the first time in a round: the program adds the mismatch to `SPEC.md` under `## Follow-ups`, and runs `laws` and the changed proofs one time. When the laws agent then says `CODE: wrong`, a fix node starts. A counterexample there is a proof case, as in PROVE: the round stops for the user. Then tests and review run again.
    - `mismatch` a second time in the same round: the coordinator is asked first (see "A stop from a result"). A retry runs the review again with its hint. A stop, or an answer that cannot be read, stops the round for the user.
-5. **commit** (sonnet), one node per repo with changes. The agent writes the message in the style of the repo's recent commits and commits every changed file of the round. It writes `PR.md` (a title, `## What`, `## Changes`, `## Tested`). The program then checks: `git status --porcelain` is empty in the worktree. A clean worktree whose `HEAD` is the HEAD at the start of the commit node has nothing left to commit, for example after a commit hook formatted the files back to HEAD. That is not a failure: the node is done, and the log says `nothing to commit` with the files that were changed when the node started. A commit node whose worktree is already clean when a try starts is done with no agent. `PR.md` is the text of the pull request of the branch: it describes every commit since the start of the run, and in a follow-up round the task names the `PR.md` of the earlier round as input. An agent never pushes.
+5. **commit**, one node per repo with changes. The agent writes the message in the style of the repo's recent commits and commits every changed file of the round. It writes `PR.md` (a title, `## What`, `## Changes`, `## Tested`). The program then checks: `git status --porcelain` is empty in the worktree. A clean worktree whose `HEAD` is the HEAD at the start of the commit node has nothing left to commit, for example after a commit hook formatted the files back to HEAD. That is not a failure: the node is done, and the log says `nothing to commit` with the files that were changed when the node started. A commit node whose worktree is already clean when a try starts is done with no agent. `PR.md` is the text of the pull request of the branch: it describes every commit since the start of the run, and in a follow-up round the task names the `PR.md` of the earlier round as input. An agent never pushes.
 6. **publish** (program), one node per repo that may be published and that has a commit node in this round, or commits that are on no branch of `origin`. A repo may be published when it has an `origin` remote and its branch is not its base branch. So a run that commits to `main` is never pushed. The node does nothing when the round made no commit and every commit is on `origin`. Else it runs `git push -u origin HEAD`. Then, with no open pull request for the branch, it runs `gh pr create --draft` with the title and the body of the `PR.md` of the round (`--fill` when the round wrote none). With an open pull request, it only pushes: the title and the body of an open pull request never change. A repo entry with a pull request number (see "Pull requests of a run") is published to that pull request: the node reads its state with `gh pr view <number>`, pushes only when it is open, and never runs `gh pr create`. When that pull request is merged or closed, the node pushes nothing, its summary starts with `no push`, and the commits stay in the worktree. A failed command writes `rounds/<NNN>/publish-<repo>.md` (the command and the error), and stops the round with the reason `the publish waits for you`. `forge resume` runs the node again.
 7. **report** (program) writes `report.md`, in this order: `## Conformance gaps` (each operation with a table and with no conformance test, when the plan has one), `## Tests not run`, `## Stopped` (when the round stopped), `## What changed` (commits and files per repo), `## Published` (the result of each publish node, when the round has one), `## Proofs` (each law and its result), `## What the proofs cover` (the limits of a proof, and for each law the code that the last review of the round names for it, or `not named`; with a SEC law the slug has the mark `(SEC)`), `## Coordinator decisions`, `## Steps for you` (collected from the `## Steps for you` section of every node output).
 
@@ -368,7 +368,24 @@ hc run --bg --json --name <name> --cwd <folder> --label forge=<run-id>/<round>/<
 - At start, the program answers the trust dialogs of Claude Code for the folders it passed, and for no other folder.
 - When a node ends, the program saves the screen and closes the terminal.
 
-Models come from `models.md` in the forge home, then `<main>/.forge/models.md`. The defaults: `questions`, `explore`, `model`, and `laws` on opus; `fact`, `proof`, `plan`, `code`, `fix`, `review`, `commit`, and `coordinator` on sonnet.
+The model and the effort of each role come from one file, `models.json` in the forge home. It holds for every run on the machine, and no project file changes it. Its shape:
+
+```json
+{
+  "default": { "model": "sonnet", "effort": "medium" },
+  "roles": {
+    "explore": { "model": "opus" },
+    "proof": { "effort": "low" }
+  }
+}
+```
+
+- The rows are the agent roles (`questions`, `fact`, `explore`, `model`, `laws`, `proof`, `plan`, `code`, `fix`, `review`, `commit`, `coordinator`) and `chat`. A role takes its own `model` and its own `effort`, and the value of `default` for a field that it does not have. `default` always has a model.
+- `effort` is one of `low`, `medium`, `high`, `xhigh`, `max`. The program passes it to claude with `--effort`. With no effort for a role and none in `default`, the program sends no `--effort`, and claude takes its own level.
+- `chat` is the row of `forge chat`. It is no agent: `default` never applies to it. See "The chat".
+- The program reads the file at each agent start, so a change applies from the next agent, in every run. A running agent keeps its model. The coordinator of a driver takes the values when the driver starts.
+- A file that is missing, that is no JSON, that has an unknown field or an unknown role, or that has a bad model name or a bad effort stops the agent start with the fault. The coordinator then runs with the model that claude picks, so it can still answer.
+- `forge models` prints each row. `forge models set <role | default> [--model <name | default>] [--effort <level | default>]` changes one row and writes the file. The word `default` as a value takes the value of the row away. It is refused for an agent, because the file holds for every run. `forge settings --json` gives the file to the dialogs of herdr-app.
 
 The skills of the explore roles: `questions` and `explore` call the user's `brainstorming` skill, and read its 3 files when the call is refused. A fact about what the system does comes from the code, and a doc or an ADR of the repo is never proof. Forge differs from a normal session: no recap file, no file under `~/.claude/plans`, no "say yes" step, the result is the questions file or `SPEC.md`, and no agent starts a subagent.
 
@@ -463,7 +480,8 @@ forge conform [--run <dir>]        run the conformance tests of the run on the c
 forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
 forge doctor                       check hc, claude, bend, git, herdr
-forge models
+forge models                       the model and the effort of each role, from models.json in the forge home
+forge models set <role | default> [--model <name | default>] [--effort <level | default>]   change one row of models.json. It holds for every run, from the next agent
 forge settings [--main <dir>] [--json]   the explore default, the models, and the test command
 forge slot run [--class light|medium|heavy|ci | --tool <name>] [--label <text>] [--max-wait <duration>] -- <command>...   run a heavy command in the machine-wide queue
 forge slot report                  the peak memory of each class, and why jobs waited

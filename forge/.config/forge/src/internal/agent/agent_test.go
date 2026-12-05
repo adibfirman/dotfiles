@@ -53,7 +53,7 @@ func newHome(t *testing.T) string {
 	writeTest(t, filepath.Join(home, "roles", "code.md"), "CODE\n")
 	writeTest(t, filepath.Join(home, "roles", "_bare.md"), "BARE\n")
 	writeTest(t, filepath.Join(home, "roles", "laws.md"), "LAWS\n")
-	writeTest(t, filepath.Join(home, "models.md"), "- default: sonnet\n- laws: opus\n")
+	writeTest(t, filepath.Join(home, "models.json"), `{"default":{"model":"sonnet"},"roles":{"laws":{"model":"opus","effort":"high"},"proof":{"effort":"low"}}}`)
 	writeTest(t, filepath.Join(home, "deny-floor.json"), `{"permissions":{"deny":["Bash(rm -rf:*)"]}}`)
 	writeTest(t, filepath.Join(home, "SOURCES.md"), "# SOURCES\n")
 	return home
@@ -128,11 +128,13 @@ func TestClaudeArgsOrder(t *testing.T) {
 		wantStrict bool
 		wantSafe   bool
 		wantModel  string
+		// wantEffort is the --effort value, or "" when the models file gives the role no effort: then no flag.
+		wantEffort string
 	}{
 		{name: "MCP role loads the MCP servers", role: "code", wantStrict: false, wantSafe: false, wantModel: "sonnet"},
 		{name: "role with no MCP runs strict", role: "review", wantStrict: true, wantSafe: false, wantModel: "sonnet"},
-		{name: "laws starts in safe mode", role: "laws", wantStrict: true, wantSafe: true, wantModel: "opus"},
-		{name: "proof starts in safe mode", role: "proof", wantStrict: true, wantSafe: true, wantModel: "sonnet"},
+		{name: "laws starts in safe mode", role: "laws", wantStrict: true, wantSafe: true, wantModel: "opus", wantEffort: "high"},
+		{name: "proof starts in safe mode", role: "proof", wantStrict: true, wantSafe: true, wantModel: "sonnet", wantEffort: "low"},
 		{name: "commit starts in safe mode", role: "commit", wantStrict: true, wantSafe: true, wantModel: "sonnet"},
 	}
 	for _, tt := range tests {
@@ -173,6 +175,13 @@ func TestClaudeArgsOrder(t *testing.T) {
 			}
 			if got := argv[slices.Index(argv, "--model")+1]; got != tt.wantModel {
 				t.Fatalf("model = %q, want %q", got, tt.wantModel)
+			}
+			at := slices.Index(argv, "--effort")
+			switch {
+			case tt.wantEffort == "" && at >= 0:
+				t.Fatalf("argv has --effort %s, and the models file gives the role %s no effort", argv[at+1], tt.role)
+			case tt.wantEffort != "" && (at < 0 || argv[at+1] != tt.wantEffort):
+				t.Fatalf("argv = %v, want --effort %s", argv, tt.wantEffort)
 			}
 			if got := argv[len(argv)-1]; !strings.HasPrefix(got, "Do the thing carefully") {
 				t.Fatalf("last argv item = %q, want the task", got)

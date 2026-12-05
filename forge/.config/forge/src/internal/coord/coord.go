@@ -34,8 +34,10 @@ var disallowed = []string{"Edit", "Write", "Bash", "Agent", "Task", "AskUserQues
 // Coordinator asks the coordinator model. Path is the PATH of the claude call
 // and applies to the real Exec only.
 type Coordinator struct {
-	Exec     Exec
-	Model    string
+	Exec  Exec
+	Model string
+	// Effort is the effort level of the models file. Empty sends no --effort.
+	Effort   string
 	RoleFile string
 	Path     string
 	Timeout  time.Duration
@@ -165,6 +167,9 @@ func (c Coordinator) args() ([]string, error) {
 	args = append(args, "--strict-mcp-config", "--mcp-config", emptyMCP)
 	if c.Model != "" {
 		args = append(args, "--model", c.Model)
+	}
+	if c.Effort != "" {
+		args = append(args, "--effort", c.Effort)
 	}
 	if c.RoleFile != "" {
 		role, err := os.ReadFile(c.RoleFile)

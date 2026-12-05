@@ -119,7 +119,8 @@ func (liveAgents) Archive(run store.Run, round int, node string, try int) error 
 }
 
 // Defaults returns the Deps that run in production: the hc terminals, the claude coordinator, and the real clock.
-// The coordinator model comes from the home models.md. When that file has no line, claude picks its own model.
+// The coordinator model and effort come from the models file of the home, read when the driver starts. When that
+// file cannot be read, claude picks its own model: the coordinator must still answer.
 func Defaults(home string) Deps {
 	starter := agent.New(hc.New(nil))
 	starter.Home = home
@@ -127,7 +128,8 @@ func Defaults(home string) Deps {
 	return Deps{
 		Agent: liveAgents{starter},
 		Coord: coord.Coordinator{
-			Model:    coordinatorModel(home),
+			Model:    coordinatorChoice(home).Model,
+			Effort:   coordinatorChoice(home).Effort,
 			RoleFile: filepath.Join(home, "roles", "coordinator.md"),
 			Path:     agentPath,
 		},
@@ -142,17 +144,14 @@ func Defaults(home string) Deps {
 	}
 }
 
-// coordinatorModel reads the coordinator model from the home models.md. It returns "" when there is none.
-func coordinatorModel(home string) string {
-	text, err := readOptional(filepath.Join(home, "models.md"))
+// coordinatorChoice reads the model and the effort of the coordinator from the models file of the home. It
+// returns an empty choice when the file cannot be read.
+func coordinatorChoice(home string) rules.ModelChoice {
+	choice, err := rules.ModelFor(home, "coordinator")
 	if err != nil {
-		return ""
+		return rules.ModelChoice{}
 	}
-	model, err := rules.ModelFor("coordinator", text)
-	if err != nil {
-		return ""
-	}
-	return model
+	return choice
 }
 
 // now returns the current time from Deps.Now, or the real clock when Now is nil.

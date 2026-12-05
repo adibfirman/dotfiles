@@ -1,0 +1,20 @@
+{
+  "default": {
+    "model": "sonnet",
+    "effort": "medium"
+  },
+  "roles": {
+    "explore": {
+      "model": "opus"
+    },
+    "laws": {
+      "model": "opus"
+    },
+    "model": {
+      "model": "opus"
+    },
+    "questions": {
+      "model": "opus"
+    }
+  }
+}

@@ -306,16 +306,13 @@ func logTail(run store.Run, n int) string {
 	return b.String()
 }
 
-// newCoordinator returns the claude coordinator. Its model comes from the home models.md.
+// newCoordinator returns the claude coordinator. Its model and its effort come from the models file of the home.
+// When that file cannot be read, claude picks its own model.
 func newCoordinator(home string) coord.Coordinator {
-	model := ""
-	if text, err := os.ReadFile(filepath.Join(home, "models.md")); err == nil {
-		if m, err := rules.ModelFor("coordinator", string(text)); err == nil {
-			model = m
-		}
-	}
+	choice, _ := rules.ModelFor(home, "coordinator")
 	return coord.Coordinator{
-		Model:    model,
+		Model:    choice.Model,
+		Effort:   choice.Effort,
 		RoleFile: filepath.Join(home, "roles", "coordinator.md"),
 		Path:     rules.AgentPath(rules.LoginShellPath),
 	}
@@ -632,73 +629,6 @@ func installerBin(name string) (string, bool) {
 func isExecutable(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
-}
-
-// cmdModels prints the model of each agent role.
-func cmdModels(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"main"}, nil)
-	if err != nil {
-		return err
-	}
-	models, err := rules.Models(e.Home, e.mainOf(f.get("main")))
-	if err != nil {
-		return err
-	}
-	for _, role := range sortedKeys(models) {
-		fmt.Fprintf(out, "%s: %s\n", role, models[role])
-	}
-	return nil
-}
-
-// settingsView is the JSON of `forge settings --json`. The start dialog reads these names.
-type settingsView struct {
-	Explore string            `json:"explore"`
-	Models  map[string]string `json:"models"`
-	Test    string            `json:"test"`
-	Files   settingsFiles     `json:"files"`
-}
-
-// settingsFiles are the paths of the project config files.
-type settingsFiles struct {
-	Config string `json:"config"`
-	Models string `json:"models"`
-}
-
-// cmdSettings prints the explore default, the models, and the test command of a project.
-func cmdSettings(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"main"}, []string{"json"})
-	if err != nil {
-		return err
-	}
-	main := e.mainOf(f.get("main"))
-	cfg, err := readProjectConfig(main)
-	if err != nil {
-		return err
-	}
-	models, err := rules.Models(e.Home, main)
-	if err != nil {
-		return err
-	}
-	v := settingsView{
-		Explore: firstOf(cfg.Explore, "auto"),
-		Models:  models,
-		Test:    cfg.Test,
-		Files: settingsFiles{
-			Config: filepath.Join(main, ".forge", "config.json"),
-			Models: filepath.Join(main, ".forge", "models.md"),
-		},
-	}
-	if f.flag("json") {
-		return writeJSON(out, v)
-	}
-	fmt.Fprintf(out, "explore: %s\n", v.Explore)
-	fmt.Fprintf(out, "test: %s\n", firstOf(v.Test, "none"))
-	fmt.Fprintf(out, "config: %s\n", v.Files.Config)
-	fmt.Fprintf(out, "models file: %s\n", v.Files.Models)
-	for _, role := range sortedKeys(models) {
-		fmt.Fprintf(out, "%s: %s\n", role, models[role])
-	}
-	return nil
 }
 
 // cmdBuild refuses here: the launcher builds the program.

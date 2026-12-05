@@ -40,9 +40,6 @@ var parenthesis = regexp.MustCompile(`\([^)]*\)`)
 // toolName matches one word that starts with a capital letter, such as a tool name like WebFetch.
 var toolName = regexp.MustCompile(`^[A-Z][A-Za-z0-9_]*$`)
 
-// modelLine matches a "- role: model" line of a models.md text.
-var modelLine = regexp.MustCompile(`(?m)^-\s+([a-z0-9-]+):\s*([A-Za-z0-9.\-]+)\s*$`)
-
 // interpreters are the programs that may run a script file, each with the file as its argument.
 var interpreters = []string{"bash", "sh", "zsh", "python", "python3", "node", "bun"}
 
@@ -442,51 +439,6 @@ func Deny(in DenyInput) ([]string, error) {
 	rules = append(rules, StateDenies(in.RunDir, in.Main)...)
 	rules = append(rules, ToolDenies(in.Role)...)
 	return unique(rules), nil
-}
-
-// ModelFor returns the model of a role from models.md texts. A later text wins.
-// When the role has no line, the "default" line applies. With neither, it is an error.
-func ModelFor(role string, texts ...string) (string, error) {
-	models := map[string]string{}
-	for _, text := range texts {
-		for _, m := range modelLine.FindAllStringSubmatch(text, -1) {
-			models[m[1]] = m[2]
-		}
-	}
-	if model, ok := models[role]; ok {
-		return model, nil
-	}
-	if model, ok := models["default"]; ok {
-		return model, nil
-	}
-	return "", fmt.Errorf("models.md has no model for role %s and no default", role)
-}
-
-// agentRoles returns the roles that have a model in models.md.
-func agentRoles() []string {
-	return []string{"questions", "fact", "explore", "model", "laws", "proof", "plan", "code", "fix", "review", "commit", "coordinator"}
-}
-
-// Models returns the model of every agent role. It reads <home>/models.md, then <main>/.forge/models.md.
-// The home file is required. The project file is optional.
-func Models(home, main string) (map[string]string, error) {
-	homeText, err := os.ReadFile(filepath.Join(home, "models.md"))
-	if err != nil {
-		return nil, fmt.Errorf("read home models.md: %w", err)
-	}
-	projectText, err := readOptional(filepath.Join(main, ".forge", "models.md"))
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]string)
-	for _, role := range agentRoles() {
-		model, err := ModelFor(role, string(homeText), string(projectText))
-		if err != nil {
-			return nil, err
-		}
-		out[role] = model
-	}
-	return out, nil
 }
 
 // MCPRole reports whether a role loads the MCP servers.

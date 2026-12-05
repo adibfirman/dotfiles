@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"forge/internal/coord"
 	"forge/internal/store"
 )
 
@@ -163,5 +164,21 @@ func TestLoopHeaderAndEarlierEvents(t *testing.T) {
 	last := lines[len(lines)-1]
 	if !strings.HasPrefix(last, "driver ends:") {
 		t.Errorf("last line = %q, want it to start with %q", last, "driver ends:")
+	}
+}
+
+// TestDefaultsGiveTheCoordinatorTheModelAndTheEffortOfTheModelsFile checks the coordinator of a real driver: its
+// model and its effort are the ones of the role coordinator in the models file. With a file that cannot be read,
+// both are empty, so claude picks its own model and the coordinator still answers.
+func TestDefaultsGiveTheCoordinatorTheModelAndTheEffortOfTheModelsFile(t *testing.T) {
+	home := t.TempDir()
+	writeTo(t, filepath.Join(home, "models.json"), `{"default":{"model":"sonnet","effort":"medium"},"roles":{"coordinator":{"model":"haiku","effort":"low"}}}`)
+	c, ok := Defaults(home).Coord.(coord.Coordinator)
+	if !ok || c.Model != "haiku" || c.Effort != "low" {
+		t.Fatalf("coordinator = %+v, want the model haiku and the effort low", Defaults(home).Coord)
+	}
+	writeTo(t, filepath.Join(home, "models.json"), `not JSON`)
+	if c, _ := Defaults(home).Coord.(coord.Coordinator); c.Model != "" || c.Effort != "" {
+		t.Fatalf("coordinator with a bad models file = %+v, want no model and no effort", c)
 	}
 }

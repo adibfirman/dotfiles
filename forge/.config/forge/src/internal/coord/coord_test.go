@@ -53,7 +53,7 @@ func TestDecideCallArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeExec{out: "DECISION: stop\nREASON: test"}
-	c := Coordinator{Exec: f.run, Model: "sonnet-test", RoleFile: role}
+	c := Coordinator{Exec: f.run, Model: "sonnet-test", Effort: "low", RoleFile: role}
 	in := FailureInput{
 		RunDir:  "/run",
 		Node:    "code-t1",
@@ -71,6 +71,9 @@ func TestDecideCallArgs(t *testing.T) {
 	}
 	if got := valuesAfter(f.args, "--model"); !slices.Equal(got, []string{"sonnet-test"}) {
 		t.Errorf("--model values = %q, want [sonnet-test]", got)
+	}
+	if got := valuesAfter(f.args, "--effort"); !slices.Equal(got, []string{"low"}) {
+		t.Errorf("--effort values = %q, want [low]", got)
 	}
 	if got := valuesAfter(f.args, "--append-system-prompt"); !slices.Equal(got, []string{roleText}) {
 		t.Errorf("--append-system-prompt values = %q, want the role file text", got)

@@ -1,27 +1,9 @@
 package rules
 
 import (
-	"path/filepath"
 	"slices"
 	"testing"
 )
-
-// TestModelsCoversFactRoles checks that the questions and fact roles get a model from models.md.
-func TestModelsCoversFactRoles(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	writeFile(t, filepath.Join(home, "models.md"), "- default: sonnet\n- questions: opus\n- fact: sonnet\n")
-	got, err := Models(home, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got["questions"] != "opus" {
-		t.Errorf("questions model = %q, want opus", got["questions"])
-	}
-	if got["fact"] != "sonnet" {
-		t.Errorf("fact model = %q, want sonnet", got["fact"])
-	}
-}
 
 // TestMCPRoleFactRoles checks that the MCP servers load for the questions, fact, and explore roles.
 func TestMCPRoleFactRoles(t *testing.T) {

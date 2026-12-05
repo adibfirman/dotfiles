@@ -47,7 +47,7 @@ const taskCheckChars = 40
 type Starter struct {
 	// HC runs the terminals.
 	HC hc.Client
-	// Home is the forge home, which holds roles/, models.md, deny-floor.json, and SOURCES.md.
+	// Home is the forge home, which holds roles/, models.json, deny-floor.json, and SOURCES.md.
 	Home string
 	// Sleep waits for the given time. Tests use a fake clock.
 	Sleep func(time.Duration)
@@ -131,7 +131,7 @@ func defaultTrustWaitFromEnv() time.Duration {
 // answers the start dialogs, sends the task when it did not arrive, and writes the spawn record.
 // A dialog that stays open closes the terminal and returns an error.
 func (s Starter) Start(sp Spec) (Started, error) {
-	model, err := s.model(sp.Run, sp.Role)
+	choice, err := s.model(sp.Role)
 	if err != nil {
 		return Started{}, err
 	}
@@ -188,7 +188,8 @@ func (s Starter) Start(sp Spec) (Started, error) {
 		mcp:      mcpPath,
 		settings: settingsPath,
 		prompt:   promptPath,
-		model:    model,
+		model:    choice.Model,
+		effort:   choice.Effort,
 		deny:     deny,
 		dirs:     dirs,
 	})
@@ -211,7 +212,7 @@ func (s Starter) Start(sp Spec) (Started, error) {
 		Role:     sp.Role,
 		Name:     name,
 		Terminal: terminal,
-		Model:    model,
+		Model:    choice.Model,
 		Trusted:  trust.trusted,
 		Stuck:    trust.stuck,
 	}); err != nil {
@@ -221,20 +222,12 @@ func (s Starter) Start(sp Spec) (Started, error) {
 		closeErr := s.Close(sp.Run, sp.Round, sp.Node, sp.Try, terminal)
 		return Started{}, errors.Join(fmt.Errorf("spawn: dialog not answered: %s", lastChars(trust.screen, stuckTail)), closeErr)
 	}
-	return Started{Terminal: terminal, Name: name, Model: model}, nil
+	return Started{Terminal: terminal, Name: name, Model: choice.Model}, nil
 }
 
-// model returns the model of a role from <home>/models.md and <main>/.forge/models.md.
-func (s Starter) model(run store.Run, role string) (string, error) {
-	home, err := os.ReadFile(filepath.Join(s.Home, "models.md"))
-	if err != nil {
-		return "", fmt.Errorf("read home models.md: %w", err)
-	}
-	project, err := readOptional(filepath.Join(run.Main, ".forge", "models.md"))
-	if err != nil {
-		return "", err
-	}
-	return rules.ModelFor(role, string(home), project)
+// model returns the model and the effort of a role from <home>/models.json. The file holds for every run.
+func (s Starter) model(role string) (rules.ModelChoice, error) {
+	return rules.ModelFor(s.Home, role)
 }
 
 // sourceDirs returns the read and write folders of the home and project SOURCES.md files that apply
@@ -363,6 +356,7 @@ type claudeFiles struct {
 	settings string
 	prompt   string
 	model    string
+	effort   string
 	deny     []string
 	dirs     []string
 }
@@ -382,6 +376,10 @@ func claudeArgs(f claudeFiles) []string {
 	args = append(args, f.dirs...)
 	args = append(args, "--permission-mode", "bypassPermissions", "--settings", f.settings,
 		"--append-system-prompt-file", f.prompt, "--model", f.model)
+	// With no effort in the models file, claude takes its own level.
+	if f.effort != "" {
+		args = append(args, "--effort", f.effort)
+	}
 	return args
 }
 

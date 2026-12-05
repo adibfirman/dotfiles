@@ -365,38 +365,6 @@ func TestDeny(t *testing.T) {
 	}
 }
 
-func TestModelFor(t *testing.T) {
-	t.Parallel()
-	home := "- default: sonnet\n- explore: opus\n"
-	project := "- explore: haiku\n"
-	tests := []struct {
-		name    string
-		role    string
-		texts   []string
-		want    string
-		wantErr bool
-	}{
-		{name: "project wins over home", role: "explore", texts: []string{home, project}, want: "haiku"},
-		{name: "default is the fallback", role: "commit", texts: []string{home, project}, want: "sonnet"},
-		{name: "no match is an error", role: "commit", texts: []string{"- explore: opus\n"}, wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := ModelFor(tt.role, tt.texts...)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("ModelFor error = %v, want error %v", err, tt.wantErr)
-			}
-			if tt.wantErr && !strings.Contains(err.Error(), tt.role) {
-				t.Errorf("ModelFor error %q does not name role %q", err, tt.role)
-			}
-			if got != tt.want {
-				t.Errorf("ModelFor = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 // TestAgentPath does not run in parallel: it sets HOME and PATH.
 func TestAgentPath(t *testing.T) {
 	home := t.TempDir()
