@@ -137,7 +137,7 @@ forge refs add <reference>... [--run <dir>]   fetch references into the run (Git
 forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]          fetch one reference again; the new copy gets a new number
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
-forge chat [--run <dir>] [--open] [--message <text>]   your own Claude in a terminal, with the run as context
+forge chat [--run <dir>] [--open] [--message <text>] [--model <name>] [--effort <level>] [-- <claude parameters>]   your own Claude in a terminal, with the run as context. The parameters go to claude, and the chat keeps them for its next start
 forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"]   start the driver again. A stopped round continues. With --note, the model node and the laws node run again with the note.

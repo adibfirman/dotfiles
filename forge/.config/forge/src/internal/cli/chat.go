@@ -32,18 +32,97 @@ const oldFollowupNote = "This run is from the earlier forge. It cannot continue.
 type chatFile struct {
 	Terminal string `json:"terminal"`
 	Session  string `json:"session"`
+	// Params are the claude parameters that the user gave for the chat, for example --model fable. The next
+	// start of the chat uses them again, until the user gives other ones. The row chat of the models file is
+	// not kept here: it is read at each start.
+	Params []string `json:"params,omitempty"`
+}
+
+// chatUse is the usage line of forge chat.
+const chatUse = "forge chat [--run <dir>] [--open] [--message <text>] [--model <name>] [--effort <level>] [-- <claude parameters>]"
+
+// chatOwnFlags are the claude flags that forge sets for the chat itself, and the flags that would end the chat at
+// once or start another conversation. The user cannot pass them as parameters.
+var chatOwnFlags = []string{
+	"--resume", "-r", "--continue", "-c", "--session-id", "--settings", "--append-system-prompt-file",
+	"--setting-sources", "--mcp-config", "--add-dir", "--print", "-p",
+}
+
+// chatParams reads the claude parameters of a forge chat command: --model and --effort first, then the words after
+// "--". given is false when the command names none of them, so the chat keeps the parameters that it had. A "--"
+// with no word after it gives the empty list on purpose: the chat then forgets the parameters that it kept.
+func chatParams(model, effort string, extra []string, hasExtra bool) (params []string, given bool, err error) {
+	if model != "" {
+		if !rules.ValidModelName(model) {
+			return nil, false, refusef("%q is not a model name", model)
+		}
+		params = append(params, "--model", model)
+	}
+	if effort != "" {
+		if !rules.ValidEffort(effort) {
+			return nil, false, refusef("the effort %q is not one of %s", effort, strings.Join(rules.Efforts(), ", "))
+		}
+		params = append(params, "--effort", effort)
+	}
+	if len(extra) > 0 && !strings.HasPrefix(extra[0], "-") {
+		return nil, false, refusef("the claude parameters must start with a flag, and %q is none: claude would read it as the first message", extra[0])
+	}
+	for _, word := range extra {
+		name, _, _ := strings.Cut(word, "=")
+		if slices.Contains(chatOwnFlags, name) {
+			return nil, false, refusef("the claude parameter %s is not allowed: forge sets it for the chat, or it would not start the chat of the run", name)
+		}
+	}
+	params = append(params, extra...)
+	return params, model != "" || effort != "" || hasExtra, nil
+}
+
+// startParams returns the claude parameters of a chat start: the ones that chat.json keeps, else the row chat of
+// the models file.
+func (e Env) startParams(chat chatFile) []string {
+	if len(chat.Params) > 0 {
+		return chat.Params
+	}
+	return e.roleChatParams()
+}
+
+// roleChatParams returns the parameters from the row chat of the models file: the model, the effort, or both. A
+// models file with a fault gives none, so the chat still starts.
+func (e Env) roleChatParams() []string {
+	choice, err := rules.ModelFor(e.Home, rules.ChatRole)
+	if err != nil {
+		return nil
+	}
+	var params []string
+	if choice.Model != "" {
+		params = append(params, "--model", choice.Model)
+	}
+	if choice.Effort != "" {
+		params = append(params, "--effort", choice.Effort)
+	}
+	return params
 }
 
 // cmdChat starts the user's own Claude in a herdr-app terminal, in the run's worktree. A chat terminal
 // that is still live is reused. The chat is not a forge agent: it gets no forge mode, no node, no bypass
 // mode, and no deny list. It runs with the user's own settings.
 func cmdChat(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"run", "message"}, []string{"open"})
+	// The words after "--" are parameters for claude, so the flags of forge are read only before it.
+	var extra []string
+	cut := slices.Index(args, "--")
+	if cut >= 0 {
+		args, extra = args[:cut], args[cut+1:]
+	}
+	f, err := parseArgs(args, []string{"run", "message", "model", "effort"}, []string{"open"})
 	if err != nil {
 		return err
 	}
 	if len(f.pos) > 0 {
-		return usagef("forge chat [--run <dir>] [--open] [--message <text>]")
+		return usagef("%s", chatUse)
+	}
+	params, paramsGiven, err := chatParams(f.get("model"), f.get("effort"), extra, cut >= 0)
+	if err != nil {
+		return err
 	}
 	message, hasMessage := f.get("message"), len(f.all("message")) > 0
 	if hasMessage && strings.TrimSpace(message) == "" {
@@ -75,9 +154,16 @@ func cmdChat(e Env, args []string, out io.Writer) error {
 	terminal, reused := chat.Terminal, true
 	if terminal == "" || !hc.IsLive(e.Hc, terminal) {
 		reused = false
-		if terminal, err = e.startChat(run, place, cwd, chat, message, hasMessage); err != nil {
+		// The parameters of the command win, and chat.json keeps them for the next start. Else the chat uses the
+		// ones that it keeps. A chat that keeps none takes the row chat of the models file, as the file is now.
+		if paramsGiven {
+			chat.Params = params
+		}
+		if terminal, err = e.startChat(run, place, cwd, chat, e.startParams(chat), message, hasMessage); err != nil {
 			return err
 		}
+	} else if paramsGiven && !slices.Equal(params, chat.Params) {
+		return refusef("the chat %s of this run is live, and claude takes these parameters only at its start: close the chat first, or change the model in the chat with /model", terminal)
 	} else if hasMessage {
 		if err := e.Hc.Send(terminal, message); err != nil {
 			return refusef("could not send the message to the chat %s: %v", terminal, err)
@@ -143,8 +229,10 @@ func oldChatFile(dir, key string) (string, error) {
 }
 
 // startChat writes the prompt and the settings of the chat into place, starts claude in a new terminal
-// in cwd with the prompt and the message, and records the terminal and the session in place/chat.json.
-func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, message string, hasMessage bool) (string, error) {
+// in cwd with the prompt, the claude parameters, and the message, and records the terminal and the session in
+// place/chat.json. params are the parameters of this start. chat.Params are the ones that the user gave, which
+// chat.json keeps.
+func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, params []string, message string, hasMessage bool) (string, error) {
 	prompt, err := e.chatPrompt(run)
 	if err != nil {
 		return "", err
@@ -160,7 +248,7 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, message 
 		}
 	}
 	resume := sessionSaved(session, e.claudeProjects())
-	if err := writeChatFile(place, chatFile{Session: session}); err != nil {
+	if err := writeChatFile(place, chatFile{Session: session, Params: chat.Params}); err != nil {
 		return "", err
 	}
 	settingsPath := filepath.Join(place, "chat-settings.json")
@@ -190,6 +278,7 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, message 
 		argv = append(argv, dirs...)
 	}
 	argv = append(argv, "--settings", settingsPath, "--append-system-prompt-file", promptPath)
+	argv = append(argv, params...)
 	if hasMessage {
 		argv = append(argv, message)
 	}
@@ -203,7 +292,7 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, message 
 	if err != nil {
 		return "", refusef("start the chat: %v", err)
 	}
-	if err := writeChatFile(place, chatFile{Terminal: terminal, Session: session}); err != nil {
+	if err := writeChatFile(place, chatFile{Terminal: terminal, Session: session, Params: chat.Params}); err != nil {
 		return "", err
 	}
 	// The folders that claude adds can each ask a dialog first. The address is already in chat.json, so

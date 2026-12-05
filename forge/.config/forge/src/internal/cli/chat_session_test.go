@@ -22,10 +22,10 @@ func chatSessionRun(t *testing.T, dir, input string) (int, string) {
 }
 
 // TestChatSessionSavesNewSession checks the /clear case: the hook input has a new session ID,
-// so chat.json gets that ID and keeps its terminal.
+// so chat.json gets that ID and keeps its terminal and its claude parameters.
 func TestChatSessionSavesNewSession(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeChatFile(dir, chatFile{Terminal: "t7", Session: oldSession}); err != nil {
+	if err := writeChatFile(dir, chatFile{Terminal: "t7", Session: oldSession, Params: []string{"--model", "fable"}}); err != nil {
 		t.Fatal(err)
 	}
 	input := `{"session_id":"` + newSession + `","hook_event_name":"SessionStart","source":"clear"}`
@@ -36,8 +36,8 @@ func TestChatSessionSavesNewSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (chatFile{Terminal: "t7", Session: newSession}); saved != want {
-		t.Fatalf("chat.json = %+v, want %+v", saved, want)
+	if saved.Terminal != "t7" || saved.Session != newSession || strings.Join(saved.Params, " ") != "--model fable" {
+		t.Fatalf("chat.json = %+v, want the terminal t7, the new session, and the parameters --model fable", saved)
 	}
 }
 

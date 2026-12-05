@@ -434,6 +434,15 @@ Both commands are refused for an agent, for a run in repo mode, for a pull reque
 
 `forge chat` starts the user's own Claude in a herdr-app terminal, in the worktree of the run. The chat is not a forge agent: it has no forge mode, no node, no bypass mode, and no deny list. It starts with `--setting-sources user`, and with `--mcp-config <the MCP registry>` when that file exists, the same as the user's `claude` alias. The user's login shell starts it (`$SHELL -ilc 'exec "$@"'`, or `/bin/zsh` with no `SHELL`), so it has the values of the user's shell files, for example a secret that an MCP server reads from the environment. Its first prompt is `chat-prompt.md` in the run folder: the role text, then the paths of the run and its status at that time. A live chat is reused, and `--message` sends its text to that chat or starts a new chat with it. `--open` shows the chat terminal in herdr-app. The chat record is `chat.json` in the run folder. It holds the terminal and the session ID of the chat. The chat settings have a `SessionStart` hook that runs `forge chat-session --dir <chat folder>`. The hook saves a changed session ID in `chat.json`, so after `/clear` or `/resume` in the chat, the next `forge chat` resumes the session that the chat showed last. An old run has its own chat, whose prompt and `chat.json` go to `<state>/chats/<ticket>/` (`<state>` is the folder of the registry), because the old folder is read-only. The chat starts in the old worktree when it exists, else in the old main checkout, and its prompt names the old spec and the newest cycle and says how to continue with a follow-up.
 
+**The claude parameters of the chat.** `forge chat` takes parameters for claude: `--model <name>`, `--effort <level>`, and after `--` any other claude flags, for example `forge chat --run <dir> -- --model fable --verbose`. They go to claude after the flags that forge sets, and before the message. The order of what a chat uses:
+
+1. The parameters of the command. `chat.json` keeps them in `params`.
+2. With no parameter in the command: the ones that `chat.json` keeps from the last start.
+3. With none there: the row `chat` of `models.json`, its model, its effort, or both, as the file is at that start. `chat.json` does not keep this value.
+4. With no row `chat`: nothing, so claude uses the defaults of the user.
+
+`--` with no word after it makes the chat forget the kept parameters. A model name or an effort that is none is refused. The first word after `--` must be a flag: claude would read another word as the first message. Forge refuses the flags that it sets for the chat itself, and the flags that would not start the chat of the run: `--resume`, `-r`, `--continue`, `-c`, `--session-id`, `--settings`, `--append-system-prompt-file`, `--setting-sources`, `--mcp-config`, `--add-dir`, `--print`, and `-p`. Any other flag goes to claude as it is, and forge does not check it. A chat that is live takes no other parameters, because claude reads them only at its start: the command is refused, and the user closes the chat or uses `/model` in it. The chat that the driver starts for a round that waits uses the same order, from step 2.
+
 When the driver ends on a round that waits for the user, it gives the chat one message that names the file to read. The waits are: the questions of mode `me`, the approval of the laws, the proof cases, and a failed publish. A live chat gets the message when it does not work, or after 2 minutes. With no live chat, the driver starts the chat in the background with that message as its first prompt. It does not show the chat: the "Forge needs you" notification opens the run window.
 
 ## The conformance check outside a round
@@ -468,7 +477,7 @@ forge refs add <reference>... [--run <dir>]   fetch references into the run (Git
 forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]   fetch one reference again; the new copy gets a new number
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
-forge chat [--run <dir>] [--open] [--message <text>]   your own Claude in a terminal, with the run as context
+forge chat [--run <dir>] [--open] [--message <text>] [--model <name>] [--effort <level>] [-- <claude parameters>]   your own Claude in a terminal, with the run as context. The parameters go to claude, and the chat keeps them for its next start
 forge rename [--run <dir>] "<title>"   change the title of a run
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"]   start the driver again. A stopped round continues. With --note, the model node and the laws node run again with the note.
