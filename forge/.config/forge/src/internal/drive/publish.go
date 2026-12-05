@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -205,6 +206,9 @@ func publishRepo(run store.Run, d *Deps, r store.Round, rp store.Repo) (string, 
 	if !committed && ahead == 0 {
 		return "nothing to publish: this round made no commit, and every commit is on origin", nil
 	}
+	if rp.PR > 0 {
+		return publishToPR(d, rp, branch)
+	}
 	if _, err := runPublishCommand(rp.Worktree, "git", "push", "-u", "origin", "HEAD"); err != nil {
 		return fail("git push -u origin HEAD", err)
 	}
@@ -244,6 +248,32 @@ func publishRepo(run store.Run, d *Deps, r store.Round, rp store.Repo) (string, 
 		return fail("gh "+strings.Join(args, " "), err)
 	}
 	return fmt.Sprintf("pushed to %s, and a draft pull request is open: %s", branch, lastLine(url)), nil
+}
+
+// publishToPR publishes a repo entry whose pull request has a number: the user added that pull request to the run
+// with forge pr add. The program pushes to it only while it is open, and it never opens a new pull request for
+// the entry. For a merged or closed pull request the commits stay in the worktree, and the summary says so.
+func publishToPR(d *Deps, rp store.Repo, branch string) (string, *publishStep) {
+	viewArgs := []string{"pr", "view", strconv.Itoa(rp.PR), "--json", "state,url"}
+	command := "gh " + strings.Join(viewArgs, " ")
+	out, err := d.gh(rp.Worktree, viewArgs...)
+	if err != nil {
+		return "", &publishStep{command: command, err: err}
+	}
+	var pr struct {
+		State string `json:"state"`
+		URL   string `json:"url"`
+	}
+	if err := json.Unmarshal([]byte(out), &pr); err != nil {
+		return "", &publishStep{command: command, err: fmt.Errorf("the answer is not JSON: %w", err)}
+	}
+	if pr.State != "OPEN" {
+		return fmt.Sprintf("no push to %s: the pull request #%d is not open (%s): %s. The commits stay in the worktree", branch, rp.PR, strings.ToLower(pr.State), pr.URL), nil
+	}
+	if _, err := runPublishCommand(rp.Worktree, "git", "push", "-u", "origin", "HEAD"); err != nil {
+		return "", &publishStep{command: "git push -u origin HEAD", err: err}
+	}
+	return fmt.Sprintf("pushed to %s. The pull request stays as it is: %s", branch, pr.URL), nil
 }
 
 // publishLines lists the result of each publish node of the round, for the report.

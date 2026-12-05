@@ -3,6 +3,7 @@ package drive
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +17,8 @@ type fakeGh struct {
 	calls  [][]string
 	open   string
 	failOn string
+	// view is the answer to pr view, for a repo entry whose pull request has a number.
+	view string
 }
 
 func (g *fakeGh) run(dir string, args ...string) (string, error) {
@@ -28,6 +31,9 @@ func (g *fakeGh) run(dir string, args ...string) (string, error) {
 			return "[]", nil
 		}
 		return g.open, nil
+	}
+	if args[1] == "view" {
+		return g.view, nil
 	}
 	return "https://github.com/o/app/pull/7", nil
 }
@@ -193,5 +199,61 @@ func TestPublishSkipsRepoWithNoCommitAndNothingToPush(t *testing.T) {
 	}
 	if len(gh.calls) != 0 {
 		t.Fatalf("gh ran with nothing to publish: %v", gh.calls)
+	}
+}
+
+// numberedPR gives the repo of the run the number of a pull request, as forge pr add does.
+func (e *env) numberedPR(n int) {
+	e.t.Helper()
+	e.run.Repos[0].PR = n
+	if err := store.SaveRun(e.run); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// originHas reports whether the bare origin has the branch.
+func originHas(origin, branch string) bool {
+	return exec.Command("git", "-C", origin, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
+}
+
+// TestPublishPushesToAnAddedPullRequestAndOpensNoOther checks the publish of a repo entry whose pull request has a
+// number: the program asks for that pull request by its number, pushes, and never opens or lists another one.
+func TestPublishPushesToAnAddedPullRequestAndOpensNoOther(t *testing.T) {
+	e, gh, origin := publishEnv(t)
+	e.numberedPR(7)
+	gh.view = `{"state":"OPEN","url":"https://github.com/o/app/pull/7"}`
+	e.toPublish()
+	if view := strings.Join(gh.called("view"), " "); !strings.Contains(view, "pr view 7 --json state,url") {
+		t.Fatalf("gh pr view = %q, want the pull request 7", view)
+	}
+	if gh.called("create") != nil || gh.called("list") != nil {
+		t.Fatalf("gh ran %v, want no create and no list for a pull request with a number", gh.calls)
+	}
+	if got, want := gitOut(t, origin, "rev-parse", "refs/heads/fix/INT-1"), gitOut(t, e.run.Worktree, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("origin has %s, want the HEAD %s", got, want)
+	}
+	if got := e.node("publish-app").Summary; !strings.Contains(got, "pushed to fix/INT-1. The pull request stays as it is: https://github.com/o/app/pull/7") {
+		t.Fatalf("publish summary = %q", got)
+	}
+}
+
+// TestPublishDoesNotPushToAPullRequestThatIsNotOpen checks a repo entry whose pull request is merged: the program
+// does not push, opens no new pull request, and the round ends with the reason in the publish summary.
+func TestPublishDoesNotPushToAPullRequestThatIsNotOpen(t *testing.T) {
+	e, gh, origin := publishEnv(t)
+	e.numberedPR(7)
+	gh.view = `{"state":"MERGED","url":"https://github.com/o/app/pull/7"}`
+	e.toPublish()
+	if r := e.latest(); r.Status != store.RoundDone || e.node("publish-app").Status != store.NodeDone {
+		t.Fatalf("round = %s, publish = %s; want both done", r.Status, e.node("publish-app").Status)
+	}
+	if originHas(origin, "fix/INT-1") {
+		t.Fatal("the branch is on origin: the program pushed to a pull request that is not open")
+	}
+	if gh.called("create") != nil {
+		t.Fatal("gh pr create ran for a repo entry whose pull request has a number")
+	}
+	if got := e.node("publish-app").Summary; !strings.Contains(got, "no push to fix/INT-1: the pull request #7 is not open (merged)") {
+		t.Fatalf("publish summary = %q", got)
 	}
 }

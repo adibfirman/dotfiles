@@ -539,6 +539,11 @@ func checkPlan(run *store.Run, d *Deps, r *store.Round) (string, error) {
 	if problems := conformProblems(plan, idx); len(problems) > 0 {
 		return strings.Join(problems, "; "), nil
 	}
+	// A follow-up with targets changes only those repos.
+	problem, err := targetProblem(*run, *r, plan)
+	if err != nil || problem != "" {
+		return problem, err
+	}
 	var folders []string
 	if run.Mode == "workspace" {
 		folders = gitx.WorkspaceRepos(run.Main)
@@ -570,6 +575,30 @@ func checkPlan(run *store.Run, d *Deps, r *store.Round) (string, error) {
 		return "", err
 	}
 	return strings.Join(hidden, "; "), nil
+}
+
+// targetProblem checks a plan against the targets of the follow-up of its round. The user named the repos that the
+// follow-up may change, so a task in another repo is a problem. A task that the last plan had, with the same text
+// and with a done code node, is not new work, so it can name any repo. A round with no target has no limit.
+func targetProblem(run store.Run, r store.Round, plan judge.Plan) (string, error) {
+	if r.Followup == nil || len(r.Followup.Targets) == 0 {
+		return "", nil
+	}
+	targets := r.Followup.Targets
+	done, _, err := doneTasks(run, r.N)
+	if err != nil {
+		return "", err
+	}
+	for _, t := range plan.Tasks {
+		if contains(targets, t.Repo) {
+			continue
+		}
+		if body, ok := done[t.ID]; ok && body == strings.TrimSpace(t.Body) {
+			continue
+		}
+		return fmt.Sprintf("task %s changes repo %s, which is not a target of the follow-up (targets: %s). Only a task that did not change since the last plan can name another repo", t.ID, t.Repo, strings.Join(targets, ", ")), nil
+	}
+	return "", nil
 }
 
 // checkCode checks the result of a code node: each conformance file that its task names must be in the worktree,
@@ -2590,7 +2619,7 @@ func followupText(r store.Round) *tasks.FollowupText {
 	if r.Followup == nil {
 		return nil
 	}
-	return &tasks.FollowupText{Text: r.Followup.Text}
+	return &tasks.FollowupText{Text: r.Followup.Text, Targets: r.Followup.Targets}
 }
 
 // oldSpecPath returns the old spec copy of an old run, or "" when the run has none.
@@ -2604,7 +2633,7 @@ func oldSpecPath(run store.Run) string {
 
 // repoRef turns a run repo into a task repo reference.
 func repoRef(rp store.Repo) tasks.RepoRef {
-	return tasks.RepoRef{Name: rp.Name, Path: rp.Path, Worktree: rp.Worktree}
+	return tasks.RepoRef{Name: rp.Name, Path: rp.Path, Worktree: rp.Worktree, Branch: rp.Branch, PR: rp.PR}
 }
 
 // repoRefs returns every repo of the run as a task repo reference.

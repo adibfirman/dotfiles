@@ -345,3 +345,68 @@ func TestPrRemoveWorksWhenTheWorktreeFolderIsGone(t *testing.T) {
 		t.Fatalf("want the entry gone, and no worktree %s in the list of git", wt)
 	}
 }
+
+// followupLines returns the lines of followups.jsonl of a run, or none.
+func followupLines(t *testing.T, dir string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "followups.jsonl"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+}
+
+// TestAFollowUpOfARunWithMoreThanOneRepoNeedsItsTargets checks the question that each follow-up must answer in a
+// run with a choice: which repos does it change? With no target the command is refused, and it lists the repos with
+// their branches and pull requests. A target that the run does not have is refused. A good target is saved with the
+// follow-up, one time. A repo folder of the workspace that the run does not have yet is a good target too.
+func TestAFollowUpOfARunWithMoreThanOneRepoNeedsItsTargets(t *testing.T) {
+	e, _, ws, _, dir, _ := prSetup(t, "feat/x")
+	if code, _, errOut := runCmd(e, "pr", "add", prURL, "--run", dir); code != 0 {
+		t.Fatalf("pr add exit %d: %s", code, errOut)
+	}
+	web := filepath.Join(ws, "web")
+	writeFile(t, filepath.Join(web, "README.md"), "web\n")
+	gitIn(t, web, "init", "-b", "main")
+
+	code, _, errOut := runCmd(e, "followup", dir, "fix the review comment")
+	for _, want := range []string{"the run has 2 repos", "--target <repo>", "app (branch feat/run)", "app-pr-7 (branch feat/x, pull request #7)"} {
+		if code != 1 || !strings.Contains(errOut, want) {
+			t.Fatalf("follow-up with no target: exit %d, stderr %q, want %q", code, errOut, want)
+		}
+	}
+	code, _, errOut = runCmd(e, "followup", dir, "fix the review comment", "--target", "nope")
+	if code != 1 || !strings.Contains(errOut, `the target "nope" is not a repo of the run`) {
+		t.Fatalf("follow-up with a wrong target: exit %d, stderr %q", code, errOut)
+	}
+	if lines := followupLines(t, dir); len(lines) != 0 {
+		t.Fatalf("a refused follow-up was saved: %q", lines)
+	}
+
+	code, _, errOut = runCmd(e, "followup", dir, "fix the review comment", "--target", "app-pr-7", "--target", "app-pr-7", "--target", "web")
+	if code != 0 {
+		t.Fatalf("follow-up with targets: exit %d, %q", code, errOut)
+	}
+	lines := followupLines(t, dir)
+	if len(lines) != 1 || !strings.Contains(lines[0], `"targets":["app-pr-7","web"]`) {
+		t.Fatalf("followups.jsonl = %q, want one follow-up with the targets app-pr-7 and web", lines)
+	}
+}
+
+// TestAFollowUpThatStartsANewRunFromAnOldRunTakesNoTarget checks the one follow-up that is a request: the first
+// round of the new run has no targets, so the flag is refused and no run is made.
+func TestAFollowUpThatStartsANewRunFromAnOldRunTakesNoTarget(t *testing.T) {
+	repo := newRepo(t)
+	e, _ := testEnv(t, repo, nil)
+	oldDir := writeOldRun(t, e, repo, "old-2", "fix/old-2")
+	code, _, errOut := runCmd(e, "followup", oldDir, "Fix the rest", "--target", "app")
+	if code != 1 || !strings.Contains(errOut, "--target is for a follow-up of a run of the new format") {
+		t.Fatalf("exit %d, stderr %q, want a refusal", code, errOut)
+	}
+	if pathExists(filepath.Join(repo, ".forge", "runs", "fix-old-2")) {
+		t.Fatal("the refused follow-up made a run")
+	}
+}

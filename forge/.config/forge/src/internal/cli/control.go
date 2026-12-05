@@ -7,12 +7,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"forge/internal/bendx"
 	"forge/internal/coord"
 	"forge/internal/drive"
+	"forge/internal/gitx"
 	"forge/internal/hc"
 	"forge/internal/rules"
 	"forge/internal/store"
@@ -24,7 +26,7 @@ const askLogLines = 80
 
 // cmdFollowup saves a follow-up in a run and starts its driver. An old run gets a new run instead.
 func cmdFollowup(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"source", "start", "explore", "ref"}, nil)
+	f, err := parseArgs(args, []string{"source", "start", "explore", "ref", "target"}, nil)
 	if err != nil {
 		return err
 	}
@@ -54,18 +56,59 @@ func cmdFollowup(e Env, args []string, out io.Writer) error {
 	// The references are fetched first. A source that fails is stored as a note and the follow-up still goes.
 	refList := f.all("ref")
 	if old {
-		return e.followupOld(run.Dir, text, start, explore, refList, out)
+		return e.followupOld(run.Dir, text, start, explore, refList, f.all("target"), out)
+	}
+	// The targets are checked before a reference is fetched, so a refused follow-up leaves nothing in the run.
+	targets, err := followupTargets(run, f.all("target"))
+	if err != nil {
+		return err
 	}
 	text, err = e.addRefsTo(run.Dir, text, refList)
 	if err != nil {
 		return err
 	}
-	return e.addFollowup(run, text, start, explore, out)
+	return e.addFollowup(run, text, start, explore, targets, out)
+}
+
+// followupTargets checks the --target values of a follow-up and returns them, each one time. A target is a repo
+// entry of the run, or in a workspace run a repo folder that the run does not have yet. A run with more than one
+// repo entry needs at least one target: the user says which repos the follow-up changes, and the program holds the
+// plan to that. A run with one repo entry needs none.
+func followupTargets(run store.Run, given []string) ([]string, error) {
+	var folders []string
+	if run.Mode == "workspace" {
+		folders = gitx.WorkspaceRepos(run.Main)
+	}
+	var targets []string
+	for _, t := range given {
+		t = strings.TrimSpace(t)
+		if contains(targets, t) {
+			continue
+		}
+		if !slices.ContainsFunc(run.Repos, func(rp store.Repo) bool { return rp.Name == t }) && !contains(folders, t) {
+			return nil, refusef("the target %q is not a repo of the run.\n%s", t, repoList(run))
+		}
+		targets = append(targets, t)
+	}
+	if len(targets) == 0 && len(run.Repos) > 1 {
+		return nil, refusef("the run has %d repos: name each repo that the follow-up changes with --target <repo>, one flag for each.\n%s", len(run.Repos), repoList(run))
+	}
+	return targets, nil
+}
+
+// repoList lists the repo entries of a run, one per line, each with its branch and its pull request.
+func repoList(run store.Run) string {
+	var b strings.Builder
+	b.WriteString("The repos of the run:")
+	for _, rp := range run.Repos {
+		fmt.Fprintf(&b, "\n  %s (%s)", rp.Name, branchNote(rp))
+	}
+	return b.String()
 }
 
 // addFollowup saves a follow-up in a new-format run and starts the driver of that run.
-func (e Env) addFollowup(run store.Run, text, start, explore string, out io.Writer) error {
-	saved, err := store.AppendFollowup(run, store.Followup{Text: text, Start: start, Explore: explore})
+func (e Env) addFollowup(run store.Run, text, start, explore string, targets []string, out io.Writer) error {
+	saved, err := store.AppendFollowup(run, store.Followup{Text: text, Start: start, Explore: explore, Targets: targets})
 	if err != nil {
 		return err
 	}
@@ -88,7 +131,7 @@ func (e Env) addFollowup(run store.Run, text, start, explore string, out io.Writ
 
 // followupOld makes a new run from an old run folder, with the follow-up as its request.
 // When a new-format run with the same id exists, the follow-up goes to that run instead.
-func (e Env) followupOld(oldDir, text, start, explore string, refList []string, out io.Writer) error {
+func (e Env) followupOld(oldDir, text, start, explore string, refList, targets []string, out io.Writer) error {
 	old, err := readOldRun(oldDir)
 	if err != nil {
 		return err
@@ -107,11 +150,20 @@ func (e Env) followupOld(oldDir, text, start, explore string, refList []string, 
 		if err != nil {
 			return refusef("the run folder %s exists but is not a forge run: %v", dir, err)
 		}
+		targets, err := followupTargets(existing, targets)
+		if err != nil {
+			return err
+		}
 		text, err := e.addRefsTo(existing.Dir, text, refList)
 		if err != nil {
 			return err
 		}
-		return e.addFollowup(existing, text, start, explore, out)
+		return e.addFollowup(existing, text, start, explore, targets, out)
+	}
+	// The follow-up of an old run is the request of a new run. A request has no targets: the first round of a run
+	// can change each of its repos.
+	if len(targets) > 0 {
+		return refusef("--target is for a follow-up of a run of the new format. This follow-up starts a new run from the old run, and its first round has no targets")
 	}
 	mode := old.Mode
 	if mode == "" {

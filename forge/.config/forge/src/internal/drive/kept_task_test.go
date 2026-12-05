@@ -14,9 +14,15 @@ const secondTask = "### T2: Add the name\nRepo: app\nFiles: y.txt\nSteps:\n1. Wr
 // plan node, with the given plan text.
 func (e *env) toPlanOfRoundTwo(plan string) {
 	e.t.Helper()
+	e.toPlanOfRoundTwoWith(store.Followup{Text: "also add the name", Start: "explore"}, plan)
+}
+
+// toPlanOfRoundTwoWith is toPlanOfRoundTwo with the given follow-up.
+func (e *env) toPlanOfRoundTwoWith(f store.Followup, plan string) {
+	e.t.Helper()
 	e.config("true")
 	e.finishSimple()
-	if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also add the name", Start: "explore"}); err != nil {
+	if _, err := store.AppendFollowup(e.run, f); err != nil {
 		e.t.Fatal(err)
 	}
 	e.tick()
@@ -72,5 +78,55 @@ func TestATaskWithANewTextGetsAnAgentAgain(t *testing.T) {
 	}
 	if got := e.proofStarts("code-t1"); got != 2 {
 		t.Fatalf("code-t1 starts = %d, want 2: round 2 runs the changed task again", got)
+	}
+}
+
+// TestAFollowUpWithTargetsChangesOnlyItsTargets checks the targets of a follow-up. The user named the repos that
+// the follow-up may change. A new task in another repo fails the plan try. A task that the last plan had, with the
+// same text, is not new work, so it passes. The plan task shows the targets to the agent.
+func TestAFollowUpWithTargetsChangesOnlyItsTargets(t *testing.T) {
+	f := store.Followup{Text: "also add the name", Start: "explore", Targets: []string{"web"}}
+	t.Run("a new task in a repo that is no target", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.toPlanOfRoundTwoWith(f, planText+secondTask)
+		want := "task T2 changes repo app, which is not a target of the follow-up (targets: web)"
+		if got := e.node("plan").LastError; !strings.Contains(got, want) {
+			t.Fatalf("plan last error = %q, want %q", got, want)
+		}
+		if task := e.lastStart("plan").Task; !strings.Contains(task, "Targets: web\n") {
+			t.Fatalf("the plan task does not show the targets:\n%s", task)
+		}
+	})
+	t.Run("only the task of the last plan", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		e.toPlanOfRoundTwoWith(f, planText)
+		if got := e.node("plan"); got.Status != store.NodeDone {
+			t.Fatalf("plan = %s %q, want done: T1 did not change, so it can name a repo that is no target", got.Status, got.LastError)
+		}
+	})
+	t.Run("a new task in a target", func(t *testing.T) {
+		e := newEnv(t, "auto")
+		f := f
+		f.Targets = []string{"app"}
+		e.toPlanOfRoundTwoWith(f, planText+secondTask)
+		if got := e.node("plan"); got.Status != store.NodeDone {
+			t.Fatalf("plan = %s %q, want done: T2 is in the target app", got.Status, got.LastError)
+		}
+	})
+}
+
+// TestTheTaskTextNamesTheBranchAndThePullRequestOfARepo checks that an agent can tell two entries of one repo
+// apart: the task text names the branch of each repo entry, and the pull request when the entry has a number.
+func TestTheTaskTextNamesTheBranchAndThePullRequestOfARepo(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.run.Repos[0].PR = 7
+	if err := store.SaveRun(e.run); err != nil {
+		t.Fatal(err)
+	}
+	e.toCode()
+	for _, node := range []string{"explore", "plan", "code-t1"} {
+		if task := e.lastStart(node).Task; !strings.Contains(task, ", branch fix/INT-1, pull request #7\n") {
+			t.Fatalf("the task of %s does not name the branch and the pull request:\n%s", node, task)
+		}
 	}
 }

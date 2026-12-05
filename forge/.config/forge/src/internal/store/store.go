@@ -192,6 +192,9 @@ type Followup struct {
 	Source string `json:"source,omitempty"`
 	// Explore is "" or "me". It sets the explore mode of the new round.
 	Explore string `json:"explore,omitempty"`
+	// Targets names the repo entries that the follow-up may change. Empty means no limit: a run with one repo
+	// entry, and a follow-up from before this field.
+	Targets []string `json:"targets,omitempty"`
 	// At is the time the follow-up was added.
 	At string `json:"at,omitempty"`
 }

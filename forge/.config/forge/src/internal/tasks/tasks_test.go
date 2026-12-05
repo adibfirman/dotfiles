@@ -574,3 +574,21 @@ func TestPlanTaskListsTheConformanceTables(t *testing.T) {
 	})
 	assertNotContains(t, Plan(base), []string{"## Conformance tables", "## Operations of the model with no table"})
 }
+
+// TestBranchNoteNamesTheBranchAndThePullRequest checks the note that tells two entries of one repo apart. An entry
+// with no branch gets no note, so its line has no empty branch name.
+func TestBranchNoteNamesTheBranchAndThePullRequest(t *testing.T) {
+	for _, c := range []struct {
+		repo RepoRef
+		want string
+	}{
+		{RepoRef{Name: "app"}, ""},
+		{RepoRef{Name: "app", PR: 7}, ""},
+		{RepoRef{Name: "app", Branch: "feat/run"}, ", branch feat/run"},
+		{RepoRef{Name: "app-pr-7", Branch: "feat/x", PR: 7}, ", branch feat/x, pull request #7"},
+	} {
+		if got := branchNote(c.repo); got != c.want {
+			t.Errorf("branchNote(%+v) = %q, want %q", c.repo, got, c.want)
+		}
+	}
+}

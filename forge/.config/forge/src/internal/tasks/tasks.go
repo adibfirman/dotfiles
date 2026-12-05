@@ -34,16 +34,33 @@ type Retry struct {
 	Earlier []Earlier
 }
 
-// FollowupText is the text of a follow-up.
+// FollowupText is the text of a follow-up, and the repos that it may change. No target means no limit.
 type FollowupText struct {
-	Text string
+	Text    string
+	Targets []string
 }
 
-// RepoRef names one repo of a run with its main checkout and its worktree.
+// RepoRef names one repo of a run with its main checkout and its worktree. Branch and PR tell two entries of one
+// repo apart: an entry of the run, and an entry of a pull request that the user added. PR is 0 when the entry has
+// no number.
 type RepoRef struct {
 	Name     string
 	Path     string
 	Worktree string
+	Branch   string
+	PR       int
+}
+
+// branchNote names the branch of a repo entry, and its pull request when it has a number. It is "" for an entry
+// with no branch.
+func branchNote(r RepoRef) string {
+	switch {
+	case r.Branch == "":
+		return ""
+	case r.PR > 0:
+		return fmt.Sprintf(", branch %s, pull request #%d", r.Branch, r.PR)
+	}
+	return ", branch " + r.Branch
 }
 
 // RepoCmd is a repo with the package manager command of its worktree.
@@ -419,7 +436,7 @@ func Plan(in PlanInput) string {
 	}
 	b.WriteString("Repos:\n")
 	for _, r := range in.Repos {
-		fmt.Fprintf(&b, "- %s: main checkout %s, worktree %s\n", r.Name, r.Path, r.Worktree)
+		fmt.Fprintf(&b, "- %s: main checkout %s, worktree %s%s\n", r.Name, r.Path, r.Worktree, branchNote(r.RepoRef))
 		fmt.Fprintf(&b, "  %s\n", packageLine(r.PackageManager, r.Worktree))
 	}
 	if in.Followup != nil {
@@ -479,7 +496,7 @@ func Code(in CodeInput) string {
 	if in.Parallel {
 		b.WriteString("Other tasks can change other files of this worktree at the same time. Touch only the files of your task. A test of another file that fails is not yours to fix: write it under `## Notes`.\n\n")
 	}
-	fmt.Fprintf(&b, "Repo: %s\n", in.Repo.Name)
+	fmt.Fprintf(&b, "Repo: %s%s\n", in.Repo.Name, branchNote(in.Repo))
 	fmt.Fprintf(&b, "Worktree (working folder): %s\n", in.Repo.Worktree)
 	fmt.Fprintf(&b, "Spec: %s\n", in.SpecPath)
 	fmt.Fprintf(&b, "Laws list: %s\n", in.LawsPath)
@@ -511,7 +528,7 @@ func Fix(in FixInput) string {
 	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
 	b.WriteString("Repos:\n")
 	for _, r := range in.Repos {
-		fmt.Fprintf(&b, "- %s: worktree %s\n", r.Name, r.Worktree)
+		fmt.Fprintf(&b, "- %s: worktree %s%s\n", r.Name, r.Worktree, branchNote(r.RepoRef))
 		fmt.Fprintf(&b, "  %s\n", packageLine(r.PackageManager, r.Worktree))
 	}
 	b.WriteString("\nChange only the files that the findings name.\n")
@@ -704,6 +721,10 @@ func packageLine(cmd, worktree string) string {
 // writeFollowup writes the text of a follow-up.
 func writeFollowup(b *strings.Builder, f *FollowupText) {
 	fmt.Fprintf(b, "\n## Follow-up\nText: %s\n", f.Text)
+	if len(f.Targets) > 0 {
+		fmt.Fprintf(b, "Targets: %s\n", strings.Join(f.Targets, ", "))
+		b.WriteString("The user named these repos as the targets of the follow-up. The follow-up changes only these repos: the program refuses a new or changed plan task in another repo.\n")
+	}
 }
 
 // writeAfterClosed writes the note of a round that follows a closed round. With n 0 it writes nothing.
@@ -717,7 +738,7 @@ func writeAfterClosed(b *strings.Builder, n int) {
 // repoLines writes one line for each repo with its worktree and main checkout.
 func repoLines(b *strings.Builder, repos []RepoRef) {
 	for _, r := range repos {
-		fmt.Fprintf(b, "- %s: worktree %s (main checkout %s)\n", r.Name, r.Worktree, r.Path)
+		fmt.Fprintf(b, "- %s: worktree %s (main checkout %s)%s\n", r.Name, r.Worktree, r.Path, branchNote(r))
 	}
 }
 

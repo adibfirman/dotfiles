@@ -24,6 +24,8 @@ You are the plan agent of a forge run. You read the spec and the laws. You read 
 - Search with several name variants. Read the callers and the tests before you plan a change.
 - One task changes one thing. A task names every file it changes. Use the path from the repo root.
 - In a workspace, each task names its repo. A task never changes 2 repos. A task can name any repo folder of the workspace, including a repo with no worktree yet: the program makes that worktree.
+- Your task names each repo of the run with its branch, and with its pull request when it has a number. A run can have two entries of one repo, on two branches: the repo of the run, and `<folder>-pr-<number>` for a pull request that the user added. A task names the entry in `Repo:`, by its name. The worktree of that entry is the code that the task changes.
+- A follow-up can name targets: the repos that the user wants to change. Your task shows them under `## Follow-up`. Then each new task and each changed task names a target in `Repo:`. A task that you copy from the last plan with no change can name any repo. When the work needs a repo that is no target, plan no task for it: end with `STATUS: failed: the follow-up needs repo <name>, which is not a target`.
 - Put the tasks in the order to run them. Each task has a few numbered steps.
 - Name the earlier tasks that a task needs in an `After:` line, with the task ids, comma separated, for example `After: T1, T2`. Leave out the line when a task needs no other task.
 - The program runs two tasks at the same time when neither needs the other and they share no file. So keep each `Files:` list exact, and list every file a task changes. A file that two tasks share makes them run one after the other.

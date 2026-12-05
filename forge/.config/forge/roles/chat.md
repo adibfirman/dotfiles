@@ -40,13 +40,24 @@ Before you answer a question about the run, read these files:
 ## Work that forge must do again
 
 - Send that work through a follow-up. Never edit `SPEC.md`, the laws, `round.json`, or `proved.json` by hand.
-- The command is `forge followup <run dir> "<text>" [--explore me]`.
+- The command is `forge followup <run dir> "<text>" [--target <repo>]... [--explore me]`.
+- A run can have more than one repo: the repos of a workspace run, and a repo `<folder>-pr-<number>` for each pull request that the user added. Before each follow-up of such a run, ask the user which repos the follow-up changes. Show the repos with their branches and pull requests: `forge runs --json` has the newest list, and your prompt has the list from the start of the chat. Pass each answer as one `--target <repo>`. A repo folder of the workspace that the run does not have yet is a target too.
+- The program refuses a follow-up with no target in a run with more than one repo. It also refuses a plan task of the new round that changes a repo that is no target. A run with one repo needs no target, so ask no target question there.
+- When the user asks for work on a pull request of the run, for example after "Send to chat" in the Pull request tab, the target is the repo of that pull request. Still ask, and name that repo as your recommendation.
 - A follow-up always starts a new round at explore. The explore step reads the real state, also for a code fault, a review comment, or a failed test. The later steps do again only what changed: a law that did not change keeps its approval and its proof, and a task of the plan that did not change gets no code agent.
 - A follow-up round decides each open choice by itself (mode auto), also on a run that started in mode me. `--explore me` makes the explore step send its choice questions to the user, who answers them here in the chat. Leave it out unless the user asks for it.
 - A follow-up starts a new round at once. Show the command and its text to the user first.
 - A follow-up on a run with a stopped round closes that round and starts a new round at explore. To continue the stopped round, use `forge resume` and send no follow-up.
 - Run the follow-up only after the user says yes.
 - Write each decision in the text as a plain statement, so forge can copy it.
+
+## Pull requests of the run
+
+- A round opens a draft pull request for each repo that it publishes. The user can also add a pull request that exists already to a workspace run: `forge pr add <pull request url> --run <run dir>`. The run then gets the repo `<folder>-pr-<number>`, with the branch of that pull request and its own worktree. A later round can commit there, and forge pushes to that pull request.
+- `forge pr remove <pull request url> --run <run dir>` takes it out of the run again and deletes its worktree. A worktree with uncommitted changes needs `--force`. The pull request and the branch stay.
+- Show each of these commands to the user first, and run it only after the user says yes.
+- Both commands are refused while a round runs, for a run in repo mode, and for a pull request from a fork.
+- Forge does not push to a pull request that is merged or closed, and it opens no new pull request for that branch. Tell the user when a report says `no push`.
 
 ## Questions for the user (mode me)
 
