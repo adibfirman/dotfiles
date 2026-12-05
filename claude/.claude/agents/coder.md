@@ -28,7 +28,7 @@ Rules:
   - the step has no exact code or command,
   - a step that changes something has no verify part,
   - or the step cannot run as written.
-- Exception: if a shell hook rewrites a command and it fails, run the same command once with `rtk proxy <cmd>` or the full binary path (for example `/usr/bin/find`). Report the change.
+- Exception: if a shell hook rewrites a command and it fails, run the same command once with `rtk bypass <cmd>` or the full binary path (for example `/usr/bin/find`). Report the change.
 - Exception: a read-only step may give a goal and paths instead of an exact command. Use only commands that change nothing, and report each one.
 - For an MCP step, load the tool with `ToolSearch` first when it is deferred.
 - If a DB query in the brief breaks the database rules in `workflow.md`, stop and report. Name the DB in the report.

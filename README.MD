@@ -234,12 +234,13 @@ stow herdr-app      # the forge, prs, and forge-start mods
 
 ### OpenCode + RTK Integration
 
-The OpenCode configuration includes an auto-loaded RTK rewrite plugin (`~/.config/opencode/plugins/rtk-rewrite.ts`) that transparently rewrites shell commands to use `rtk` for token-optimized output. This provides 60-90% token savings on common development commands like `git status`, `cargo test`, `npm run build`, etc.
+The OpenCode configuration includes the auto-loaded RTK plugin (`~/.config/opencode/plugins/rtk.ts`, installed by `rtk init -g --opencode`) that transparently rewrites shell commands to use `rtk` for token-optimized output. This provides 60-90% token savings on common development commands like `git status`, `cargo test`, `npm run build`, etc.
 
 **How it works:**
 - Plugin auto-loads from `~/.config/opencode/plugins/` on OpenCode startup
 - Intercepts bash commands via `tool.execute.before` hook
-- Rewrites commands programmatically (e.g., `git status` → `rtk git status`)
+- Asks `rtk hook opencode` for each rewrite, so the rules come from the `rtk` binary (e.g., `git status` → `rtk git status`)
+- Needs OpenCode 1.18.29 or newer
 - Agent receives compressed output, reducing token consumption per session
 
 No manual configuration needed — the plugin is active once RTK is installed and OpenCode is running.

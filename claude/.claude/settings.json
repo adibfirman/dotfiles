@@ -20,11 +20,16 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/rtk-rewrite.sh"
-          },
+            "command": "$HOME/.claude/hooks/bash-guard.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/bash-guard.sh"
+            "command": "rtk hook claude"
           }
         ]
       }
