@@ -71,9 +71,10 @@ func cmdFollowup(e Env, args []string, out io.Writer) error {
 }
 
 // followupTargets checks the --target values of a follow-up and returns them, each one time. A target is a repo
-// entry of the run, or in a workspace run a repo folder that the run does not have yet. A run with more than one
-// repo entry needs at least one target: the user says which repos the follow-up changes, and the program holds the
-// plan to that. A run with one repo entry needs none.
+// entry of the run, or in a workspace run a repo folder that the run does not have yet. A run that has two entries
+// of one repo needs at least one target: the entries are two branches of the same code, for example the branch of
+// the run and the branch of an added pull request, so the user says which one the follow-up changes, and the
+// program holds the plan to that. Any other run needs none: each repo has one branch, so there is no choice.
 func followupTargets(run store.Run, given []string) ([]string, error) {
 	var folders []string
 	if run.Mode == "workspace" {
@@ -90,10 +91,25 @@ func followupTargets(run store.Run, given []string) ([]string, error) {
 		}
 		targets = append(targets, t)
 	}
-	if len(targets) == 0 && len(run.Repos) > 1 {
-		return nil, refusef("the run has %d repos: name each repo that the follow-up changes with --target <repo>, one flag for each.\n%s", len(run.Repos), repoList(run))
+	if folder, n := repoWithMostEntries(run); len(targets) == 0 && n > 1 {
+		return nil, refusef("the run has %d entries of the repo %s, each on its own branch: name each repo entry that the follow-up changes with --target <repo>, one flag for each.\n%s", n, folder, repoList(run))
 	}
 	return targets, nil
+}
+
+// repoWithMostEntries returns the folder of the repo that has the most entries in the run, and how many. The first
+// such repo wins. Two entries of one repo have the same main checkout.
+func repoWithMostEntries(run store.Run) (string, int) {
+	count := map[string]int{}
+	folder, most := "", 0
+	for _, rp := range run.Repos {
+		key := filepath.Clean(rp.Path)
+		count[key]++
+		if count[key] > most {
+			folder, most = rp.Folder(), count[key]
+		}
+	}
+	return folder, most
 }
 
 // repoList lists the repo entries of a run, one per line, each with its branch and its pull request.

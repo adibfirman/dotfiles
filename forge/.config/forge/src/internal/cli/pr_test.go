@@ -359,11 +359,12 @@ func followupLines(t *testing.T, dir string) []string {
 	return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 }
 
-// TestAFollowUpOfARunWithMoreThanOneRepoNeedsItsTargets checks the question that each follow-up must answer in a
-// run with a choice: which repos does it change? With no target the command is refused, and it lists the repos with
+// TestAFollowUpOfARunWithTwoEntriesOfOneRepoNeedsItsTargets checks the question that each follow-up must answer in
+// a run with a choice: which repo entries does it change? The run has the repo app two times, on the branch of the
+// run and on the branch of an added pull request. With no target the command is refused, and it lists the repos with
 // their branches and pull requests. A target that the run does not have is refused. A good target is saved with the
 // follow-up, one time. A repo folder of the workspace that the run does not have yet is a good target too.
-func TestAFollowUpOfARunWithMoreThanOneRepoNeedsItsTargets(t *testing.T) {
+func TestAFollowUpOfARunWithTwoEntriesOfOneRepoNeedsItsTargets(t *testing.T) {
 	e, _, ws, _, dir, _ := prSetup(t, "feat/x")
 	if code, _, errOut := runCmd(e, "pr", "add", prURL, "--run", dir); code != 0 {
 		t.Fatalf("pr add exit %d: %s", code, errOut)
@@ -373,7 +374,7 @@ func TestAFollowUpOfARunWithMoreThanOneRepoNeedsItsTargets(t *testing.T) {
 	gitIn(t, web, "init", "-b", "main")
 
 	code, _, errOut := runCmd(e, "followup", dir, "fix the review comment")
-	for _, want := range []string{"the run has 2 repos", "--target <repo>", "app (branch feat/run)", "app-pr-7 (branch feat/x, pull request #7)"} {
+	for _, want := range []string{"the run has 2 entries of the repo app, each on its own branch", "--target <repo>", "app (branch feat/run)", "app-pr-7 (branch feat/x, pull request #7)"} {
 		if code != 1 || !strings.Contains(errOut, want) {
 			t.Fatalf("follow-up with no target: exit %d, stderr %q, want %q", code, errOut, want)
 		}
@@ -408,5 +409,42 @@ func TestAFollowUpThatStartsANewRunFromAnOldRunTakesNoTarget(t *testing.T) {
 	}
 	if pathExists(filepath.Join(repo, ".forge", "runs", "fix-old-2")) {
 		t.Fatal("the refused follow-up made a run")
+	}
+}
+
+// TestAFollowUpOfARunWithOneEntryForEachRepoNeedsNoTarget checks a workspace run with two repos and one branch for
+// each: there is no choice between two branches of one repo, so a follow-up with no target is saved, as before the
+// targets. A target is still allowed, and a wrong one is still refused.
+func TestAFollowUpOfARunWithOneEntryForEachRepoNeedsNoTarget(t *testing.T) {
+	ws, _ := newWorkspace(t)
+	web := filepath.Join(ws, "web")
+	writeFile(t, filepath.Join(web, "README.md"), "web\n")
+	gitIn(t, web, "init", "-b", "main")
+	gitIn(t, web, "add", "README.md")
+	gitIn(t, web, "commit", "-m", "init")
+	e, _ := testEnv(t, ws, nil)
+	req := filepath.Join(t.TempDir(), "req.md")
+	writeFile(t, req, "# The run\n")
+	code, out, errOut := runCmd(e, "start", req, "--branch", "feat/run", "--repo", "app", "--repo", "web", "--no-drive")
+	if code != 0 {
+		t.Fatalf("start exit %d: %s", code, errOut)
+	}
+	dir := lastLine(out)
+	if n := len(loadRunFile(t, dir).Repos); n != 2 {
+		t.Fatalf("the run has %d repos, want 2", n)
+	}
+
+	if code, _, errOut := runCmd(e, "followup", dir, "add the name"); code != 0 {
+		t.Fatalf("follow-up with no target: exit %d, %q, want it saved", code, errOut)
+	}
+	if code, _, errOut := runCmd(e, "followup", dir, "add the name", "--target", "nope"); code != 1 || !strings.Contains(errOut, `the target "nope" is not a repo of the run`) {
+		t.Fatalf("follow-up with a wrong target: exit %d, stderr %q", code, errOut)
+	}
+	if code, _, errOut := runCmd(e, "followup", dir, "only the web", "--target", "web"); code != 0 {
+		t.Fatalf("follow-up with a target: exit %d, %q", code, errOut)
+	}
+	lines := followupLines(t, dir)
+	if len(lines) != 2 || strings.Contains(lines[0], "targets") || !strings.Contains(lines[1], `"targets":["web"]`) {
+		t.Fatalf("followups.jsonl = %q, want one follow-up with no target and one with the target web", lines)
 	}
 }
