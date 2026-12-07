@@ -23,6 +23,9 @@ func TestModelRoleIsBare(t *testing.T) {
 	if !BareRole("model") {
 		t.Fatal("the model role is not a bare role")
 	}
+	if !BareRole("audit") {
+		t.Fatal("the audit role is not a bare role")
+	}
 	if BareRole("plan") {
 		t.Fatal("the plan role is a bare role")
 	}

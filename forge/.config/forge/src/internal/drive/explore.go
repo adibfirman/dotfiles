@@ -12,22 +12,25 @@ import (
 	"forge/internal/tasks"
 )
 
-// factRound returns the fact round that a round is in. The round is in fact round 2 when it has a node whose
-// id starts with fact-r2-. It is saved in round.json with the nodes, so a restart reads the same fact round.
+// factRound returns the fact round that a round is in: the highest fact round that a fact node of the round has,
+// and 1 when it has none. The fact nodes are saved in round.json, so a restart reads the same fact round.
 func factRound(r store.Round) int {
+	k := 1
 	for _, n := range r.Nodes {
-		if strings.HasPrefix(n.ID, "fact-r2-") {
-			return 2
+		if fk, _, ok := parseFactID(n.ID); ok && fk > k {
+			k = fk
 		}
 	}
-	return 1
+	return k
 }
 
-// factRoundDone reports whether every fact node of fact round 2 is done. A round with no fact round 2 node is not done.
+// factRoundDone reports whether every fact node of the newest fact round is done. A round with no fact node of
+// that fact round is not done.
 func factRoundDone(r store.Round) bool {
+	prefix := fmt.Sprintf("fact-r%d-", factRound(r))
 	found := false
 	for _, n := range r.Nodes {
-		if !strings.HasPrefix(n.ID, "fact-r2-") {
+		if !strings.HasPrefix(n.ID, prefix) {
 			continue
 		}
 		found = true
@@ -145,27 +148,30 @@ func checkFact(run store.Run, id string) (string, error) {
 	return strings.Join(problems, "; "), nil
 }
 
-// moreFacts handles an explore output with the line MORE: facts. It is accepted in fact round 1 only, and only
-// when questions-r2.md has a fact question. Then the fact round 2 nodes are added in memory, and the explore node
+// moreFacts handles an explore output with the line MORE: facts. It is accepted while the fact round is below the
+// limit of the loops file, and only when the questions file of the next fact round has a fact question. Then the
+// fact nodes of the next fact round are added in memory, and the explore node
 // waits for them and runs again. The fact round is saved with the nodes in round.json, so one save holds all of it.
 // The run of explore again is not a failed try: it carries no error and no hint. A failed close of the terminal
 // is logged, and it does not stop this.
 func moreFacts(run *store.Run, d *Deps, r *store.Round, id string) error {
-	if factRound(*r) != 1 {
-		return failTry(run, d, r, id, "MORE: facts is not accepted in fact round 2, the spec must be written now")
+	k := factRound(*r)
+	if k >= d.loops().Explore.FactRounds {
+		return failTry(run, d, r, id, fmt.Sprintf("MORE: facts is not accepted in fact round %d, the spec must be written now", k))
 	}
-	qs, err := questionsOf(*run, 2)
+	next := k + 1
+	qs, err := questionsOf(*run, next)
 	if err != nil {
 		return failTry(run, d, r, id, err.Error())
 	}
 	if len(factQuestions(qs)) == 0 {
-		return failTry(run, d, r, id, "MORE: facts needs "+run.QuestionsPath(2)+" with at least one [fact] question")
+		return failTry(run, d, r, id, "MORE: facts needs "+run.QuestionsPath(next)+" with at least one [fact] question")
 	}
-	ids := addFactNodes(r, 2, qs)
+	ids := addFactNodes(r, next, qs)
 	node := r.Node(id)
 	node.Deps = ids
 	if err := d.Agent.Close(*run, r.N, id, node.Tries+1, node.Terminal); err != nil {
-		if err := logLine(run, d, r.N, id, "notice", "the terminal did not close before fact round 2: "+err.Error()); err != nil {
+		if err := logLine(run, d, r.N, id, "notice", fmt.Sprintf("the terminal did not close before fact round %d: %s", next, err.Error())); err != nil {
 			return err
 		}
 	}
@@ -178,7 +184,7 @@ func moreFacts(run *store.Run, d *Deps, r *store.Round, id string) error {
 	if err := clearOverride(*run, r.N, id); err != nil {
 		return err
 	}
-	if err := logLine(run, d, r.N, id, "notice", fmt.Sprintf("fact round 2 has %d fact questions", len(ids))); err != nil {
+	if err := logLine(run, d, r.N, id, "notice", fmt.Sprintf("fact round %d has %d fact questions", next, len(ids))); err != nil {
 		return err
 	}
 	return logLine(run, d, r.N, id, "notice", node.Title+" runs again")
@@ -323,7 +329,8 @@ func buildFact(run store.Run, r store.Round, node store.Node) (string, error) {
 }
 
 // buildExplore builds the explore task. It names the questions of every fact round so far, and the fact files.
-func buildExplore(run store.Run, r store.Round, node store.Node) (string, error) {
+// factRounds is the limit of the fact rounds: the task of the last fact round says that the spec must be written.
+func buildExplore(run store.Run, r store.Round, node store.Node, factRounds int) (string, error) {
 	k := factRound(r)
 	var folders []string
 	if run.Mode == "workspace" {
@@ -350,7 +357,7 @@ func buildExplore(run store.Run, r store.Round, node store.Node) (string, error)
 		AnswersPath:       run.AnswersPath(),
 		AsksPath:          run.AsksPath(),
 		FactRound:         k,
-		LastRound:         k >= 2,
+		LastRound:         k >= factRounds,
 		NextQuestionsPath: run.QuestionsPath(k + 1),
 	}
 	for j := 1; j <= k; j++ {

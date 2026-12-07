@@ -145,6 +145,7 @@ A node:
              fact-r2-q<n>                        explore/facts/r2-q<n>.md
              explore, again                      SPEC.md
 2. PROVE     model                               laws/MODEL.bend, laws/model.md
+             audit                               the findings, kept in laws/audit.json
              laws                                laws/laws.md, <slug>/LAWS.bend
              proof-<slug>, one per law           PROOF.bend, mutant/, result.md
 3. PLAN      plan                                plan.impl.md
@@ -157,7 +158,7 @@ A node:
 
 A step ends when every node of the step is done. Then the next step starts. After `report`, the round is `done`.
 
-At most 4 agent nodes run at the same time. The proof nodes run in parallel. The code nodes run in parallel when neither needs the other (see "3. PLAN" and "4. EXECUTE"). Every other node runs alone.
+At most `parallel` agent nodes run at the same time: the number comes from `loops.json`, and it is 4 when the file does not change it. The proof nodes run in parallel. The code nodes run in parallel when neither needs the other (see "3. PLAN" and "4. EXECUTE"). Every other node runs alone.
 
 ### 1. EXPLORE
 
@@ -178,7 +179,7 @@ Each file of this step is in the run folder under `explore/`. The working folder
    - `SPEC.md` is written. The old spec check below applies.
    - `explore/questions-r2.md` holds only new `[fact]` questions, and the output has the line `MORE: facts`.
 
-   `MORE: facts` is accepted only in fact round 1. Then the program adds the `fact-r2-q<n>` nodes. They depend on `questions`, not on `explore`. When they are done, `explore` runs again as a new try, not a failure. Its task says: "This is the last fact round. Write the spec now. An open fact goes under `## Assumptions`." `MORE: facts` in fact round 2, or with no parsable `questions-r2.md`, is a failed try.
+   `MORE: facts` is accepted while the fact round is below `explore.factRounds` of `loops.json`. That number is 2 when the file does not change it, so `MORE: facts` is then accepted only in fact round 1. Then the program adds the `fact-r2-q<n>` nodes. They depend on `questions`, not on `explore`. When they are done, `explore` runs again as a new try, not a failure. Its task says: "This is the last fact round. Write the spec now. An open fact goes under `## Assumptions`." `MORE: facts` in fact round 2, or with no parsable `questions-r2.md`, is a failed try.
 4. Mode `auto`: no agent asks the user. The explore agent decides each choice with the most careful reading. It records each decision with its reason under `## Decisions`.
 5. Mode `me`: no agent asks in its terminal. The `explore` node reads `explore/answers.md` first. When a choice is open that the file does not answer, it writes `explore/questions-for-you.md` (the facts first, then at most 5 choice questions, each with 2 to 4 options and a recommendation), writes no spec, and puts the line `MORE: answers` in its output. The program then stops the round with the reason `the questions wait for your answers`. The user answers in the chat of the run. The chat adds the questions and the answers to `explore/answers.md` and runs `forge answer`. Then `explore` runs again as a new try, not a failure. `forge answer` is refused when the answers file is missing, or older than the questions file. A plain `forge resume` is refused on such a round. `MORE: answers` in mode `auto`, or with no text in the questions file, is a failed try. The `questions` and `fact` nodes never ask. A follow-up round is in mode `auto`, also on a run that started in mode `me`, unless the follow-up has `--explore me`.
 6. A follow-up round that starts at EXPLORE runs the same flow. The questions task carries the follow-up text.
@@ -209,12 +210,14 @@ The program checks: the file exists, `## Rules` has at least one `R<n>` line, an
 
 The program checks, with no model involved: no `@unsafe` (also not as `def name?(`), no `F32`, and no import other than `import Base` in the model, each def and each constructor has a map line, each `path:line` exists in a worktree of the run, each rule id is in `SPEC.md`, and `bend MODEL.bend --check-only` prints `ALL PROOFS CHECK`. Then it keeps a copy of the model in the round folder. Only the model node writes the model: when a laws try changes `MODEL.bend`, the program puts the copy back, and the try fails. Each time the laws node is queued again (a note of the user, or a mismatch from the review), the model node runs first with the same input, and the laws node waits for it.
 
+**audit** reads `laws/MODEL.bend`, `laws/model.md`, and the code: each place that writes or reads a value of the state of the model. It writes `## Findings` in its output: one line `- kind | name | path:line | value of the model` for each part of the code that the model lacks, or the one line `- none`. The kind is `copy`, `writer`, `reader`, `state`, or `other`. The program checks, with no model involved, that each line has this form and that each `path:line` exists in a worktree of the run. It keeps the findings in `laws/audit.json`, with a hash of the model and its map. With a finding, the model node runs again with the findings in its task, and then the audit node runs again. `audit.rounds` in `loops.json` is the limit of audit passes in one round. At the limit the round goes on, and `laws/proposal.md` lists the open findings under `## Open findings of the audit`. The audit node starts no agent when the model and its map did not change since the last audit. The laws node starts when the audit node is done.
+
 **laws** reads `SPEC.md` and writes:
 
 - `laws/laws.md`: a section `## Laws` with one line per law, `- <slug> | <title> | R1, R3`, and a section `## Tests` with one line per rule that has no law, `- R2 | <what the test must show>`. A law about access has a 4th field `SEC`: `- <slug> | <title> | R5 | SEC`. A line with any other 4th field is a problem.
 - `laws/<slug>/LAWS.bend` for each law. It uses the model as `M.<name>`. A law is an equation on defs of the model, or an invariant def of the law file over `M.run`.
 
-The model, laws, proof, and commit nodes, and the coordinator, start claude with `--safe-mode`. They load no CLAUDE.md, skills, hooks, or user settings. The model, laws, proof, and commit nodes get the rules of `roles/_bare.md` in their prompt. The other nodes start with the user settings.
+The model, audit, laws, proof, and commit nodes, and the coordinator, start claude with `--safe-mode`. They load no CLAUDE.md, skills, hooks, or user settings. The model, audit, laws, proof, and commit nodes get the rules of `roles/_bare.md` in their prompt. The other nodes start with the user settings.
 
 A rule about logic or state always gets a law: what an operation returns for each state, which change of state is allowed, a count or an amount, who can call or see something, and two actors that act at the same time. A rule about access has the mark `SEC`. A rule about the text on a screen, the layout, or a call to an outside service is a test line, with the reason. The number of laws has no limit.
 
@@ -231,7 +234,7 @@ The program checks, with no model involved:
 
 **proof-<slug>**: one node for each law whose hashes differ from `proved.json`, or that is not in it. The agent writes `PROOF.bend`, the mutant model `mutant/MODEL.bend` (the model with one rule of one def changed, and every type kept), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`.
 
-A proof try has a time limit of 8 minutes. When a proof has no complete result after 8 minutes, the program closes its agent, and its law becomes a proof gap at once. This is not a failed try, and no coordinator call is made. A proof whose result is complete at that moment is judged as usual.
+A proof try has a time limit: `proof.timeLimitMinutes` of `loops.json`, 8 minutes when the file does not change it. When a proof has no complete result after that time, the program closes its agent, and its law becomes a proof gap at once. This is not a failed try, and no coordinator call is made. A proof whose result is complete at that moment is judged as usual.
 
 The program names the result. The agent's word is only a claim:
 
@@ -347,7 +350,7 @@ A result can stop the round: a second review mismatch, a review loop, or a laws 
 - Cause `mismatch`: the second review mismatch in a round.
 - Cause `needs-user`: a laws output that says `STATUS: failed: needs the user`.
 - Cause `fix-loop`: a review that says `fix` after a fix node that changed nothing, or after the same must fix came back.
-- Each cause (`mismatch`, `needs-user`, `fix-loop`) gets 2 retries in a round. At the third time the round stops with `the coordinator already sent it back 2 times`, and nothing goes to the coordinator.
+- Each cause (`mismatch`, `needs-user`, `fix-loop`) gets `coordinator.sendBacks` retries in a round: the number comes from `loops.json`, and it is 2 when the file does not change it. At the next time the round stops with `the coordinator already sent it back 2 times` (the text names the limit), and nothing goes to the coordinator.
 - Not asked: a change of a `(user)` decision (the spec is restored and the round stops), a proof case (the round stops for the user with `laws/cases.md`), the same tick error 20 times in a row, and `forge stop`.
 
 ## Agents
@@ -386,6 +389,29 @@ The model and the effort of each role come from one file, `models.json` in the f
 - The program reads the file at each agent start, so a change applies from the next agent, in every run. A running agent keeps its model. The coordinator of a driver takes the values when the driver starts.
 - A file that is missing, that is no JSON, that has an unknown field or an unknown role, or that has a bad model name or a bad effort stops the agent start with the fault. The coordinator then runs with the model that claude picks, so it can still answer.
 - `forge models` prints each row. `forge models set <role | default> [--model <name | default>] [--effort <level | default>]` changes one row and writes the file. The word `default` as a value takes the value of the row away. It is refused for an agent, because the file holds for every run. `forge settings --json` gives the file to the dialogs of herdr-app.
+
+The limits of the loops come from one file, `loops.json` in the forge home. It holds for every run on the machine. Its shape, with the numbers that hold when the file is missing or does not name a number:
+
+```json
+{
+  "explore": { "factRounds": 2 },
+  "audit": { "rounds": 2 },
+  "proof": { "unverifiedTries": 2, "timeLimitMinutes": 8 },
+  "coordinator": { "sendBacks": 2 },
+  "parallel": 4
+}
+```
+
+- `explore.factRounds`: how many fact rounds one round can have.
+- `audit.rounds`: how many times the audit can send the model back in one round.
+- `proof.unverifiedTries`: how many `UNVERIFIED` results a proof can have. The result that reaches the number makes the law a proof gap.
+- `proof.timeLimitMinutes`: how long one try of a proof agent can run.
+- `coordinator.sendBacks`: how many times the coordinator can send one cause of a stop back in a round.
+- `parallel`: how many parallel agent nodes (proofs, fact searches, code tasks) run at once.
+- Each number is from 1 to 1000. A file with an unknown key, a number out of range, or text that is no JSON has a fault.
+- The driver reads the file at each use of a number, so a change holds for a running round. The driver does not start on a file with a fault. When a fault comes while the driver runs, it keeps the numbers of the last good read.
+- `forge loops` prints each number. `forge loops set <key> <number>` changes one number and writes the file. It is refused for an agent, because the file holds for every run. `forge settings --json` gives the numbers to the dialog of herdr-app.
+- A loop with no number in this file has no limit of its own: a failed try, the fix after the tests, and the fix after the review. The coordinator decides there.
 
 The skills of the explore roles: `questions` and `explore` call the user's `brainstorming` skill, and read its 3 files when the call is refused. A fact about what the system does comes from the code, and a doc or an ADR of the repo is never proof. Forge differs from a normal session: no recap file, no file under `~/.claude/plans`, no "say yes" step, the result is the questions file or `SPEC.md`, and no agent starts a subagent.
 
@@ -491,7 +517,9 @@ forge bend <dir> | forge bend --laws <dir>
 forge doctor                       check hc, claude, bend, git, herdr
 forge models                       the model and the effort of each role, from models.json in the forge home
 forge models set <role | default> [--model <name | default>] [--effort <level | default>]   change one row of models.json. It holds for every run, from the next agent
-forge settings [--main <dir>] [--json]   the explore default, the models, and the test command
+forge loops                        the limit of each loop, from loops.json in the forge home
+forge loops set <key> <number>     change one number of loops.json. It holds for every run, from its next use
+forge settings [--main <dir>] [--json]   the explore default, the models, the loop limits, and the test command
 forge slot run [--class light|medium|heavy|ci | --tool <name>] [--label <text>] [--max-wait <duration>] -- <command>...   run a heavy command in the machine-wide queue
 forge slot report                  the peak memory of each class, and why jobs waited
 ```
@@ -512,9 +540,16 @@ The driver terminal shows a live log. It has a header with the run and the log f
   "notice": "",
   "steps": [ { "name": "explore", "status": "waiting | running | done | failed | stopped" } ],
   "nodes": [ { "id": "", "step": "", "kind": "", "title": "", "status": "", "tries": 1, "note": "", "summary": "", "terminal": "", "output": "" } ],
-  "edges": [ ["explore", "laws"] ]
+  "edges": [ ["explore", "model"] ],
+  "loops": [ { "name": "audit.rounds", "from": "audit", "to": "model", "count": 1, "limit": 2 } ]
 }
 ```
+
+`loops` lists the arrows that go back in the graph, always in this order. `from` and `to` are node kinds. `limit` is the number of `loops.json` for the key with the same name, and 0 for a loop with no limit. An old run has `null`.
+- `explore.factRounds`: from `explore` to `fact`. The count is the number of the newest fact round.
+- `audit.rounds`: from `audit` to `model`. The count is the number of audit passes that wrote their findings.
+- `proof.unverifiedTries`: from `proof` to `proof`. The count is the highest number of UNVERIFIED results of one proof.
+- `proof.returns`: from `proof` to `model`. The count is how many times a law came back with a counterexample or an untestable result, over all proofs. It has no limit.
 
 `note` is the text below the title, for example `2 tries` or `Coordinator: try again, hint: ...`. A fix node does not get its own entry in `nodes`: it counts as a try of the node that it repairs.
 
@@ -527,7 +562,9 @@ The driver terminal shows a live log. It has a header with the run and the log f
 
 A click on a finished node in the graph shows its `output` file. Old runs have `""` for every node.
 
-The graph order of the nodes is: `questions`, the fact nodes (by round, then by number), `explore`, `laws`, the proofs, `plan`, `setup`, the code nodes (in the order of the plan), `tests`, `review`, the commits, `report`. The arrows: `questions` to each fact node; each fact node to `explore`; `explore` to `laws`. `plan` to `setup`; `setup` to each code node with no code dep; each code dep to its node; each code node that no other code node depends on to `tests`. Without any fact node, `questions` goes to `explore`.
+The graph order of the nodes is: `questions`, the fact nodes (by round, then by number), `explore`, `model`, `audit`, `laws`, the proofs, `plan`, `setup`, the code nodes (in the order of the plan), `tests`, `review`, the commits, `report`. The arrows: `questions` to each fact node; each fact node to `explore`; `explore` to `model`; `model` to `audit`; `audit` to `laws`. `plan` to `setup`; `setup` to each code node with no code dep; each code dep to its node; each code node that no other code node depends on to `tests`. Without any fact node, `questions` goes to `explore`.
+
+The Graph tab of the forge window does not draw the arrows of `edges`. It draws a state machine: one box for each node kind in the graph order, also for a kind with no node in the round, an arrow from each kind to the next one, and one arrow that goes back for each entry of `loops`, with its count and its limit. A click on a box with more than one node lists its nodes.
 
 ## The machine-wide queue
 

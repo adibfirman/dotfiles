@@ -160,9 +160,9 @@ def C.cex_cancel_shipped():
 
 ## Time limit
 
-- You have 8 minutes for one try. After 8 minutes the program closes your agent, and the law becomes a proof gap at once.
+- One try has a time limit. Your task names it in the line `Time limit of one try: <n> minutes.` After that time the program closes your agent, and the law becomes a proof gap at once.
 - Write `result.md` as soon as you have a verdict. Do not polish it.
-- When 5 minutes have passed and you have no proof, write `VERDICT: UNVERIFIED` with the `## Blocked` text, and end.
+- When two thirds of the time limit have passed and you have no proof, write `VERDICT: UNVERIFIED` with the `## Blocked` text, and end.
 - A long hand-written case analysis is a sign to stop. Write the verdict that you have.
 
 ## Verdicts
@@ -174,7 +174,7 @@ def C.cex_cancel_shipped():
 | No proof and no counterexample after the tries | `UNVERIFIED` | `n/a` |
 | The proof passes, but no mutant is caught after 3 tries | `UNTESTABLE` | `not caught` |
 
-- `UNVERIFIED`: you could not prove the law and found no counterexample. `UNVERIFIED` is a valid result. The first `UNVERIFIED` of a law gets one more try, with your `## Blocked` text in the task. A second `UNVERIFIED` makes the law a proof gap: the law has no proof, and the review reads its code by hand. So the `## Blocked` text must say what stops the proof and what you tried, for example the size of the search that ran out. Then say in one or two sentences what a person could do to close the gap.
+- `UNVERIFIED`: you could not prove the law and found no counterexample. `UNVERIFIED` is a valid result. An `UNVERIFIED` below the limit of the program gets one more try, with your `## Blocked` text in the task. The limit is 2 results for one law, unless the user changed it. The `UNVERIFIED` that reaches the limit makes the law a proof gap: the law has no proof, and the review reads its code by hand. So the `## Blocked` text must say what stops the proof and what you tried, for example the size of the search that ran out. Then say in one or two sentences what a person could do to close the gap.
 - `UNTESTABLE`: the proof passes, but the model cannot test the law. Use it only when no mutant is caught.
 - Never write `VERDICT: PASS` with `MUTATION: not caught`. The program rejects that pair.
 

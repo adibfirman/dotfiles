@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"forge/internal/gitx"
+	"forge/internal/rules"
 	"forge/internal/store"
 	"forge/internal/view"
 )
@@ -36,11 +37,22 @@ func cmdStatus(e Env, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	st.SetLimits(loopLimits(e.Home))
 	if f.flag("json") {
 		return writeJSON(out, st)
 	}
 	fmt.Fprint(out, view.Text(st))
 	return nil
+}
+
+// loopLimits returns the limits of the loops file of the forge home, by key. A file with a fault gives the
+// defaults, so that the status still shows.
+func loopLimits(home string) map[string]int {
+	file, err := rules.ReadLoops(home)
+	if err != nil {
+		file = rules.DefaultLoops()
+	}
+	return file.Values()
 }
 
 // statusOf returns the status of one round of a run. Pick 0 means the newest round.

@@ -94,6 +94,20 @@ func Proposal(laws []ProposalLaw, tests []TestLine, mm ModelMap) string {
 	return b.String()
 }
 
+// AuditSection writes the part of the proposal about the audit: the findings that are still open. Each finding is
+// one line "kind | name | path:line | value". It returns "" with no finding.
+func AuditSection(findings []string) string {
+	if len(findings) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n## Open findings of the audit\n\nThe audit found %d parts of the code that the model does not have. Each line is `kind | name | path:line | value of the model`. Approve only when each one can stay outside the model.\n\n", len(findings))
+	for _, f := range findings {
+		fmt.Fprintf(&b, "- %s\n", f)
+	}
+	return b.String()
+}
+
 // proposalState returns the words for the state of a law in the proposal.
 func proposalState(state string) string {
 	switch state {

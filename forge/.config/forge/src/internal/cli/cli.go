@@ -110,6 +110,7 @@ func init() {
 		"bend":         cmdBend,
 		"doctor":       cmdDoctor,
 		"models":       cmdModels,
+		"loops":        cmdLoops,
 		"settings":     cmdSettings,
 		"approve":      cmdApprove,
 		"answer":       cmdAnswer,
@@ -151,7 +152,9 @@ forge bend <dir> | forge bend --laws <dir>
 forge doctor                       check hc, claude, bend, git, herdr
 forge models                       the model and the effort of each role, from models.json in the forge home
 forge models set <role | default> [--model <name | default>] [--effort <level | default>]   change one row of models.json. It holds for every run, from the next agent
-forge settings [--main <dir>] [--json]   the explore default, the models, and the test command
+forge loops                        the limit of each loop, from loops.json in the forge home
+forge loops set <key> <number>     change one number of loops.json. It holds for every run, from its next use
+forge settings [--main <dir>] [--json]   the explore default, the models, the loop limits, and the test command
 forge slot run [--class light|medium|heavy|ci | --tool <name>] [--label <text>] [--max-wait <duration>] -- <command>...   run a heavy command in the machine-wide queue
 forge slot report                  the peak memory of each class, and why jobs waited
 `

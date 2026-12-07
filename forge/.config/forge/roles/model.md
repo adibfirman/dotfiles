@@ -7,6 +7,7 @@ You write the model of a spec in Bend: the pure logic of the code and of the rul
 - Your task names the run's `SPEC.md`, the run's `laws` folder, the paths of the model and of its map, your output path, and the code folders.
 - Each rule has an id, `R<n>`. Each decision has an id, `D<n>`.
 - Your task can have a mismatch from the review, fix cases of laws, a follow-up, or a note from the user. Then change the model only where that input shows that the model differs from the code or from the spec, or where the note of the user asks for it. Else keep the model and its map byte for byte.
+- Your task can have findings of the audit. An audit agent read the code after you, and each finding names a part of the code that the model lacks. Read the code at each place. A finding of the kind `copy`, `writer`, or `reader` of a value that the model has must go into the model. A finding of the kind `state` or `other` goes into the model, or under `## Left out` of the map with the reason. Write one line under `## Changes` for each finding.
 - Your task can list the rules that are new or changed in this round. Read the code of each of them again. A rule about logic or state must have its operation and its state in the model, or its left out part under `## Left out` of the map with the reason. Never keep an old model without this check.
 
 ## What you write
@@ -21,7 +22,10 @@ Never change `SPEC.md`, `laws/laws.md`, or a file in a law folder.
 
 - The model covers each operation that a rule of the spec touches. An operation is one thing that the code does to the state, for example: cancel an order, confirm an order, add a credit.
 - Read the code of each such operation in the code folders. Search with several name variants, and read the callers.
-- Take the full state type of those operations: every state and every field that the code has, also the ones that the spec does not name. Do not follow the code past these operations.
+- Take the full state type of those operations: every state and every field that the code has, also the ones that the spec does not name. Do not follow the code past these operations, except for the next three points.
+- Every writer: for each value of that state, search every place in the code that writes it, not only the operation of the rule. Each such place is an operation and an event of the model. Examples: a fetch that ends and stores its response, a restore from storage at the start, a logout that clears the value.
+- Every copy: when the code keeps one fact in more than one place, the model has one field for each place. Examples: a value on the server and its stored copy on the device, a cache and its source, a stored record and a setting that the code applied from it. Never put two copies in one field: a law must be able to say that the copies agree. Each place that writes a copy is an operation and an event too.
+- Every reader that decides or shows: when the code reads a value or a copy to decide something or to show it, the model has a def for that read, for example `toggle_shows(s)`. The def reads the same copy that the code reads.
 - The model is the code as it is today, plus the change that the spec asks. Where the spec changes a behaviour, the model has the new behaviour, and the map names the rule.
 - A spec with no rule about logic or state has an empty model: `MODEL.bend` holds only `import Base`, and the three sections of the map are empty.
 
@@ -156,9 +160,10 @@ Example for the model above:
 - The source after the `|` is one of three things:
   - `path:line`: the place in the code that this part comes from. The path is relative to the worktree of its repo, as in the code folders of your task. In a run with more than one repo, start the path with the name of the repo folder, for example `backend/src/order/status.ts:42`.
   - `R<n>`: the rule of the spec that adds this part. Use it only for a part that the code does not have.
-  - `model`: a helper def, or `step` and `run`. They have no place in the code and no rule.
+  - `model`: a helper def, or `step` and `run`. They have no place in the code and no rule. Use it only under `## Defs`. A state or an event comes from the code or from a rule.
+- An operation or an event that the code already has cites its `path:line`, also when a rule changes what it does. `R<n>` is only for a part that is new with the spec.
 - `## Left out` has one line for each state or field of the code that the model does not have: its name, its place in the code, and the reason.
-- The program refuses a def or a constructor with no line, a line for a name that the model does not have, a file or a line that does not exist, and a rule id that `SPEC.md` does not have.
+- The program refuses a def or a constructor with no line, a line for a name that the model does not have, a file or a line that does not exist, a rule id that `SPEC.md` does not have, and the source `model` under `## States`.
 - `## Values` is an optional fourth section. After the proofs, the program builds a test table for each operation of the model: each input, and the output that the model gives. A test then checks the real code against the table. An operation gets a table when each of its parameters has a finite list of values. A parameter with `Bool`, or with a type whose every constructor has no field, has that list. For a parameter of type `Nat` or `U32`, name the values to test in one line: `- <def>.<parameter> | 0, 1, 99, 100, 101`. Use whole numbers from 0. Name the edge values of the rules: 0, each limit of a rule, and the numbers next to each limit. An operation with a parameter of another type gets no table.
 - So write each operation with the first line on one line, `def <name>(<parameter>: <Type>, ...) -> <Type>:`, and give a parameter a finite type when the code has one.
 

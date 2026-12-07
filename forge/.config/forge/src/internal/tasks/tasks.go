@@ -175,6 +175,20 @@ type ModelInput struct {
 	Fixes        []LawFix // the open fix cases of the laws node, in the order they came
 	Followup     *FollowupText
 	Note         string // the note of the user from forge resume --note
+	// AuditFindings lists the open findings of the last audit, each as "kind | name | path:line | value".
+	AuditFindings []string
+}
+
+// AuditInput holds what the audit task needs.
+type AuditInput struct {
+	SpecPath    string
+	ModelPath   string
+	MapPath     string
+	OutputPath  string
+	CodeFolders []string // the worktrees of the repos of the run
+	Earlier     []string // the findings of the audit before this one
+	Pass        int      // the number of this audit pass in the round, from 1
+	Limit       int      // the limit of audit passes, from the loops file
 }
 
 // ProofInput holds what the proof task of one law needs.
@@ -185,6 +199,8 @@ type ProofInput struct {
 	ModelPath    string
 	Files        []string
 	CheckCommand string
+	// TimeLimitMinutes is how long one try can run. Zero writes no line.
+	TimeLimitMinutes int
 }
 
 // PlanInput holds what the plan task needs.
@@ -325,6 +341,29 @@ func Explore(in ExploreInput) string {
 	return b.String()
 }
 
+// Audit writes the task text of the audit node.
+func Audit(in AuditInput) string {
+	var b strings.Builder
+	b.WriteString("# Task: audit the model against the code\n\n")
+	fmt.Fprintf(&b, "Spec: %s\n", in.SpecPath)
+	fmt.Fprintf(&b, "Model to read: %s\n", in.ModelPath)
+	fmt.Fprintf(&b, "Map to read: %s\n", in.MapPath)
+	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
+	b.WriteString("Code folders, read only:\n")
+	bullets(&b, in.CodeFolders)
+	fmt.Fprintf(&b, "\nThis is audit pass %d of %d in this round.\n", in.Pass, in.Limit)
+	b.WriteString("\nYour output file has the section `## Findings`. Each line has this form:\n")
+	b.WriteString("- <kind> | <name> | <path:line of the code> | <value of the model, or none>\n")
+	b.WriteString("The kind is copy, writer, reader, state, or other. With no finding, write the one line `- none`.\n")
+	if len(in.Earlier) > 0 {
+		b.WriteString("\n## Findings of the audit before this one\n")
+		bullets(&b, in.Earlier)
+		b.WriteString("The model agent ran after these findings. Check each one again. A finding is closed when the model has it, or when `## Left out` of the map names it with a reason that holds. Write a finding that is still open again.\n")
+	}
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
 // Model writes the task text of the model node.
 func Model(in ModelInput) string {
 	var b strings.Builder
@@ -338,7 +377,7 @@ func Model(in ModelInput) string {
 	bullets(&b, in.CodeFolders)
 	b.WriteString("\nThe map has exactly these 3 sections. Each line has this form:\n")
 	b.WriteString("## Defs\n- <def name> | <path:line of the code, or R<n>, or model>\n")
-	b.WriteString("## States\n- <Type.Constructor> | <path:line of the code, or R<n>, or model>\n")
+	b.WriteString("## States\n- <Type.Constructor> | <path:line of the code, or R<n>>\n")
 	b.WriteString("## Left out\n- <name> | <path:line of the code> | <reason>\n")
 	if len(in.ChangedRules) > 0 {
 		fmt.Fprintf(&b, "\n## Rules that are new or changed in this round\n%s\n", strings.Join(in.ChangedRules, ", "))
@@ -354,6 +393,11 @@ func Model(in ModelInput) string {
 			fmt.Fprintf(&b, "\nLaw: %s\nResult: %s\nUse case: %s\n", f.Slug, f.Kind, f.UseCase)
 		}
 		b.WriteString("\nThe laws node handles the law and the rule of each case after you. Change the model only when a use case shows that the model differs from the code or from the spec. Else keep the model as it is, and say so under `## Changes`.\n")
+	}
+	if len(in.AuditFindings) > 0 {
+		b.WriteString("\n## Findings of the audit\n")
+		bullets(&b, in.AuditFindings)
+		b.WriteString("Each line is `kind | name | path:line | value of the model`. Read the code at each place. A finding of the kind copy, writer, or reader of a value that the model has must go into the model: add the state, the event, or the operation. A finding of the kind state or other goes into the model, or under `## Left out` of the map with the reason. Say what you did with each finding under `## Changes`.\n")
 	}
 	if in.Followup != nil {
 		writeFollowup(&b, in.Followup)
@@ -414,6 +458,9 @@ func Proof(in ProofInput) string {
 	b.WriteString("Files to write:\n")
 	bullets(&b, in.Files)
 	fmt.Fprintf(&b, "\nCheck command, run it in the folder that the role file names: %s\n", in.CheckCommand)
+	if in.TimeLimitMinutes > 0 {
+		fmt.Fprintf(&b, "Time limit of one try: %d minutes. After that time the program closes your agent, and the law becomes a proof gap.\n", in.TimeLimitMinutes)
+	}
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
 }
@@ -626,6 +673,8 @@ func Title(kind string, law string, lawTitle string, taskID string, taskTitle st
 		return "Write the spec"
 	case "model":
 		return "Write the model"
+	case "audit":
+		return "Audit the model"
 	case "laws":
 		return "Write the laws"
 	case "proof":

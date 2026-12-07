@@ -118,8 +118,8 @@ func judgeDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 		return askUser(run, d, r, id)
 	}
 	if node.Kind == store.KindExplore && judge.WantsMoreFacts(text) {
-		// While the fact round 2 nodes are not all done, the re-run of explore is already planned: do nothing.
-		if factRound(*r) == 2 && !factRoundDone(*r) {
+		// While the fact nodes of the newest fact round are not all done, the re-run of explore is already planned: do nothing.
+		if factRound(*r) > 1 && !factRoundDone(*r) {
 			return nil
 		}
 		return moreFacts(run, d, r, id)
@@ -145,6 +145,8 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 		return checkExplore(*run, *r)
 	case store.KindModel:
 		return checkModel(*run, d, *r)
+	case store.KindAudit:
+		return checkAudit(*run, text)
 	case store.KindLaws:
 		return checkLaws(*run, d, *r)
 	case store.KindPlan:
@@ -824,7 +826,7 @@ func dropFixCase(r *store.Round, slug string) {
 	laws.Law = ""
 }
 
-// queueModelAndLaws makes the model node and the laws node run again, the model first. Only the model node writes
+// queueModelAndLaws makes the model node, the audit node, and the laws node run again, in that order. Only the model node writes
 // MODEL.bend, so each new laws run starts from a model that the model node made from the same input.
 // A node that already waits is left as it is. A round from before the model node gets its model node here.
 func queueModelAndLaws(run *store.Run, d *Deps, r *store.Round) error {
@@ -835,20 +837,30 @@ func queueModelAndLaws(run *store.Run, d *Deps, r *store.Round) error {
 			return err
 		}
 	}
+	// The audit node runs again after the model node. It starts no agent when the model did not change.
+	if audit := r.Node("audit"); audit == nil {
+		r.Upsert(newNode("audit", store.StepProve, store.KindAudit, []string{"model"}))
+	} else if audit.Status == store.NodeDone {
+		if err := bump(run, d, r, "audit"); err != nil {
+			return err
+		}
+	}
 	laws := r.Node("laws")
 	if laws == nil {
-		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, []string{"model"}))
+		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, []string{"audit"}))
 		return nil
 	}
 	addDep(laws, "model")
+	addDep(laws, "audit")
 	if laws.Status == store.NodeWaiting {
 		return nil
 	}
 	return bump(run, d, r, "laws")
 }
 
-// unverifiedTry handles a proof that Bend could not verify. The first try runs again, with the reason and the
-// Blocked text in the task, and no coordinator call. A try after that makes the law a proof gap. Neither is a failed try.
+// unverifiedTry handles a proof that Bend could not verify. A result below the limit of the loops file runs the
+// proof again, with the reason and the Blocked text in the task, and no coordinator call. The result that reaches
+// the limit makes the law a proof gap. Neither is a failed try.
 func unverifiedTry(run *store.Run, d *Deps, r *store.Round, id, detail, text string) error {
 	node := r.Node(id)
 	blocked, _ := judge.Section(text, "Blocked")
@@ -858,7 +870,7 @@ func unverifiedTry(run *store.Run, d *Deps, r *store.Round, id, detail, text str
 		earlier = 1
 	}
 	node.Unverified = earlier + 1
-	if earlier == 0 {
+	if node.Unverified < d.loops().Proof.UnverifiedTries {
 		return sendBackWithHint(run, d, r, id, detail, strings.TrimSpace(blocked))
 	}
 	return makeProofGap(run, d, r, id, blocked)
@@ -888,10 +900,8 @@ func makeProofGap(run *store.Run, d *Deps, r *store.Round, id, blocked string) e
 	return logLine(run, d, r.N, id, "notice", fmt.Sprintf("law %s is a proof gap: no proof and no counterexample after %d tries", node.Law, node.Tries+1))
 }
 
-// proofTimeLimit is how long one try of a proof agent may run before the driver closes it.
-const proofTimeLimit = 8 * time.Minute
-
-// cutOverTimeProof closes a running proof whose try has run for proofTimeLimit. Its law becomes a proof gap at once.
+// cutOverTimeProof closes a running proof whose try has run for the time limit of the loops file. Its law becomes a
+// proof gap at once.
 // This is not a failed try and no coordinator call is made. A proof whose result is already complete is not cut:
 // it returns false, and the normal check judges it. It returns true when the proof was cut.
 func cutOverTimeProof(run *store.Run, d *Deps, r *store.Round, id string) (bool, error) {
@@ -899,8 +909,9 @@ func cutOverTimeProof(run *store.Run, d *Deps, r *store.Round, id string) (bool,
 	if node.Kind != store.KindProof || node.Status != store.NodeRunning {
 		return false, nil
 	}
+	minutes := d.loops().Proof.TimeLimitMinutes
 	started, err := time.Parse(time.RFC3339, node.Started)
-	if err != nil || d.now().Sub(started) < proofTimeLimit {
+	if err != nil || d.now().Sub(started) < time.Duration(minutes)*time.Minute {
 		return false, nil
 	}
 	text, err := readOptional(outputOf(*run, r.N, *node))
@@ -911,10 +922,10 @@ func cutOverTimeProof(run *store.Run, d *Deps, r *store.Round, id string) (bool,
 	if hasStatus || (hasVerdict(text) && d.Agent.State(node.Terminal) != hc.Working) {
 		return false, nil
 	}
-	if err := logLine(run, d, r.N, id, "notice", "time limit: no result after 8 minutes"); err != nil {
+	if err := logLine(run, d, r.N, id, "notice", fmt.Sprintf("time limit: no result after %d minutes", minutes)); err != nil {
 		return false, err
 	}
-	return true, makeProofGap(run, d, r, id, "time limit, no result after 8 minutes")
+	return true, makeProofGap(run, d, r, id, fmt.Sprintf("time limit, no result after %d minutes", minutes))
 }
 
 // proofGapSlugs returns the laws of the round that are a proof gap.
@@ -986,7 +997,7 @@ func completeNode(run *store.Run, d *Deps, r *store.Round, id, text string) erro
 	return afterDone(run, d, r, id, text)
 }
 
-// afterDone runs the step that follows a node that finished. Laws and review have such steps.
+// afterDone runs the step that follows a node that finished. Audit, laws, and review have such steps.
 func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	node := r.Node(id)
 	switch node.Kind {
@@ -999,6 +1010,8 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 		if strings.EqualFold(lastValue(text, "CODE"), "wrong") {
 			return codeWrong(run, d, r)
 		}
+	case store.KindAudit:
+		return afterAudit(run, d, r, id, text)
 	case store.KindCode:
 		// A code node may write a conformance test. The program keeps a copy of it in the run folder.
 		return keepConformTests(*run, r.N)
@@ -1385,8 +1398,14 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		r.Upsert(newNode("model", store.StepProve, store.KindModel, []string{"explore"}))
 		changed = true
 	}
-	if m := r.Node("model"); m != nil && m.Status == store.NodeDone && r.Node("laws") == nil {
-		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, []string{"model"}))
+	// The audit node follows the model node, and the laws node follows the audit node. A round from before the audit
+	// node has a laws node and no audit node: it gets no audit node here.
+	if m := r.Node("model"); m != nil && m.Status == store.NodeDone && r.Node("audit") == nil && r.Node("laws") == nil {
+		r.Upsert(newNode("audit", store.StepProve, store.KindAudit, []string{"model"}))
+		changed = true
+	}
+	if a := r.Node("audit"); a != nil && a.Status == store.NodeDone && r.Node("laws") == nil {
+		r.Upsert(newNode("laws", store.StepProve, store.KindLaws, []string{"audit"}))
 		changed = true
 	}
 	if l := r.Node("laws"); l != nil && l.Status == store.NodeDone {
@@ -1699,7 +1718,7 @@ func parallelKind(kind store.NodeKind) bool {
 
 // nextStartable returns the first waiting node that may start now. A parallel node starts when every running
 // agent is a parallel node too, and the limit is not reached. A code node also waits for the laws and proofs.
-// Every other node waits for the running agents to end, and for the model, the laws, and the proofs to be done.
+// Every other node waits for the running agents to end, and for the model, the audit, the laws, and the proofs to be done.
 func nextStartable(r store.Round, attempted map[string]bool, limit int) (string, bool) {
 	agents, parallel := 0, 0
 	blocked := false
@@ -1710,7 +1729,7 @@ func nextStartable(r store.Round, attempted map[string]bool, limit int) (string,
 				parallel++
 			}
 		}
-		if (n.Kind == store.KindProof || n.Kind == store.KindLaws || n.Kind == store.KindModel) &&
+		if (n.Kind == store.KindProof || n.Kind == store.KindLaws || n.Kind == store.KindModel || n.Kind == store.KindAudit) &&
 			(n.Status == store.NodeWaiting || n.Status == store.NodeRunning) {
 			blocked = true
 		}
@@ -1728,7 +1747,7 @@ func nextStartable(r store.Round, attempted map[string]bool, limit int) (string,
 			}
 			return n.ID, true
 		}
-		if agents > 0 || (blocked && n.Kind != store.KindLaws && n.Kind != store.KindModel) {
+		if agents > 0 || (blocked && n.Kind != store.KindLaws && n.Kind != store.KindModel && n.Kind != store.KindAudit) {
 			continue
 		}
 		return n.ID, true
@@ -1770,6 +1789,20 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 	if node.Kind == store.KindQuestions {
 		if err := setAsideExplore(*run, r.N); err != nil {
 			return err
+		}
+	}
+	if node.Kind == store.KindAudit {
+		// The last audit read this model and this map on the same code: a new audit would read the same text, so the node needs no agent.
+		same, err := auditUpToDate(*run, *r)
+		if err != nil {
+			return err
+		}
+		if same {
+			if err := completeNode(run, d, r, id, ""); err != nil {
+				return err
+			}
+			r.Node(id).Summary = "the model did not change since the last audit"
+			return nil
 		}
 	}
 	if node.Kind == store.KindCode || node.Kind == store.KindFix || node.Kind == store.KindReview {
@@ -1903,13 +1936,15 @@ func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string,
 	case store.KindFact:
 		return buildFact(*run, r, node)
 	case store.KindExplore:
-		return buildExplore(*run, r, node)
+		return buildExplore(*run, r, node, d.loops().Explore.FactRounds)
 	case store.KindModel:
 		return buildModel(*run, r, node)
+	case store.KindAudit:
+		return buildAudit(*run, r, node, d.loops().Audit.Rounds)
 	case store.KindLaws:
 		return buildLaws(*run, r, node)
 	case store.KindProof:
-		return buildProof(*run, node)
+		return buildProof(*run, node, d.loops().Proof.TimeLimitMinutes)
 	case store.KindPlan:
 		return buildPlan(*run, d, r, node)
 	case store.KindCode:
@@ -1950,18 +1985,23 @@ func buildModel(run store.Run, r store.Round, node store.Node) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	audit, err := loadAudit(run)
+	if err != nil {
+		return "", err
+	}
 	return tasks.Model(tasks.ModelInput{
-		SpecPath:     run.SpecPath(),
-		LawsDir:      run.LawsDir(),
-		ModelPath:    filepath.Join(run.LawsDir(), "MODEL.bend"),
-		MapPath:      filepath.Join(run.LawsDir(), "model.md"),
-		OutputPath:   run.OutPath(r.N, node.ID),
-		CodeFolders:  folders,
-		ChangedRules: changed,
-		Mismatch:     mismatch,
-		Fixes:        fixes,
-		Followup:     followup,
-		Note:         r.Note,
+		SpecPath:      run.SpecPath(),
+		LawsDir:       run.LawsDir(),
+		ModelPath:     filepath.Join(run.LawsDir(), "MODEL.bend"),
+		MapPath:       filepath.Join(run.LawsDir(), "model.md"),
+		OutputPath:    run.OutPath(r.N, node.ID),
+		CodeFolders:   folders,
+		ChangedRules:  changed,
+		Mismatch:      mismatch,
+		Fixes:         fixes,
+		Followup:      followup,
+		Note:          r.Note,
+		AuditFindings: audit.Findings,
 	}), nil
 }
 
@@ -2075,7 +2115,8 @@ func lawFixes(run store.Run, node store.Node) ([]tasks.LawFix, error) {
 }
 
 // buildProof builds the task of one proof node.
-func buildProof(run store.Run, node store.Node) (string, error) {
+// minutes is the time limit of one try, and the task names it.
+func buildProof(run store.Run, node store.Node, minutes int) (string, error) {
 	laws, _, err := lawsList(run)
 	if err != nil {
 		return "", err
@@ -2092,7 +2133,8 @@ func buildProof(run store.Run, node store.Node) (string, error) {
 			filepath.Join(lawDir, "cex"),
 			filepath.Join(lawDir, "result.md"),
 		},
-		CheckCommand: "bend PROOF.bend --verdict",
+		CheckCommand:     "bend PROOF.bend --verdict",
+		TimeLimitMinutes: minutes,
 	})
 	return text + "\n" + proofOutputNote + "\n", nil
 }
@@ -2382,7 +2424,7 @@ func folderFor(run store.Run, r store.Round, node store.Node) (string, []string,
 	var err error
 	switch {
 	case node.Kind == store.KindQuestions, node.Kind == store.KindFact, node.Kind == store.KindExplore,
-		node.Kind == store.KindPlan, node.Kind == store.KindModel, node.Kind == store.KindLaws, node.Kind == store.KindProof:
+		node.Kind == store.KindPlan, node.Kind == store.KindModel, node.Kind == store.KindAudit, node.Kind == store.KindLaws, node.Kind == store.KindProof:
 		return run.Worktree, nil, nil
 	case node.Kind == store.KindCommit, node.Kind == store.KindCode && node.ID != "code-followup":
 		names = []string{node.Repo}
@@ -2432,6 +2474,10 @@ func roleOf(node store.Node) string {
 		return "fact"
 	case store.KindExplore:
 		return "explore"
+	case store.KindModel:
+		return "model"
+	case store.KindAudit:
+		return "audit"
 	case store.KindLaws:
 		return "laws"
 	case store.KindProof:

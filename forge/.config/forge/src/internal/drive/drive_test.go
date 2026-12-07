@@ -294,14 +294,27 @@ func (e *env) modelRuns() bool {
 	return n != nil && n.Status == store.NodeRunning
 }
 
+// auditNone is the output of an audit with no finding.
+const auditNone = "## Findings\n- none\n\nSUMMARY: no finding\nSTATUS: done\n"
+
 // modelDoneWith writes the model, its map, and the output of the model node, as the model agent does. Then it runs
-// one tick: the model node is done, and the laws node starts.
+// one tick: the model node is done. When the audit node runs after it, it writes an audit with no finding and runs
+// one more tick. Then the laws node starts. When the audit node is done with no agent, it runs one more tick too.
 func (e *env) modelDoneWith(model, mapText string) {
 	e.t.Helper()
 	writeTo(e.t, filepath.Join(e.run.LawsDir(), "MODEL.bend"), model)
 	writeTo(e.t, filepath.Join(e.run.LawsDir(), "model.md"), mapText)
 	e.out("model", "SUMMARY: model written\nSTATUS: done\n")
 	e.tick()
+	r := e.latest()
+	switch a := r.Node("audit"); {
+	case a != nil && a.Status == store.NodeRunning:
+		e.out("audit", auditNone)
+		e.tick()
+	case a != nil && a.Status == store.NodeDone && r.Node("laws") == nil:
+		// The audit node needed no agent, because the model did not change. The next tick adds the laws node.
+		e.tick()
+	}
 }
 
 // modelDone is modelDoneWith for the model of the tests.
@@ -543,7 +556,7 @@ func TestHappyPath(t *testing.T) {
 	e.tick()
 	res := e.tick()
 
-	want := []string{"questions", "fact-r1-q1", "fact-r1-q2", "explore", "model", "laws", "proof-draft-keeps-row", "plan", "code-t1", "review", "commit-app"}
+	want := []string{"questions", "fact-r1-q1", "fact-r1-q2", "explore", "model", "audit", "laws", "proof-draft-keeps-row", "plan", "code-t1", "review", "commit-app"}
 	if got := e.ag.nodesStarted(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("agent starts = %v, want %v", got, want)
 	}
@@ -568,7 +581,7 @@ func TestHappyPath(t *testing.T) {
 func TestNoLawsGoesToPlan(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toReview()
-	want := []string{"questions", "explore", "model", "laws", "plan", "code-t1", "review"}
+	want := []string{"questions", "explore", "model", "audit", "laws", "plan", "code-t1", "review"}
 	if got := e.ag.nodesStarted(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("agent starts = %v, want %v", got, want)
 	}
@@ -1034,12 +1047,15 @@ func TestFollowupCommitTaskCoversTheWholeBranch(t *testing.T) {
 // TestProofTaskEndsWithOutputNote checks that the proof task ends with the note about result.md.
 func TestProofTaskEndsWithOutputNote(t *testing.T) {
 	e := newEnv(t, "auto")
-	text, err := buildProof(e.run, store.Node{ID: "proof-draft-keeps-row", Kind: store.KindProof, Law: "draft-keeps-row"})
+	text, err := buildProof(e.run, store.Node{ID: "proof-draft-keeps-row", Kind: store.KindProof, Law: "draft-keeps-row"}, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(strings.TrimRight(text, "\n"), proofOutputNote) {
 		t.Fatalf("proof task does not end with the output note:\n%s", text)
+	}
+	if want := "Time limit of one try: 5 minutes."; !strings.Contains(text, want) {
+		t.Fatalf("proof task lacks %q:\n%s", want, text)
 	}
 }
 

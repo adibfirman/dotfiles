@@ -88,19 +88,26 @@ type settingsView struct {
 	ModelsFile rules.ModelsFile `json:"modelsFile"`
 	// ModelRoles lists the rows of the models file in the order to show them: the agent roles, then the chat.
 	ModelRoles []string `json:"modelRoles"`
+	// Loops is every number of the loops file, by its name, with the default filled in.
+	Loops map[string]int `json:"loops"`
+	// LoopKeys lists the numbers of the loops file in the order to show them.
+	LoopKeys []string `json:"loopKeys"`
 	// Efforts lists the effort levels that a row can have.
 	Efforts []string      `json:"efforts"`
 	Test    string        `json:"test"`
 	Files   settingsFiles `json:"files"`
 }
 
-// settingsFiles are the paths of the config files: the config of the project, and the models file of the forge home.
+// settingsFiles are the paths of the config files: the config of the project, and the models file and the loops file
+// of the forge home.
 type settingsFiles struct {
 	Config string `json:"config"`
 	Models string `json:"models"`
+	Loops  string `json:"loops"`
 }
 
-// cmdSettings prints the explore default and the test command of a project, and the models of every run.
+// cmdSettings prints the explore default and the test command of a project, and the models and the loop limits of
+// every run.
 func cmdSettings(e Env, args []string, out io.Writer) error {
 	f, err := parseArgs(args, []string{"main"}, []string{"json"})
 	if err != nil {
@@ -122,16 +129,23 @@ func cmdSettings(e Env, args []string, out io.Writer) error {
 	if file.Roles == nil {
 		file.Roles = map[string]rules.ModelChoice{}
 	}
+	loops, err := rules.ReadLoops(e.Home)
+	if err != nil {
+		return refusef("%v", err)
+	}
 	v := settingsView{
 		Explore:    firstOf(cfg.Explore, "auto"),
 		Models:     models,
 		ModelsFile: file,
 		ModelRoles: rules.ModelRoles(),
+		Loops:      loops.Values(),
+		LoopKeys:   rules.LoopKeys(),
 		Efforts:    rules.Efforts(),
 		Test:       cfg.Test,
 		Files: settingsFiles{
 			Config: filepath.Join(main, ".forge", "config.json"),
 			Models: rules.ModelsPath(e.Home),
+			Loops:  rules.LoopsPath(e.Home),
 		},
 	}
 	if f.flag("json") {
@@ -144,6 +158,10 @@ func cmdSettings(e Env, args []string, out io.Writer) error {
 	fmt.Fprintf(out, "%s: %s\n", rules.DefaultRole, choiceText(file.Default))
 	for _, role := range v.ModelRoles {
 		fmt.Fprintf(out, "%s: %s\n", role, choiceText(file.For(role)))
+	}
+	fmt.Fprintf(out, "loops file: %s\n", v.Files.Loops)
+	for _, key := range v.LoopKeys {
+		fmt.Fprintf(out, "%s: %d\n", key, v.Loops[key])
 	}
 	return nil
 }

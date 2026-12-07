@@ -4,6 +4,9 @@
     "effort": "medium"
   },
   "roles": {
+    "audit": {
+      "model": "opus"
+    },
     "explore": {
       "model": "opus"
     },

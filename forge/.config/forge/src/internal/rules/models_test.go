@@ -49,8 +49,8 @@ func TestModelsListsEveryAgentRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 12 || got["questions"].Model != "opus" || got["fact"].Model != "sonnet" || got["coordinator"].Model != "sonnet" {
-		t.Errorf("Models = %+v, want the 12 agent roles, with questions on opus", got)
+	if len(got) != 13 || got["questions"].Model != "opus" || got["fact"].Model != "sonnet" || got["audit"].Model != "sonnet" || got["coordinator"].Model != "sonnet" {
+		t.Errorf("Models = %+v, want the 13 agent roles, with questions on opus and audit on the default", got)
 	}
 	if _, ok := got[ChatRole]; ok {
 		t.Errorf("Models has the chat, which is no agent role")

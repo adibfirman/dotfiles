@@ -50,7 +50,8 @@ func MapSource(source string) (kind, file string, line int) {
 
 // ParseModelMap reads the map of a model. It needs the sections Defs, States, and Left out. A line under Defs or
 // States is "- name | source". A line under Left out is "- name | source | reason". The section Values is optional.
-// It returns one problem for each missing section and for each bad line.
+// It returns one problem for each missing section and for each bad line. The source model under States is a problem
+// too, and that line stays in the map: only a def can be a helper of the model.
 func ParseModelMap(text string) (ModelMap, []string) {
 	var problems []string
 	read := func(title string, fields int) []MapLine {
@@ -70,9 +71,13 @@ func ParseModelMap(text string) (ModelMap, []string) {
 			if fields == 3 {
 				ml.Reason = strings.TrimSpace(parts[2])
 			}
-			if kind, _, _ := MapSource(ml.Source); ml.Name == "" || kind == "" || (fields == 3 && ml.Reason == "") {
+			kind, _, _ := MapSource(ml.Source)
+			if ml.Name == "" || kind == "" || (fields == 3 && ml.Reason == "") {
 				problems = append(problems, badMapLine(title, line, fields))
 				continue
+			}
+			if title == "States" && kind == "model" {
+				problems = append(problems, fmt.Sprintf("model.md: %s has the source model under States: a state or an event comes from the code (path:line) or from a rule (R<n>)", ml.Name))
 			}
 			out = append(out, ml)
 		}

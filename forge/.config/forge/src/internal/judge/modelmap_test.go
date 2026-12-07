@@ -135,3 +135,15 @@ func TestParseModelMapValues(t *testing.T) {
 		}
 	}
 }
+
+// TestAStateWithTheModelSourceIsRefused checks that the word model is a source only for a def: a state or an event
+// with that source is one problem, and the line stays in the map, so that the cover check reports nothing more.
+func TestAStateWithTheModelSourceIsRefused(t *testing.T) {
+	mm, problems := ParseModelMap("## Defs\n- step | model\n\n## States\n- Ev.ProfileEnd | model\n- Ev.Cancel | R2\n\n## Left out\n")
+	if len(problems) != 1 || !strings.Contains(problems[0], "model.md: Ev.ProfileEnd has the source model under States") {
+		t.Fatalf("problems = %v, want one problem for Ev.ProfileEnd", problems)
+	}
+	if len(mm.Defs) != 1 || len(mm.States) != 2 {
+		t.Fatalf("map = %+v, want 1 def and 2 states: the refused line stays in the map", mm)
+	}
+}

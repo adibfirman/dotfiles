@@ -54,7 +54,7 @@ func ValidModelName(name string) bool { return modelName.MatchString(name) }
 
 // agentRoles returns the roles of the forge agents. Each one has a model in the models file, its own or the default.
 func agentRoles() []string {
-	return []string{"questions", "fact", "explore", "model", "laws", "proof", "plan", "code", "fix", "review", "commit", "coordinator"}
+	return []string{"questions", "fact", "explore", "model", "audit", "laws", "proof", "plan", "code", "fix", "review", "commit", "coordinator"}
 }
 
 // ModelRoles returns the role names that the models file can have: the agent roles, then the chat.

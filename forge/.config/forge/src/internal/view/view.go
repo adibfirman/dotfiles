@@ -28,6 +28,8 @@ type Status struct {
 	Steps      []StepInfo  `json:"steps"`
 	Nodes      []NodeInfo  `json:"nodes"`
 	Edges      [][2]string `json:"edges"`
+	// Loops lists the loops of the round, always in the same order.
+	Loops []LoopInfo `json:"loops"`
 }
 
 // RunInfo names the run that a status belongs to.
@@ -72,8 +74,8 @@ type NodeInfo struct {
 
 // kindOrder is the order of the node kinds in the picture. Kinds not listed go last.
 var kindOrder = map[string]int{
-	"questions": 0, "fact": 1, "explore": 2, "model": 3, "laws": 4, "proof": 5, "plan": 6, "setup": 7, "code": 8,
-	"tests": 9, "review": 10, "commit": 11, "report": 12,
+	"questions": 0, "fact": 1, "explore": 2, "model": 3, "audit": 4, "laws": 5, "proof": 6, "plan": 7, "setup": 8, "code": 9,
+	"tests": 10, "review": 11, "commit": 12, "report": 13,
 }
 
 // factIDRe reads the round and the number of a fact node id, such as fact-r1-q3.
@@ -98,6 +100,7 @@ func Build(run store.Run, rounds []store.Round, pick int, notice string) Status 
 		Notice: notice,
 		Nodes:  []NodeInfo{},
 		Edges:  [][2]string{},
+		Loops:  []LoopInfo{},
 	}
 	i := pickIndex(numbers, pick)
 	if i < 0 {
@@ -113,6 +116,7 @@ func Build(run store.Run, rounds []store.Round, pick int, notice string) Status 
 	sortNodes(st.Nodes)
 	st.Steps = stepStatuses(st.Nodes, roundState{start: string(cur.Start), step: string(cur.Step), status: string(cur.Status)})
 	st.Edges = newEdges(st.Nodes, depsOf(cur.Nodes))
+	st.Loops = loopsOf(cur.Nodes)
 	return st
 }
 
@@ -554,6 +558,7 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 	}
 	questions, facts := group("questions"), group("fact")
 	explore, models, laws, proofs := group("explore"), group("model"), group("laws"), group("proof")
+	audits := group("audit")
 	plan, setup, code, tests := group("plan"), group("setup"), group("code"), group("tests")
 	reviews, commits, report := group("review"), group("commit"), group("report")
 	publishes := group("publish")
@@ -574,7 +579,13 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 	// A round from before the model node has no model node: its laws follow the explore node.
 	if len(models) > 0 {
 		pairs(explore, models)
-		pairs(models, laws)
+		// A round from before the audit node has no audit node: its laws follow the model node.
+		if len(audits) > 0 {
+			pairs(models, audits)
+			pairs(audits, laws)
+		} else {
+			pairs(models, laws)
+		}
 	} else {
 		pairs(explore, laws)
 	}
@@ -637,4 +648,48 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 		edges = [][2]string{}
 	}
 	return edges
+}
+
+// LoopInfo is one loop of a round: an arrow that goes back in the graph. From and To are node kinds. Count is how
+// many times the loop ran in the round. Limit is the number of loops.json for the key Name, or 0 for a loop with no
+// limit.
+type LoopInfo struct {
+	Name  string `json:"name"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Count int    `json:"count"`
+	Limit int    `json:"limit"`
+}
+
+// loopsOf returns the loops of a round, always in the same order and with no limit set. The fact loop counts the
+// newest fact round. The audit loop counts the passes of the audit node. The unverified loop counts the highest
+// number of one proof. The returns loop counts the laws that came back, over all proofs.
+func loopsOf(rnodes []store.Node) []LoopInfo {
+	facts, passes, unverified, returns := 0, 0, 0, 0
+	for _, n := range rnodes {
+		if k, _, ok := factKey(n.ID); ok && k > facts {
+			facts = k
+		}
+		if n.Kind == store.KindAudit {
+			passes = n.Passes
+		}
+		if n.Unverified > unverified {
+			unverified = n.Unverified
+		}
+		returns += n.Returns
+	}
+	return []LoopInfo{
+		{Name: "explore.factRounds", From: "explore", To: "fact", Count: facts},
+		{Name: "audit.rounds", From: "audit", To: "model", Count: passes},
+		{Name: "proof.unverifiedTries", From: "proof", To: "proof", Count: unverified},
+		{Name: "proof.returns", From: "proof", To: "model", Count: returns},
+	}
+}
+
+// SetLimits sets the limit of each loop from limits, by the name of the loop. The keys are the keys of loops.json.
+// A loop with no key keeps the limit 0.
+func (s *Status) SetLimits(limits map[string]int) {
+	for i := range s.Loops {
+		s.Loops[i].Limit = limits[s.Loops[i].Name]
+	}
 }

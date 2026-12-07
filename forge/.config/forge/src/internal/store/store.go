@@ -50,6 +50,8 @@ const (
 	KindExplore NodeKind = "explore"
 	// KindModel writes the shared model and its map.
 	KindModel NodeKind = "model"
+	// KindAudit reads the code and names the parts that the model lacks.
+	KindAudit NodeKind = "audit"
 	// KindLaws writes the laws.
 	KindLaws NodeKind = "laws"
 	// KindProof proves one law.
@@ -233,6 +235,8 @@ type Node struct {
 	Unverified int `json:"unverified,omitempty"`
 	// Returns counts how many times the law of a proof node came back with a counterexample or an untestable result in the round.
 	Returns int `json:"returns,omitempty"`
+	// Passes counts the passes of an audit node in the round that wrote their findings.
+	Passes int `json:"passes,omitempty"`
 	// Task is the plan task id, for example T1.
 	Task string `json:"task"`
 	// Repo is the repo name that the node works in.

@@ -71,7 +71,7 @@ func lawNoteProblems(run store.Run, slugs []string) ([]string, error) {
 	return problems, nil
 }
 
-// writeProposal writes laws/proposal.md from the laws, their notes, their Bend text, and the map of the model.
+// writeProposal writes laws/proposal.md from the laws, their notes, their Bend text, the map of the model, and the open findings of the audit.
 func writeProposal(run store.Run, laws []judge.Law, tests []judge.TestLine, states map[string]string) error {
 	var list []judge.ProposalLaw
 	for _, l := range laws {
@@ -91,7 +91,11 @@ func writeProposal(run store.Run, laws []judge.Law, tests []judge.TestLine, stat
 		return err
 	}
 	mm, _ := judge.ParseModelMap(mapText)
-	return writeText(ProposalPath(run), judge.Proposal(list, tests, mm))
+	audit, err := loadAudit(run)
+	if err != nil {
+		return err
+	}
+	return writeText(ProposalPath(run), judge.Proposal(list, tests, mm)+judge.AuditSection(audit.Findings))
 }
 
 // waitForApproval stops the round when a law is new or changed since the last approval of the user. It writes the

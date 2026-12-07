@@ -1,0 +1,44 @@
+package view
+
+import (
+	"reflect"
+	"testing"
+
+	"forge/internal/store"
+)
+
+// TestStatusCountsTheLoopsOfTheRound checks the count of each loop of a round, and that SetLimits fills the limit of
+// a loop from its key and leaves a loop with no key at 0.
+func TestStatusCountsTheLoopsOfTheRound(t *testing.T) {
+	audit := mkNode("audit", store.StepProve, store.KindAudit, store.NodeDone, 2)
+	audit.Passes = 2
+	first := mkNode("proof-a", store.StepProve, store.KindProof, store.NodeDone, 1)
+	first.Law, first.Unverified, first.Returns = "a", 1, 1
+	second := mkNode("proof-b", store.StepProve, store.KindProof, store.NodeDone, 1)
+	second.Law, second.Unverified, second.Returns = "b", 2, 2
+	round := store.Round{N: 1, Start: store.StepExplore, Step: store.StepProve, Status: store.RoundRunning, Nodes: []store.Node{
+		mkNode("fact-r1-q1", store.StepExplore, store.KindFact, store.NodeDone, 1),
+		mkNode("fact-r2-q3", store.StepExplore, store.KindFact, store.NodeDone, 1),
+		audit, first, second,
+	}}
+	st := Build(store.Run{ID: "x", Dir: t.TempDir()}, []store.Round{round}, 0, "")
+	st.SetLimits(map[string]int{"explore.factRounds": 3, "audit.rounds": 2, "proof.unverifiedTries": 4, "parallel": 9})
+	want := []LoopInfo{
+		{Name: "explore.factRounds", From: "explore", To: "fact", Count: 2, Limit: 3},
+		{Name: "audit.rounds", From: "audit", To: "model", Count: 2, Limit: 2},
+		{Name: "proof.unverifiedTries", From: "proof", To: "proof", Count: 2, Limit: 4},
+		{Name: "proof.returns", From: "proof", To: "model", Count: 3, Limit: 0},
+	}
+	if !reflect.DeepEqual(st.Loops, want) {
+		t.Fatalf("loops = %+v\nwant   %+v", st.Loops, want)
+	}
+}
+
+// TestStatusWithNoRoundHasAnEmptyLoopList checks that the loops of a run with no round are an empty list and not
+// null, so that a window can read the list with no check.
+func TestStatusWithNoRoundHasAnEmptyLoopList(t *testing.T) {
+	st := Build(store.Run{ID: "x", Dir: t.TempDir()}, nil, 0, "")
+	if st.Loops == nil || len(st.Loops) != 0 {
+		t.Fatalf("loops = %#v, want an empty list that is not nil", st.Loops)
+	}
+}

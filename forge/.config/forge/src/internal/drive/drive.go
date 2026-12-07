@@ -23,8 +23,6 @@ import (
 const (
 	// defaultTestTimeout bounds one test run when Deps.TestTimeout is zero.
 	defaultTestTimeout = 30 * time.Minute
-	// defaultMaxParallel bounds the parallel agent nodes (proofs, fact searches, code tasks) that run at once when Deps.MaxParallel is zero.
-	defaultMaxParallel = 4
 	// idleSleep is the pause after a tick that changed nothing.
 	idleSleep = 3 * time.Second
 	// errorSleep is the pause after a tick that failed.
@@ -81,7 +79,8 @@ type Deps struct {
 	PmOnPath bool
 	// TestTimeout bounds one test run.
 	TestTimeout time.Duration
-	// MaxParallel bounds the parallel agent nodes (proofs, fact searches, code tasks) that run at once.
+	// MaxParallel bounds the parallel agent nodes (proofs, fact searches, code tasks) that run at once. Zero takes
+	// the number of the loops file. Tests set it.
 	MaxParallel int
 	// Fetch makes the driver run git fetch when it adds a repo worktree.
 	Fetch bool
@@ -98,6 +97,8 @@ type Deps struct {
 	// idle holds when the current idle wait of each agent started. The key is the node try.
 	// A wait starts at the reminder, or at the first idle state after the agent worked again.
 	idle map[string]time.Time
+	// lastLoops holds the limits of the last good read of the loops file.
+	lastLoops *rules.LoopsFile
 }
 
 // TickResult says what one tick did.
@@ -139,7 +140,6 @@ func Defaults(home string) Deps {
 		AgentPath:   agentPath,
 		PmOnPath:    rules.OnPath("pm", agentPath),
 		TestTimeout: defaultTestTimeout,
-		MaxParallel: defaultMaxParallel,
 		Fetch:       true,
 	}
 }
@@ -176,12 +176,27 @@ func (d *Deps) sleep(t time.Duration) {
 	time.Sleep(t)
 }
 
-// parallel returns the proof limit, with the default for zero.
+// parallel returns the limit of the parallel agent nodes: Deps.MaxParallel, or the number of the loops file for zero.
 func (d *Deps) parallel() int {
 	if d.MaxParallel > 0 {
 		return d.MaxParallel
 	}
-	return defaultMaxParallel
+	return d.loops().Parallel
+}
+
+// loops returns the limits of the loops file of the forge home. The driver reads the file at each use, so a change
+// holds for a running round. A file that cannot be read keeps the limits of the last good read, and the default
+// limits before the first good read: a running round must not stop for a fault in the file.
+func (d *Deps) loops() rules.LoopsFile {
+	file, err := rules.ReadLoops(d.Home)
+	if err != nil {
+		if d.lastLoops != nil {
+			return *d.lastLoops
+		}
+		return rules.DefaultLoops()
+	}
+	d.lastLoops = &file
+	return file
 }
 
 // timeout returns the test limit, with the default for zero.
@@ -350,6 +365,10 @@ func tickRound(run *store.Run, d *Deps, r *store.Round) (TickResult, error) {
 // sleeps when a tick changed nothing, and stops the round when one error repeats too often.
 // It prints the live log header before the first tick, and the end line when it ends.
 func Loop(run store.Run, d *Deps) (err error) {
+	// A loops file with a fault stops the driver before the first tick, so the user sees the fault at once.
+	if _, err := rules.ReadLoops(d.Home); err != nil {
+		return err
+	}
 	unlock, err := store.Lock(run)
 	if err != nil {
 		return err

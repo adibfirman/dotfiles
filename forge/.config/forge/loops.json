@@ -1,0 +1,16 @@
+{
+  "explore": {
+    "factRounds": 2
+  },
+  "audit": {
+    "rounds": 2
+  },
+  "proof": {
+    "unverifiedTries": 2,
+    "timeLimitMinutes": 8
+  },
+  "coordinator": {
+    "sendBacks": 2
+  },
+  "parallel": 4
+}

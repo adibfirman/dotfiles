@@ -13,11 +13,14 @@ import (
 	"forge/internal/store"
 )
 
-// resultRetryLimit is how many coordinator retries one cause gets in a round.
-const resultRetryLimit = 2
-
 // resultRetryTooMany ends the stop reason of a cause that the coordinator already sent back the limit of times.
-const resultRetryTooMany = "the coordinator already sent it back 2 times"
+// The limit is coordinator.sendBacks of the loops file.
+func resultRetryTooMany(limit int) string {
+	if limit == 1 {
+		return "the coordinator already sent it back 1 time"
+	}
+	return fmt.Sprintf("the coordinator already sent it back %d times", limit)
+}
 
 // Causes of a stop that comes from a result. Each cause has its own retry count in a round.
 const (
@@ -77,7 +80,7 @@ func saveResultRetries(run store.Run, n int, counts map[string]resultCause) erro
 // stopFromResult handles a stop that a result of node id causes. The program does not stop at once:
 // it asks the coordinator first. A retry sends the node back with the hint. A stop, or an answer that cannot
 // be used, stops the round with the program's reason, and the coordinator's reason after it when it gave one.
-// A cause that the coordinator already sent back 2 times stops the round without a question.
+// A cause that the coordinator already sent back the limit of times stops the round without a question.
 func stopFromResult(run *store.Run, d *Deps, r *store.Round, id, cause, reason string) error {
 	return stopFromResultWith(run, d, r, id, cause, reason, func(hint string) error {
 		return sendBackWithHint(run, d, r, id, reason, hint)
@@ -91,8 +94,8 @@ func stopFromResultWith(run *store.Run, d *Deps, r *store.Round, id, cause, reas
 		return err
 	}
 	entry := counts[cause]
-	if entry.Retries >= resultRetryLimit {
-		return stopRound(run, d, r, reason+": "+resultRetryTooMany)
+	if limit := d.loops().Coordinator.SendBacks; entry.Retries >= limit {
+		return stopRound(run, d, r, reason+": "+resultRetryTooMany(limit))
 	}
 	node := r.Node(id)
 	outText, err := readOptional(outputOf(*run, r.N, *node))

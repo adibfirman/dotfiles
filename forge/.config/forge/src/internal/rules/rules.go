@@ -366,6 +366,7 @@ func StateDenies(runDir, main string) []string {
 		filepath.Join(run, "laws", "proved.json"),
 		filepath.Join(run, "laws", "approved.json"),
 		filepath.Join(run, "laws", "proposal.md"),
+		filepath.Join(run, "laws", "audit.json"),
 		// The answers of the user to the questions of mode me: only the chat of the run writes them.
 		filepath.Join(run, "explore", "answers.md"),
 		filepath.Join(run, "followups.jsonl"),
@@ -454,7 +455,7 @@ func MCPRole(role string) bool {
 // Such a role gets the rules of its prompt from roles/_bare.md and roles/<role>.md only.
 func BareRole(role string) bool {
 	switch role {
-	case "model", "laws", "proof", "commit":
+	case "model", "audit", "laws", "proof", "commit":
 		return true
 	}
 	return false

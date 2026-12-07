@@ -44,8 +44,11 @@ func TestModelNodeRunsBetweenExploreAndLaws(t *testing.T) {
 		t.Fatalf("model status = %s, want done", e.node("model").Status)
 	}
 	laws := e.node("laws")
-	if laws.Status != store.NodeRunning || !contains(laws.Deps, "model") {
-		t.Fatalf("laws status = %s, deps = %v, want running with the dep model", laws.Status, laws.Deps)
+	if laws.Status != store.NodeRunning || !contains(laws.Deps, "audit") {
+		t.Fatalf("laws status = %s, deps = %v, want running with the dep audit", laws.Status, laws.Deps)
+	}
+	if role := e.lastStart("model").Role; role != "model" {
+		t.Fatalf("the model node started with the role %q, want model", role)
 	}
 	if task := e.lastStart("model").Task; !strings.Contains(task, "# Task: write the model") || !strings.Contains(task, "Map to write: ") {
 		t.Fatalf("the model task lacks its header or the map path:\n%s", task)
@@ -78,12 +81,14 @@ func TestModelCheckRefuses(t *testing.T) {
 		{"a rule of the spec as the source", testModel, "## Defs\n- draft_keeps | R1\n\n## States\n\n## Left out\n", ""},
 		{"no map", testModel, "", "laws/model.md is missing"},
 		{"@unsafe in the model", "@unsafe\n" + testModel, testModelMap, "@unsafe"},
-		{"a float in the model", testModel + "\ntype Order is Data:\n  O{total: F32}\n", "## Defs\n- draft_keeps | model\n\n## States\n- Order.O | model\n\n## Left out\n", "F32"},
+		{"a float in the model", testModel + "\ntype Order is Data:\n  O{total: F32}\n", "## Defs\n- draft_keeps | model\n\n## States\n- Order.O | R1\n\n## Left out\n", "F32"},
 		{"a def with no map line", testModel + "\ndef extra(s) -> Bool:\n  s.row == 3\n", testModelMap, "no line under Defs for the def extra"},
 		{"a state with no map line", testModel + "\ntype Status is Data:\n  Pending{}\n", testModelMap, "no line under States for the state Status.Pending"},
 		{"a file that is not there", testModel, "## Defs\n- draft_keeps | nofile.go:3\n\n## States\n\n## Left out\n", "model.md: draft_keeps names nofile.go"},
 		{"a line past the end of the file", testModel, "## Defs\n- draft_keeps | README.md:9\n\n## States\n\n## Left out\n", "README.md:9, and that file has only 1 lines"},
 		{"a rule that the spec does not have", testModel, "## Defs\n- draft_keeps | R99\n\n## States\n\n## Left out\n", "names R99, and SPEC.md has no such rule"},
+		{"a state with the model source", testModel + "\ntype Status is Data:\n  Pending{}\n", "## Defs\n- draft_keeps | model\n\n## States\n- Status.Pending | model\n\n## Left out\n", "model.md: Status.Pending has the source model under States"},
+		{"a state with a rule as the source", testModel + "\ntype Status is Data:\n  Pending{}\n", "## Defs\n- draft_keeps | model\n\n## States\n- Status.Pending | R1\n\n## Left out\n", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
