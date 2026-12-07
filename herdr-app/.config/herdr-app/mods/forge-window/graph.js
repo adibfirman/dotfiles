@@ -208,3 +208,151 @@ export function layoutGraph(status, opts = {}) {
   const metrics = { padX: o.padX, padY: o.padY, titleLineH: o.titleLineH, titleGap: o.titleGap, statusH: o.statusH };
   return { width, height, areas, boxes, edges, metrics };
 }
+
+// The kinds of the state machine, in order: the node kind of forge status, its step, and its plain name.
+export const MACHINE_KINDS = [
+  { kind: "questions", step: "explore", name: "Questions" },
+  { kind: "fact", step: "explore", name: "Facts" },
+  { kind: "explore", step: "explore", name: "Spec" },
+  { kind: "model", step: "prove", name: "Model" },
+  { kind: "audit", step: "prove", name: "Audit" },
+  { kind: "laws", step: "prove", name: "Laws" },
+  { kind: "proof", step: "prove", name: "Proofs" },
+  { kind: "plan", step: "plan", name: "Plan" },
+  { kind: "setup", step: "execute", name: "Setup" },
+  { kind: "code", step: "execute", name: "Code" },
+  { kind: "tests", step: "execute", name: "Tests" },
+  { kind: "review", step: "execute", name: "Review" },
+  { kind: "commit", step: "execute", name: "Commits" },
+  { kind: "report", step: "execute", name: "Report" },
+  { kind: "publish", step: "execute", name: "Publish" },
+];
+
+/** The plain name of a node kind, or the kind itself when the machine does not know it. */
+export const kindName = (kind) => MACHINE_KINDS.find((k) => k.kind === kind)?.name ?? String(kind ?? "");
+
+/** The status of the nodes of one kind: running, failed, stopped, or waiting when a node has it, else done. "none" for no node. */
+export function groupStatus(nodes) {
+  if (!nodes.length) return "none";
+  for (const s of ["running", "failed", "stopped", "waiting"]) {
+    if (nodes.some((n) => (n.status || "waiting") === s)) return s;
+  }
+  return "done";
+}
+
+/** The note of a kind box: the note of its one node, or how many of its nodes are done. */
+export function groupNote(nodes) {
+  if (!nodes.length) return "";
+  if (nodes.length === 1) return String(nodes[0].note ?? "").trim();
+  return `${nodes.filter((n) => n.status === "done").length} of ${nodes.length} done`;
+}
+
+/** The text under the name of a kind box. A kind with no node in the round says so. */
+export function machineSubLine(box) {
+  return box.status === "none" ? "not in this round" : subLine(box);
+}
+
+const LOOP_WORD = {
+  "explore.factRounds": "fact round",
+  "audit.rounds": "audit",
+  "proof.unverifiedTries": "unverified",
+  "proof.returns": "law came back",
+};
+
+/** The text of a loop arrow: its plain name, its count, and its limit when it has one. */
+export function loopLabel(loop) {
+  const word = LOOP_WORD[loop?.name] ?? String(loop?.name ?? "");
+  const count = Number(loop?.count) || 0;
+  const limit = Number(loop?.limit) || 0;
+  return limit > 0 ? `${word}: ${count} of ${limit}` : `${word}: ${count} ${count === 1 ? "time" : "times"}`;
+}
+
+// Where a loop arrow ends on its target box, as a part of the box height. A later arrow to the same box ends higher,
+// so that it does not cross the arrow before it.
+const LOOP_END = [0.5, 0.25, 0.1];
+
+/**
+ * The state machine of a round: the 4 areas, one box for each node kind (also a kind with no node), the arrows to the
+ * next kind, and one arrow that goes back for each loop of `status.loops`. A kind that the machine does not know gets
+ * a box at the end of its area. A box has `nodes`: the ids of its nodes. A loop arrow runs in its own lane at the
+ * right of its area, and `labels` has its text at the right of the lanes. The result has the shape of layoutGraph,
+ * plus `labels`.
+ */
+export function layoutMachine(status, opts = {}) {
+  const o = { ...GRAPH_DEFAULTS, areaGap: 230, loopLane: 16, ...opts };
+  const nodes = Array.isArray(status?.nodes) ? status.nodes : [];
+  const steps = Array.isArray(status?.steps) ? status.steps : [];
+  const loops = Array.isArray(status?.loops) ? status.loops : [];
+  const kinds = [...MACHINE_KINDS];
+  for (const n of nodes) {
+    if (n.kind && AREAS.includes(n.step) && !kinds.some((k) => k.kind === n.kind)) kinds.push({ kind: n.kind, step: n.step, name: String(n.kind) });
+  }
+  const areas = AREAS.map((name, i) => ({
+    name,
+    status: steps.find((s) => s.name === name)?.status ?? "waiting",
+    x: o.pad + i * (o.w + o.areaGap),
+    y: o.pad,
+    w: o.w,
+    h: o.headH,
+  }));
+  const boxes = [];
+  const byKind = new Map();
+  const edges = [];
+  let last = null;
+  let lastArea = null;
+  for (const area of areas) {
+    let y = area.y + o.headH;
+    let prev = null;
+    for (const k of kinds.filter((x) => x.step === area.name)) {
+      const own = nodes.filter((n) => n.kind === k.kind);
+      const box = {
+        id: k.kind, kind: k.kind, x: area.x, y, w: o.w, h: boxHeight(1, o), titleLines: 1,
+        title: own.length > 1 ? `${k.name} (${own.length})` : k.name,
+        status: groupStatus(own), note: groupNote(own), nodes: own.map((n) => n.id),
+      };
+      boxes.push(box);
+      byKind.set(k.kind, box);
+      if (prev) edges.push({ from: prev.id, to: box.id, ...route(prev, box, true, true, o) });
+      else if (last) {
+        // The arrow to the next step runs between the heads of the two areas, above every box and every loop lane.
+        const hy = area.y + o.headH / 2;
+        edges.push({ from: last.id, to: box.id, step: true, curve: false, points: [{ x: lastArea.x + lastArea.w, y: hy }, { x: area.x, y: hy }] });
+      }
+      prev = box;
+      y += box.h + o.gap;
+    }
+    if (prev) {
+      area.h = y - o.gap - area.y;
+      last = prev;
+      lastArea = area;
+    }
+  }
+  const labels = [];
+  const laneOf = new Map();
+  const endsAt = new Map();
+  const perArea = new Map();
+  for (const l of loops) {
+    const a = byKind.get(l?.from);
+    if (a && byKind.get(l?.to)) perArea.set(a.x, (perArea.get(a.x) ?? 0) + 1);
+  }
+  for (const l of loops) {
+    const a = byKind.get(l?.from);
+    const b = byKind.get(l?.to);
+    if (!a || !b) continue;
+    const n = laneOf.get(a.x) ?? 0;
+    laneOf.set(a.x, n + 1);
+    const lane = a.x + a.w + o.loopLane * (n + 1);
+    const right = a.x + a.w;
+    const self = a === b;
+    const k = endsAt.get(b.id) ?? 0;
+    if (!self) endsAt.set(b.id, k + 1);
+    const sy = a.y + a.h * (self ? 0.45 : 0.7);
+    const ey = self ? a.y + a.h * 0.2 : b.y + b.h * LOOP_END[Math.min(k, LOOP_END.length - 1)];
+    edges.push({ from: a.id, to: b.id, loop: l.name, curve: false, points: [{ x: right, y: sy }, { x: lane, y: sy }, { x: lane, y: ey }, { x: b.x + b.w, y: ey }] });
+    labels.push({ loop: l.name, text: loopLabel(l), x: a.x + a.w + o.loopLane * (perArea.get(a.x) ?? 1) + 8, y: (sy + ey) / 2 - o.statusH / 2 });
+  }
+  const width = areas[areas.length - 1].x + o.w + o.pad;
+  const height = Math.max(...areas.map((a) => a.y + a.h)) + o.pad;
+  const metrics = { padX: o.padX, padY: o.padY, titleLineH: o.titleLineH, titleGap: o.titleGap, statusH: o.statusH };
+  return { width, height, areas, boxes, edges, labels, metrics };
+}

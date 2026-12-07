@@ -75,3 +75,28 @@ export function modelText(choice) {
   if (!model && !effort) return "not set";
   return effort ? `${model || "default"} · effort ${effort}` : model;
 }
+
+/** The lowest and the highest number that forge accepts for a loop limit. */
+export const LOOP_MIN = 1;
+export const LOOP_MAX = 1000;
+
+/** The loop rows of the dialog, in the order of loopKeys: { key, value } with the number that the loops file has. */
+export function loopRowsOf(settings) {
+  const values = settings?.loops ?? {};
+  return (settings?.loopKeys ?? []).map((key) => ({ key, value: Number(values[key]) || 0 }));
+}
+
+/** The value of a loop row after a click on minus (by = -1) or plus (by = 1), inside the limits of forge. */
+export function stepLoop(value, by) {
+  return Math.max(LOOP_MIN, Math.min(LOOP_MAX, (Number(value) || 0) + by));
+}
+
+/** The loop rows whose number differs from the loaded one. */
+export function changedLoops(loaded, edited) {
+  return edited.filter((row) => loaded.find((r) => r.key === row.key)?.value !== row.value);
+}
+
+/** The arguments of `forge loops set` for one loop row. */
+export function loopArgs(row) {
+  return ["loops", "set", row.key, String(row.value)];
+}

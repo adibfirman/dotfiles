@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MODEL_CHOICES, rowsOf, optionsOf, nextOption, cellText, changedRows, setArgs, modelText } from "../model.js";
+import { MODEL_CHOICES, rowsOf, optionsOf, nextOption, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, loopRowsOf, stepLoop, changedLoops, loopArgs } from "../model.js";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const settings = () => ({
@@ -81,4 +81,30 @@ test("modelText: the model and the effort of a role on one line", () => {
   assert.equal(modelText({ effort: "low" }), "default · effort low");
   assert.equal(modelText({}), "not set");
   assert.equal(modelText("sonnet"), "sonnet");
+});
+
+test("loopRowsOf: one row for each key of loopKeys, in that order, with the number of the loops file", () => {
+  const s = { loopKeys: ["explore.factRounds", "audit.rounds", "parallel"], loops: { parallel: 4, "audit.rounds": 2, "explore.factRounds": 3, other: 9 } };
+  assert.deepEqual(loopRowsOf(s), [
+    { key: "explore.factRounds", value: 3 },
+    { key: "audit.rounds", value: 2 },
+    { key: "parallel", value: 4 },
+  ]);
+  assert.deepEqual(loopRowsOf({}), []);
+  assert.deepEqual(loopRowsOf(null), []);
+});
+
+test("stepLoop: one up or one down, and never outside the limits of forge", () => {
+  assert.equal(stepLoop(2, 1), 3);
+  assert.equal(stepLoop(2, -1), 1);
+  assert.equal(stepLoop(LOOP_MIN, -1), LOOP_MIN);
+  assert.equal(stepLoop(LOOP_MAX, 1), LOOP_MAX);
+});
+
+test("changedLoops and loopArgs: only a row with a new number is written, as forge loops set", () => {
+  const loaded = [{ key: "audit.rounds", value: 2 }, { key: "parallel", value: 4 }];
+  const edited = [{ key: "audit.rounds", value: 3 }, { key: "parallel", value: 4 }];
+  assert.deepEqual(changedLoops(loaded, edited), [{ key: "audit.rounds", value: 3 }]);
+  assert.deepEqual(changedLoops(loaded, loaded), []);
+  assert.deepEqual(loopArgs({ key: "audit.rounds", value: 3 }), ["loops", "set", "audit.rounds", "3"]);
 });

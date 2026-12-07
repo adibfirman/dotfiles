@@ -5,7 +5,7 @@
 //             (graph, Prs or Refs). A tab click switches the nested view in place and opens no window. The first tab
 //             comes from the layout prop tab. The bar and graph keep the last status in shared "forge.status", so a
 //             reopened window shows it at once. The chat state lives in shared "forge.chat".
-//   "graph":  the graph of the shown round (graph.js). A click on a running box opens its terminal in its own window. Its top left has
+//   "graph":  the state machine of the shown round (graph.js): one box for each node kind, and each loop as an arrow that goes back. A click on a box with more than one node lists its nodes. A click on a running box opens its terminal in its own window. Its top left has
 //             the round button ("Round n of total"): a click opens the rounds, newest first. A click on a row writes
 //             round in shared "forge.window". The shown round has a mark.
 //   "agent":  the chat area, when the run has no live chat terminal (forge-runs shows the terminal instead): a centered
@@ -19,7 +19,7 @@
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Popover, TextView, TextareaState, Textarea } from "gpui-base";
 import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
-import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutGraph, subLine, statusWords, cap, fenced, hardBreaks, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
+import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutMachine, machineSubLine, kindName, subLine, statusWords, cap, fenced, hardBreaks, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
 // Copies of ../prs and ../forge-refs: Herdr loads no file outside the mod folder. Edit the source, then copy (test/copies.test.mjs).
 import Prs from "./prs/main.js";
 import { busyLive } from "./prs/model.js";
@@ -466,12 +466,14 @@ export default class ForgeWindow extends View {
         .trigger(trigger).content(menu));
   }
 
-  // The graph of the shown round: 4 areas, the boxes, the edges, zoom and pan.
+  // The state machine of the shown round: 4 areas, one box for each node kind, the arrows to the next kind, one arrow
+  // that goes back for each loop with its count and its limit, zoom and pan. A click on a box with more than one node
+  // opens the list of its nodes (kindPanel).
   graph(t, p) {
     const st = this.st;
     if (!st) return this.note(t, this.error ?? "Loading…");
     if (this.layFor !== st) {
-      this.lay = layoutGraph(st);
+      this.lay = layoutMachine(st);
       this.layFor = st;
     }
     const L = this.lay;
@@ -503,6 +505,10 @@ export default class ForgeWindow extends View {
     }
     const layer = (path, color) => div().absolute().left(0).top(0).w(W).h(H).child(window.paint_path(path.build(), color));
     const els = [layer(lines, alpha(t.muted, 0.75)), layer(arrows, alpha(t.muted, 0.9))];
+    // The text of each loop arrow: its name, its count, and its limit.
+    for (const l of L.labels ?? []) {
+      els.push(div().absolute().left(X(l.x)).top(Y(l.y)).h(L.metrics.statusH * z).text_size(10.5 * z).text_color(t.muted).child(l.text));
+    }
 
     // The 4 areas: a frame, the step name in capitals, and the step status.
     for (const a of L.areas) {
@@ -512,27 +518,35 @@ export default class ForgeWindow extends View {
         .child(div().text_color(statusColor(t, a.status)).child(capWord(a.status))));
     }
 
-    // The boxes: the title (at most 2 lines), then the status word and the note. A running box opens its terminal in its own window.
+    // The boxes: the name of the kind, then the status word and the note. A box with one node acts as that node: a
+    // running node opens its terminal in its own window, and a finished node with an output file opens that file. A
+    // box with more than one node opens the list of its nodes. Boxes of an old run do not open a file.
     for (const b of L.boxes) {
-      const n = (st.nodes ?? []).find((x) => x.id === b.id);
+      const members = (st.nodes ?? []).filter((x) => b.nodes.includes(x.id));
+      const n = members.length === 1 ? members[0] : null;
+      const many = members.length > 1;
       const focus = n?.status === "running" && Boolean(n?.terminal);
-      // A finished box (done, failed, stopped) with an output file opens that file. Boxes of an old run do not open.
       const finished = opensOutput(n, st.run);
       const color = statusColor(t, b.status);
-      // The box height comes from the layout (title lines, status line); each line here has the same height as in layoutGraph. The border sits inside the box height, so the padding gives up the border width.
+      // The box height comes from the layout (title lines, status line); each line here has the same height as in the layout. The border sits inside the box height, so the padding gives up the border width.
       const M = L.metrics;
       els.push(v_flex().id(`fw-box-${key}-${b.id}`).absolute().left(X(b.x)).top(Y(b.y)).w(b.w * z).h(b.h * z).justify_center()
         .px(M.padX * z).py(boxPadY(M, boxBorder(b.status)) * z).gap(M.titleGap * z).rounded(8 * z).bg(t.background).border(boxBorder(b.status)).border_color(color)
-        .when(focus || finished, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
+        .when(focus || finished || many, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => {
             if (this.dragged) return;
-            if (focus) run("terminal.peek", { terminal: n.terminal });
+            if (many) {
+              // The open list belongs to one shown round (key): on another round it is closed.
+              const open = this.kindOpen?.key === key && this.kindOpen.kind === b.id;
+              this.kindOpen = open ? null : { key, kind: b.id };
+              cx.notify();
+            } else if (focus) run("terminal.peek", { terminal: n.terminal });
             else this.openOutput(n);
           }))
         // The title is one child that holds all its lines, so the box has one gap (titleGap) between title and status, as boxHeight counts.
         .child(v_flex().flex_none().min_w(0).h(b.titleLines * M.titleLineH * z)
-          .children(b.title.split("\n").map((line) => div().h(M.titleLineH * z).min_w(0).truncate().text_size(12.5 * z).font_semibold().text_color(t.foreground).child(line))))
-        .child(div().h(M.statusH * z).min_w(0).truncate().text_size(10.5 * z).text_color(color).child(subLine(b))));
+          .children(b.title.split("\n").map((line) => div().h(M.titleLineH * z).min_w(0).truncate().text_size(12.5 * z).font_semibold().text_color(b.status === "none" ? t.dim : t.foreground).child(line))))
+        .child(div().h(M.statusH * z).min_w(0).truncate().text_size(10.5 * z).text_color(b.status === "none" ? t.dim : color).child(machineSubLine(b))));
     }
 
     // The zoom control, at the bottom right.
@@ -576,12 +590,44 @@ export default class ForgeWindow extends View {
       .on_hover((h) => { if (!h) this.drag = null; })
       .children(els);
 
+    const panel = this.kindPanel(t, st, key);
     const oldNote = st.run?.old === true ? "This run is from the earlier forge. It is read-only." : null;
     return v_flex().id("fw-graph").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .when(Boolean(oldNote), (e) => e.child(div().id("fw-old-note").flex_none().px(12).py(6).text_size(11.5).text_color(t.blocked).child(oldNote)))
       // The round button sits beside the canvas, not in it: the canvas clips and pans its children, and the old view menu was beside the graph too.
-      .child(v_flex().id("fw-body").flex_1().min_h(0).relative().child(canvas).child(this.roundsButton(t, p)));
+      .child(v_flex().id("fw-body").flex_1().min_h(0).relative().child(canvas).child(this.roundsButton(t, p))
+        .when(Boolean(panel), (e) => e.child(panel)));
+  }
+
+  // The nodes of the kind box that the user opened, as a list at the right of the graph. A row acts as a box of a
+  // single node: a running node opens its terminal in its own window, and a finished node with an output file opens
+  // that file. null when no box is open in the shown round (key), or when the kind has fewer than 2 nodes in the shown round.
+  kindPanel(t, st, key) {
+    const kind = this.kindOpen?.key === key ? this.kindOpen.kind : null;
+    const members = kind ? (st.nodes ?? []).filter((n) => n.kind === kind) : [];
+    if (members.length < 2) return null;
+    const rows = members.map((n) => {
+      const focus = n.status === "running" && Boolean(n.terminal);
+      const finished = opensOutput(n, st.run);
+      const color = statusColor(t, n.status);
+      return v_flex().id(`fw-kind-row-${n.id}`).flex_none().gap(2).px(8).py(6).rounded(6).bg(t.background).border(boxBorder(n.status)).border_color(color)
+        .when(focus || finished, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click(() => {
+            if (focus) run("terminal.peek", { terminal: n.terminal });
+            else this.openOutput(n);
+          }))
+        .child(div().min_w(0).text_size(12.5).font_semibold().text_color(t.foreground).child(n.title || n.id))
+        .child(div().min_w(0).truncate().text_size(10.5).text_color(color).child(subLine({ status: n.status || "waiting", note: String(n.note ?? "").trim() })));
+    });
+    return v_flex().id("fw-kind-panel").absolute().right(10).top(10).bottom(44).w(320).p(8).gap(6).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_md()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(h_flex().flex_none().items_center().gap(6)
+        .child(div().flex_1().min_w(0).truncate().font_semibold().text_size(12.5).child(`${kindName(kind)} (${members.length})`))
+        .child(div().id("fw-kind-close").flex_none().w(22).h(22).flex().items_center().justify_center().rounded(5).text_color(t.muted).cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close the list")
+          .on_click((_e, cx) => { this.kindOpen = null; cx.notify(); }).child(ico("x", 12))))
+      .child(v_flex().id("fw-kind-rows").flex_1().min_h(0).overflow_y_scrollbar().gap(6).children(rows));
   }
 
   // A point in the canvas, in layout px (pointer positions arrive in real px).
