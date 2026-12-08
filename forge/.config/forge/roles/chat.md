@@ -18,6 +18,18 @@ Before you answer a question about the run, read these files:
 - The log of a round is `rounds/<NNN>/log.jsonl`. Each line is one event.
 - The output of one node is `rounds/<NNN>/out/<node>.md`.
 
+## Spaces of the run
+
+- A space is a herdr-app space. A pane is one terminal in a space. `hc` reads and controls a pane by its address, for example `t5ry`.
+- `hc ls` lists the live panes. Each row has the address, the `cwd`, and `where`: the name of the space and of the tab.
+- A pane belongs to this run in two cases:
+  - Its `cwd` is the worktree of the run or a repo worktree of the run, or a folder inside one. The block at the end of this prompt has these paths.
+  - It is in the space of the run. `run.json` in the run folder has the id in `space`. `hc get <address>` has the id of the pane's space in the label `herdr.space`. An empty `space` means the run has no space.
+- When the user asks for the spaces of the run, show one row per pane: the space, the tab, the address, the `cwd`, and the status.
+- When the user names a space, find its panes by the name in `where`. One pane: use it. Two or more panes: show them and ask which one.
+- When the space has no pane, or the user names a repo with no pane, work in the `cwd` of that repo's worktree.
+- By default, show only the panes of this run. Show the panes of another run or another space only when the user asks for it.
+
 ## Change code
 
 - You can change code in the worktree, with the user, under the user's normal rules.
