@@ -349,8 +349,8 @@ export default class Prs extends View {
 
   stepIcon(t, status) {
     const c = status === "done" || status === "passed" ? t.done : status === "failed" ? t.blocked : status === "running" ? t.working : t.dim;
-    const ch = status === "done" || status === "passed" ? "check" : status === "failed" ? "x" : status === "running" ? "loader-circle" : "circle";
-    return div().w(18).h(18).flex_none().flex().items_center().justify_center().rounded_full().bg(alpha(c, 0.18)).text_color(c).child(ico(ch, 11));
+    const ch = status === "done" || status === "passed" ? "circle-check" : status === "failed" ? "circle-x" : status === "running" ? "spinner" : status === "skipped" ? "circle-slash" : "circle";
+    return div().w(18).h(18).flex_none().flex().items_center().justify_center().text_color(c).child(ico(ch, 14).when(status === "running", (e) => e.spin(900)));
   }
 
   // A dim button is off: half faded, and it takes no click.
@@ -414,7 +414,7 @@ export default class Prs extends View {
     const icon = stateIcon(pr);
     const meta = metaLine(pr, many);
     const ci = pr.ci.total ? `${pr.ci.passed}/${pr.ci.total}` : "";
-    const ciIcon = pr.ci.status === "failed" ? "x" : pr.ci.status === "running" ? "loader-circle" : "check";
+    const ciIcon = pr.ci.status === "failed" ? "circle-x" : pr.ci.status === "running" ? "spinner" : "circle-check";
     const ciColor = pr.ci.status === "failed" ? t.blocked : pr.ci.status === "running" ? t.working : t.done;
     return line
       .child(div().w(16).h(18).flex_none().flex().items_center().text_color(this.color(t, icon.kind)).tooltip(icon.label).child(ico(icon.icon, 14)))
@@ -427,7 +427,7 @@ export default class Prs extends View {
           .when(Boolean(meta.branch), (e) => e.child(div().flex_none().child("·")).child(div().max_w(260).min_w(0).truncate().tooltip(meta.branch).child(meta.branch)))
           .child(div().flex_none().child("·"))
           .child(div().min_w(0).truncate().child(meta.tail))
-          .when(Boolean(ci), (e) => e.child(h_flex().flex_none().gap(3).items_center().text_color(ciColor).child("·").child(ico(ciIcon, 11)).child(ci)))))
+          .when(Boolean(ci), (e) => e.child(h_flex().flex_none().gap(3).items_center().text_color(ciColor).child("·").child(ico(ciIcon, 12).when(pr.ci.status === "running", (e) => e.spin(900))).child(ci)))))
       .when(pr.comments > 0, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.muted).child(ico("message-square", 12)).child(String(pr.comments))));
   }
 

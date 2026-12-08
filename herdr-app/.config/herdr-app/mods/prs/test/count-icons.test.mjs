@@ -57,3 +57,26 @@ test("R79 other icons stay", () => {
     assert.ok(main.includes(part), `main.js contains ${part}`);
   }
 });
+
+test("check row icons: one full circle icon per state, and the running icon turns", () => {
+  const names = lineWith("const ch =", "status ===");
+  for (const part of ['"circle-check"', '"circle-x"', '"spinner"', 'status === "skipped" ? "circle-slash" : "circle"']) {
+    assert.ok(names.includes(part), `stepIcon names contain ${part}`);
+  }
+  const draw = lineWith("ico(ch, 14)");
+  assert.ok(draw.includes('.when(status === "running", (e) => e.spin(900))'));
+  assert.ok(!draw.includes("rounded_full"));
+  const ci = lineWith("const ciIcon =");
+  for (const part of ['"circle-x"', '"spinner"', '"circle-check"']) {
+    assert.ok(ci.includes(part), `ciIcon names contain ${part}`);
+  }
+  assert.ok(lineWith("ico(ciIcon, 12)").includes('.when(pr.ci.status === "running", (e) => e.spin(900))'));
+});
+
+test("circle-slash.svg holds the circle-slash shape and the shared svg attributes", () => {
+  const slash = read("../../omarchy-chrome/circle-slash.svg");
+  for (const part of ["lucide-circle-slash", 'r="10"', 'x1="9" x2="15" y1="15" y2="9"']) {
+    assert.ok(slash.includes(part), `circle-slash.svg contains ${part}`);
+  }
+  assert.equal(svgAttrs(slash), svgAttrs(pullRequest));
+});
