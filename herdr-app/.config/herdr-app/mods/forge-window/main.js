@@ -5,7 +5,7 @@
 //             (graph, Prs or Refs). A tab click switches the nested view in place and opens no window. The first tab
 //             comes from the layout prop tab. The bar and graph keep the last status in shared "forge.status", so a
 //             reopened window shows it at once. The chat state lives in shared "forge.chat".
-//   "graph":  the state machine of the shown round (graph.js): one box for each node kind, and each loop as an arrow that goes back. A click on a box with more than one node lists its nodes. A click on a running box opens its terminal in its own window. Its top left has
+//   "graph":  the state machine of the shown round (graph.js): one box for each node kind, and each loop as an arrow that goes back. A click on a box with more than one node lists its nodes. A click on a running box opens its terminal in a forge peek dialog (openForgePeek). Its top left has
 //             the round button ("Round n of total"): a click opens the rounds, newest first. A click on a row writes
 //             round in shared "forge.window". The shown round has a mark.
 //   "agent":  the chat area, when the run has no live chat terminal (forge-runs shows the terminal instead): a centered
@@ -27,6 +27,25 @@ import Refs from "./forge-refs/main.js";
 import { tabClick, tabName, rightChange } from "./tabs.js";
 import { chatLabel, chatArgs, keptParams } from "./chat.js";
 import { keptStatus, statusSlot } from "./status.js";
+
+// A forge terminal opens in the forge-peek dialog: the run title on top (mod forge-peek), the terminal below. A modal
+// dialog dims the rest and takes the keyboard. One at a time: shared "forge.peek" = { id, terminal } holds the open
+// one. A copy of the same function is in omarchy-agents/main.js (a mod loads no file outside its folder).
+function openForgePeek(terminal) {
+  const old = shared("forge.peek");
+  if (old?.id) {
+    try {
+      closeOverlay(old.id);
+    } catch {
+      // already closed
+    }
+  }
+  const id = openOverlay({ kind: "dialog", modal: true, width: 0.7, height: 0.75, layout: { type: "column", background: "chrome", children: [
+    { type: "block", size: { px: 32 }, content: { mod: "forge-peek", props: { terminal } } },
+    { type: "block", size: { weight: 1 }, content: { terminal } },
+  ] } });
+  setShared("forge.peek", { id, terminal });
+}
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -519,7 +538,7 @@ export default class ForgeWindow extends View {
     }
 
     // The boxes: the name of the kind, then the status word and the note. A box with one node acts as that node: a
-    // running node opens its terminal in its own window, and a finished node with an output file opens that file. A
+    // running node opens its terminal in a forge peek dialog, and a finished node with an output file opens that file. A
     // box with more than one node opens the list of its nodes. Boxes of an old run do not open a file.
     for (const b of L.boxes) {
       const members = (st.nodes ?? []).filter((x) => b.nodes.includes(x.id));
@@ -540,7 +559,7 @@ export default class ForgeWindow extends View {
               const open = this.kindOpen?.key === key && this.kindOpen.kind === b.id;
               this.kindOpen = open ? null : { key, kind: b.id };
               cx.notify();
-            } else if (focus) run("terminal.peek", { terminal: n.terminal });
+            } else if (focus) openForgePeek(n.terminal);
             else this.openOutput(n);
           }))
         // The title is one child that holds all its lines, so the box has one gap (titleGap) between title and status, as boxHeight counts.
@@ -601,7 +620,7 @@ export default class ForgeWindow extends View {
   }
 
   // The nodes of the kind box that the user opened, as a list at the right of the graph. A row acts as a box of a
-  // single node: a running node opens its terminal in its own window, and a finished node with an output file opens
+  // single node: a running node opens its terminal in a forge peek dialog, and a finished node with an output file opens
   // that file. null when no box is open in the shown round (key), or when the kind has fewer than 2 nodes in the shown round.
   kindPanel(t, st, key) {
     const kind = this.kindOpen?.key === key ? this.kindOpen.kind : null;
@@ -614,7 +633,7 @@ export default class ForgeWindow extends View {
       return v_flex().id(`fw-kind-row-${n.id}`).flex_none().gap(2).px(8).py(6).rounded(6).bg(t.background).border(boxBorder(n.status)).border_color(color)
         .when(focus || finished, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
           .on_click(() => {
-            if (focus) run("terminal.peek", { terminal: n.terminal });
+            if (focus) openForgePeek(n.terminal);
             else this.openOutput(n);
           }))
         .child(div().min_w(0).text_size(12.5).font_semibold().text_color(t.foreground).child(n.title || n.id))

@@ -88,6 +88,25 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// A forge terminal opens in the forge-peek dialog: the run title on top (mod forge-peek), the terminal below. A modal
+// dialog dims the rest and takes the keyboard. One at a time: shared "forge.peek" = { id, terminal } holds the open
+// one. A copy of the same function is in forge-window/main.js (a mod loads no file outside its folder).
+function openForgePeek(terminal) {
+  const old = shared("forge.peek");
+  if (old?.id) {
+    try {
+      closeOverlay(old.id);
+    } catch {
+      // already closed
+    }
+  }
+  const id = openOverlay({ kind: "dialog", modal: true, width: 0.7, height: 0.75, layout: { type: "column", background: "chrome", children: [
+    { type: "block", size: { px: 32 }, content: { mod: "forge-peek", props: { terminal } } },
+    { type: "block", size: { weight: 1 }, content: { terminal } },
+  ] } });
+  setShared("forge.peek", { id, terminal });
+}
+
 export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu) return;
@@ -207,8 +226,11 @@ export default class Agents extends View {
         .when(s.id === on, (el) => el.child(svg("mods/omarchy-chrome/check.svg").size(14).flex_none().text_color(t.foreground)))));
   }
 
+  // A forge terminal (label forge=…) opens in forge-peek, with its run title; any other terminal in Herdr's peek.
   peek(addr) {
-    run("terminal.peek", { terminal: addr });
+    const k = terminals().find((t) => t.address === addr);
+    if (typeof k?.labels?.forge === "string") openForgePeek(addr);
+    else run("terminal.peek", { terminal: addr });
   }
 
   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.

@@ -1,20 +1,29 @@
-// forge-close: cmd-escape toggles the forge run window (keys.json: "cmd-escape": "mod.open:forge-close").
-// A key can only run a command, and `overlay.close` closes dialogs and popups, not windows. So the key opens this
-// tiny overlay, which acts once and closes itself:
-//   - a run window is open: close it like its ×, and remember it in shared "forge.lastWindow";
+// forge-close: cmd-escape closes one forge overlay per press, the top one first (keys.json: "cmd-escape": "mod.open:forge-close").
+// A key can only run a command, so the key opens this tiny overlay, which acts once and closes itself:
+//   - a forge peek is open (shared "forge.peek"): close it, so the run window with its chat shows again;
+//   - else a run window is open: close it like its ×, and remember it in shared "forge.lastWindow";
 //   - none is open: ask the sidebar (forge-runs) to open the last one again, through shared "forge.open".
 import { View, div } from "gpui-kit";
 import { props, shared, setShared, closeOverlay } from "herdr";
 
+// Closes an overlay that may be closed already.
+function closeQuietly(id) {
+  try {
+    closeOverlay(id);
+  } catch {
+    // already closed
+  }
+}
+
 export default class ForgeClose extends View {
   init() {
+    const peek = shared("forge.peek");
     const win = shared("forge.window");
-    if (win?.id) {
-      try {
-        closeOverlay(win.id);
-      } catch {
-        // already closed
-      }
+    if (peek?.id) {
+      closeQuietly(peek.id);
+      setShared("forge.peek", null);
+    } else if (win?.id) {
+      closeQuietly(win.id);
       setShared("forge.lastWindow", { run: win.run, tab: win.tab ?? "graph" });
       setShared("forge.window", null);
       setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);

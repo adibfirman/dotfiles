@@ -1,9 +1,9 @@
 // forge-runs: the "projects" section of the sidebar. Every forge run on this machine, one row each (its tooltip
-// names the space it belongs to). Click opens the run window (a popup over the main area); right-click
+// names the space it belongs to). Click opens the run window (a modal dialog over the main area: it dims the rest, and the chat input gets the keyboard); right-click
 // offers Rename and Remove (Remove opens the remove-run popup, which asks first and deletes the run's worktrees too); the "+" in the header opens the Start dialog, where you pick the space.
 // The run window has the run's chat at the left (its terminal, or a "Start a chat" panel), the bar on top, and at the
 // right the Graph | Pull request | References tabs with the graph, the pull requests, or the references below them at full width. The rounds are a
-// button on the graph (forge-window). A tab click is handled inside the run window (forge-window part `right`) and opens no window; only a chat terminal change opens the window again, by its key.
+// button on the graph (forge-window). A tab click is handled inside the run window (forge-window part `right`) and opens no window; only a chat terminal change opens the window again (a dialog has no key, so the shown one closes first).
 // It also posts a notification when a run needs you, ends, or stops, and when a running run shows a notice (once).
 // It also posts node-end and chat-turn alerts with sounds (done, blocked), and publishes the run list in shared "forge.runs".
 
@@ -104,8 +104,17 @@ async function openRunWindowNow(job, gen) {
   // A round click or a tab click made during the wait is kept: read the window again.
   ({ tb, round } = openState(shared("forge.window"), f.dir, job.tab));
   const win = runWindowLayout({ f, tb, term, title });
-  // Herdr replaces a window with the same key in its place, so a chat change needs no close first.
-  const id = openOverlay({ kind: "window", key: "forge-run-window", width: 0.9, height: 0.88, layout: win });
+  // The run window is a modal dialog: it dims the rest and takes the keyboard, so the chat input has it at once.
+  // A dialog has no key, so the shown one closes first (a chat change opens it again).
+  const old = shared("forge.window");
+  if (old?.id) {
+    try {
+      closeOverlay(old.id);
+    } catch {
+      // already closed
+    }
+  }
+  const id = openOverlay({ kind: "dialog", modal: true, width: 0.9, height: 0.88, layout: win });
   setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round });
   markUnread(f.dir, null, f.dir);
 }
