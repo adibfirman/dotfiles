@@ -10,7 +10,7 @@
 //             round in shared "forge.window". The shown round has a mark.
 //   "agent":  the chat area, when the run has no live chat terminal (forge-runs shows the terminal instead): a centered
 //             "Start a chat" button (`forge chat --run <dir>`), for an old run too. A new run also has a box
-//             for claude parameters, for example `--model fable`: the button passes them after "--", and the box
+//             for claude parameters, for example `--model fable`: the button, or Enter in the box, passes them after "--", and the box
 //             first shows the ones that the chat keeps in chat.json.
 //   "output": the output file of a finished box (a click on it opens this window): the title and the path, then the file
 //             as text (a .md file as markdown with each line break kept, any other file as a code block). It re-reads the file every 8 s.
@@ -134,8 +134,10 @@ export default class ForgeWindow extends View {
     }
     if (p.part === "agent") {
       // The parameter box of the chat. An old run has none: its chat.json is not in the run folder.
-      this.chatForm = TextareaState.new({ placeholder: "claude parameters, for example --model fable --effort high", rows: 1 });
+      this.chatForm = TextareaState.new({ placeholder: "--model fable --effort high", rows: 1 });
       this.chatForm.set_auto_grow(1, 3);
+      // Enter in the box starts the chat, the same as a click on the button.
+      this.chatForm.on("submit", (_e, cx) => this.openChat(cx));
       if (p.run && !p.old) this.loadChatParams(cx, p.run);
       return;
     }
@@ -354,26 +356,30 @@ export default class ForgeWindow extends View {
     return div().size_full().flex().items_center().justify_center().p(20).text_color(t.dim).child(text);
   }
 
-  // The chat area, shown where the chat terminal would be (no live chat): the Start a chat button, also for an old run.
+  // The chat area, shown where the chat terminal would be (no live chat): a title, one line, and the Start a chat
+  // button, also for an old run. A new run has the parameter box left of the button and a caption below them. An error
+  // takes the place of the caption.
   agent(t, p) {
     const c = chatLabel(shared("forge.chat"), p.run, Date.now());
     const opening = c.opening;
     const failed = Boolean(c.error);
-    return v_flex().id("fw-agent").size_full().min_h(0).bg(t.background).text_color(t.foreground)
+    const withBox = !p.old && Boolean(this.chatForm);
+    const start = div().id("fw-chat").h(32).px(16).flex().flex_none().items_center().rounded(6).text_size(12.5)
+      .bg(t.solid).text_color(t.solid_foreground).when(!opening, (x) => x.cursor_pointer().hover((s) => s.opacity(0.9)).on_click((_e, cx) => this.openChat(cx)))
+      .child(opening ? "Starting…" : "Start a chat");
+    return v_flex().id("fw-agent").size_full().min_h(0).items_center().justify_center().gap(14).px(24).bg(t.background).text_color(t.foreground)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(h_flex().h(30).flex_none().px(12).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border).text_size(11.5).text_color(t.muted)
-        .child(div().w(7).h(7).flex_none().rounded_full().bg(t.dim))
-        .child(div().flex_1().min_w(0).truncate().child("No chat is running here")))
-      .child(v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).px(24)
-        .child(div().id("fw-chat").h(32).px(16).flex().items_center().rounded(6).text_size(12.5)
-          .bg(t.solid).text_color(t.solid_foreground).when(!opening, (x) => x.cursor_pointer().hover((s) => s.opacity(0.9)).on_click((_e, cx) => this.openChat(cx)))
-          .child(opening ? "Starting…" : "Start a chat"))
-        .when(!p.old && Boolean(this.chatForm), (e) => e.child(div().id("fw-chat-params").w(420).max_w(420).px(10).py(6).rounded(6).border_1().border_color(t.input).bg(t.background)
-          .child(Textarea.new(this.chatForm).text_size(12))))
-        .child(div().max_w(420).text_size(11.5).text_color(failed ? t.blocked : t.dim).text_center()
-          .child(failed ? c.error : p.old
-            ? "Your own Claude, with this run as context. Ask about it, change code, or send a follow-up."
-            : "Your own Claude, with this run as context. Ask about it, change code, or send a follow-up. The box takes parameters for claude: the chat keeps them for its next start.")));
+      .child(v_flex().items_center().gap(4)
+        .child(div().text_size(14).font_semibold().child("Chat with this run"))
+        .child(div().text_size(11.5).text_color(t.dim).text_center().child("Your own Claude, with this run as context.")))
+      .child(withBox
+        ? h_flex().id("fw-chat-row").w_full().max_w(460).gap(8).items_center()
+          .child(div().id("fw-chat-params").flex_1().min_w(0).px(10).py(6).rounded(6).border_1().border_color(t.input).bg(t.background)
+            .child(Textarea.new(this.chatForm).text_size(12)))
+          .child(start)
+        : start)
+      .when(failed || withBox, (e) => e.child(div().w_full().max_w(460).text_size(11).text_color(failed ? t.blocked : t.dim).text_center()
+        .child(failed ? c.error : "claude parameters · kept for the next start")));
   }
 
   // The bar: the run title, the branch, the status in words, the stop reason or the notice (one line each, the full text
