@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, duration, hunkTail, lineRange, normalize, overview, prState, restoreView, reviewWord, metaLine, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget, runPrField, runPrNode, prUrlLines, addPrArgs } from "../model.js";
+import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, autoOpen, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, diffRows, duration, hunkTail, lineRange, normalize, overview, prState, restoreView, reviewWord, metaLine, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, placeAnnotations, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget, runPrField, runPrNode, prUrlLines, addPrArgs } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -165,6 +165,43 @@ test("hunkTail: the last lines with their numbers and signs", () => {
   assert.deepEqual(hunkTail(hunk, 3), [{ n: 11, sign: "+", text: "c" }, { n: 12, sign: "+", text: "d" }, { n: 13, sign: " ", text: "e" }]);
   assert.deepEqual(hunkTail(hunk, 5)[1], { n: 11, sign: "-", text: "b" });
   assert.deepEqual(hunkTail("not a hunk"), []);
+});
+
+test("diffRows: numbers each line once, from each hunk header", () => {
+  const rows = diffRows("diff --git a/x b/x\n@@ -3,2 +3,3 @@ f()\n a\n-b\n+c\n+d\n\\ No newline at end of file\n@@ -20,1 +21,1 @@\n-x\n+y\n");
+  assert.deepEqual(rows, [
+    { kind: "@", text: "@@ -3,2 +3,3 @@ f()" },
+    { kind: " ", number: 3, text: "a" },
+    { kind: "-", number: 4, text: "b" },
+    { kind: "+", number: 4, text: "c" },
+    { kind: "+", number: 5, text: "d" },
+    { kind: "", text: "\\ No newline at end of file" },
+    { kind: "@", text: "@@ -20,1 +21,1 @@" },
+    { kind: "-", number: 20, text: "x" },
+    { kind: "+", number: 21, text: "y" },
+  ]);
+  assert.equal(diffRows("Binary files differ"), null);
+});
+
+test("normalize: keeps the head commit", () => {
+  assert.equal(normalize(node()).headOid, "abc");
+  assert.equal(normalize(node({ headRefOid: undefined })).headOid, null);
+});
+
+test("placeAnnotations: under the new-file row of endLine, else on top", () => {
+  // Rows: 0 "@", 1 "-old" (old 10), 2 "+new" (new 10), 3 "+more" (new 11), 4 " same" (new 12).
+  const rows = diffRows("@@ -10,2 +10,3 @@\n-old\n+new\n+more\n same");
+  const onNew = { endLine: 10 }, onLast = { endLine: 12 }, outside = { endLine: 40 };
+  const { under, top } = placeAnnotations(rows, [onNew, onLast, outside]);
+  assert.deepEqual([...under.entries()], [[2, [onNew]], [4, [onLast]]]);
+  assert.deepEqual(top, [outside]);
+});
+
+test("autoOpen: every file of a small PR, only annotated files of a big one", () => {
+  const groups = new Map([["a.go", [{}]]]);
+  assert.equal(autoOpen({ additions: 2000, deletions: 1000 }, "b.go", groups), true);
+  assert.equal(autoOpen({ additions: 2000, deletions: 1001 }, "b.go", groups), false);
+  assert.equal(autoOpen({ additions: 2000, deletions: 1001 }, "a.go", groups), true);
 });
 
 test("lineRange and cleanBody", () => {

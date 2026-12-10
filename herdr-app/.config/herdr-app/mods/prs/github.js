@@ -51,6 +51,15 @@ export async function fetchPrDetail(pr) {
   return detailOf(node);
 }
 
+/**
+ * The diff of each file of a PR, for the Files changed tab: [{ path, patch }]. One page of 100 files, the
+ * same limit as the files of the detail query. patch is null for a binary file or a diff too large for GitHub.
+ */
+export async function fetchPrPatches(pr) {
+  const out = await gh(["api", `repos/${pr.repo}/pulls/${pr.number}/files?per_page=100`]);
+  return JSON.parse(out).map((f) => ({ path: f.filename, patch: f.patch ?? null }));
+}
+
 const DETAIL = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
   changedFiles
   comments(last: 50) { nodes { body createdAt author { __typename login } } }

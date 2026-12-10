@@ -10,9 +10,9 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, exec, readTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay, openOverlay } from "herdr";
-import { BUSY_BEAT_MS, activity, addPrArgs, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, metaLine, overview, parseWorktrees, prState, prUrlLines, restoreView, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
-import { fetchPrDetail, fetchRunPr } from "./github.js";
+import { theme, settings, exec, readTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay, openOverlay } from "herdr";
+import { BUSY_BEAT_MS, DIFF_SHOW_MAX, activity, addPrArgs, ago, annotationCounts, annotationGroups, annotationHeading, autoOpen, bodyParts, checkLine, diffRows, goTarget, metaLine, overview, parseWorktrees, placeAnnotations, prState, prUrlLines, restoreView, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
+import { fetchPrDetail, fetchPrPatches, fetchRunPr } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -45,7 +45,9 @@ export default class Prs extends View {
       // The checks list (closed at first), and the opened folds of the activity list (resolved threads, older commits).
       checksOpen: false, unfolded: new Set(),
       // The add row of the list: open or not, and the error of the last add.
-      addOpen: false, addError: null });
+      addOpen: false, addError: null,
+      // The diffs of the Files changed tab: the row key that loads them now, and the error of the last load.
+      patchLoading: null, patchError: null });
     this.form = TextareaState.new({ placeholder: "The URL of a pull request that exists already (one per line)", rows: 1 });
     this.form.set_auto_grow(1, 6);
     const v = restoreView(shared("prs.cache"), this.run, given0.reset === true);
@@ -87,6 +89,8 @@ export default class Prs extends View {
   refresh(cx) {
     if (this.loading || !this.run) return;
     this.loading = true;
+    // A refresh tries the diffs again after a failed load.
+    this.patchError = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
@@ -133,6 +137,8 @@ export default class Prs extends View {
         // The open row got another pull request (or its first one): its detail loads for that one.
         const now = this.open ? got.get(this.open) : null;
         if (now && now.url !== old.get(this.open)?.url) this.loadDetail(cx, this.open);
+        // The open Files changed tab loads the diffs again when the head commit changed.
+        if (this.open && this.sub === "files") this.loadPatches(cx, this.open);
         this.local = await local;
       } catch (e) {
         this.error = String(e?.message ?? e);
@@ -212,6 +218,31 @@ export default class Prs extends View {
       } finally {
         if (this.detailLoading === key) this.detailLoading = null;
         this.saveCache();
+        cx.notify();
+      }
+    });
+  }
+
+  // The diff of each file for the Files changed tab: when the tab opens, and on each refresh while it is open. A
+  // load runs only when the head commit changed. shared "prs.patches" keeps the diffs of one pull request, apart
+  // from "prs.cache": diffs are large, and saveCache writes the whole cache on each change.
+  loadPatches(cx, key) {
+    const pr = this.items.find((i) => i.key === key)?.pr;
+    if (!pr || this.patchLoading === key) return;
+    const have = shared("prs.patches");
+    if (have?.key === key && have.headOid === (pr.headOid ?? null)) return;
+    this.patchLoading = key;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const files = await twice(() => fetchPrPatches(pr));
+        // A load that ends after another row opened writes nothing: it would replace that row's diffs.
+        if (this.open === key) setShared("prs.patches", { key, headOid: pr.headOid ?? null, files });
+        if (this.patchError?.key === key) this.patchError = null;
+      } catch (e) {
+        this.patchError = { key, text: String(e?.message ?? e) };
+      } finally {
+        if (this.patchLoading === key) this.patchLoading = null;
         cx.notify();
       }
     });
@@ -471,7 +502,7 @@ export default class Prs extends View {
     const on = this.sub === key;
     return h_flex().id(`prs-sub-${key}`).h(34).px(10).gap(6).items_center().text_size(12.5).border_b(2)
       .border_color(on ? t.accent : t.background).text_color(on ? t.foreground : t.muted)
-      .when(!on, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.sub = key; this.saveCache(); cx.notify(); }))
+      .when(!on, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.sub = key; this.saveCache(); if (key === "files") this.loadPatches(cx, this.open); cx.notify(); }))
       .child(label)
       .when(count != null, (e) => e.child(div().px(6).rounded(9).bg(t.raised).text_size(11).text_color(t.muted).child(String(count))));
   }
@@ -703,25 +734,71 @@ export default class Prs extends View {
       .when(d.commitCount > d.commits.length, (e) => e.child(div().text_size(11).text_color(t.dim).child(`Showing ${d.commits.length} of ${d.commitCount}. The rest are on GitHub.`)));
   }
 
+  // Each file of the pull request: its row (a click opens or closes its diff), then, when open, its diff with each
+  // check annotation under its line. A file starts open as autoOpen says; a click flips that (fold key "df:<path>").
   files(t, body, pr, d, key) {
     if (!d) return this.pending(t, body, key);
     // A cache from before annotations existed has no `annotations`.
     const anns = d.annotations ?? [];
     const { groups, shown } = annotationGroups(d.files, anns);
+    const have = shared("prs.patches");
+    const patches = have?.key === key ? new Map(have.files.map((f) => [f.path, f])) : null;
+    const failed = !patches && this.patchLoading !== key && this.patchError?.key === key ? this.patchError.text : null;
     body.child(h_flex().gap(8).text_size(11.5)
         .child(div().text_color(t.dim).child(`${d.fileCount} file${d.fileCount === 1 ? "" : "s"}`))
         .child(div().text_color(t.done).child(`+${pr.additions}`)).child(div().text_color(t.blocked).child(`−${pr.deletions}`))
         .when(shown.length > 0, (e) => e.child(div().text_color(t.dim).child(`${shown.length} annotation${shown.length === 1 ? "" : "s"}`))))
+      .when(Boolean(failed), (e) => e.child(div().text_size(11).text_color(t.blocked).child(`Could not load the diffs: ${failed}`)))
       .children(d.files.map((f, i) => {
-        const list = groups.get(f.path);
+        const list = groups.get(f.path) ?? [];
+        const fold = `df:${f.path}`;
+        const open = autoOpen(pr, f.path, groups) !== this.unfolded.has(fold);
         return v_flex().id(`file-${i}`).min_w(0)
-          .child(h_flex().gap(6).py(2).text_size(11.5)
+          .child(h_flex().id(`file-${i}-head`).gap(6).py(2).items_center().rounded(4).text_size(11.5).cursor_pointer()
+            .hover((s) => s.bg(t.hover)).on_click(this.fold(fold))
+            .child(div().flex_none().flex().items_center().text_color(t.dim).child(ico(open ? "chevron-down" : "chevron-right", 12)))
             .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(f.path))
-            .when(Boolean(list), (e) => e.child(div().flex_none().text_color(this.levelColor(t, worstLevel(list))).child(String(list.length))))
+            .when(list.length > 0, (e) => e.child(div().flex_none().text_color(this.levelColor(t, worstLevel(list))).child(String(list.length))))
             .child(div().text_color(t.done).child(`+${f.additions}`)).child(div().text_color(t.blocked).child(`−${f.deletions}`)))
-          .when(Boolean(list), (e) => e.child(v_flex().gap(6).pb(6).children(list.map((a, j) => this.annotationBox(t, a, `file-${i}-ann-${j}`)))));
+          .when(open, (e) => e.child(this.fileDiff(t, `file-${i}`, pr, patches, f.path, list, Boolean(failed))));
       }))
       .when(d.fileCount > d.files.length, (e) => e.child(div().text_size(11).text_color(t.dim).child(`Showing ${d.files.length} of ${d.fileCount}. The rest are on GitHub.`)));
+  }
+
+  // The open diff of one file: at most DIFF_SHOW_MAX rows, each annotation under the row of its endLine, and on top
+  // the annotations whose line is not in the rows. Before the diffs load: the annotations and a shimmer. With no
+  // diff text (binary, too large, or a failed load): the annotations and a link to GitHub.
+  fileDiff(t, id, pr, patches, path, list, failed) {
+    const box = (a) => this.annotationBox(t, a, `${id}-ann-${list.indexOf(a)}`);
+    const boxes = (items) => v_flex().gap(6).py(4).min_w(0).children(items.map(box));
+    const gh = (text) => div().id(`${id}-gh`).py(4).text_size(11).text_color(t.accent).cursor_pointer()
+      .on_click(() => this.openUrl(`${pr.url}/files`)).child(text);
+    const wrap = v_flex().min_w(0).pb(8);
+    if (!patches) return wrap.when(list.length > 0, (e) => e.child(boxes(list))).when(!failed, (e) => e.child(shimmer(t, null, 12)));
+    const p = patches.get(path);
+    const rows = p?.patch ? diffRows(p.patch) : null;
+    if (!rows) return wrap.when(list.length > 0, (e) => e.child(boxes(list)))
+      .child(p && p.patch === "" ? div().py(4).text_size(11).text_color(t.dim).child("No text changes.") : gh("Diff too large. Open on GitHub."));
+    const rowsShown = rows.slice(0, DIFF_SHOW_MAX), more = rows.length - rowsShown.length;
+    const { under, top } = placeAnnotations(rowsShown, list);
+    const mono = settings().font_family ?? "JetBrains Mono";
+    return wrap.when(top.length > 0, (e) => e.child(boxes(top)))
+      .child(v_flex().min_w(0).rounded(4).border_1().border_color(t.border).overflow_hidden()
+        .children(rowsShown.map((r, k) => {
+          const line = this.diffLine(t, r, mono);
+          return under.has(k) ? v_flex().min_w(0).child(line).child(div().px(6).child(boxes(under.get(k)))) : line;
+        })))
+      .when(more > 0, (e) => e.child(gh(`${more} more line${more === 1 ? "" : "s"}. Open on GitHub.`)));
+  }
+
+  // One diff row. A long line wraps, and its number stays on the first row.
+  diffLine(t, r, mono) {
+    if (r.kind === "@") return div().px(10).py(1).min_w(0).truncate().bg(t.raised).font_family(mono).text_size(11).text_color(t.dim).child(r.text);
+    return h_flex().items_start().gap(8).px(10).min_w(0).font_family(mono).text_size(11.5)
+      .when(r.kind === "+", (e) => e.bg(alpha(t.done, 0.12))).when(r.kind === "-", (e) => e.bg(alpha(t.blocked, 0.12)))
+      .child(div().w(36).flex_none().text_color(t.dim).child(r.number == null ? "" : String(r.number)))
+      .child(div().w(8).flex_none().text_color(r.kind === "+" ? t.done : r.kind === "-" ? t.blocked : t.dim).child(r.kind))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_color(r.kind === "" ? t.dim : t.foreground).child(r.text.replace(/\t/g, "  ")));
   }
 
   levelColor(t, level) {

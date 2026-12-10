@@ -69,6 +69,7 @@ export function normalize(node) {
     updatedAt: node.updatedAt,
     head: node.headRefName,
     base: node.baseRefName,
+    headOid: node.headRefOid ?? null,
     ticket: ticketOf(node.headRefName) ?? ticketOf(node.title),
     mergeable: node.mergeable ?? "UNKNOWN",
     mergeState: node.mergeStateStatus ?? "UNKNOWN",
@@ -264,23 +265,37 @@ export function bodyParts(text) {
 }
 
 /**
+ * A unified diff as rows, each line numbered once: [{ kind, number, text }]. kind is "@" (a hunk header), "+",
+ * "-", " ", or "" (any other line, like "\ No newline at end of file"). number is the line in the new file (in the
+ * old file for "-"); "@" and "" rows have none. The text before the first hunk is dropped. At most 3000 rows; a
+ * line longer than 2000 characters is cut. null for a text with no hunk.
+ * A copy of diffRows in omarchy-changes/graph/git.js: Herdr loads no file outside the mod folder.
+ */
+export function diffRows(text) {
+  const all = String(text ?? "").replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
+  if (first < 0) return null;
+  let old = 0, next = 0;
+  return all.slice(first, first + 3000).map((raw) => {
+    const line = raw.length > 2000 ? raw.slice(0, 2000) + "…" : raw;
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (m) { old = +m[1]; next = +m[2]; return { kind: "@", text: line }; }
+    const kind = line[0];
+    if (kind === "-") return { kind, number: old++, text: line.slice(1) || " " };
+    if (kind === "+") return { kind, number: next++, text: line.slice(1) || " " };
+    if (kind === " ") { old++; return { kind, number: next++, text: line.slice(1) || " " }; }
+    return { kind: "", text: line };
+  });
+}
+
+/**
  * The last `keep` lines of a review comment's diff hunk as [{ n, sign, text }]. n is the line number in the new
  * file (in the old file for a removed line). sign is "+", "-", or " ".
  */
 export function hunkTail(hunk, keep = 4) {
-  const lines = String(hunk ?? "").split("\n");
-  const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(lines[0] ?? "");
-  if (!m) return [];
-  let oldN = Number(m[1]), newN = Number(m[2]);
-  const out = [];
-  for (const line of lines.slice(1)) {
-    if (line.startsWith("\\")) continue; // "\ No newline at end of file"
-    const sign = line[0] === "+" || line[0] === "-" ? line[0] : " ";
-    out.push({ n: sign === "-" ? oldN : newN, sign, text: line.slice(1).replace(/\t/g, "  ") });
-    if (sign !== "+") oldN += 1;
-    if (sign !== "-") newN += 1;
-  }
-  return out.slice(-keep);
+  return (diffRows(hunk) ?? [])
+    .filter((r) => r.kind === "+" || r.kind === "-" || r.kind === " ")
+    .map((r) => ({ n: r.number, sign: r.kind, text: r.text.replace(/\t/g, "  ") }))
+    .slice(-keep);
 }
 
 /** A thread's place in its file: "Lines 718-728", "Line 728", or "" for a thread on the whole file. */
@@ -350,6 +365,40 @@ export function annotationCounts(files, annotations) {
 export function worstLevel(items) {
   if (items.some((a) => a.level === "failure")) return "failure";
   return items.some((a) => a.level === "warning") ? "warning" : "notice";
+}
+
+/** A PR that changes at most this many lines (additions + deletions) opens the diff of every file at once. */
+export const AUTO_OPEN_LINES = 3000;
+/** An open file shows at most this many rows of its diff; the rest are on GitHub. */
+export const DIFF_SHOW_MAX = 500;
+
+/**
+ * Does the diff of the file at path start open? Yes for every file of a PR with at most AUTO_OPEN_LINES changed
+ * lines. In a bigger PR, only for a file with an annotation. groups: annotationGroups(...).groups.
+ */
+export function autoOpen(pr, path, groups) {
+  return (pr?.additions ?? 0) + (pr?.deletions ?? 0) <= AUTO_OPEN_LINES || Boolean(groups?.has(path));
+}
+
+/**
+ * Where the annotations of one file go in its diff rows (from diffRows): { under, top }. under is
+ * Map<row index, annotation[]>: an annotation goes under the first "+" or " " row whose number is its endLine.
+ * Annotation lines count in the new file, and a "-" row has an old-file number, so "-" rows never match. top holds
+ * the annotations with no such row: their line is outside every hunk, or past the rows given. Each place keeps
+ * the order of list.
+ */
+export function placeAnnotations(rows, list) {
+  const at = new Map();
+  (rows ?? []).forEach((r, i) => {
+    if ((r.kind === "+" || r.kind === " ") && !at.has(r.number)) at.set(r.number, i);
+  });
+  const under = new Map(), top = [];
+  for (const a of list ?? []) {
+    const i = at.get(a.endLine);
+    if (i === undefined) top.push(a);
+    else under.set(i, [...(under.get(i) ?? []), a]);
+  }
+  return { under, top };
 }
 
 // A GraphQL actor as { author, bot }.
