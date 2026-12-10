@@ -17,12 +17,14 @@ export function chatWords(text) {
 }
 
 /**
- * The arguments of `forge chat` for the "Start a chat" button. A new run passes the words of the box after "--":
+ * The arguments of `forge chat` for the "Start a chat" button. No --open: it runs agent.focus, and for a chat with no
+ * pane Herdr then opens its own peek on top of the run window, which shows the chat already. A new run passes the
+ * words of the box after "--":
  * forge gives them to claude and keeps them, and an empty box makes the chat forget the parameters that it kept.
  * An old run passes none: its chat.json is not in the run folder, so the box cannot show what its chat keeps.
  */
 export function chatArgs(run, text, old) {
-  const args = ["chat", "--open", "--run", run];
+  const args = ["chat", "--run", run];
   return old ? args : [...args, "--", ...chatWords(text)];
 }
 

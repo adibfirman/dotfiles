@@ -44,12 +44,12 @@ test("chatWords cuts the text of the parameter box at spaces", () => {
 });
 
 test("chatArgs: a new run passes the words of the box after --, also when the box is empty", () => {
-  assert.deepEqual(chatArgs("/ws/.forge/runs/r1", "--model fable", false), ["chat", "--open", "--run", "/ws/.forge/runs/r1", "--", "--model", "fable"]);
-  assert.deepEqual(chatArgs("/ws/.forge/runs/r1", "", false), ["chat", "--open", "--run", "/ws/.forge/runs/r1", "--"]);
+  assert.deepEqual(chatArgs("/ws/.forge/runs/r1", "--model fable", false), ["chat", "--run", "/ws/.forge/runs/r1", "--", "--model", "fable"]);
+  assert.deepEqual(chatArgs("/ws/.forge/runs/r1", "", false), ["chat", "--run", "/ws/.forge/runs/r1", "--"]);
 });
 
 test("chatArgs: an old run passes no parameter, so its chat keeps the ones that it has", () => {
-  assert.deepEqual(chatArgs("/old/run", "--model fable", true), ["chat", "--open", "--run", "/old/run"]);
+  assert.deepEqual(chatArgs("/old/run", "--model fable", true), ["chat", "--run", "/old/run"]);
 });
 
 test("keptParams reads the kept parameters of chat.json, and gives no text for a file with none", () => {

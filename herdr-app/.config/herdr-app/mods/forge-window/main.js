@@ -9,7 +9,7 @@
 //             the round button ("Round n of total"): a click opens the rounds, newest first. A click on a row writes
 //             round in shared "forge.window". The shown round has a mark.
 //   "agent":  the chat area, when the run has no live chat terminal (forge-runs shows the terminal instead): a centered
-//             "Start a chat" button (`forge chat --open --run <dir>`), for an old run too. A new run also has a box
+//             "Start a chat" button (`forge chat --run <dir>`), for an old run too. A new run also has a box
 //             for claude parameters, for example `--model fable`: the button passes them after "--", and the box
 //             first shows the ones that the chat keeps in chat.json.
 //   "output": the output file of a finished box (a click on it opens this window): the title and the path, then the file
@@ -280,7 +280,7 @@ export default class ForgeWindow extends View {
     });
   }
 
-  // Start (or reuse) the run chat: forge chat --open --run <dir>, and for a new run the words of the parameter box
+  // Start (or reuse) the run chat: forge chat --run <dir>, and for a new run the words of the parameter box
   // after "--". forge-runs shows its terminal once chat.json names it.
   openChat(cx) {
     const p = this.given();
