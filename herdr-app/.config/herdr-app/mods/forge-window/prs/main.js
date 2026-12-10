@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, exec, readTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay } from "herdr";
+import { theme, exec, readTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay, openOverlay } from "herdr";
 import { BUSY_BEAT_MS, activity, addPrArgs, ago, annotationCounts, annotationGroups, annotationHeading, bodyParts, checkLine, goTarget, metaLine, overview, parseWorktrees, prState, prUrlLines, restoreView, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
 import { fetchPrDetail, fetchRunPr } from "./github.js";
 
@@ -60,6 +60,9 @@ export default class Prs extends View {
     if (!this.run) return;
     cx.timer.every(REFRESH_MS, (cx) => this.refresh(cx));
     cx.timer.every(BUSY_BEAT_MS, () => this.beat());
+    // A clean up in the remove-run dialog writes shared "prs.cleaned" ({ run, at }): the list loads again.
+    this.cleanedAt = shared("prs.cleaned")?.at ?? null;
+    cx.timer.every(1000, (cx) => this.afterClean(cx));
     this.refresh(cx);
   }
 
@@ -296,6 +299,21 @@ export default class Prs extends View {
     this.form.focus();
   }
 
+  // The Clean up link: the remove-run dialog in its clean mode. It shows what `forge pr clean` deletes and keeps,
+  // and asks first.
+  openClean() {
+    if (!this.run) return;
+    openOverlay({ mod: "remove-run", kind: "dialog", width: 560, height: 480, props: { dir: this.run, mode: "clean" } });
+  }
+
+  // After a clean up of this run in the remove-run dialog: the list loads again.
+  afterClean(cx) {
+    const c = shared("prs.cleaned");
+    if (!c || c.run !== this.run || c.at === this.cleanedAt) return;
+    this.cleanedAt = c.at;
+    this.refresh(cx);
+  }
+
   // The Cancel button: the row closes and the typed text goes. No command runs. Not while an action runs.
   cancelAdd(cx) {
     if (this.busy) return;
@@ -361,20 +379,32 @@ export default class Prs extends View {
       .when(dim, (e) => e.opacity(0.5).disabled(true));
   }
 
+  // A header link, the look of the detail header: muted text, then an icon; the text color on hover.
+  link(t, id, label, icon, tip, f) {
+    return h_flex().id(id).gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .tooltip(tip).on_click((_e, cx) => f(cx)).child(label).child(ico(icon, 12));
+  }
+
   list(t) {
     const first = this.loading && !this.items.length && !this.error;
     const many = this.items.length + this.pending > 1;
     // Only a workspace run takes a pull request that exists already (`forge pr add` refuses a repo run).
     const canAdd = this.items.some((i) => i.fr?.mode === "workspace");
+    // A workspace run with a merged pull request can delete the worktrees of its merged pull requests.
+    const canClean = canAdd && this.items.some((i) => i.pr?.state === "MERGED");
     return v_flex().size_full().min_h(0)
       .child(h_flex().h(44).flex_none().px(12).gap(6).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Pull requests"))
         .child(div().px(6).rounded(5).bg(t.raised).text_size(11).text_color(t.muted).child(String(this.items.filter((i) => i.pr).length)))
         .child(div().flex_1())
-        .when(canAdd, (e) => e.child(this.button(t, "prs-add", "Add", (cx) => this.openAdd(cx), true)))
-        .child(div().id("prs-refresh").w(24).h(24).flex().items_center().justify_center().rounded(5).text_size(12).text_color(t.muted).cursor_pointer()
-          .hover((s) => s.bg(t.hover)).tooltip(this.loading ? "Loading…" : this.at ? `Updated ${ago(this.at)}` : "Refresh").on_click((_e, cx) => this.refresh(cx))
-          .child(ico(this.loading ? "spinner" : "refresh-cw", 13).when(this.loading, (e) => e.spin(900)))))
+        // The links look like the links of the detail header: text, then an icon.
+        .child(h_flex().gap(12).items_center()
+          .when(canClean, (e) => e.child(this.link(t, "prs-clean", "Clean up", "git-merge", "Delete the worktrees of the merged pull requests (asks first)", () => this.openClean())))
+          .when(canAdd, (e) => e.child(this.link(t, "prs-add", "Add", "plus", "Add a pull request that exists already", (cx) => this.openAdd(cx))))
+          .child(h_flex().id("prs-refresh").gap(4).items_center().text_size(12).text_color(t.muted)
+            .tooltip(this.loading ? "Loading…" : this.at ? `Updated ${ago(this.at)}` : "Refresh")
+            .when(!this.loading, (x) => x.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refresh(cx)))
+            .child("Refresh").child(ico(this.loading ? "spinner" : "refresh-cw", 12).when(this.loading, (e) => e.spin(900))))))
       .when(Boolean(this.error), (e) => e.child(div().px(14).py(6).text_size(11).text_color(t.blocked).child(this.error)))
       .child(v_flex().id("prs-list").flex_1().min_h(0).overflow_y_scrollbar()
         .children(this.items.map((i) => this.row(t, i, many)))

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   parsePlan, totalChanges, confirmLabel, confirmDanger, enterConfirms,
   messageLines, deleteRows, keepRows, removeArgs, successText,
+  changedRows, cleanCount, cleanMessageLines, cleanDeleteRows, cleanKeepRows, cleanArgs, cleanSuccessText,
 } from "../plan.js";
 
 const mk = (...changes) => ({
@@ -75,4 +76,35 @@ test("successText: no worktrees stay, only branches stay (R43)", () => {
   assert.equal(t, "My run: stopped, worktrees deleted, run folder deleted. The branches stay.");
   assert.ok(!t.includes("worktrees stay"));
   assert.equal(t.replaceAll("branches stay", "").includes("stay"), false);
+});
+
+test("clean mode: rows, counts, args and texts of forge pr clean", () => {
+  const plan = {
+    id: "r1",
+    title: "My run",
+    dir: "/runs/r1",
+    delete: [
+      { repo: "app", pr: 9, path: "/wt/app", branch: "b", changes: 0 },
+      { repo: "api", pr: 4, path: "/wt/api", branch: "b", changes: 2 },
+      { repo: "cli", pr: 5, path: "/wt/cli", branch: "b", changes: 0 },
+    ],
+    keep: [
+      { repo: "web", pr: 3, path: "/wt/web", reason: "the pull request is not merged" },
+      { repo: "doc", path: "", reason: "the branch has no pull request" },
+    ],
+  };
+  assert.equal(cleanCount(plan), 2);
+  assert.deepEqual(changedRows(plan), [{ path: "/wt/api", text: "/wt/api — 2 files changed" }]);
+  assert.deepEqual(cleanDeleteRows(plan).map((r) => r.text), ["#9 app — /wt/app", "#4 api — /wt/api", "#5 cli — /wt/cli"]);
+  assert.deepEqual(cleanKeepRows(plan), [
+    { path: "/wt/web", reason: "#3 the pull request is not merged" },
+    { path: "doc", reason: "the branch has no pull request" },
+  ]);
+  assert.deepEqual(cleanArgs("/runs/r1", false), ["pr", "clean", "--run", "/runs/r1", "--yes"]);
+  assert.deepEqual(cleanArgs("/runs/r1", true), ["pr", "clean", "--run", "/runs/r1", "--yes", "--force"]);
+  assert.equal(cleanMessageLines(plan)[0], "My run");
+  assert.equal(
+    cleanSuccessText(plan, "deleted worktree /wt/app\ncleaned pull request #9 of repo app\n"),
+    "My run: 1 worktree of merged pull requests deleted. The run and the branches stay.",
+  );
 });

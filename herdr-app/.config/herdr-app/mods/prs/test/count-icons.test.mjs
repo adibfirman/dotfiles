@@ -80,3 +80,12 @@ test("circle-slash.svg holds the circle-slash shape and the shared svg attribute
   }
   assert.equal(svgAttrs(slash), svgAttrs(pullRequest));
 });
+
+test("list header: Clean up, Add and Refresh are text links with an icon, as in the detail header", () => {
+  assert.ok(lineWith('this.link(t, "prs-clean", "Clean up", "git-merge"').includes(".when(canClean"));
+  assert.ok(lineWith('this.link(t, "prs-add", "Add", "plus"').includes(".when(canAdd"));
+  assert.ok(lineWith("const canClean =").includes('i.pr?.state === "MERGED"'));
+  assert.ok(!main.includes('this.button(t, "prs-add"'), "Add is no longer a filled button");
+  const refresh = main.split("\n").filter((l) => l.includes('.child("Refresh").child(ico(this.loading ? "spinner" : "refresh-cw", 12)'));
+  assert.equal(refresh.length, 2, "the list header and the detail header both show Refresh as a text link");
+});

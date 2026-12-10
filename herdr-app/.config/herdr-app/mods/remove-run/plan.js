@@ -57,3 +57,34 @@ export const removeArgs = (dir, plan) => [
 
 export const successText = (plan) =>
   `${nameOf(plan)}: stopped, worktrees deleted, run folder deleted. The branches stay.`;
+
+// ---- The clean mode: `forge pr clean` deletes the worktrees of the merged pull requests of a run. The run stays.
+
+// The merged worktrees with uncommitted changes: Clean up keeps them, Delete anyway deletes them and the changes.
+export const changedRows = (plan) =>
+  deletes(plan).filter((w) => w.changes > 0).map((w) => ({ path: w.path, text: `${w.path} — ${plural(w.changes, "file")} changed` }));
+
+// The number of worktrees that Clean up deletes: the ones with no uncommitted changes.
+export const cleanCount = (plan) => deletes(plan).filter((w) => !(w.changes > 0)).length;
+
+export function cleanMessageLines(plan) {
+  return [
+    nameOf(plan),
+    "Clean up deletes the worktrees of the merged pull requests listed below and takes them out of the run. Each one gets a note in the references of the run.",
+    "The run, the pull requests and the branches stay.",
+  ];
+}
+
+export const cleanDeleteRows = (plan) =>
+  deletes(plan).map((w) => ({ path: w.path, text: `#${w.pr} ${w.repo} — ${w.path}` }));
+
+export const cleanKeepRows = (plan) =>
+  keeps(plan).map((w) => ({ path: w.path || w.repo, reason: w.pr ? `#${w.pr} ${w.reason}` : w.reason }));
+
+export const cleanArgs = (dir, force) => ["pr", "clean", "--run", dir, "--yes", ...(force ? ["--force"] : [])];
+
+// The notification text after a clean up: the count of "cleaned pull request" lines that forge printed.
+export function cleanSuccessText(plan, stdout) {
+  const n = String(stdout ?? "").split("\n").filter((l) => l.startsWith("cleaned pull request")).length;
+  return `${nameOf(plan)}: ${plural(n, "worktree")} of merged pull requests deleted. The run and the branches stay.`;
+}
