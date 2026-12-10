@@ -441,6 +441,7 @@ A round opens a draft pull request for each repo that it publishes. A run can al
 ```
 forge pr add <pull request url>... [--run <dir>]
 forge pr remove <pull request url> [--run <dir>] [--force]
+forge pr clean [--run <dir>] [--plan] [--yes] [--force]
 ```
 
 1. `forge pr add` reads the pull request with `gh pr view`: its head branch, its base branch, and its state. The repo is the folder of the workspace whose `origin` is the owner and the name of the URL.
@@ -451,6 +452,7 @@ forge pr remove <pull request url> [--run <dir>] [--force]
 6. `forge pr remove` takes the entry out of `run.json` and deletes its worktree. An entry of the run that only got a number loses the number, and its worktree stays.
 7. `forge remove` and `forge pr remove` delete the worktree of an added pull request also when the worktree was there before `forge pr add`: the pull request is part of the run. The other rules of `forge remove` hold: the main checkout stays, a worktree that another run or another terminal uses stays, and a worktree with uncommitted changes needs `--force`.
 8. The pull request on GitHub and the branch, local and on `origin`, always stay. Forge never closes a pull request and never deletes a branch.
+9. `forge pr clean` deletes the worktrees of the merged pull requests of the run, and takes their entries out of `run.json`. The run stays. The pull request of an entry is the one with its number, or else the newest pull request of its branch, in any state. Only a `MERGED` pull request counts. The rules of `forge pr remove` hold for each worktree, and a worktree with uncommitted changes stays, unless `--force`. Each cleaned pull request gets a note in the references of the run: `<date>: PR <url> (repo <name>, branch <branch>) is merged. Forge deleted its worktree <path>. The branch stays.` `--plan` prints the plan as JSON and changes nothing. Without `--yes` the command prints the plan and deletes nothing. It is refused for an agent, for a run in repo mode, while a driver of the run is live, and while a round runs.
 
 Both commands are refused for an agent, for a run in repo mode, for a pull request from a fork, for a branch that is checked out in the main checkout of its repo, while a driver of the run is live, and while a round runs. The driver saves `run.json` from its own copy, so a change of the repo entries during a round would be lost.
 
@@ -509,6 +511,7 @@ forge stop [--run <dir>]           stop the driver and the agents of the run. Th
 forge resume [--run <dir>] [--note "<text>"]   start the driver again. A stopped round continues. With --note, the model node and the laws node run again with the note.
 forge pr add <pull request url>... [--run <dir>]   add a pull request that exists already to a workspace run. The run gets the worktree of its branch, so a later round can commit there and push to that pull request
 forge pr remove <pull request url> [--run <dir>] [--force]   take the pull request out of the run and delete its worktree. The pull request and the branch stay
+forge pr clean [--run <dir>] [--plan] [--yes] [--force]   delete the worktrees of the merged pull requests of the run and take their entries out of it. The run stays, and each one gets a note in the references. --plan prints the plan as JSON; without --yes nothing is deleted; --force also deletes worktrees with uncommitted changes
 forge approve [--run <dir>]        approve the proposed laws of a round that waits for the approval. The round continues.
 forge answer [--run <dir>]         continue a round that waits for your answers to the questions of mode me. Write the answers file first.
 forge conform [--run <dir>]        run the conformance tests of the run on the code as it is now, for example after a rebase. It starts no round and changes no code. Exit code 1 when a repo does not pass.

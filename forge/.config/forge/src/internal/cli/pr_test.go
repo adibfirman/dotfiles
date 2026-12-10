@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -446,5 +448,104 @@ func TestAFollowUpOfARunWithOneEntryForEachRepoNeedsNoTarget(t *testing.T) {
 	lines := followupLines(t, dir)
 	if len(lines) != 2 || strings.Contains(lines[0], "targets") || !strings.Contains(lines[1], `"targets":["web"]`) {
 		t.Fatalf("followups.jsonl = %q, want one follow-up with no target and one with the target web", lines)
+	}
+}
+
+// cleanGh answers gh for forge pr clean. branches maps a head branch to the state of its pull request #9, and
+// numbers maps a pull request number to its state. Other calls go to the fake gh of prSetup.
+func cleanGh(e Env, branches map[string]string, numbers map[int]string) func(string, ...string) (string, error) {
+	add := e.Gh
+	return func(dir string, args ...string) (string, error) {
+		if len(args) > 2 && args[0] == "pr" && args[1] == "list" {
+			for i, a := range args {
+				if a == "--head" && i+1 < len(args) {
+					if state, ok := branches[args[i+1]]; ok {
+						return `[{"number":9,"state":"` + state + `","url":"https://github.com/acme/app/pull/9"}]`, nil
+					}
+					return "[]", nil
+				}
+			}
+		}
+		if len(args) > 2 && args[0] == "pr" && args[1] == "view" {
+			if n, err := strconv.Atoi(args[2]); err == nil {
+				if state, ok := numbers[n]; ok {
+					return `{"number":` + args[2] + `,"state":"` + state + `","url":"https://github.com/acme/app/pull/` + args[2] + `"}`, nil
+				}
+			}
+		}
+		return add(dir, args...)
+	}
+}
+
+// TestPrCleanDeletesTheWorktreeOfAMergedPullRequest checks forge pr clean for the entry of the run, whose branch has
+// a merged pull request. --plan lists it and changes nothing. --yes deletes the worktree and takes the entry out of
+// the run. The branch stays, and the references get a note with the URL.
+func TestPrCleanDeletesTheWorktreeOfAMergedPullRequest(t *testing.T) {
+	e, _, _, app, dir, _ := prSetup(t, "feat/x")
+	e.Gh = cleanGh(e, map[string]string{"feat/run": "MERGED"}, nil)
+	wt := prEntry(t, dir, "app").Worktree
+
+	code, out, errOut := runCmd(e, "pr", "clean", "--run", dir, "--plan")
+	if code != 0 {
+		t.Fatalf("pr clean --plan exit %d: %s", code, errOut)
+	}
+	var plan cleanPlan
+	if err := json.Unmarshal([]byte(out), &plan); err != nil {
+		t.Fatalf("plan %q: %v", out, err)
+	}
+	if len(plan.Delete) != 1 || plan.Delete[0].Repo != "app" || plan.Delete[0].PR != 9 || plan.Delete[0].Path != wt {
+		t.Fatalf("plan.Delete = %+v, want the entry app with pull request #9", plan.Delete)
+	}
+	if !pathExists(wt) || len(loadRunFile(t, dir).Repos) != 1 {
+		t.Fatalf("pr clean --plan changed the run or the worktree")
+	}
+
+	code, out, errOut = runCmd(e, "pr", "clean", "--run", dir, "--yes")
+	if code != 0 || !strings.Contains(out, "cleaned pull request #9 of repo app") {
+		t.Fatalf("pr clean --yes: exit %d, %q, %q", code, out, errOut)
+	}
+	if pathExists(wt) || worktreeListed(t, app, wt) {
+		t.Fatalf("the worktree %s is still there after pr clean", wt)
+	}
+	if run := loadRunFile(t, dir); len(run.Repos) != 0 {
+		t.Fatalf("repos = %+v, want none", run.Repos)
+	}
+	if !branchExists(app, "feat/run") {
+		t.Fatalf("the branch feat/run is gone after pr clean")
+	}
+	_, list, _ := runCmd(e, "refs", "list", "--run", dir)
+	if !strings.Contains(list, "PR https://github.com/acme/app/pull/9") {
+		t.Fatalf("refs list = %q, want the note of pull request #9", list)
+	}
+}
+
+// TestPrCleanKeepsChangesAndOpenPullRequests checks that forge pr clean deletes only merged pull requests: an added
+// pull request that is open stays, and the merged entry with uncommitted changes stays without --force. --force
+// deletes it.
+func TestPrCleanKeepsChangesAndOpenPullRequests(t *testing.T) {
+	e, _, _, _, dir, _ := prSetup(t, "feat/x")
+	if code, _, errOut := runCmd(e, "pr", "add", prURL, "--run", dir); code != 0 {
+		t.Fatalf("pr add exit %d: %s", code, errOut)
+	}
+	e.Gh = cleanGh(e, map[string]string{"feat/run": "MERGED"}, map[int]string{7: "OPEN"})
+	wt := prEntry(t, dir, "app").Worktree
+	added := prEntry(t, dir, "app-pr-7").Worktree
+	writeFile(t, filepath.Join(wt, "wip.txt"), "not committed\n")
+
+	code, out, errOut := runCmd(e, "pr", "clean", "--run", dir, "--yes")
+	if code != 0 || !strings.Contains(out, "keep worktree "+wt+": "+keepDirty) {
+		t.Fatalf("pr clean --yes with changes: exit %d, %q, %q, want the kept worktree", code, out, errOut)
+	}
+	if !pathExists(wt) || !pathExists(added) || len(loadRunFile(t, dir).Repos) != 2 {
+		t.Fatalf("pr clean without --force changed the run or a worktree")
+	}
+
+	code, out, errOut = runCmd(e, "pr", "clean", "--run", dir, "--yes", "--force")
+	if code != 0 || !strings.Contains(out, "cleaned pull request #9 of repo app") {
+		t.Fatalf("pr clean --yes --force: exit %d, %q, %q", code, out, errOut)
+	}
+	run := loadRunFile(t, dir)
+	if pathExists(wt) || !pathExists(added) || len(run.Repos) != 1 || run.Repos[0].Name != "app-pr-7" {
+		t.Fatalf("repos = %+v, want only the open pull request, with its worktree", run.Repos)
 	}
 }

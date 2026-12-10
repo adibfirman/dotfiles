@@ -144,6 +144,7 @@ forge stop [--run <dir>]           stop the driver and the agents of the run. Th
 forge resume [--run <dir>] [--note "<text>"]   start the driver again. A stopped round continues. With --note, the model node and the laws node run again with the note.
 forge pr add <pull request url>... [--run <dir>]   add a pull request that exists already to a workspace run. The run gets the worktree of its branch, so a later round can commit there and push to that pull request
 forge pr remove <pull request url> [--run <dir>] [--force]   take the pull request out of the run and delete its worktree. The pull request and the branch stay
+forge pr clean [--run <dir>] [--plan] [--yes] [--force]   delete the worktrees of the merged pull requests of the run and take their entries out of it. The run stays, and each one gets a note in the references. --plan prints the plan as JSON; without --yes nothing is deleted; --force also deletes worktrees with uncommitted changes
 forge approve [--run <dir>]        approve the proposed laws of a round that waits for the approval. The round continues.
 forge answer [--run <dir>]         continue a round that waits for your answers to the questions of mode me. Write the answers file first.
 forge conform [--run <dir>]        run the conformance tests of the run on the code as it is now, for example after a rebase. It starts no round and changes no code. Exit code 1 when a repo does not pass.

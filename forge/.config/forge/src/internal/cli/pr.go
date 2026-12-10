@@ -11,14 +11,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"forge/internal/drive"
 	"forge/internal/gitx"
+	"forge/internal/refs"
 	"forge/internal/store"
 )
 
 // prUse is the usage line of forge pr.
-const prUse = "forge pr add <pull request url>... [--run <dir>] | forge pr remove <pull request url> [--run <dir>] [--force]"
+const prUse = "forge pr add <pull request url>... [--run <dir>] | forge pr remove <pull request url> [--run <dir>] [--force] | forge pr clean [--run <dir>] [--plan] [--yes] [--force]"
 
 // prURLRe matches the URL of a pull request: the owner, the repo, and the number. A longer URL, for example the
 // files view of the pull request, matches too.
@@ -79,6 +81,8 @@ func cmdPr(e Env, args []string, out io.Writer) error {
 		return e.prAdd(args[1:], out)
 	case "remove":
 		return e.prRemove(args[1:], out)
+	case "clean":
+		return e.prClean(args[1:], out)
 	}
 	return usagef("%s", prUse)
 }
@@ -309,4 +313,200 @@ func (e Env) removePRWorktree(run store.Run, rp store.Repo, force bool, out io.W
 	}
 	fmt.Fprintf(out, "deleted worktree %s\n", rp.Worktree)
 	return nil
+}
+
+// keepNotMerged and keepNoPR are the reasons of forge pr clean to keep a worktree.
+const (
+	keepNotMerged = "the pull request is not merged"
+	keepNoPR      = "the branch has no pull request"
+)
+
+// cleanItem is one repo entry in the plan of forge pr clean: its pull request and its worktree.
+type cleanItem struct {
+	Repo    string `json:"repo"`
+	PR      int    `json:"pr,omitempty"`
+	URL     string `json:"url,omitempty"`
+	State   string `json:"state,omitempty"`
+	Branch  string `json:"branch"`
+	Path    string `json:"path"`
+	Changes int    `json:"changes"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// cleanPlan is what forge pr clean deletes and what it keeps. Delete holds the entries of merged pull requests. One
+// with uncommitted changes stays without --force.
+type cleanPlan struct {
+	ID     string      `json:"id"`
+	Title  string      `json:"title"`
+	Dir    string      `json:"dir"`
+	Delete []cleanItem `json:"delete"`
+	Keep   []cleanItem `json:"keep"`
+}
+
+// ghPR is what gh tells about a pull request for forge pr clean.
+type ghPR struct {
+	Number int    `json:"number"`
+	State  string `json:"state"`
+	URL    string `json:"url"`
+}
+
+// prOfEntry returns the pull request of a repo entry: the one with its number, or else the newest pull request of
+// its branch in any state, the same one that the Pull request tab shows. ok is false when there is none.
+func (e Env) prOfEntry(rp store.Repo) (ghPR, bool, error) {
+	remote := ownerRepo(rp.Path)
+	if remote == "" {
+		return ghPR{}, false, nil
+	}
+	if rp.PR > 0 {
+		out, err := e.gh(rp.Path, "pr", "view", strconv.Itoa(rp.PR), "--repo", remote, "--json", "number,state,url")
+		if err != nil {
+			return ghPR{}, false, err
+		}
+		var pr ghPR
+		if err := json.Unmarshal([]byte(out), &pr); err != nil {
+			return ghPR{}, false, fmt.Errorf("read the answer of gh pr view: %w", err)
+		}
+		return pr, true, nil
+	}
+	if rp.Branch == "" {
+		return ghPR{}, false, nil
+	}
+	out, err := e.gh(rp.Path, "pr", "list", "--repo", remote, "--head", rp.Branch, "--state", "all", "--limit", "1", "--json", "number,state,url")
+	if err != nil {
+		return ghPR{}, false, err
+	}
+	var prs []ghPR
+	if err := json.Unmarshal([]byte(out), &prs); err != nil {
+		return ghPR{}, false, fmt.Errorf("read the answer of gh pr list: %w", err)
+	}
+	if len(prs) == 0 {
+		return ghPR{}, false, nil
+	}
+	return prs[0], true, nil
+}
+
+// buildCleanPlan decides what forge pr clean deletes and what it keeps. It asks gh for the pull request of each
+// repo entry and changes nothing.
+func (e Env) buildCleanPlan(run store.Run) (cleanPlan, error) {
+	plan := cleanPlan{ID: run.ID, Title: run.Title, Dir: run.Dir, Delete: []cleanItem{}, Keep: []cleanItem{}}
+	terms, err := e.Hc.Terminals()
+	if err != nil {
+		return plan, fmt.Errorf("list terminals: %w", err)
+	}
+	used, err := otherRunWorktrees(run)
+	if err != nil {
+		return plan, err
+	}
+	for _, rp := range run.Repos {
+		it := cleanItem{Repo: rp.Name, Branch: rp.Branch, Path: rp.Worktree}
+		pr, ok, err := e.prOfEntry(rp)
+		if err != nil {
+			return plan, fmt.Errorf("repo %s: %w", rp.Name, err)
+		}
+		if !ok {
+			it.Reason = keepNoPR
+			plan.Keep = append(plan.Keep, it)
+			continue
+		}
+		it.PR, it.URL, it.State = pr.Number, pr.URL, pr.State
+		if pr.State != "MERGED" {
+			it.Reason = keepNotMerged
+			plan.Keep = append(plan.Keep, it)
+			continue
+		}
+		if reason := keepReason(run, rp, used, terms); reason != "" {
+			it.Reason = reason
+			plan.Keep = append(plan.Keep, it)
+			continue
+		}
+		if exists(rp.Worktree) {
+			dirty, err := gitx.Dirty(rp.Worktree)
+			if err != nil {
+				return plan, fmt.Errorf("check %s for changes: %w", rp.Worktree, err)
+			}
+			it.Changes = len(dirty)
+		}
+		plan.Delete = append(plan.Delete, it)
+	}
+	return plan, nil
+}
+
+// prClean deletes the worktrees of the merged pull requests of a run and takes their entries out of run.json. The
+// run stays, and each cleaned pull request gets a note in the references of the run. --plan prints the plan as
+// JSON and changes nothing. Without --yes it prints the plan and deletes nothing. A worktree with uncommitted
+// changes stays, unless --force. The pull requests and the branches stay.
+func (e Env) prClean(args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"run"}, []string{"plan", "yes", "force"})
+	if err != nil {
+		return err
+	}
+	if len(f.pos) != 0 {
+		return usagef("%s", prUse)
+	}
+	run, unlock, err := e.prRun(f.get("run"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	plan, err := e.buildCleanPlan(run)
+	if err != nil {
+		return err
+	}
+	if f.flag("plan") {
+		return writeJSON(out, plan)
+	}
+	if !f.flag("yes") {
+		printCleanPlan(plan, out)
+		fmt.Fprintln(out, "nothing deleted: run again with --yes to delete the worktrees above")
+		return nil
+	}
+	if len(plan.Delete) == 0 {
+		fmt.Fprintln(out, "no worktree of a merged pull request to delete")
+		return nil
+	}
+	force := f.flag("force")
+	today := time.Now().Format("2006-01-02")
+	var failed []string
+	for _, it := range plan.Delete {
+		if it.Changes > 0 && !force {
+			fmt.Fprintf(out, "keep worktree %s: %s\n", it.Path, keepDirty)
+			continue
+		}
+		at := slices.IndexFunc(run.Repos, func(rp store.Repo) bool { return rp.Name == it.Repo })
+		if at < 0 {
+			continue
+		}
+		rp := run.Repos[at]
+		if err := e.removePRWorktree(run, rp, force, out); err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", rp.Worktree, err))
+			continue
+		}
+		// removePRWorktree keeps a worktree that another run or a terminal uses, and says why: its entry stays too.
+		if exists(rp.Worktree) {
+			continue
+		}
+		run.Repos = slices.Delete(run.Repos, at, at+1)
+		if err := store.SaveRun(run); err != nil {
+			return err
+		}
+		note := fmt.Sprintf("%s: PR %s (repo %s, branch %s) is merged. Forge deleted its worktree %s. The branch stays.", today, it.URL, it.Repo, it.Branch, it.Path)
+		if _, err := refs.AddFrom(run.Dir, []string{note}, run.Dir, e.refDeps()); err != nil {
+			fmt.Fprintf(out, "could not add the note to the references: %v\n", err)
+		}
+		fmt.Fprintf(out, "cleaned pull request #%d of repo %s\n", it.PR, it.Repo)
+	}
+	if len(failed) > 0 {
+		return refusef("could not delete worktree: %s", strings.Join(failed, "; "))
+	}
+	return nil
+}
+
+// printCleanPlan prints the plan of forge pr clean, one line for each worktree.
+func printCleanPlan(plan cleanPlan, out io.Writer) {
+	for _, it := range plan.Delete {
+		fmt.Fprintf(out, "delete worktree %s of merged pull request #%d (%d uncommitted changes)\n", it.Path, it.PR, it.Changes)
+	}
+	for _, it := range plan.Keep {
+		fmt.Fprintf(out, "keep worktree %s: %s\n", it.Path, it.Reason)
+	}
 }
