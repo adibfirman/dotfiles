@@ -126,7 +126,7 @@ func TestCodeParallelParagraph(t *testing.T) {
 	in.Parallel = true
 	assertContains(t, Code(in), []string{
 		"Other tasks can change other files of this worktree at the same time.",
-		"write it under `## Notes`.",
+		"Touch only the files of your task.",
 	})
 }
 

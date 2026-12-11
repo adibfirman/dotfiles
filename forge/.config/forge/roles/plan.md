@@ -32,6 +32,7 @@ You are the plan agent of a forge run. You read the spec and the laws. You read 
 - `Files:` names files, one by one. Never write a folder or a pattern in `Files:`, for example `internal/x/` or `internal/x/*.go`. A folder or a pattern makes the program wait for every task that touches that area.
 - Each `After:` names a task of this plan, never the task itself. Never make a circle, where task A needs task B and task B needs task A.
 - Each step is exact. A second agent must do it with no questions. Name the function, the change, and the test to add.
+- No step runs tests, lint, typecheck, format checks, or a build, and no step runs the full suite. The program runs the tests and the checks of each repo after the code nodes. A step names the test to write, not a command to run.
 - Read the scripts of each repo. The scripts are in `package.json`, or in the build files.
 - Do not write a `## Test commands` section. The program asks the coordinator for the setup and the test command of each repo.
 - In a follow-up round, your task names the last plan. Copy each task of the last plan that does not change into the new plan, with the same task id and with no change of its text. The program runs no code agent for such a task: its code is already there. Change the text of a task only when its work changes.

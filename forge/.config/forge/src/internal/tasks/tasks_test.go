@@ -26,6 +26,18 @@ func assertNotContains(t *testing.T, got string, banned []string) {
 	}
 }
 
+// TestWithRetryScreen checks that the screen section appears only when the retry has screen lines.
+func TestWithRetryScreen(t *testing.T) {
+	r := &Retry{Try: 2, Error: "the agent ended its turn with no output file", Hint: "write the output", Screen: "Usage limit reached"}
+	if got := WithRetry("# Task", r); !strings.Contains(got, "## The last lines of the screen of the last try\nUsage limit reached\n") {
+		t.Errorf("no screen section:\n%s", got)
+	}
+	r.Screen = ""
+	if got := WithRetry("# Task", r); strings.Contains(got, "The last lines of the screen") {
+		t.Error("a screen section with no screen")
+	}
+}
+
 func TestWithRetry(t *testing.T) {
 	const task = "# Task: code T1\n\nDo the change."
 	tests := []struct {

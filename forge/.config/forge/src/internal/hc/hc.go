@@ -275,7 +275,27 @@ const (
 	Idle State = "idle"
 	// Gone means the terminal has ended or cannot be read.
 	Gone State = "gone"
+	// Limited means the agent waits at a usage-limit screen. Claude continues by itself after the reset.
+	Limited State = "limited"
 )
+
+// limitWords are the screen texts of Claude when the account hit a usage limit, in lower case.
+var limitWords = []string{"usage limit reached"}
+
+// usageLimited reports whether the last lines of the screen show a usage limit. A failed read is no limit.
+func usageLimited(c Client, terminal string) bool {
+	screen, err := c.Read(terminal, 15)
+	if err != nil {
+		return false
+	}
+	low := strings.ToLower(screen)
+	for _, w := range limitWords {
+		if strings.Contains(low, w) {
+			return true
+		}
+	}
+	return false
+}
 
 // getTries is how often AgentState asks hc get before it gives up.
 const getTries = 3
@@ -301,6 +321,9 @@ func AgentState(c Client, terminal string, sleep func(time.Duration)) State {
 	}
 	switch info.Status {
 	case "done", "idle", "blocked", "error":
+		if usageLimited(c, terminal) {
+			return Limited
+		}
 		return Idle
 	}
 	return Working

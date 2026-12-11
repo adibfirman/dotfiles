@@ -508,6 +508,31 @@ func ConfigTestCommand(main, repo string) string {
 	return cfg.Test.Command
 }
 
+// ConfigCheckCommand reads the check command from <main>/.forge/config.json: the key "check", with "command" for
+// every repo and "repos" for one repo by its folder name. The entry for the repo wins. The key is not "checks",
+// because older config files use "checks" for another setting.
+func ConfigCheckCommand(main, repo string) string {
+	data, err := os.ReadFile(filepath.Join(main, ".forge", "config.json"))
+	if err != nil {
+		return ""
+	}
+	var cfg struct {
+		Check struct {
+			Command string            `json:"command"`
+			Repos   map[string]string `json:"repos"`
+		} `json:"check"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return ""
+	}
+	if repo != "" {
+		if command, ok := cfg.Check.Repos[repo]; ok {
+			return command
+		}
+	}
+	return cfg.Check.Command
+}
+
 // Ignored reports whether git ignores the path rel of the worktree. The path does not have to exist.
 func Ignored(worktree, rel string) (bool, error) {
 	cmd := exec.Command("git", "check-ignore", "-q", "--", rel)

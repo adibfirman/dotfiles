@@ -687,6 +687,20 @@ func TestFourthFailureWritesNotice(t *testing.T) {
 	}
 }
 
+// TestSameErrorFourTimesStopsTheRound checks that 4 failed tries in a row with the same error stop the round.
+func TestSameErrorFourTimesStopsTheRound(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExplore()
+	for i := 1; i <= 4; i++ {
+		e.out("explore", "STATUS: failed: boom\n")
+		e.tick()
+	}
+	r := e.latest()
+	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "4 times in a row with the same error") {
+		t.Fatalf("status %q, reason %q, want a stopped round after 4 same errors", r.Status, r.StopReason)
+	}
+}
+
 // TestIdleAgentGetsOneReminderThenFails checks the reminder and the 2 minute wait.
 func TestIdleAgentGetsOneReminderThenFails(t *testing.T) {
 	t.Run("auto", func(t *testing.T) {
@@ -780,6 +794,7 @@ func TestReviewFixRunsTestsAndReviewAgain(t *testing.T) {
 	if fix.Node != "fix-review" || !strings.Contains(fix.Task, "- x.txt: change it") {
 		t.Fatalf("last start = %s, task:\n%s", fix.Node, fix.Task)
 	}
+	writeTo(e.t, filepath.Join(e.run.Worktree, "x.txt"), "row fixed\n")
 	e.out("fix-review", "SUMMARY: fixed\nSTATUS: done\n")
 	e.tick()
 	reviews := 0
@@ -1292,6 +1307,7 @@ func TestChangeTextClearedAfterDone(t *testing.T) {
 	if _, err := os.Stat(override); !os.IsNotExist(err) {
 		t.Fatalf("the change text of review is still on disk after the review is done: %v", err)
 	}
+	writeTo(e.t, filepath.Join(e.run.Worktree, "x.txt"), "row fixed\n")
 	e.out("fix-review", "SUMMARY: fixed\nSTATUS: done\n")
 	e.tick()
 	last := e.ag.starts[len(e.ag.starts)-1]
@@ -1351,6 +1367,7 @@ func TestDoneNodeClearsHintAndLastError(t *testing.T) {
 	if fix.Status != store.NodeRunning && fix.Status != store.NodeWaiting {
 		t.Fatalf("fix-review status = %s", fix.Status)
 	}
+	writeTo(e.t, filepath.Join(e.run.Worktree, "x.txt"), "row fixed\n")
 	e.out("fix-review", "SUMMARY: fixed\nSTATUS: done\n")
 	e.tick()
 	got := e.node("review")

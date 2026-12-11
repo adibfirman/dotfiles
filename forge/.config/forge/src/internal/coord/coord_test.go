@@ -301,3 +301,28 @@ func TestDecisionTaskKeepsACommandLine(t *testing.T) {
 		t.Errorf("task = %q, want %q", d.Task, want)
 	}
 }
+
+// TestCommandPromptCheck checks that a check ask gets the check rules and the changed files, not the test rules.
+func TestCommandPromptCheck(t *testing.T) {
+	p := commandPrompt(CommandInput{Kind: "check", Repo: "app", Worktree: "/ws/app", Changed: []string{"src/a.ts", "uv.lock"}})
+	for _, want := range []string{"Task: choose the check command.", "uv lock --check", "- src/a.ts", "- uv.lock", "npx --no-install eslint", "Never go build"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("check prompt has no %q", want)
+		}
+	}
+	if strings.Contains(p, "Task: choose the test command.") {
+		t.Error("check prompt has the test rules")
+	}
+}
+
+// TestFailurePromptScreen checks that the prompt shows the screen lines only when the program has them.
+func TestFailurePromptScreen(t *testing.T) {
+	in := FailureInput{Node: "plan", Error: "the agent ended its turn with no output file", Screen: "Usage limit reached · continuing automatically at 6pm"}
+	if p := failurePrompt(in, false); !strings.Contains(p, "Last lines of the agent screen:\nUsage limit reached") {
+		t.Errorf("prompt has no screen lines:\n%s", p)
+	}
+	in.Screen = ""
+	if p := failurePrompt(in, false); strings.Contains(p, "Last lines of the agent screen") {
+		t.Error("prompt shows a screen section with no screen")
+	}
+}

@@ -73,6 +73,8 @@ type FailureInput struct {
 	Tries      int
 	Earlier    []Try
 	SpecPath   string
+	// Screen is the last lines of the agent terminal of the failed try, when the program saved it.
+	Screen string
 }
 
 // AskInput is a status question for the coordinator.
@@ -367,6 +369,9 @@ func failurePrompt(in FailureInput, repeated bool) string {
 	fmt.Fprintf(&b, "Task of the node:\n%s\n\n", in.Task)
 	fmt.Fprintf(&b, "Error of the last try:\n%s\n\n", in.Error)
 	fmt.Fprintf(&b, "Tail of the output:\n%s\n\n", in.OutputTail)
+	if in.Screen != "" {
+		fmt.Fprintf(&b, "Last lines of the agent screen:\n%s\n\n", in.Screen)
+	}
 	b.WriteString("Earlier tries:\n")
 	if len(in.Earlier) == 0 {
 		b.WriteString("none\n")
@@ -473,7 +478,7 @@ func askPrompt(in AskInput) string {
 
 // CommandInput is what the coordinator needs to choose the setup or the test command of one repo.
 type CommandInput struct {
-	// Kind is "setup" or "test".
+	// Kind is "setup", "test", or "check".
 	Kind string
 	// Repo is the name of the repo.
 	Repo string
@@ -483,7 +488,7 @@ type CommandInput struct {
 	PlanPath string
 	// Hint is the test line of the plan, when the plan has one.
 	Hint string
-	// Changed lists the changed files of the repo, for a test command.
+	// Changed lists the changed files of the repo, for a test or a check command.
 	Changed []string
 	// Refused is the reason the program refused the last answer. It is empty on the first ask.
 	Refused string
@@ -599,7 +604,11 @@ func commandPrompt(in CommandInput) string {
 	if in.Kind == "setup" {
 		b.WriteString(setupRules)
 	} else {
-		b.WriteString(testRules)
+		if in.Kind == "check" {
+			b.WriteString(checkRules)
+		} else {
+			b.WriteString(testRules)
+		}
 		b.WriteString("Changed files:\n")
 		if len(in.Changed) == 0 {
 			b.WriteString("none\n")
@@ -638,7 +647,23 @@ const testRules = `Task: choose the test command. It runs only the tests of the 
   - Any other tool: name the test files that cover the changed files, not their folders.
 - Leave out a changed file that is deleted. Put a path with a space or a bracket in single quotes.
 - Name only packages that build in a new worktree after the setup.
+- Use a program that is on the PATH, or a tool that the repo has installed, run through its package manager, for example uv run pytest or npx --no-install vitest. Never a tool that a run would download.
 - Answer none when the repo has no tests.
+
+`
+
+// checkRules tell the coordinator how to choose the check command: the lint and the type check of the changed files.
+const checkRules = `Task: choose the check command. It runs the lint and the type check of the changed files, with the tools that the repo runs before a commit.
+- Use the commands of the pre-commit hook of the repo first: lint-staged in package.json, .husky/pre-commit, .pre-commit-config.yaml, or a lint target of the Makefile. Else use the lint and the type check steps of its CI.
+- Check only the changed files. Never check the whole repo when the tool can check fewer.
+  - A tool that takes files: give it the changed files of its kind, for example eslint --max-warnings 0 <changed .ts and .tsx files>, tsc-files --noEmit <changed .ts and .tsx files>, or ruff check <changed .py files>.
+  - A tool that checks by package: name only the packages of the changed files, for example go vet ./service/billing/. Never go build: it writes a binary into the repo.
+  - A type check that runs only on the whole project, such as mypy with a packages setting: run it the way the repo does.
+- When a package manifest or a lock file changed, add the lock check of the repo, for example uv lock --check or go mod tidy -diff.
+- Never add a step that writes files, such as eslint --fix or prettier --write, and never build the whole app, such as next build.
+- Use a program that is on the PATH, or a tool that the repo has installed, run through its package manager, for example uv run mypy or npx --no-install eslint. Never a tool that a run would download.
+- Leave out a changed file that is deleted. Put a path with a space or a bracket in single quotes.
+- Answer none when the repo has no lint and no type check.
 
 `
 

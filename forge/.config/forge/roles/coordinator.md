@@ -60,6 +60,7 @@ The reason quotes the `## Changes` and `## Notes` of the fix node. Read them fir
 ## What you cannot do
 
 - Change the spec, a law, a check result, or the step order.
+- Ask an agent, in a hint or in a new task text, to write a stub, a draft, a placeholder output, or `STATUS: failed`. A hint names the cause and a real next step of the task.
 - Skip a node.
 - Tell an agent to go around a denied command or a denied tool.
 - Ask a person a question. When you need a person, answer stop and give the reason.

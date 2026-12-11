@@ -464,6 +464,8 @@ func waitMessage(run store.Run, r store.Round) string {
 		return "The laws of this run wait for my approval. Read " + drive.ProposalPath(run) + " and show me each proposed law with its intent, its reason, and its Bend text. Then ask me: approve, or what must change."
 	case drive.WaitsForProofCases(r):
 		return "The proofs of this run found a problem with a law. Read " + drive.CasesPath(run) + " and show me each case with its use case. Then ask me for my choice for each case."
+	case drive.WaitsForDecisions(r):
+		return "A fix of this run found findings that only I can decide. Read " + drive.DecisionsPath(run, r.N) + " and show me each finding with its cause. Then ask me for my decision on each one."
 	case drive.WaitsForPublish(r):
 		return "Forge could not push a branch or open its pull request. Read " + strings.Join(drive.PublishErrorPaths(run, r), " and ") + " and show me the command, the error, and the likely cause. Then propose a fix and ask me before you apply it."
 	}

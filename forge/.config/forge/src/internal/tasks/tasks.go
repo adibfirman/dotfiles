@@ -32,6 +32,8 @@ type Retry struct {
 	Error   string
 	Hint    string
 	Earlier []Earlier
+	// Screen is the last lines of the agent screen of the last try, when the program saved it.
+	Screen string
 }
 
 // FollowupText is the text of a follow-up, and the repos that it may change. No target means no limit.
@@ -307,7 +309,11 @@ func WithRetry(task string, r *Retry) string {
 	for _, e := range r.Earlier {
 		fmt.Fprintf(&b, "- Try %d failed with: %s. Hint then: %s.\n", e.Try, e.Error, e.Hint)
 	}
-	fmt.Fprintf(&b, "## The last error\n%s\n## Hint for this try\n%s\n", r.Error, r.Hint)
+	fmt.Fprintf(&b, "## The last error\n%s\n", r.Error)
+	if r.Screen != "" {
+		fmt.Fprintf(&b, "## The last lines of the screen of the last try\n%s\n", r.Screen)
+	}
+	fmt.Fprintf(&b, "## Hint for this try\n%s\n", r.Hint)
 	return b.String()
 }
 
@@ -541,7 +547,7 @@ func Code(in CodeInput) string {
 	b.WriteString("The task of the plan. Do this task and nothing else:\n\n")
 	b.WriteString(in.TaskBody + "\n\n")
 	if in.Parallel {
-		b.WriteString("Other tasks can change other files of this worktree at the same time. Touch only the files of your task. A test of another file that fails is not yours to fix: write it under `## Notes`.\n\n")
+		b.WriteString("Other tasks can change other files of this worktree at the same time. Touch only the files of your task.\n\n")
 	}
 	fmt.Fprintf(&b, "Repo: %s%s\n", in.Repo.Name, branchNote(in.Repo))
 	fmt.Fprintf(&b, "Worktree (working folder): %s\n", in.Repo.Worktree)

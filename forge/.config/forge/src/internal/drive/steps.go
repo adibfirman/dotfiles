@@ -79,6 +79,26 @@ func silentNode(run *store.Run, d *Deps, r *store.Round, id, out string) (bool, 
 	if state == hc.Gone {
 		return true, failTry(run, d, r, id, "the terminal closed with no output")
 	}
+	// An agent at a usage-limit screen goes on by itself after the reset. It gets no reminder and no failed try, and
+	// no new agent starts while it waits.
+	limitKey := limitPrefix + node.Terminal
+	if state == hc.Limited {
+		if d.idle == nil {
+			d.idle = map[string]time.Time{}
+		}
+		since, seen := d.idle[limitKey]
+		if !seen {
+			d.idle[limitKey] = d.now()
+			return true, logLine(run, d, r.N, id, "notice", "the agent waits for a usage limit to reset; no new agent starts until it goes on")
+		}
+		if d.now().Sub(since) < limitWait {
+			return false, nil
+		}
+		// The limit screen stayed longer than a usage limit lasts: the agent is idle, and the reminder applies.
+		state = hc.Idle
+	} else {
+		delete(d.idle, limitKey)
+	}
 	key := fmt.Sprintf("%s|%d|%s|%d", run.Dir, r.N, id, node.Tries)
 	if state != hc.Idle {
 		// The agent works: the next idle state starts a new wait.
@@ -106,6 +126,29 @@ func silentNode(run *store.Run, d *Deps, r *store.Round, id, out string) (bool, 
 		return false, nil
 	}
 	return true, failTry(run, d, r, id, "the agent ended its turn with no output file")
+}
+
+// limitPrefix starts the keys of d.idle that mark a terminal at a usage-limit screen.
+const limitPrefix = "limit|"
+
+// limitWait is the longest wait at a usage-limit screen. A Claude usage limit resets within 5 hours; a screen that
+// stays longer is not a limit that goes on by itself.
+const limitWait = 5 * time.Hour
+
+// agentsLimited reports whether a terminal that was at a usage-limit screen still is. A terminal that went on is
+// forgotten.
+func agentsLimited(d *Deps) bool {
+	for key, since := range d.idle {
+		term, ok := strings.CutPrefix(key, limitPrefix)
+		if !ok || d.now().Sub(since) >= limitWait {
+			continue
+		}
+		if d.Agent.State(term) == hc.Limited {
+			return true
+		}
+		delete(d.idle, key)
+	}
+	return false
 }
 
 // judgeDone runs the check of a node whose STATUS is done. A problem is a failed try.
@@ -1018,14 +1061,44 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	case store.KindReview:
 		return afterReview(run, d, r, text)
 	case store.KindFix:
-		if err := recordFixDone(*run, *r); err != nil {
+		// The run folder keeps a copy of each conformance test that a fix wrote, also when the round stops below.
+		// A fix for failing tests may not change a conformance test, so no new copy is kept after it.
+		if node.ID != "fix-tests" {
+			if err := keepConformTests(*run, r.N); err != nil {
+				return err
+			}
+		}
+		// A finding that only the user can decide stops the round at once, with decisions.md.
+		if stopped, err := stopForDecisions(run, d, r, id, text); stopped || err != nil {
 			return err
 		}
-		// A fix for failing tests may not change a conformance test, so no new copy is kept after it.
-		if node.ID == "fix-tests" {
-			return nil
+		if node.ID != "fix-tests" {
+			if err := recordFixDone(*run, *r); err != nil {
+				return err
+			}
 		}
-		return keepConformTests(*run, r.N)
+		// A review fix that changed no file gives the same tests and the same review. The coordinator decides at once.
+		if node.ID == "fix-review" {
+			st, err := loadFixLoop(*run, r.N)
+			if err != nil {
+				return err
+			}
+			if st.Fix == "fix-review" && st.Before != "" && st.Before == st.After {
+				changes, notes, err := fixSections(*run, *r, "fix-review")
+				if err != nil {
+					return err
+				}
+				must := ""
+				if review, err := readOptional(run.OutPath(r.N, "review")); err == nil {
+					rv, _ := judge.ParseReview(review)
+					if items := mustFixItems(rv.MustFix); len(items) > 0 {
+						must = items[0]
+					}
+				}
+				return askFixLoop(run, d, r, "fix-review", fmt.Sprintf("(a) the fix node fix-review changed nothing, so the tests and the review would give the same result. Must fix: %s. Fix node Changes: %s. Fix node Notes: %s", orNone(must), changes, notes))
+			}
+		}
+		return nil
 	}
 	return nil
 }
@@ -1088,9 +1161,26 @@ func roundFingerprint(run store.Run) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// fixFingerprint is the fingerprint of the worktrees and of what git ignores but a fix can change: the conformance
+// tests and the tables of each repo.
+func fixFingerprint(run store.Run, n int) (string, error) {
+	fp, err := roundFingerprint(run)
+	if err != nil {
+		return "", err
+	}
+	for _, rp := range run.Repos {
+		cp, err := conformPrint(run, n, rp)
+		if err != nil {
+			return "", err
+		}
+		fp += "|" + cp
+	}
+	return fp, nil
+}
+
 // recordFixStart saves the fingerprint of the worktrees when a fix node starts.
 func recordFixStart(run store.Run, r store.Round, id string) error {
-	fp, err := roundFingerprint(run)
+	fp, err := fixFingerprint(run, r.N)
 	if err != nil {
 		return err
 	}
@@ -1104,7 +1194,7 @@ func recordFixStart(run store.Run, r store.Round, id string) error {
 
 // recordFixDone saves the fingerprint of the worktrees when a fix node is done.
 func recordFixDone(run store.Run, r store.Round) error {
-	fp, err := roundFingerprint(run)
+	fp, err := fixFingerprint(run, r.N)
 	if err != nil {
 		return err
 	}
@@ -1254,6 +1344,9 @@ func askFixLoop(run *store.Run, d *Deps, r *store.Round, fixID, detail string) e
 // afterReview applies the verdict and the compare result of the review.
 func afterReview(run *store.Run, d *Deps, r *store.Round, text string) error {
 	rv, _ := judge.ParseReview(text)
+	if err := saveReviewPrints(*run, *r); err != nil {
+		return err
+	}
 	st, err := loadFixLoop(*run, r.N)
 	if err != nil {
 		return err
@@ -1693,9 +1786,14 @@ func startWaiting(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 			break
 		}
 		attempted[id] = true
+		program := isProgram(r.Node(id).Kind)
+		if !program && agentsLimited(d) {
+			// The account is at a usage limit: the node waits, and a later tick starts it.
+			continue
+		}
 		changed = true
 		var err error
-		if isProgram(r.Node(id).Kind) {
+		if program {
 			err = runProgram(run, d, r, id)
 		} else {
 			err = startAgentNode(run, d, r, id)
@@ -1835,7 +1933,8 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 	if err != nil {
 		return err
 	}
-	if node.Kind == store.KindFix {
+	// The review loop record belongs to the fixes that the review checks. A fix of failing tests does not touch it.
+	if node.Kind == store.KindFix && id != "fix-tests" {
 		if err := recordFixStart(*run, *r, id); err != nil {
 			return err
 		}
@@ -1910,6 +2009,7 @@ func taskFor(run *store.Run, d *Deps, r *store.Round, node store.Node) (string, 
 		}
 		built = tasks.WithRetry(built, &tasks.Retry{
 			Try: node.Tries + 1, Error: node.LastError, Hint: node.Hint, Earlier: earlier,
+			Screen: lastScreen(*run, r.N, node.ID, node.Tries),
 		})
 	}
 	return built, nil
@@ -2266,13 +2366,28 @@ func buildFix(run store.Run, d *Deps, r store.Round, node store.Node) (string, e
 			return "", err
 		}
 		var paths, outs []string
+		recs, err := readTests(run, r.N)
+		if err != nil {
+			return "", err
+		}
 		for _, name := range failing {
-			text, err := readOptional(run.TestsPath(r.N, name))
-			if err != nil {
-				return "", err
+			rec := recs[name]
+			if rec.Ran && !rec.OK {
+				text, err := readOptional(run.TestsPath(r.N, name))
+				if err != nil {
+					return "", err
+				}
+				paths = append(paths, run.TestsPath(r.N, name))
+				outs = append(outs, "== "+name+" tests ==\n"+text)
 			}
-			paths = append(paths, run.TestsPath(r.N, name))
-			outs = append(outs, "== "+name+" ==\n"+text)
+			if rec.CheckRan && !rec.CheckOK {
+				text, err := readOptional(checkPath(run, r.N, name))
+				if err != nil {
+					return "", err
+				}
+				paths = append(paths, checkPath(run, r.N, name))
+				outs = append(outs, "== "+name+" check: "+rec.Check+" ==\n"+text)
+			}
 		}
 		in.TestOutputPath = strings.Join(paths, ", ")
 		in.TestOutput = strings.Join(outs, "\n")
@@ -2307,9 +2422,10 @@ func buildFix(run store.Run, d *Deps, r store.Round, node store.Node) (string, e
 	return tasks.Fix(in), nil
 }
 
-// buildReview builds the review task for the repos with changes.
+// buildReview builds the review task for the repos with changes. After a fix, a repo with no change since its last
+// review and no open must fix is not read again.
 func buildReview(run store.Run, r store.Round, node store.Node) (string, error) {
-	names, err := changedNames(run, r)
+	names, err := reviewRepos(run, r)
 	if err != nil {
 		return "", err
 	}
@@ -2524,6 +2640,11 @@ func runAgainAfterStop(run *store.Run, d *Deps, r *store.Round, reason string) e
 	}
 	// A round that stopped on the review loop runs the review again. No coordinator is asked at once, so the
 	// must fixes of the last review are forgotten here.
+	// A round that stopped for decisions has its fix done. The tests and the review of the other fixes wait for it,
+	// so nothing runs again here: the next tick runs them.
+	if strings.HasPrefix(reason, decisionsStop) {
+		return nil
+	}
 	if strings.HasPrefix(reason, fixLoopReason) {
 		if r.Node("review") == nil {
 			return fmt.Errorf("the round stopped on the review loop, but it has no review node")
@@ -2533,6 +2654,12 @@ func runAgainAfterStop(run *store.Run, d *Deps, r *store.Round, reason string) e
 			return err
 		}
 		st.LastMust = nil
+		// The fingerprints belong to the fix before the stop. The resumed review starts a new loop.
+		st.Before, st.After = "", ""
+		// The resumed review reads every repo with changes, so no open must fix of the last review is lost.
+		if err := os.Remove(reviewPrintsPath(*run, r.N)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		if err := writeJSON(fixLoopPath(*run, r.N), st); err != nil {
 			return err
 		}
@@ -2756,7 +2883,7 @@ func failingRepos(run store.Run, n int) ([]string, error) {
 	}
 	var out []string
 	for _, name := range sortedKeys(recs) {
-		if recs[name].Ran && !recs[name].OK {
+		if recs[name].failed() {
 			out = append(out, name)
 		}
 	}
@@ -2779,6 +2906,83 @@ func readTests(run store.Run, n int) (map[string]testRecord, error) {
 	return recs, nil
 }
 
+// reviewPrintsPath returns review-prints.json of round n: the fingerprint of each repo at its last review.
+func reviewPrintsPath(run store.Run, n int) string {
+	return filepath.Join(run.RoundDir(n), "review-prints.json")
+}
+
+// reviewRepos returns the repos that the review reads, and saves their fingerprints for the next review.
+func reviewRepos(run store.Run, r store.Round) ([]string, error) {
+	names, err := changedNames(run, r)
+	if err != nil {
+		return nil, err
+	}
+	prints := map[string]string{}
+	text, err := readOptional(reviewPrintsPath(run, r.N))
+	if err != nil {
+		return nil, err
+	}
+	if text != "" {
+		if err := json.Unmarshal([]byte(text), &prints); err != nil {
+			return nil, fmt.Errorf("parse review-prints.json of round %d: %w", r.N, err)
+		}
+	}
+	st, err := loadFixLoop(run, r.N)
+	if err != nil {
+		return nil, err
+	}
+	now := map[string]string{}
+	for _, name := range names {
+		fp, _ := gitx.Fingerprint(repoByName(run, name).Worktree)
+		now[name] = fp
+	}
+	return reviewNames(names, prints, now, st.LastMust), nil
+}
+
+// saveReviewPrints saves the fingerprint of each repo with changes when a review is done. A review try that failed
+// saves nothing, so its next try reads the same repos.
+func saveReviewPrints(run store.Run, r store.Round) error {
+	names, err := changedNames(run, r)
+	if err != nil {
+		return err
+	}
+	prints := map[string]string{}
+	for _, name := range names {
+		fp, _ := gitx.Fingerprint(repoByName(run, name).Worktree)
+		prints[name] = fp
+	}
+	return writeJSON(reviewPrintsPath(run, r.N), prints)
+}
+
+// reviewNames returns the repos that the review reads: the repos with changes, less those with the same fingerprint
+// as at their last review and no open must fix. A must fix that names no repo with changes gives all repos, and so
+// does a result with no repo.
+func reviewNames(names []string, prints, now map[string]string, lastMust []string) []string {
+	known := map[string]bool{}
+	for _, name := range names {
+		known[name] = true
+	}
+	open := map[string]bool{}
+	for _, key := range lastMust {
+		repo, _, _ := strings.Cut(key, "/")
+		if !known[repo] {
+			return names
+		}
+		open[repo] = true
+	}
+	var out []string
+	for _, name := range names {
+		if old, ok := prints[name]; ok && now[name] != "" && old == now[name] && !open[name] {
+			continue
+		}
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return names
+	}
+	return out
+}
+
 // testResult summarizes the test results of round n for the review task.
 func testResult(run store.Run, n int) (tasks.TestResult, error) {
 	recs, err := readTests(run, n)
@@ -2793,6 +2997,9 @@ func testResult(run store.Run, n int) (tasks.TestResult, error) {
 			paths = append(paths, run.TestsPath(n, name))
 		} else {
 			reasons = append(reasons, name+": "+rec.Reason)
+		}
+		if rec.CheckRan {
+			paths = append(paths, checkPath(run, n, name))
 		}
 	}
 	res := tasks.TestResult{Status: "passed", Reason: strings.Join(reasons, "; "), OutputPaths: paths}

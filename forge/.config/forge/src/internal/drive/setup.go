@@ -2,10 +2,13 @@ package drive
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"forge/internal/coord"
@@ -22,6 +25,8 @@ type setupRecord struct {
 	Ran     bool   `json:"ran"`
 	OK      bool   `json:"ok"`
 	Reason  string `json:"reason"`
+	// LockHash is the hash of the lock files when the setup ran. The next round skips the setup when it is the same.
+	LockHash string `json:"lockHash,omitempty"`
 }
 
 // commandAsks is how often the driver asks the coordinator for one command: the first ask, and one more
@@ -44,6 +49,9 @@ func runSetup(run *store.Run, d *Deps, r *store.Round) error {
 		rp := repoByName(*run, name)
 		if rp == nil {
 			continue
+		}
+		if err := logLine(run, d, r.N, "setup", "notice", name+": the setup starts"); err != nil {
+			return err
 		}
 		rec := setupOne(*run, d, r.N, *rp, planPath)
 		recs[name] = rec
@@ -89,6 +97,8 @@ func setupLine(rec setupRecord) string {
 	switch {
 	case rec.OK && rec.Command == "":
 		return "no setup command (" + rec.Reason + ")"
+	case rec.OK && !rec.Ran:
+		return "the setup is skipped: " + rec.Reason
 	case rec.OK:
 		return "the setup ran: " + rec.Command
 	}
@@ -100,6 +110,17 @@ func setupLine(rec setupRecord) string {
 // answer, the repo gets no setup, and the round goes on as before. A command that already ran and failed stays
 // failed, even when the second answer is none, because none does not repair the worktree.
 func setupOne(run store.Run, d *Deps, n int, rp store.Repo, planPath string) setupRecord {
+	hash := lockHash(rp.Worktree)
+	if prev, found := lastSetup(run, n, rp.Name); setupSkip(prev, found, hash, rp.Worktree) {
+		return setupRecord{Command: prev.Command, OK: true, LockHash: hash, Reason: "the lock files and the dependency folder are the same as at the last setup"}
+	}
+	rec := setupAsk(run, d, n, rp, planPath)
+	rec.LockHash = hash
+	return rec
+}
+
+// setupAsk asks the coordinator for the setup command of one repo and runs it.
+func setupAsk(run store.Run, d *Deps, n int, rp store.Repo, planPath string) setupRecord {
 	ask := coord.CommandInput{Kind: "setup", Repo: rp.Name, Worktree: rp.Worktree, PlanPath: planPath}
 	var rec setupRecord
 	for try := 1; try <= commandAsks; try++ {
@@ -203,6 +224,63 @@ func listUpTo(items []string, limit int) string {
 	return fmt.Sprintf("%s, and %d more", strings.Join(items[:limit], ", "), len(items)-limit)
 }
 
+// lockFiles are the lock files whose content decides whether the packages must be installed again.
+var lockFiles = []string{"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "uv.lock", "poetry.lock", "Cargo.lock"}
+
+// depsFolders are the folders that an install fills. A setup is skipped only when one of them exists.
+var depsFolders = []string{"node_modules", ".venv"}
+
+// lockHash returns a hash of the lock files of the worktree, or "" when it has none.
+func lockHash(worktree string) string {
+	h := sha256.New()
+	found := false
+	for _, f := range lockFiles {
+		data, err := os.ReadFile(filepath.Join(worktree, f))
+		if err != nil {
+			continue
+		}
+		found = true
+		fmt.Fprintf(h, "%s\n", f)
+		h.Write(data)
+	}
+	if !found {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// lastSetup returns the setup record of a repo from the newest earlier round that has one.
+func lastSetup(run store.Run, n int, repo string) (setupRecord, bool) {
+	for k := n - 1; k >= 1; k-- {
+		text, err := readOptional(setupPath(run, k))
+		if err != nil || text == "" {
+			continue
+		}
+		var recs map[string]setupRecord
+		if json.Unmarshal([]byte(text), &recs) != nil {
+			continue
+		}
+		if rec, ok := recs[repo]; ok {
+			return rec, true
+		}
+	}
+	return setupRecord{}, false
+}
+
+// setupSkip reports whether the setup of a repo can be skipped: the last setup worked with a command, the lock files
+// are the same, and a dependency folder is still there. A repo with no lock file or no such folder always runs it.
+func setupSkip(prev setupRecord, found bool, hash, worktree string) bool {
+	if !found || hash == "" || !prev.OK || prev.Command == "" || prev.LockHash != hash {
+		return false
+	}
+	for _, dir := range depsFolders {
+		if info, err := os.Stat(filepath.Join(worktree, dir)); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 // setupFailure returns the reason when the setup of a repo failed in round n. It returns "" when the setup
 // worked or did not run.
 func setupFailure(run store.Run, n int, repo string) string {
@@ -247,7 +325,45 @@ func commandRefusal(run store.Run, d *Deps, rp store.Repo, command string) strin
 			return fmt.Sprintf("a deny rule blocks %q", p)
 		}
 	}
+	// A program that is not on the PATH fails with "command not found". That is not a test failure, so the command
+	// is refused before it runs, and the coordinator gets the reason.
+	for _, p := range parts {
+		word := programWord(strings.Fields(p))
+		if word != "" && !shellBuiltins[word] && !programFound(word, d.AgentPath, rp.Worktree) {
+			return fmt.Sprintf("the program %q is not on the PATH of the tests; run an installed tool through the package manager of the repo, for example uv run %s or npx --no-install %s", word, word, word)
+		}
+	}
 	return ""
+}
+
+// envAssignRe matches a NAME=value word before the program of a command, such as FORGE_RUN=/x.
+var envAssignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// shellBuiltins are the first words that the shell runs itself, so no program file is needed.
+var shellBuiltins = map[string]bool{"cd": true, "export": true, "true": true, "false": true, "test": true, ":": true, "source": true, ".": true}
+
+// programWord returns the first word of a command part that is not a NAME=value assignment, or "" when there is none.
+func programWord(fields []string) string {
+	for _, f := range fields {
+		if !envAssignRe.MatchString(f) {
+			return f
+		}
+	}
+	return ""
+}
+
+// programFound reports whether a program can run. A word with a slash is a file, looked up from the worktree when it
+// is relative. A plain name must be a file that can run in a folder of the PATH that the tests get.
+func programFound(word, path, worktree string) bool {
+	if strings.Contains(word, "/") {
+		p := word
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(worktree, p)
+		}
+		info, err := os.Stat(p)
+		return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+	}
+	return rules.OnPath(word, path)
 }
 
 // testCommandFor asks the coordinator for the test command of one repo, with the plan test line as a hint.

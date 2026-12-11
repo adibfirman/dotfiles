@@ -41,6 +41,38 @@ func TestUndoFiles(t *testing.T) {
 	}
 }
 
+// TestSetupSkip checks when a setup can be skipped: the same lock files, a dependency folder, and a last setup that
+// worked with a command.
+func TestSetupSkip(t *testing.T) {
+	wt := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wt, "package-lock.json"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(wt, "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hash := lockHash(wt)
+	prev := setupRecord{Command: "npm ci", Ran: true, OK: true, LockHash: hash}
+	if !setupSkip(prev, true, hash, wt) {
+		t.Fatal("same lock files and node_modules: want a skip")
+	}
+	if setupSkip(prev, true, lockHash(t.TempDir()), wt) {
+		t.Error("no lock file: want no skip")
+	}
+	if err := os.WriteFile(filepath.Join(wt, "package-lock.json"), []byte("v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if setupSkip(prev, true, lockHash(wt), wt) {
+		t.Error("changed lock file: want no skip")
+	}
+	if err := os.Remove(filepath.Join(wt, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	if setupSkip(prev, true, hash, wt) {
+		t.Error("no node_modules: want no skip")
+	}
+}
+
 // TestCommandRefusal checks the reasons of a refused command: a shell operator, and a blocked first word
 // in any part between &&. A command with && and no blocked word may run.
 func TestCommandRefusal(t *testing.T) {
@@ -53,6 +85,10 @@ func TestCommandRefusal(t *testing.T) {
 		{command: "go build ./... && go test ./...", want: ""},
 		{command: "go test $(go list ./...)", want: `the command has "$("`},
 		{command: "pnpm test && forge remove --run x", want: `the first word "forge" is blocked`},
+		{command: "FORGE_RUN=/x go test ./...", want: ""},
+		{command: "cd sub && go test ./...", want: ""},
+		{command: "no-such-tool-forge-xyz tests/a_test.py", want: `the program "no-such-tool-forge-xyz" is not on the PATH of the tests; run an installed tool through the package manager of the repo, for example uv run no-such-tool-forge-xyz or npx --no-install no-such-tool-forge-xyz`},
+		{command: "source .env.test && go test ./...", want: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.command, func(t *testing.T) {

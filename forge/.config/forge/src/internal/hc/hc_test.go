@@ -204,6 +204,25 @@ func TestTerminalName(t *testing.T) {
 	})
 }
 
+// TestAgentStateUsageLimit checks that a stopped agent at a usage-limit screen is limited, not idle.
+func TestAgentStateUsageLimit(t *testing.T) {
+	f := &Fake{
+		Infos:   map[string]Info{"t1": {State: "live", Turn: 2, Status: "error"}},
+		Screens: map[string][]string{"t1": {"You've hit your individual spend limit\nUsage limit reached · continuing automatically at 6pm"}},
+	}
+	if got := AgentState(f, "t1", func(time.Duration) {}); got != Limited {
+		t.Fatalf("AgentState = %q, want %q", got, Limited)
+	}
+	f.Screens["t1"] = []string{"You've hit your individual spend limit, but this line alone is not the limit screen"}
+	if got := AgentState(f, "t1", func(time.Duration) {}); got != Idle {
+		t.Fatalf("AgentState with spend limit text only = %q, want %q", got, Idle)
+	}
+	f.Screens["t1"] = []string{"> done"}
+	if got := AgentState(f, "t1", func(time.Duration) {}); got != Idle {
+		t.Fatalf("AgentState with a normal screen = %q, want %q", got, Idle)
+	}
+}
+
 // TestAgentState checks each row of the state rule.
 func TestAgentState(t *testing.T) {
 	code := 0

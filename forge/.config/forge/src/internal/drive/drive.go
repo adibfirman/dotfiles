@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"forge/internal/agent"
@@ -508,7 +510,7 @@ func stopRound(run *store.Run, d *Deps, r *store.Round, reason string) error {
 }
 
 // failTry records a failed try of a node, then asks the coordinator what to do next.
-// There is no try limit, so every failed try ends with a decision or a stop.
+// 4 failed tries in a row with the same error stop the round. Every other failed try ends with a decision or a stop.
 func failTry(run *store.Run, d *Deps, r *store.Round, id, reason string) error {
 	node := r.Node(id)
 	try := node.Tries + 1
@@ -528,7 +530,37 @@ func failTry(run *store.Run, d *Deps, r *store.Round, id, reason string) error {
 			return err
 		}
 	}
+	same, err := sameErrorTries(*run, r.N, id, tries)
+	if err != nil {
+		return err
+	}
+	if same >= sameTryLimit {
+		return stopRound(run, d, r, fmt.Sprintf("%s failed %d times in a row with the same error: %s", title, same, reason))
+	}
 	return askCoordinator(run, d, r, id)
+}
+
+// sameTryLimit is how many failed tries in a row with the same error stop the round.
+const sameTryLimit = 4
+
+// sameErrorTries returns how many failed tries of a node in a row, counted back from try, have the error of try.
+func sameErrorTries(run store.Run, n int, id string, try int) (int, error) {
+	errs, err := errorsByTry(run, n, id)
+	if err != nil {
+		return 0, err
+	}
+	last, ok := errs[try]
+	if !ok {
+		return 0, nil
+	}
+	count := 0
+	for t := try; t >= 1; t-- {
+		if e, ok := errs[t]; !ok || e != last {
+			break
+		}
+		count++
+	}
+	return count, nil
 }
 
 // askCoordinator asks the coordinator after a failed try and applies its answer: retry, change, or stop.
@@ -557,6 +589,7 @@ func askCoordinator(run *store.Run, d *Deps, r *store.Round, id string) error {
 		Tries:      node.Tries,
 		Earlier:    earlierCoord(node.Decisions, errs),
 		SpecPath:   run.SpecPath(),
+		Screen:     lastScreen(*run, r.N, id, node.Tries),
 	}
 	dec := d.Coord.Decide(context.Background(), in)
 	node.Decisions = append(node.Decisions, store.Decision{
@@ -676,6 +709,23 @@ func logLine(run *store.Run, d *Deps, n int, node, kind, text string) error {
 // persist saves round.json.
 func persist(run *store.Run, r *store.Round) error {
 	return store.SaveRound(*run, *r)
+}
+
+// screenLines is how many lines of the saved agent screen the coordinator and the next try get.
+const screenLines = 15
+
+// lastScreen returns the last lines of the newest saved screen of one try of a node, or "" when none was saved.
+func lastScreen(run store.Run, n int, id string, try int) string {
+	matches, err := filepath.Glob(filepath.Join(run.SpawnDir(n), fmt.Sprintf("%s-t%d-*.screen.txt", id, try)))
+	if err != nil || len(matches) == 0 {
+		return ""
+	}
+	sort.Strings(matches)
+	text, err := readOptional(matches[len(matches)-1])
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(judge.Tail(text, screenLines))
 }
 
 // isNotice reports whether a count of failed tries gets a notice: 4, 8, and 12.

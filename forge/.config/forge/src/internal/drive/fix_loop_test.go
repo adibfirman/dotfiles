@@ -45,15 +45,13 @@ func (e *env) toFixLoopFirstFix(must string) {
 	}
 }
 
-// TestFixLoopNoChangeAsksCoordinatorOnce checks that a second review fix after a fix that changed nothing asks the
-// coordinator once, and that a retry runs the fix node with the hint, then the tests and the review.
+// TestFixLoopNoChangeAsksCoordinatorOnce checks that a review fix that changed nothing asks the coordinator once, at
+// once, with no second review; and that a retry runs the fix node with the hint, then the tests and the review.
 func TestFixLoopNoChangeAsksCoordinatorOnce(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toFixLoopFirstFix("x.txt:1: change it")
-	e.fixDone()
-	e.tick()
-	e.out("review", reviewFix("x.txt:1: change it"))
 	e.co.stops = []coord.StopDecision{{Kind: "retry", Reason: "the fix misread the must fix", Hint: "change the row in x.txt"}}
+	e.fixDone()
 	e.tick()
 	if len(e.co.stopInputs) != 1 {
 		t.Fatalf("coordinator asked %d times, want once", len(e.co.stopInputs))
@@ -61,27 +59,30 @@ func TestFixLoopNoChangeAsksCoordinatorOnce(t *testing.T) {
 	if about := e.co.stopInputs[0].About; !strings.Contains(about, "(a) the fix node fix-review changed nothing") || !strings.Contains(about, "x.txt:1: change it") {
 		t.Fatalf("coordinator reason = %q, want the cause (a) and the must fix", about)
 	}
+	if e.reviewCount() != 1 {
+		t.Fatalf("review starts = %d, want 1: no review runs on the same code", e.reviewCount())
+	}
 	if fix := e.ag.starts[len(e.ag.starts)-1]; fix.Node != "fix-review" || !strings.Contains(fix.Task, "change the row in x.txt") {
 		t.Fatalf("last start = %s, want the fix node with the hint:\n%s", fix.Node, fix.Task)
 	}
 	if e.latest().Status != store.RoundRunning {
 		t.Fatalf("round = %s, want running after a retry", e.latest().Status)
 	}
+	writeTo(e.t, filepath.Join(e.run.Worktree, "x.txt"), "row fixed\n")
 	e.fixDone()
 	e.tick()
-	if e.reviewCount() != 3 {
-		t.Fatalf("review starts = %d, want 3 after the retried fix", e.reviewCount())
+	if e.reviewCount() != 2 {
+		t.Fatalf("review starts = %d, want 2 after the retried fix changed a file", e.reviewCount())
 	}
 }
 
-// TestFixLoopStopEndsRound checks that a coordinator stop ends the round with the loop reason and the coordinator reason.
+// TestFixLoopStopEndsRound checks that a coordinator stop after a review fix that changed nothing ends the round with
+// the loop reason and the coordinator reason.
 func TestFixLoopStopEndsRound(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toFixLoopFirstFix("x.txt:1: change it")
-	e.fixDone()
-	e.tick()
-	e.out("review", reviewFix("x.txt:1: change it"))
 	e.co.stops = []coord.StopDecision{{Kind: "stop", Reason: "needs a decision of the user"}}
+	e.fixDone()
 	e.tick()
 	r := e.latest()
 	if r.Status != store.RoundStopped {
@@ -106,10 +107,8 @@ func TestFixLoopStopEndsRound(t *testing.T) {
 func TestFixLoopResumeRunsReviewWithoutAsking(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toFixLoopFirstFix("x.txt:1: change it")
-	e.fixDone()
-	e.tick()
-	e.out("review", reviewFix("x.txt:1: change it"))
 	e.co.stops = []coord.StopDecision{{Kind: "stop", Reason: "needs a decision of the user"}}
+	e.fixDone()
 	e.tick()
 	run, err := store.LoadRun(e.run.Dir)
 	if err != nil {

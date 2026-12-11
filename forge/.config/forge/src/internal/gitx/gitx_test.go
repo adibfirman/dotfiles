@@ -417,3 +417,25 @@ func TestRunTestsHoldsACISlot(t *testing.T) {
 		t.Errorf("slot files left after the run: %q", left)
 	}
 }
+
+// TestConfigCheckCommand checks the "check" key: the repo entry wins, the shared command is the fallback, and the
+// old "checks" key is ignored.
+func TestConfigCheckCommand(t *testing.T) {
+	main := t.TempDir()
+	if got := ConfigCheckCommand(main, "app"); got != "" {
+		t.Fatalf("no config file: got %q, want empty", got)
+	}
+	if err := os.MkdirAll(filepath.Join(main, ".forge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{"checks": "light", "check": {"command": "make lint", "repos": {"app": "npx eslint src/a.ts"}}}`
+	if err := os.WriteFile(filepath.Join(main, ".forge", "config.json"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ConfigCheckCommand(main, "app"); got != "npx eslint src/a.ts" {
+		t.Errorf("repo entry: got %q", got)
+	}
+	if got := ConfigCheckCommand(main, "other"); got != "make lint" {
+		t.Errorf("shared command: got %q", got)
+	}
+}
