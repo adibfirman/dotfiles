@@ -4,13 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
-// TestTestFiles checks that manifests, lock files, and *.config.* files are not given to the test command.
+// TestTestFiles checks that manifests, lock files, *.config.* files, and message files are not given to the test command.
 func TestTestFiles(t *testing.T) {
-	in := []string{"src/a.ts", "package.json", "web/package-lock.json", "next.config.mjs", "go.sum", "app/x_test.go", "uv.lock", "src/user.config.service.ts"}
-	want := []string{"src/a.ts", "app/x_test.go", "src/user.config.service.ts"}
+	in := []string{"src/a.ts", "package.json", "web/package-lock.json", "next.config.mjs", "go.sum", "app/x_test.go", "uv.lock", "src/user.config.service.ts", "messages/default.json", "web/src/locales/en/common.json", "src/i18n/id.json", "src/messages/format.ts", "src/data/rows.json"}
+	want := []string{"src/a.ts", "app/x_test.go", "src/user.config.service.ts", "src/messages/format.ts", "src/data/rows.json"}
 	if got := testFiles(in); !reflect.DeepEqual(got, want) {
 		t.Errorf("testFiles = %v, want %v", got, want)
 	}
@@ -58,6 +59,30 @@ func TestOnlyBaseline(t *testing.T) {
 	}
 	if onlyBaseline("x.go:1: bad", nil) {
 		t.Error("no files: want false")
+	}
+}
+
+// TestStylishLines checks that an eslint stylish item gets its file path in front, and that other lines stay.
+func TestStylishLines(t *testing.T) {
+	in := "/wt/web/src/a.ts\n  3:5  error  Unexpected any  @typescript-eslint/no-explicit-any\n\n✖ 1 problem (1 error, 0 warnings)\n"
+	got := stylishLines(in)
+	if !strings.Contains(got, "/wt/web/src/a.ts:3:5 error  Unexpected any  @typescript-eslint/no-explicit-any\n") {
+		t.Errorf("no path:line:column line in:\n%s", got)
+	}
+	if !strings.Contains(got, "✖ 1 problem (1 error, 0 warnings)") {
+		t.Errorf("the summary line is lost:\n%s", got)
+	}
+}
+
+// TestOnlyBaselineStylish checks the baseline filter on an eslint stylish output.
+func TestOnlyBaselineStylish(t *testing.T) {
+	files := []string{"web/src/a.ts"}
+	old := "/wt/web/src/old.ts\n  3:5  warning  Unexpected any  @typescript-eslint/no-explicit-any\n\n✖ 1 problem (0 errors, 1 warning)\n"
+	if !onlyBaseline(old, files) {
+		t.Error("eslint stylish item only in an old file: want true")
+	}
+	if onlyBaseline(strings.Replace(old, "old.ts", "a.ts", 1), files) {
+		t.Error("eslint stylish item in a checked file: want false")
 	}
 }
 

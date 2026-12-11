@@ -105,3 +105,51 @@ func TestPassingRunWithMissingTextPasses(t *testing.T) {
 		t.Fatalf("last start = %s, want review", last.Node)
 	}
 }
+
+// countRuns returns how many times the test command wrote "run" to the count file.
+func countRuns(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(data), "run")
+}
+
+// TestCheckRunsFirstAfterACheckOnlyFailure checks that after a run that failed only on the check, the check runs
+// first, and the tests do not run while it still fails.
+func TestCheckRunsFirstAfterACheckOnlyFailure(t *testing.T) {
+	e := newEnv(t, "auto")
+	count := filepath.Join(t.TempDir(), "count")
+	e.configWithCheck("echo run >> "+count, "echo x.txt:1: bad line; exit 1")
+	e.toReview()
+	writeTo(t, filepath.Join(e.run.Worktree, "x.txt"), "changed by the fix\n")
+	e.out("fix-tests", "SUMMARY: changed x.txt\nSTATUS: done\n")
+	e.tick()
+	if runs := countRuns(t, count); runs != 1 {
+		t.Fatalf("test runs = %d, want 1: the tests wait while the check fails", runs)
+	}
+	recs, err := readTests(e.run, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, rec := range recs {
+		if rec.Ran || !strings.Contains(rec.Reason, "the check failed first") {
+			t.Errorf("%s: ran %v, reason %q, want tests that did not run", name, rec.Ran, rec.Reason)
+		}
+	}
+}
+
+// TestTestsRunWhenTheFirstCheckPasses checks that the tests run after the check that runs first passes.
+func TestTestsRunWhenTheFirstCheckPasses(t *testing.T) {
+	e := newEnv(t, "auto")
+	count := filepath.Join(t.TempDir(), "count")
+	e.configWithCheck("echo run >> "+count, "grep -q fixed x.txt || { echo x.txt:1: bad line; exit 1; }")
+	e.toReview()
+	writeTo(t, filepath.Join(e.run.Worktree, "x.txt"), "fixed\n")
+	e.out("fix-tests", "SUMMARY: fixed x.txt\nSTATUS: done\n")
+	e.tick()
+	if runs := countRuns(t, count); runs != 2 {
+		t.Fatalf("test runs = %d, want 2", runs)
+	}
+}

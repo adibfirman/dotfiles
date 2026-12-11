@@ -53,6 +53,8 @@ type testJob struct {
 	checkKey    string
 	checkFiles  []string
 	fingerprint string
+	// checkFirst runs the check before the tests, and the tests only when the check did not fail.
+	checkFirst bool
 }
 
 // jobResult is the result of one test job. missing means that a program of the test command could not start.
@@ -121,6 +123,10 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 			return err
 		}
 		job.fingerprint = fp
+		// The last run failed only on the check. A check is fast, so the tests wait for it.
+		if old, ok := prev[name]; ok && old.CheckRan && !old.CheckOK && !(old.Ran && !old.OK) {
+			job.checkFirst = true
+		}
 		jobs = append(jobs, job)
 	}
 	for _, res := range runTestJobs(run, d, r.N, jobs) {
@@ -276,35 +282,53 @@ func runTestJobs(run *store.Run, d *Deps, n int, jobs []testJob) []jobResult {
 	return results
 }
 
-// runTestJob runs the check and the tests of one repo at the same time. A check that fails with no checked file in
-// its output counts as passed: its errors were in the repo before the round.
+// runCheck runs the check of one repo. It returns whether the check ran, whether it passed, and its reason. A check
+// that fails with no checked file in its output counts as passed: its errors were in the repo before the round.
+func runCheck(run store.Run, d *Deps, n int, job testJob, logf func(string)) (ran, ok bool, reason string) {
+	name := job.rp.Name
+	reason = job.checkReason
+	start := d.now()
+	logf(name + ": the check starts: " + job.check)
+	out := checkPath(run, n, name)
+	passed, err := gitx.RunCommand(job.rp.Worktree, job.check, d.AgentPath, out, d.timeout(), slot.ClassMedium, "forge check: "+job.check, "FORGE_RUN="+run.Dir)
+	text, _ := readOptional(out)
+	switch {
+	case err != nil:
+		reason = err.Error()
+	case !passed && commandMissing(text):
+		reason = "the check command could not start: " + job.check
+	case !passed && onlyBaseline(text, job.checkFiles):
+		ran, ok = true, true
+		reason = "the check found errors only in files that this round did not change"
+	default:
+		ran, ok = true, passed
+	}
+	logf(fmt.Sprintf("%s: the check %s in %ds", name, resultWord(ran, ok), int(d.now().Sub(start).Seconds())))
+	return ran, ok, reason
+}
+
+// runTestJob runs the check and the tests of one repo at the same time. With checkFirst, the check runs first, and
+// the tests run only when the check did not fail.
 func runTestJob(run store.Run, d *Deps, n int, job testJob, logf func(string)) jobResult {
 	name := job.rp.Name
 	res := jobResult{job: job, rec: testRecord{Reason: job.testReason, Check: job.check, Fingerprint: job.fingerprint}}
 	var wg sync.WaitGroup
 	var checkRan, checkOK bool
 	checkReason := job.checkReason
-	if job.check != "" {
+	switch {
+	case job.check != "" && job.checkFirst:
+		checkRan, checkOK, checkReason = runCheck(run, d, n, job, logf)
+		if checkRan && !checkOK {
+			res.rec.Reason = "the tests did not run: the check failed first"
+			logf(name + ": the tests wait until the check passes")
+			res.rec.CheckRan, res.rec.CheckOK, res.rec.CheckReason = checkRan, checkOK, checkReason
+			return res
+		}
+	case job.check != "":
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			start := d.now()
-			logf(name + ": the check starts: " + job.check)
-			out := checkPath(run, n, name)
-			ok, err := gitx.RunCommand(job.rp.Worktree, job.check, d.AgentPath, out, d.timeout(), slot.ClassMedium, "forge check: "+job.check, "FORGE_RUN="+run.Dir)
-			text, _ := readOptional(out)
-			switch {
-			case err != nil:
-				checkReason = err.Error()
-			case !ok && commandMissing(text):
-				checkReason = "the check command could not start: " + job.check
-			case !ok && onlyBaseline(text, job.checkFiles):
-				checkRan, checkOK = true, true
-				checkReason = "the check found errors only in files that this round did not change"
-			default:
-				checkRan, checkOK = true, ok
-			}
-			logf(fmt.Sprintf("%s: the check %s in %ds", name, resultWord(checkRan, checkOK), int(d.now().Sub(start).Seconds())))
+			checkRan, checkOK, checkReason = runCheck(run, d, n, job, logf)
 		}()
 	}
 	if job.test != "" {

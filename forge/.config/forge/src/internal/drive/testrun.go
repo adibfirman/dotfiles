@@ -40,12 +40,30 @@ func existingFiles(worktree string, files []string) []string {
 // configFileRe matches the name of a tool config file, such as next.config.mjs or vitest.config.ts.
 var configFileRe = regexp.MustCompile(`^[^.]+\.config\.(js|mjs|cjs|ts|mts|cts|json)$`)
 
-// testFiles returns the files that the test command gets: no manifest, no lock file, and no tool config file.
+// messageDirs are the folders of the message files of an app, such as messages/default.json. Many tests load such a
+// file, so a tool that finds the tests of a file would run most of them.
+var messageDirs = map[string]bool{"messages": true, "locales": true, "i18n": true}
+
+// messageFile reports whether a file is a .json file in a message folder.
+func messageFile(f string) bool {
+	if filepath.Ext(f) != ".json" {
+		return false
+	}
+	for _, part := range strings.Split(filepath.ToSlash(filepath.Dir(f)), "/") {
+		if messageDirs[part] {
+			return true
+		}
+	}
+	return false
+}
+
+// testFiles returns the files that the test command gets: no manifest, no lock file, no tool config file, and no
+// message file.
 func testFiles(files []string) []string {
 	var out []string
 	for _, f := range files {
 		base := filepath.Base(f)
-		if manifestFiles[base] || configFileRe.MatchString(base) {
+		if manifestFiles[base] || configFileRe.MatchString(base) || messageFile(f) {
 			continue
 		}
 		out = append(out, f)
@@ -109,11 +127,41 @@ func commandMissing(output string) bool {
 // locationRe matches a file location in a tool output, such as src/a.ts(3,5) or app/x.go:12.
 var locationRe = regexp.MustCompile(`[\w./-]+\.\w+(?::\d+|\(\d+)`)
 
+// stylishFileRe matches a file line of the eslint stylish output: a path alone on its line.
+var stylishFileRe = regexp.MustCompile(`^\S+\.\w+$`)
+
+// stylishItemRe matches an item line of the eslint stylish output: an indented line:column, then the message.
+var stylishItemRe = regexp.MustCompile(`^\s+(\d+):(\d+)\s+(.*)$`)
+
+// stylishLines rewrites the eslint stylish output, where a file path stands alone above its items, into one line
+// per item that starts with path:line:column. Other lines stay as they are. A blank line ends the items of a file.
+func stylishLines(output string) string {
+	var b strings.Builder
+	file := ""
+	for _, line := range strings.Split(output, "\n") {
+		switch {
+		case stylishFileRe.MatchString(line):
+			file = line
+		case file != "" && stylishItemRe.MatchString(line):
+			m := stylishItemRe.FindStringSubmatch(line)
+			fmt.Fprintf(&b, "%s:%s:%s %s\n", file, m[1], m[2], m[3])
+			continue
+		case strings.TrimSpace(line) == "":
+			file = ""
+		}
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
 // onlyBaseline reports whether a failed check names file locations, and none of them is a checked file. Such errors
 // were in the repo before the round, so the check counts as passed with a note. An output with no file location (a
 // timeout, a crash, a lock check) is a real failure, and so is an empty list of files. A checked file matches by its
 // path or any end part of it, down to its base name, so a tool that runs in a sub folder still matches.
+// An eslint stylish output is first rewritten to one path:line:column line per item.
 func onlyBaseline(output string, files []string) bool {
+	output = stylishLines(output)
 	if len(files) == 0 || !locationRe.MatchString(output) {
 		return false
 	}

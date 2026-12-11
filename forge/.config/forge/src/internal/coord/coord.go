@@ -655,8 +655,9 @@ const testRules = `Task: choose the test command. It runs only the tests of the 
 // checkRules tell the coordinator how to choose the check command: the lint and the type check of the changed files.
 const checkRules = `Task: choose the check command. It runs the lint and the type check of the changed files, with the tools that the repo runs before a commit.
 - Use the commands of the pre-commit hook of the repo first: lint-staged in package.json, .husky/pre-commit, .pre-commit-config.yaml, or a lint target of the Makefile. Else use the lint and the type check steps of its CI.
+- Copy the flags that the hook gives each tool. Never add a flag that the hook does not give, such as --max-warnings 0: the check must not fail on what the hook lets through.
 - Check only the changed files. Never check the whole repo when the tool can check fewer.
-  - A tool that takes files: give it the changed files of its kind, for example eslint --max-warnings 0 <changed .ts and .tsx files>, tsc-files --noEmit <changed .ts and .tsx files>, or ruff check <changed .py files>.
+  - A tool that takes files: give it the changed files of its kind, for example eslint <changed .ts and .tsx files>, tsc-files --noEmit <changed .ts and .tsx files>, or ruff check <changed .py files>.
   - A tool that checks by package: name only the packages of the changed files, for example go vet ./service/billing/. Never go build: it writes a binary into the repo.
   - A type check that runs only on the whole project, such as mypy with a packages setting: run it the way the repo does.
 - When a package manifest or a lock file changed, add the lock check of the repo, for example uv lock --check or go mod tidy -diff.
