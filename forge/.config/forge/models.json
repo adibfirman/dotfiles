@@ -1,23 +1,33 @@
 {
   "default": {
     "model": "sonnet",
-    "effort": "medium"
+    "effort": "high"
   },
   "roles": {
     "audit": {
-      "model": "opus"
+      "model": "opus",
+      "effort": "medium"
     },
-    "explore": {
-      "model": "opus"
+    "code": {
+      "model": "haiku"
+    },
+    "commit": {
+      "model": "haiku"
+    },
+    "coordinator": {
+      "model": "haiku"
     },
     "laws": {
-      "model": "opus"
+      "model": "opus",
+      "effort": "medium"
     },
     "model": {
-      "model": "opus"
+      "model": "opus",
+      "effort": "medium"
     },
     "questions": {
-      "model": "opus"
+      "model": "opus",
+      "effort": "medium"
     }
   }
 }
