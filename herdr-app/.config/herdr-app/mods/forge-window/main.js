@@ -12,14 +12,15 @@
 //             "Start a chat" button (`forge chat --run <dir>`), for an old run too. A new run also has a box
 //             for claude parameters, for example `--model fable`: the button, or Enter in the box, passes them after "--", and the box
 //             first shows the ones that the chat keeps in chat.json.
-//   "output": the output file of a finished box (a click on it opens this window): the title and the path, then the file
+//   "output": the output file of a finished box (a click on it opens a modal dialog on top of the run window, outputOverlay
+//             in graph.js): the title and the path, then the file
 //             as text (a .md file as markdown with each line break kept, any other file as a code block). It re-reads the file every 8 s.
 // The data is `forge status --run <dir> [--round <n>] --json`. It loads on the 8 s timer of the old forge mod, on a
 // change of the run folder, and when the shown round changes. The window does not move: every part stops presses.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Popover, TextView, TextareaState, Textarea } from "gpui-base";
 import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
-import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutMachine, machineSubLine, kindName, subLine, statusWords, cap, fenced, hardBreaks, isMarkdown, opensOutput, OUTPUT_MAX } from "./graph.js";
+import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutMachine, machineSubLine, kindName, subLine, statusWords, cap, fenced, hardBreaks, isMarkdown, opensOutput, outputOverlay, OUTPUT_MAX } from "./graph.js";
 // Copies of ../prs and ../forge-refs: Herdr loads no file outside the mod folder. Edit the source, then copy (test/copies.test.mjs).
 import Prs from "./prs/main.js";
 import { busyLive } from "./prs/model.js";
@@ -30,7 +31,8 @@ import { keptStatus, statusSlot } from "./status.js";
 
 // A forge terminal opens in the forge-peek dialog: the run title on top (mod forge-peek), the terminal below. A modal
 // dialog dims the rest and takes the keyboard. One at a time: shared "forge.peek" = { id, terminal } holds the open
-// one. A copy of the same function is in omarchy-agents/main.js (a mod loads no file outside its folder).
+// one (the output dialog of a finished node takes the same slot, see openOutput). A copy of the same function is in
+// omarchy-agents/main.js (a mod loads no file outside its folder).
 function openForgePeek(terminal) {
   const old = shared("forge.peek");
   if (old?.id) {
@@ -126,7 +128,7 @@ export default class ForgeWindow extends View {
     }
     if (p.run && DATA_PARTS.has(p.part)) this.st = keptStatus(shared("forge.status"), p.run, shownRound(p));
     if (p.part === "output") {
-      // The output window reads its file on open and every 8 s while it is open.
+      // The output dialog reads its file on open and every 8 s while it is open.
       this.out = null;
       this.loadFile(cx);
       cx.timer.every(8000, (cx) => this.loadFile(cx));
@@ -256,12 +258,26 @@ export default class ForgeWindow extends View {
     cx.notify();
   }
 
-  // A click on a finished box: its output file in its own window, about 0.6 x 0.8 of the screen.
-  // The root is a column with one block, as the other run windows are.
+  // A click on a finished box: its output file in a modal dialog on top of the run window (outputOverlay). It takes the
+  // slot of the forge peek, shared "forge.peek" = { id, file }: one forge dialog at a time is over the run window, and
+  // cmd-escape (forge-close) closes it first.
   openOutput(n) {
-    openOverlay({ kind: "window", width: 0.6, height: 0.8, layout: { type: "column", background: "chrome", children: [
-      { type: "block", size: { weight: 1 }, content: { mod: "forge-window", props: { part: "output", file: n.output, title: n.title || n.id } } },
-    ] } });
+    const old = shared("forge.peek");
+    if (old?.id) {
+      try {
+        closeOverlay(old.id);
+      } catch {
+        // already closed
+      }
+    }
+    const id = openOverlay(outputOverlay(n));
+    setShared("forge.peek", { id, file: n.output });
+  }
+
+  // Esc closes the output dialog without its × button: clear shared "forge.peek" then too, when it names this dialog.
+  async close(_cx) {
+    const p = this.given();
+    if (p.part === "output" && p.overlay && shared("forge.peek")?.id === p.overlay) setShared("forge.peek", null);
   }
 
   // ---------------------------------------------------------------- actions
@@ -317,7 +333,7 @@ export default class ForgeWindow extends View {
     return this.graph(t, p);
   }
 
-  // The output window of a finished box: a header with the title, the path (dim, cut), and a close button; below it the
+  // The output dialog of a finished box: a header with the title, the path (dim, cut), and a close button; below it the
   // file as text in a scrolling area. Until the first read it shows Loading.
   output(t, p) {
     const file = String(p.file ?? "");
@@ -328,8 +344,11 @@ export default class ForgeWindow extends View {
         .child(div().min_w(0).truncate().font_semibold().text_size(12.5).child(String(p.title || file)))
         .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).tooltip(file).child(file)))
       .child(div().id("fw-out-close").flex_none().w(26).h(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close this window")
-        .on_click(() => closeOverlay(p.overlay)).child(ico("x", 14)));
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close (esc)")
+        .on_click(() => {
+          if (shared("forge.peek")?.id === p.overlay) setShared("forge.peek", null);
+          closeOverlay(p.overlay);
+        }).child(ico("x", 14)));
     let body;
     if (!o) body = div().text_color(t.dim).child("Loading…");
     else if (o.missing) body = div().text_color(t.blocked).child(`The file is not there: ${file}`);

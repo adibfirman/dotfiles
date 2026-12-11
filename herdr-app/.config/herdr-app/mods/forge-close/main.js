@@ -1,6 +1,7 @@
 // forge-close: cmd-escape closes one forge overlay per press, the top one first (keys.json: "cmd-escape": "mod.open:forge-close").
 // A key can only run a command, so the key opens this tiny overlay, which acts once and closes itself:
-//   - a forge peek is open (shared "forge.peek"): close it, so the run window with its chat shows again;
+//   - a forge dialog is open over the run window (shared "forge.peek": a terminal peek, or the output of a finished
+//     node): close it, so the run window with its chat shows again;
 //   - else a run window is open: close it like its ×, and remember it in shared "forge.lastWindow";
 //   - none is open: ask the sidebar (forge-runs) to open the last one again, through shared "forge.open".
 import { View, div } from "gpui-kit";

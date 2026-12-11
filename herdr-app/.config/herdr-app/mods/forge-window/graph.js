@@ -90,6 +90,15 @@ export function opensOutput(node, runInfo) {
   return !runInfo?.old && ["done", "failed", "stopped"].includes(node?.status) && Boolean(node?.output);
 }
 
+/** The overlay spec of a finished node's output: a modal dialog, about 0.6 x 0.8 of the screen, so it shows on top of
+ *  the run window (a modal dialog too). A "window" overlay opens behind it. The root is a column with one block, as
+ *  the other run windows are. */
+export function outputOverlay(n) {
+  return { kind: "dialog", modal: true, width: 0.6, height: 0.8, layout: { type: "column", background: "chrome", children: [
+    { type: "block", size: { weight: 1 }, content: { mod: "forge-window", props: { part: "output", file: n.output, title: n.title || n.id } } },
+  ] } };
+}
+
 /** The text under a box's title: its status word, then its note. */
 export function subLine(box) {
   return box.note ? `${box.status} · ${box.note}` : box.status;

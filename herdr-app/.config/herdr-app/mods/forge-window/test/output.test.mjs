@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hardBreaks, isMarkdown, fenced } from "../graph.js";
+import { hardBreaks, isMarkdown, fenced, outputOverlay } from "../graph.js";
 
 const questions = () => {
   const kinds = ["fact", "choice"];
@@ -69,4 +69,12 @@ test("a line that ends in two spaces or a backslash is not changed twice", () =>
 test("idempotent: hardBreaks(hardBreaks(x)) equals hardBreaks(x)", () => {
   const x = questions();
   assert.equal(hardBreaks(hardBreaks(x)), hardBreaks(x));
+});
+
+test("a finished node's output opens as a modal dialog, so it shows on top of the run window", () => {
+  const spec = outputOverlay({ id: "code-1", title: "Code", output: "/r/out.md" });
+  assert.equal(spec.kind, "dialog");
+  assert.equal(spec.modal, true);
+  assert.deepEqual(spec.layout.children[0].content, { mod: "forge-window", props: { part: "output", file: "/r/out.md", title: "Code" } });
+  assert.equal(outputOverlay({ id: "code-1", output: "/r/o" }).layout.children[0].content.props.title, "code-1");
 });
