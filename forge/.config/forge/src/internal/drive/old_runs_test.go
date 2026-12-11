@@ -39,6 +39,7 @@ func dropSetup(t *testing.T, e *env, r *store.Round) {
 func TestOldRoundInExecuteRunsItsTests(t *testing.T) {
 	t.Setenv("FORGE_SLOT_DIR", t.TempDir())
 	e := newEnv(t, "auto")
+	e.testFile = "x_test.go"
 	e.toCodeWith(planWithCommand("true"))
 	r := e.latest()
 	dropSetup(t, e, &r)

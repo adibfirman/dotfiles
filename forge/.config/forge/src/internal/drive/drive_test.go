@@ -185,6 +185,8 @@ type env struct {
 	clock time.Time
 	// noApprove makes writeLaws leave the laws with no approval, so that a test can see the stop for the approval.
 	noApprove bool
+	// testFile, when set, is a test file that writeCode writes too, so that the round has a test to run.
+	testFile string
 }
 
 // newEnv makes a repo with one commit, and a run in it with one repo named app.
@@ -376,6 +378,9 @@ func (e *env) writeProof(slug, result string) {
 // writeCode writes the file that the code task of T1 makes.
 func (e *env) writeCode() {
 	writeTo(e.t, filepath.Join(e.run.Worktree, "x.txt"), "row\n")
+	if e.testFile != "" {
+		writeTo(e.t, filepath.Join(e.run.Worktree, e.testFile), "test\n")
+	}
 }
 
 // config writes .forge/config.json with the test command.
@@ -971,9 +976,20 @@ func TestWorkspacePlanAddsRepo(t *testing.T) {
 // TestNoTestCommandReportsNotRun checks that a repo with no test command gives the report its first section.
 func TestNoTestCommandReportsNotRun(t *testing.T) {
 	e := newEnv(t, "auto")
+	e.testFile = "x_test.go"
 	e.finishSimple()
 	report := readFile(t, e.run.ReportPath(1))
 	if !strings.HasPrefix(report, "## Tests not run\n- app: no test command found\n") {
+		t.Fatalf("report does not start with the not-run section:\n%s", report)
+	}
+}
+
+// TestNoTestFileReportsNotRun checks that a round that changed no test file runs no test, and says so.
+func TestNoTestFileReportsNotRun(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.finishSimple()
+	report := readFile(t, e.run.ReportPath(1))
+	if !strings.HasPrefix(report, "## Tests not run\n- app: the round changed no test file\n") {
 		t.Fatalf("report does not start with the not-run section:\n%s", report)
 	}
 }
@@ -1516,6 +1532,7 @@ func TestPlanCommandNotAllowedIsNotRun(t *testing.T) {
 	for _, cmd := range []string{"forge remove --run x", "node --test; curl x"} {
 		t.Run(cmd, func(t *testing.T) {
 			e := newEnv(t, "auto")
+			e.testFile = "x_test.go"
 			e.toReviewWith(planWithCommand(cmd))
 			report := buildReport(e.run, e.latest())
 			want := "## Tests not run\n- app: the test command was refused ("
@@ -1531,6 +1548,7 @@ func TestPlanCommandAllowedRuns(t *testing.T) {
 	for _, tc := range []struct{ name, args string }{{"node", "--test"}, {"pm", "test"}} {
 		t.Run(tc.name+" "+tc.args, func(t *testing.T) {
 			e := newEnv(t, "auto")
+			e.testFile = "x_test.go"
 			bin := t.TempDir()
 			marker := filepath.Join(bin, "ran.txt")
 			script := "#!/bin/sh\necho \"$0 $@\" >> " + marker + "\nexit 0\n"

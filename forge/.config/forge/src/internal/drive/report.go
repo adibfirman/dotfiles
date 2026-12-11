@@ -2,36 +2,36 @@ package drive
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
 	"forge/internal/coord"
 	"forge/internal/gitx"
 	"forge/internal/judge"
-	"forge/internal/slot"
 	"forge/internal/store"
 )
 
-// testRecord is the result of the tests and the check of one repo. The records of a round are saved in tests.json.
+// testRecord is the result of the tests of one repo. The records of a round are saved in tests.json.
 type testRecord struct {
 	Command string `json:"command"`
 	Ran     bool   `json:"ran"`
 	OK      bool   `json:"ok"`
 	Reason  string `json:"reason"`
-	// Check is the check command: the lint and the type check of the changed files.
-	Check       string `json:"check,omitempty"`
-	CheckRan    bool   `json:"checkRan,omitempty"`
-	CheckOK     bool   `json:"checkOK,omitempty"`
-	CheckReason string `json:"checkReason,omitempty"`
-	// Fingerprint is the fingerprint of the worktree when the tests and the check ran.
+	// Fingerprint is the fingerprint of the worktree when the tests ran.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// OutputPrint is a hash of the test output, from outputPrint. It tells a new failure from the same one.
+	OutputPrint string `json:"outputPrint,omitempty"`
 }
 
-// failed reports whether the tests or the check of the repo ran and failed.
+// failed reports whether the tests of the repo ran and failed.
 func (rec testRecord) failed() bool {
-	return (rec.Ran && !rec.OK) || (rec.CheckRan && !rec.CheckOK)
+	return rec.Ran && !rec.OK
 }
 
 // testsPath returns tests.json of round n.
@@ -39,7 +39,7 @@ func testsPath(run store.Run, n int) string {
 	return filepath.Join(run.RoundDir(n), "tests.json")
 }
 
-// testJob is the work of one repo in a test run: the test command, the check command, and their files.
+// testJob is the work of one repo in a test run: the test command and its files.
 type testJob struct {
 	rp          store.Repo
 	hint        string
@@ -48,13 +48,7 @@ type testJob struct {
 	testKey     string
 	testFiles   []string
 	config      bool
-	check       string
-	checkReason string
-	checkKey    string
-	checkFiles  []string
 	fingerprint string
-	// checkFirst runs the check before the tests, and the tests only when the check did not fail.
-	checkFirst bool
 }
 
 // jobResult is the result of one test job. missing means that a program of the test command could not start.
@@ -65,10 +59,9 @@ type jobResult struct {
 	err     error
 }
 
-// runTests runs the tests and the check of each repo with changes, and saves tests.json. A repo with no change since
-// its last passing run is not run again. The repos run at the same time: each test run waits for a ci slot of the
-// machine-wide queue and each check for a medium slot, so a check can run next to a test. A failed run adds the
-// fix-tests node, and the tests wait for that fix.
+// runTests runs the tests of each repo with changes, and saves tests.json. A repo with no change since its last passing
+// run is not run again. The repos run at the same time, and each test run waits for a ci slot of the machine-wide
+// queue. A failed run adds the fix-tests node, and the tests wait for that fix.
 func runTests(run *store.Run, d *Deps, r *store.Round) error {
 	// At each test run the tables and the conformance tests are the ones of the program.
 	if err := prepareConformance(run, d, r); err != nil {
@@ -91,7 +84,7 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 	if err != nil {
 		return err
 	}
-	if err := logLine(run, d, r.N, "tests", "notice", "the tests and the checks start: "+orNone(strings.Join(names, ", "))); err != nil {
+	if err := logLine(run, d, r.N, "tests", "notice", "the tests start: "+orNone(strings.Join(names, ", "))); err != nil {
 		return err
 	}
 	recs := map[string]testRecord{}
@@ -113,7 +106,7 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 		}
 		if old, ok := prev[name]; ok && fp != "" && old.Fingerprint == fp && old.Ran && !old.failed() {
 			recs[name] = old
-			if err := logLine(run, d, r.N, "tests", "notice", name+": no change since the last passing run, so the tests and the check do not run again"); err != nil {
+			if err := logLine(run, d, r.N, "tests", "notice", name+": no change since the last passing run, so the tests do not run again"); err != nil {
 				return err
 			}
 			continue
@@ -123,10 +116,6 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 			return err
 		}
 		job.fingerprint = fp
-		// The last run failed only on the check. A check is fast, so the tests wait for it.
-		if old, ok := prev[name]; ok && old.CheckRan && !old.CheckOK && !(old.Ran && !old.OK) {
-			job.checkFirst = true
-		}
 		jobs = append(jobs, job)
 	}
 	for _, res := range runTestJobs(run, d, r.N, jobs) {
@@ -154,12 +143,10 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 				return stopRound(run, d, r, fmt.Sprintf("the test command of %s could not start: %s", name, again))
 			}
 			rec.Command, rec.Ran, rec.OK, rec.Reason = again, true, ok, ""
+			rec.OutputPrint = outputPrint(run.TestsPath(r.N, name))
 		}
 		if rec.Ran && res.job.testKey != "" {
 			cache[res.job.testKey] = rec.Command
-		}
-		if rec.CheckRan && res.job.checkKey != "" {
-			cache[res.job.checkKey] = rec.Check
 		}
 		recs[name] = rec
 	}
@@ -179,14 +166,15 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 		}
 	}
 	if len(failing) > 0 {
-		// A repo that fails again with no file changed since its last failed run gets no new fix: the fix changed
-		// nothing, and this run already ruled out a flaky test.
+		// A repo that fails again in the same way, with no file changed since its last failed run, gets no new fix: the
+		// fix changed nothing, and this run already ruled out a flaky test. A fix that changed only ignored files, such as
+		// generated code, can change the failure: then the repo gets a new fix.
 		for _, name := range failing {
-			if old, ok := prev[name]; ok && old.failed() && old.Fingerprint != "" && old.Fingerprint == recs[name].Fingerprint {
-				return stopRound(run, d, r, fmt.Sprintf("the tests or the check of %s still fail, and no file changed since the last failed run. Read %s", name, run.TestsOutPath(r.N)))
+			if old, ok := prev[name]; ok && old.failed() && old.Fingerprint != "" && old.Fingerprint == recs[name].Fingerprint && old.OutputPrint == recs[name].OutputPrint {
+				return stopRound(run, d, r, fmt.Sprintf("the tests of %s still fail in the same way, and no file changed since the last failed run. Read %s", name, run.TestsOutPath(r.N)))
 			}
 		}
-		if err := logLine(run, d, r.N, "tests", "failed", "the tests or the checks failed in "+strings.Join(failing, ", ")); err != nil {
+		if err := logLine(run, d, r.N, "tests", "failed", "the tests failed in "+strings.Join(failing, ", ")); err != nil {
 			return err
 		}
 		if err := addFix(run, d, r, "fix-tests", "tests", ""); err != nil {
@@ -204,8 +192,9 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 	return logLine(run, d, r.N, "tests", "done", node.Title)
 }
 
-// planTestJob chooses the test and the check command of one repo. A command from the cache of the round is used
-// again with no coordinator call. The test command gets no manifest, no lock file, and no deleted file.
+// planTestJob chooses the test command of one repo. A command from the cache of the round is used again with no
+// coordinator call. The test command gets the test files and the .go files of the round, and its conformance tests.
+// With none of them, the repo has no test run.
 func planTestJob(run store.Run, d *Deps, n int, rp store.Repo, hint string, cache commandCache) (testJob, error) {
 	job := testJob{rp: rp, hint: hint}
 	dirty, err := gitx.Dirty(rp.Worktree)
@@ -220,24 +209,17 @@ func planTestJob(run store.Run, d *Deps, n int, rp store.Repo, hint string, cach
 		return job, err
 	}
 	job.testFiles = append(testFiles(changed), hidden...)
-	job.checkFiles = changed
 	// The config command is the user's own and runs as written.
 	if cmd := gitx.ConfigTestCommand(run.Main, rp.Folder()); cmd != "" {
 		job.test, job.config = cmd, true
+	} else if len(job.testFiles) == 0 {
+		job.testReason = "the round changed no test file"
 	} else {
 		job.testKey = cacheKey("test", rp.Name, job.testFiles)
 		if cmd, ok := cache[job.testKey]; ok {
 			job.test = cmd
 		} else {
 			job.test, job.testReason = testCommandFor(run, d, n, rp, hint, job.testFiles)
-		}
-	}
-	if len(job.checkFiles) > 0 {
-		job.checkKey = cacheKey("check", rp.Name, job.checkFiles)
-		if cmd, ok := cache[job.checkKey]; ok {
-			job.check = cmd
-		} else {
-			job.check, job.checkReason = checkCommandFor(run, d, n, rp, job.checkFiles)
 		}
 	}
 	return job, nil
@@ -282,72 +264,43 @@ func runTestJobs(run *store.Run, d *Deps, n int, jobs []testJob) []jobResult {
 	return results
 }
 
-// runCheck runs the check of one repo. It returns whether the check ran, whether it passed, and its reason. A check
-// that fails with no checked file in its output counts as passed: its errors were in the repo before the round.
-func runCheck(run store.Run, d *Deps, n int, job testJob, logf func(string)) (ran, ok bool, reason string) {
-	name := job.rp.Name
-	reason = job.checkReason
-	start := d.now()
-	logf(name + ": the check starts: " + job.check)
-	out := checkPath(run, n, name)
-	passed, err := gitx.RunCommand(job.rp.Worktree, job.check, d.AgentPath, out, d.timeout(), slot.ClassMedium, "forge check: "+job.check, "FORGE_RUN="+run.Dir)
-	text, _ := readOptional(out)
-	switch {
-	case err != nil:
-		reason = err.Error()
-	case !passed && commandMissing(text):
-		reason = "the check command could not start: " + job.check
-	case !passed && onlyBaseline(text, job.checkFiles):
-		ran, ok = true, true
-		reason = "the check found errors only in files that this round did not change"
-	default:
-		ran, ok = true, passed
-	}
-	logf(fmt.Sprintf("%s: the check %s in %ds", name, resultWord(ran, ok), int(d.now().Sub(start).Seconds())))
-	return ran, ok, reason
-}
-
-// runTestJob runs the check and the tests of one repo at the same time. With checkFirst, the check runs first, and
-// the tests run only when the check did not fail.
+// runTestJob runs the tests of one repo.
 func runTestJob(run store.Run, d *Deps, n int, job testJob, logf func(string)) jobResult {
 	name := job.rp.Name
-	res := jobResult{job: job, rec: testRecord{Reason: job.testReason, Check: job.check, Fingerprint: job.fingerprint}}
-	var wg sync.WaitGroup
-	var checkRan, checkOK bool
-	checkReason := job.checkReason
-	switch {
-	case job.check != "" && job.checkFirst:
-		checkRan, checkOK, checkReason = runCheck(run, d, n, job, logf)
-		if checkRan && !checkOK {
-			res.rec.Reason = "the tests did not run: the check failed first"
-			logf(name + ": the tests wait until the check passes")
-			res.rec.CheckRan, res.rec.CheckOK, res.rec.CheckReason = checkRan, checkOK, checkReason
-			return res
-		}
-	case job.check != "":
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			checkRan, checkOK, checkReason = runCheck(run, d, n, job, logf)
-		}()
+	res := jobResult{job: job, rec: testRecord{Reason: job.testReason, Fingerprint: job.fingerprint}}
+	if job.test == "" {
+		return res
 	}
-	if job.test != "" {
-		start := d.now()
-		logf(name + ": the tests start: " + job.test)
-		ok, err := gitx.RunTests(job.rp.Worktree, job.test, d.AgentPath, run.TestsPath(n, name), d.timeout(), "FORGE_RUN="+run.Dir)
-		if err != nil {
-			res.err = err
-		} else if text, _ := readOptional(run.TestsPath(n, name)); !ok && commandMissing(text) {
-			res.missing = true
-			res.rec.Reason = "the test command could not start: " + job.test
-		} else {
-			res.rec.Command, res.rec.Ran, res.rec.OK = job.test, true, ok
-		}
-		logf(fmt.Sprintf("%s: the tests %s in %ds", name, resultWord(res.rec.Ran, res.rec.OK), int(d.now().Sub(start).Seconds())))
+	start := d.now()
+	logf(name + ": the tests start: " + job.test)
+	ok, err := gitx.RunTests(job.rp.Worktree, job.test, d.AgentPath, run.TestsPath(n, name), d.timeout(), "FORGE_RUN="+run.Dir)
+	if err != nil {
+		res.err = err
+	} else if text, _ := readOptional(run.TestsPath(n, name)); !ok && commandMissing(text) {
+		res.missing = true
+		res.rec.Reason = "the test command could not start: " + job.test
+	} else {
+		res.rec.Command, res.rec.Ran, res.rec.OK = job.test, true, ok
+		res.rec.OutputPrint = outputPrint(run.TestsPath(n, name))
 	}
-	wg.Wait()
-	res.rec.CheckRan, res.rec.CheckOK, res.rec.CheckReason = checkRan, checkOK, checkReason
+	logf(fmt.Sprintf("%s: the tests %s in %ds", name, resultWord(res.rec.Ran, res.rec.OK), int(d.now().Sub(start).Seconds())))
 	return res
+}
+
+// printNoiseRe matches what changes from run to run in a test output: a color code, a hex address, or a number.
+var printNoiseRe = regexp.MustCompile("\x1b\\[[0-9;]*m|0x[0-9a-fA-F]+|[0-9]+")
+
+// outputPrint returns a hash of a test output that stays the same when the same tests fail in the same way: color
+// codes, addresses, and numbers are replaced, and the lines are sorted. A missing or empty file gives "".
+func outputPrint(path string) string {
+	text, err := readOptional(path)
+	if err != nil || text == "" {
+		return ""
+	}
+	lines := strings.Split(printNoiseRe.ReplaceAllString(text, "#"), "\n")
+	sort.Strings(lines)
+	h := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(h[:8])
 }
 
 // resultWord returns passed, failed, or did not run.
@@ -365,8 +318,7 @@ func resultWord(ran, ok bool) string {
 const testsOutLines = 60
 
 // writeTestsOut writes out/tests.md of round n. For each repo with changes it gives the command, the result, and the
-// last lines of the output of the run; for a repo with a check, also the check, its result, and the output of a
-// failed check. With no repo to test, it says so.
+// last lines of the output of the run. With no repo to test, it says so.
 func writeTestsOut(run store.Run, n int, names []string, recs map[string]testRecord) error {
 	if len(names) == 0 {
 		return writeText(run.TestsOutPath(n), "No repo has changes to test.\n")
@@ -380,16 +332,6 @@ func writeTestsOut(run store.Run, n int, names []string, recs map[string]testRec
 		fmt.Fprintf(&b, "Result: %s\n", testResultWord(rec))
 		if rec.Ran {
 			if err := writeTail(&b, run.TestsPath(n, name)); err != nil {
-				return err
-			}
-		}
-		if rec.Check == "" {
-			continue
-		}
-		fmt.Fprintf(&b, "Check: %s\n", rec.Check)
-		fmt.Fprintf(&b, "Check result: %s\n", checkResultWord(rec))
-		if rec.CheckRan && !rec.CheckOK {
-			if err := writeTail(&b, checkPath(run, n, name)); err != nil {
 				return err
 			}
 		}
@@ -407,19 +349,6 @@ func writeTail(b *strings.Builder, path string) error {
 	fence := fenceFor(tail)
 	fmt.Fprintf(b, "\n%stext\n%s\n%s\n", fence, tail, fence)
 	return nil
-}
-
-// checkResultWord returns the result of the check of one repo in plain words.
-func checkResultWord(rec testRecord) string {
-	switch {
-	case rec.CheckRan && rec.CheckOK && rec.CheckReason != "":
-		return "passed (" + rec.CheckReason + ")"
-	case rec.CheckRan && rec.CheckOK:
-		return "passed"
-	case rec.CheckRan:
-		return "failed"
-	}
-	return "not run: " + orNone(rec.CheckReason)
 }
 
 // fenceFor returns a code fence for text: at least 3 backticks, and one more than the longest run of backticks

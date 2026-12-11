@@ -431,7 +431,7 @@ func TestAConformanceHelperIsKeptOutOfTheRepoLikeATest(t *testing.T) {
 }
 
 // TestTheTestRunGetsTheConformanceTestAndTheRunFolder checks the two things that a hidden conformance test needs
-// from the test run: the question for the test command names the test with the changed files, and the command
+// from the test run: the question for the test command names the test, and no source file, and the command
 // gets the run folder as FORGE_RUN, where the table is.
 func TestTheTestRunGetsTheConformanceTestAndTheRunFolder(t *testing.T) {
 	e := newEnv(t, "auto")
@@ -443,8 +443,8 @@ func TestTheTestRunGetsTheConformanceTestAndTheRunFolder(t *testing.T) {
 			changed = in.Changed
 		}
 	}
-	if !slices.Contains(changed, conformTestFile) || !slices.Contains(changed, "x.txt") {
-		t.Fatalf("the test command question has the changed files %v, want x.txt and %s", changed, conformTestFile)
+	if !slices.Contains(changed, conformTestFile) || slices.Contains(changed, "x.txt") {
+		t.Fatalf("the test command question has the files %v, want %s and no source file", changed, conformTestFile)
 	}
 	if last := e.ag.starts[len(e.ag.starts)-1]; last.Node != "review" {
 		t.Fatalf("last start = %s, want review: the test command finds the table through FORGE_RUN\n%s", last.Node, readFile(t, e.run.TestsPath(1, "app")))

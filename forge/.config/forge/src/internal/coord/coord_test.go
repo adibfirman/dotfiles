@@ -302,22 +302,6 @@ func TestDecisionTaskKeepsACommandLine(t *testing.T) {
 	}
 }
 
-// TestCommandPromptCheck checks that a check ask gets the check rules and the changed files, not the test rules.
-func TestCommandPromptCheck(t *testing.T) {
-	p := commandPrompt(CommandInput{Kind: "check", Repo: "app", Worktree: "/ws/app", Changed: []string{"src/a.ts", "uv.lock"}})
-	for _, want := range []string{"Task: choose the check command.", "uv lock --check", "- src/a.ts", "- uv.lock", "npx --no-install eslint", "Never go build", "Copy the flags that the hook gives each tool."} {
-		if !strings.Contains(p, want) {
-			t.Errorf("check prompt has no %q", want)
-		}
-	}
-	if strings.Contains(p, "eslint --max-warnings 0 <changed") {
-		t.Error("check prompt gives an eslint example with --max-warnings 0")
-	}
-	if strings.Contains(p, "Task: choose the test command.") {
-		t.Error("check prompt has the test rules")
-	}
-}
-
 // TestFailurePromptScreen checks that the prompt shows the screen lines only when the program has them.
 func TestFailurePromptScreen(t *testing.T) {
 	in := FailureInput{Node: "plan", Error: "the agent ended its turn with no output file", Screen: "Usage limit reached · continuing automatically at 6pm"}
@@ -327,5 +311,18 @@ func TestFailurePromptScreen(t *testing.T) {
 	in.Screen = ""
 	if p := failurePrompt(in, false); strings.Contains(p, "Last lines of the agent screen") {
 		t.Error("prompt shows a screen section with no screen")
+	}
+}
+
+// TestCommandPromptTestRunsOnlyListedFiles checks that the test prompt asks for the listed test files only.
+func TestCommandPromptTestRunsOnlyListedFiles(t *testing.T) {
+	p := commandPrompt(CommandInput{Kind: "test", Repo: "app", Worktree: "/ws/app", Changed: []string{"src/a.test.ts"}})
+	for _, want := range []string{"Task: choose the test command.", "Never a tool that finds more tests from a source file", "- src/a.test.ts"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("test prompt has no %q", want)
+		}
+	}
+	if strings.Contains(p, "vitest related --run <changed") {
+		t.Error("test prompt gives a vitest related example")
 	}
 }

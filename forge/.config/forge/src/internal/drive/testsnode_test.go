@@ -1,7 +1,6 @@
 package drive
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,40 +8,6 @@ import (
 
 	"forge/internal/store"
 )
-
-// configWithCheck writes .forge/config.json with a test command and a check command.
-func (e *env) configWithCheck(test, check string) {
-	writeTo(e.t, filepath.Join(e.run.Main, ".forge", "config.json"), fmt.Sprintf(`{"test":{"command":%q},"check":{"command":%q}}`, test, check))
-}
-
-// TestCheckFailureStartsFix checks that a check error in a changed file fails the run and starts fix-tests.
-func TestCheckFailureStartsFix(t *testing.T) {
-	e := newEnv(t, "auto")
-	e.configWithCheck("true", "echo x.txt:1: bad line; exit 1")
-	e.toReview()
-	if last := e.ag.starts[len(e.ag.starts)-1]; last.Node != "fix-tests" {
-		t.Fatalf("last start = %s, want fix-tests", last.Node)
-	}
-	recs, err := readTests(e.run, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, rec := range recs {
-		if !rec.CheckRan || rec.CheckOK {
-			t.Errorf("%s: check ran %v ok %v, want a failed check", name, rec.CheckRan, rec.CheckOK)
-		}
-	}
-}
-
-// TestCheckOldErrorsPass checks that a check error only in a file that the round did not change counts as passed.
-func TestCheckOldErrorsPass(t *testing.T) {
-	e := newEnv(t, "auto")
-	e.configWithCheck("true", "echo old.txt:1: bad line; exit 1")
-	e.toReview()
-	if last := e.ag.starts[len(e.ag.starts)-1]; last.Node != "review" {
-		t.Fatalf("last start = %s, want review", last.Node)
-	}
-}
 
 // TestUnchangedRepoIsNotTestedAgain checks that a repo with no change since its last passing run is not run again.
 func TestUnchangedRepoIsNotTestedAgain(t *testing.T) {
@@ -106,50 +71,39 @@ func TestPassingRunWithMissingTextPasses(t *testing.T) {
 	}
 }
 
-// countRuns returns how many times the test command wrote "run" to the count file.
-func countRuns(t *testing.T, path string) int {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.Count(string(data), "run")
-}
-
-// TestCheckRunsFirstAfterACheckOnlyFailure checks that after a run that failed only on the check, the check runs
-// first, and the tests do not run while it still fails.
-func TestCheckRunsFirstAfterACheckOnlyFailure(t *testing.T) {
+// TestStillFailingWithNewOutputGetsAFix checks that tests that fail again with no tracked file changed, but with
+// another failure, get one more fix: the fix can change files that git ignores, such as generated code.
+func TestStillFailingWithNewOutputGetsAFix(t *testing.T) {
 	e := newEnv(t, "auto")
-	count := filepath.Join(t.TempDir(), "count")
-	e.configWithCheck("echo run >> "+count, "echo x.txt:1: bad line; exit 1")
+	gen := filepath.Join(t.TempDir(), "generated")
+	e.config("if test -f " + gen + "; then echo panic in the new code; else echo build failed; fi; exit 1")
 	e.toReview()
-	writeTo(t, filepath.Join(e.run.Worktree, "x.txt"), "changed by the fix\n")
-	e.out("fix-tests", "SUMMARY: changed x.txt\nSTATUS: done\n")
+	writeTo(t, gen, "regenerated\n")
+	e.out("fix-tests", "SUMMARY: ran the generator\nSTATUS: done\n")
 	e.tick()
-	if runs := countRuns(t, count); runs != 1 {
-		t.Fatalf("test runs = %d, want 1: the tests wait while the check fails", runs)
+	r := e.latest()
+	if r.Status == store.RoundStopped {
+		t.Fatalf("round stopped (%s), want one more fix for the new failure", r.StopReason)
 	}
-	recs, err := readTests(e.run, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, rec := range recs {
-		if rec.Ran || !strings.Contains(rec.Reason, "the check failed first") {
-			t.Errorf("%s: ran %v, reason %q, want tests that did not run", name, rec.Ran, rec.Reason)
-		}
+	if fix := r.Node("fix-tests"); fix == nil || fix.Status == store.NodeDone {
+		t.Fatalf("fix-tests is not waiting or running again: %+v", fix)
 	}
 }
 
-// TestTestsRunWhenTheFirstCheckPasses checks that the tests run after the check that runs first passes.
-func TestTestsRunWhenTheFirstCheckPasses(t *testing.T) {
-	e := newEnv(t, "auto")
-	count := filepath.Join(t.TempDir(), "count")
-	e.configWithCheck("echo run >> "+count, "grep -q fixed x.txt || { echo x.txt:1: bad line; exit 1; }")
-	e.toReview()
-	writeTo(t, filepath.Join(e.run.Worktree, "x.txt"), "fixed\n")
-	e.out("fix-tests", "SUMMARY: fixed x.txt\nSTATUS: done\n")
-	e.tick()
-	if runs := countRuns(t, count); runs != 2 {
-		t.Fatalf("test runs = %d, want 2", runs)
+// TestOutputPrint checks that the print ignores times, addresses, and line order, and tells another failure apart.
+func TestOutputPrint(t *testing.T) {
+	dir := t.TempDir()
+	a, b, c := filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt"), filepath.Join(dir, "c.txt")
+	writeTo(t, a, "--- FAIL: TestX (0.01s)\npanic at 0x103aada44\n")
+	writeTo(t, b, "panic at 0x2201ff10\n--- FAIL: TestX (0.73s)\n")
+	writeTo(t, c, "build failed\n")
+	if outputPrint(a) != outputPrint(b) {
+		t.Error("the same failure with other times, addresses, and order: want the same print")
+	}
+	if outputPrint(a) == outputPrint(c) {
+		t.Error("another failure: want another print")
+	}
+	if outputPrint(filepath.Join(dir, "none.txt")) != "" {
+		t.Error("a missing file: want an empty print")
 	}
 }

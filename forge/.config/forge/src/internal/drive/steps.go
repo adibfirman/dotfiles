@@ -2380,14 +2380,6 @@ func buildFix(run store.Run, d *Deps, r store.Round, node store.Node) (string, e
 				paths = append(paths, run.TestsPath(r.N, name))
 				outs = append(outs, "== "+name+" tests ==\n"+text)
 			}
-			if rec.CheckRan && !rec.CheckOK {
-				text, err := readOptional(checkPath(run, r.N, name))
-				if err != nil {
-					return "", err
-				}
-				paths = append(paths, checkPath(run, r.N, name))
-				outs = append(outs, "== "+name+" check: "+rec.Check+" ==\n"+text)
-			}
 		}
 		in.TestOutputPath = strings.Join(paths, ", ")
 		in.TestOutput = strings.Join(outs, "\n")
@@ -2997,9 +2989,6 @@ func testResult(run store.Run, n int) (tasks.TestResult, error) {
 			paths = append(paths, run.TestsPath(n, name))
 		} else {
 			reasons = append(reasons, name+": "+rec.Reason)
-		}
-		if rec.CheckRan {
-			paths = append(paths, checkPath(run, n, name))
 		}
 	}
 	res := tasks.TestResult{Status: "passed", Reason: strings.Join(reasons, "; "), OutputPaths: paths}
