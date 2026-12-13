@@ -56,6 +56,7 @@
         { "keys": ["b"], "label": "toggle sidebar", "command": "layout.toggle", "args": { "id": "sidebar" } },
         { "keys": ["g"], "label": "go to (picker)", "command": "mod.open", "args": { "name": "picker" } },
         { "keys": ["f"], "label": "forge (picker)", "command": "mod.open", "args": { "name": "forge-picker" } },
+        { "keys": ["]"], "label": "forge: hide or show panel", "command": "forge-runs.toggle-right" },
         { "keys": ["w"], "label": "repeat mode", "mode": "nav" },
         { "keys": [], "display": "ctrl-s", "label": "send ctrl-s" }
       ]

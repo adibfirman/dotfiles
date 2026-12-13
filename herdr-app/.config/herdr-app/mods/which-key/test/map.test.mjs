@@ -29,6 +29,12 @@ test('R96: the forge-picker folder has mod.json and main.js', () => {
   }
 })
 
+test('] sends toggle-right to forge-runs', () => {
+  const entry = byKey(']')
+  assert.ok(entry, 'no entry for ]')
+  assert.equal(entry.command, 'forge-runs.toggle-right')
+})
+
 test('R97: no keystroke appears twice across the groups', () => {
   const seen = new Map()
   for (const group of map.groups) {

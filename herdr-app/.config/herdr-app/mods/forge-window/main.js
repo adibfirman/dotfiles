@@ -1,6 +1,6 @@
 // forge-window: one part of a forge run window. props.part picks it:
 //   "bar":    the run title, the branch, the status of the shown round in words, the notice, Resume (when the round
-//             is stopped), and close.
+//             is stopped), Hide panel or Show panel (shared "forge.right", one choice for every run), and close.
 //   "right":  the tabs row (Graph | Pull request | References) and, below it, the view of the shown tab as a nested view
 //             (graph, Prs or Refs). A tab click switches the nested view in place and opens no window. The first tab
 //             comes from the layout prop tab. The bar and graph keep the last status in shared "forge.status", so a
@@ -424,6 +424,7 @@ export default class ForgeWindow extends View {
       .child(div().flex_none().px(7).py(1).rounded(10).text_size(11).bg(alpha(color, 0.16)).text_color(color).tooltip(this.error ?? (reason || words)).child(words))
       .when(Boolean(second), (e) => e.child(second))
       .when(st?.status === "stopped" && !stale && !st.run?.old, (e) => e.child(this.button(t, "fw-resume", "Resume", (cx) => this.resume(cx), true)))
+      .child(this.rightButton(t))
       .child(div().id("fw-close").flex_none().w(26).h(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close the window (ctrl-s esc)")
         // Closed by you: the sidebar stops reopening it. cmd-escape can bring it back.
@@ -434,6 +435,18 @@ export default class ForgeWindow extends View {
           setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);
           closeOverlay(p.overlay);
         }).child(ico("x", 14)));
+  }
+
+  // The bar button left of ×: hide or show the right side (shared "forge.right", one choice for every run). forge-runs
+  // sees the change and opens the window again with the other layout, the same way a chat change does. ctrl-s ] too.
+  rightButton(t) {
+    const shown = shared("forge.right") !== false;
+    return h_flex().id("fw-right-toggle").h(26).px(8).gap(6).flex_none().items_center().rounded(6).text_size(12)
+      .bg(t.raised).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
+      .tooltip(`${shown ? "Hide" : "Show"} the Graph, Pull request and References panel (ctrl-s ])`)
+      .on_click(() => setShared("forge.right", !shown))
+      .child(ico("panel-right", 14))
+      .child(shown ? "Hide panel" : "Show panel");
   }
 
   // The three tabs. An Add of a pull request (shared "prs.busy") or an Add reference (shared "refs.busy") of this run locks the

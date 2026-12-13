@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tabOf, openState, runWindowLayout, queueOpen, dropOpen, OPEN_LIMIT_MS, claimOpen, isCurrentOpen, releaseOpen } from "../window.js";
+import { tabOf, openState, runWindowLayout, rightShown, rightDiffers, queueOpen, dropOpen, OPEN_LIMIT_MS, claimOpen, isCurrentOpen, releaseOpen } from "../window.js";
 
 const f = { dir: "/runs/a", worktree: "/wt", old: false };
 // The right block of a layout: column > row > right block.
@@ -68,6 +68,32 @@ test("runWindowLayout: no prs or forge-refs mod and no tabs part, so a tab chang
   assert.equal(text.includes('"prs"'), false);
   assert.equal(text.includes('"forge-refs"'), false);
   assert.equal(text.includes('"tabs"'), false);
+});
+
+test("runWindowLayout: right false hides the right block, and the chat block stays", () => {
+  const l = runWindowLayout({ f, tb: "graph", term: "t7", title: "T", right: false });
+  assert.equal(l.children[1].children[1].hidden, true);
+  assert.deepEqual(leftOf(l), { terminal: "t7" });
+  assert.equal("hidden" in l.children[1].children[0], false);
+});
+
+test("runWindowLayout: the right block is shown by default", () => {
+  const l = runWindowLayout({ f, tb: "graph", term: null, title: "T" });
+  assert.equal("hidden" in l.children[1].children[1], false);
+});
+
+test("rightShown: only false hides the right side", () => {
+  assert.equal(rightShown(false), false);
+  for (const v of [true, undefined, null]) assert.equal(rightShown(v), true);
+});
+
+test("rightDiffers: a window opened with the other choice opens again; no window never does", () => {
+  assert.equal(rightDiffers({ run: "/runs/a", right: true }, false), true);
+  assert.equal(rightDiffers({ run: "/runs/a", right: false }, undefined), true);
+  assert.equal(rightDiffers({ run: "/runs/a" }, false), true);
+  assert.equal(rightDiffers({ run: "/runs/a", right: false }, false), false);
+  assert.equal(rightDiffers({ run: "/runs/a" }, null), false);
+  assert.equal(rightDiffers(null, false), false);
 });
 
 test("queueOpen: a timer job keeps a waiting job, a user job replaces it (R20)", () => {

@@ -12,7 +12,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile, appHome, playSound } from "herdr";
 import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, unreadAfter, runToast, toastArgs } from "./alerts.js";
 import { orphans, branchText, branchLines } from "./spaces.js";
-import { openState, runWindowLayout, queueOpen, dropOpen, claimOpen, isCurrentOpen, releaseOpen } from "./window.js";
+import { openState, runWindowLayout, rightShown, rightDiffers, queueOpen, dropOpen, claimOpen, isCurrentOpen, releaseOpen } from "./window.js";
 import { rowMark, chatWorking } from "./mark.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -103,7 +103,9 @@ async function openRunWindowNow(job, gen) {
   if (!isCurrentOpen(slot, gen)) return;
   // A round click or a tab click made during the wait is kept: read the window again.
   ({ tb, round } = openState(shared("forge.window"), f.dir, job.tab));
-  const win = runWindowLayout({ f, tb, term, title });
+  // The right side follows shared "forge.right" (the bar button, ctrl-s ]). forge.window keeps the choice it opened with.
+  const right = rightShown(shared("forge.right"));
+  const win = runWindowLayout({ f, tb, term, title, right });
   // The run window is a modal dialog: it dims the rest and takes the keyboard, so the chat input has it at once.
   // A dialog has no key, so the shown one closes first (a chat change opens it again).
   const old = shared("forge.window");
@@ -115,8 +117,15 @@ async function openRunWindowNow(job, gen) {
     }
   }
   const id = openOverlay({ kind: "dialog", modal: true, width: 0.9, height: 0.88, layout: win });
-  setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round });
+  setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round, right });
   markUnread(f.dir, null, f.dir);
+}
+
+// ctrl-s ] (which-key sends "forge-runs.toggle-right"): hide or show the right side of the open run window, the same
+// as the bar button. With no window open it does nothing, so the next window does not open hidden by surprise.
+function toggleRight() {
+  if (!shared("forge.window")?.run) return;
+  setShared("forge.right", !rightShown(shared("forge.right")));
 }
 
 // Closes the run window like its ×: forge.lastWindow keeps the run and the tab, and a cleared forge.window stops
@@ -200,6 +209,7 @@ export default class ForgeRuns extends View {
     this.nodePrev = new Map(); // per run folder: the last node statuses
     this.primed = false; // false until the first poll: that poll only records what is there
     this.openAt = shared("forge.open")?.at ?? null; // a request from before this mod loaded is not acted on
+    this.rightAsked = null; // "<window id>:<right shown>" of the last reopen that followRight asked for
     this.working = new Set();
     this.loadForge(cx);
     cx.timer.every(8000, (cx) => this.loadForge(cx));
@@ -207,6 +217,7 @@ export default class ForgeRuns extends View {
     cx.timer.every(2000, (cx) => {
       this.openRequested(cx);
       this.followWindow(cx);
+      this.followRight();
       const again = shared("forge.runsAgain") ?? null;
       if (again !== this.runsAgain) {
         this.runsAgain = again;
@@ -219,7 +230,17 @@ export default class ForgeRuns extends View {
     // The short wait lets the which-key popup close first, so overlay.close does not take that popup.
     cx.spawn(async (cx) => {
       for (;;) {
-        if ((await nextCommand()) !== "close") continue;
+        const cmd = await nextCommand();
+        if (cmd === "toggle-right") {
+          // The short wait lets the which-key popup close first, so the new window opens on top.
+          try {
+            cx.timer.after(60, toggleRight);
+          } catch {
+            toggleRight();
+          }
+          continue;
+        }
+        if (cmd !== "close") continue;
         const closeAll = () => {
           run("overlay.close");
           closeRunWindow();
@@ -335,6 +356,23 @@ export default class ForgeRuns extends View {
       }
       return;
     }
+    this.followRight();
+  }
+
+  // The open run window follows shared "forge.right" (the bar button, ctrl-s ]): a window that was opened with the
+  // other choice opens again with the new layout, the same way a chat change does. sharedChanged calls this right
+  // after the change, and the 2 s timer calls it as a backup. One request per window id and choice: the renders
+  // before the new window is up do not ask again.
+  followRight() {
+    const win = shared("forge.window");
+    const want = shared("forge.right");
+    if (!rightDiffers(win, want)) return;
+    const key = `${win.id}:${rightShown(want)}`;
+    if (key === this.rightAsked) return;
+    const f = this.forge.find((x) => x.dir === win.run);
+    if (!f) return;
+    this.rightAsked = key;
+    openRunWindow(f, win.tab);
   }
 
   // `ev` is an event from alerts.js: { title, extra, level, sound }. The toast has the event title and a body with the repos and the run title.

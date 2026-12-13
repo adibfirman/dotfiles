@@ -11,15 +11,24 @@ export function openState(win0, dir, tab) {
   return { tb, round };
 }
 
+// The right side is shown unless shared "forge.right" is false (the bar button "Hide panel", or ctrl-s ]).
+// One choice for every run; an unset value shows it.
+export const rightShown = (v) => v !== false;
+
+// True when the open run window (shared "forge.window") was opened with the other right side choice than `want`
+// (shared "forge.right"): forge-runs then opens it again, the same way a chat change does. No window gives false.
+export const rightDiffers = (win, want) => Boolean(win?.run) && rightShown(win.right) !== rightShown(want);
+
 // The layout of the run window. Left: the run's live chat terminal, else the chat area (forge-window part agent).
 // Top: the bar. Right: one forge-window view that holds the tabs and the nested content (graph, pull requests, or references).
-export function runWindowLayout({ f, tb, term, title }) {
+// right false hides the right block, so the chat takes the full width. The block stays in the tree, so the shape is the same.
+export function runWindowLayout({ f, tb, term, title, right = true }) {
   const panel = { background: "background", border: { width: 1, color: "border" }, radius: 8 };
   return { type: "column", background: "chrome", children: [
     { type: "block", size: { px: 40 }, content: { mod: "forge-window", props: { part: "bar", title, run: f.dir } } },
     { type: "row", size: { weight: 1 }, padding: 8, gap: 8, children: [
       { type: "block", size: { weight: 1 }, min: 260, ...panel, content: term ? { terminal: term } : { mod: "forge-window", props: { part: "agent", run: f.dir, ...(f.old ? { old: true } : {}) } } },
-      { type: "block", size: { weight: 1 }, min: 420, content: { mod: "forge-window", props: { part: "right", run: f.dir, worktree: f.worktree, tab: tb, ...(f.old ? { old: true } : {}) } } },
+      { type: "block", size: { weight: 1 }, min: 420, ...(right ? {} : { hidden: true }), content: { mod: "forge-window", props: { part: "right", run: f.dir, worktree: f.worktree, tab: tb, ...(f.old ? { old: true } : {}) } } },
     ] },
   ] };
 }
