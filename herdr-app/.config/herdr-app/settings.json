@@ -1,12 +1,16 @@
 {
-  "zoom": 1,
+  "follow_desktop_wallpaper": false,
+  "zoom": 1.0,
   "sounds": {
     "enabled": true
   },
-  "font_ligatures": true,
-  "minimum_contrast": 1,
-  "font_size": 14,
   "font": "Kode Mono SemiBold",
-  "follow_desktop_wallpaper": false,
-  "ui_font": "CaskaydiaCove Nerd Font Mono"
+  "font_size": 14.0,
+  "font_ligatures": true,
+  "terminal_rtl": false,
+  "terminal_line_height": 1.0,
+  "terminal_cell_width": 1.0,
+  "terminal_scroll_speed": 1.0,
+  "ui_font": "CaskaydiaCove Nerd Font Mono",
+  "minimum_contrast": 1.0
 }
