@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, autoOpen, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, diffRows, duration, hunkTail, lineRange, normalize, overview, prState, restoreView, reviewWord, metaLine, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, placeAnnotations, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget, runPrField, runPrNode, prUrlLines, addPrArgs } from "../model.js";
+import { busyLive, BUSY_STALE_MS, BUSY_BEAT_MS, activity, annotationCounts, annotationGroups, annotationHeading, annotationOf, autoOpen, worstLevel, ago, bodyParts, check, checkLine, ciSummary, cleanBody, detailOf, diffRows, duration, hunkTail, lineRange, normalize, overview, prState, restoreView, reviewWord, metaLine, sortChecks, sortPrs, stateIcon, spaceTarget, ticketOf, timeline, parseWorktrees, placeAnnotations, worktreeList, worktreeSpace, worktreeTarget, goTarget, pathTarget, runPrField, runPrNode, prUrlLines, addPrArgs, localFiles, localBadges, lineCount, newFilePatch, localAutoOpen } from "../model.js";
 
 const node = (over = {}) => ({
   url: "https://github.com/acme/shop/pull/7", number: 7, title: "Retry payments", isDraft: false,
@@ -667,3 +667,42 @@ test("addPrArgs ends the flags before the URLs", () => {
     ["pr", "add", "--run", "/ws/.forge/runs/r1", "--", "https://github.com/acme/shop/pull/7"]);
 });
 
+test("localFiles joins the diff counts, the commits not pushed, and the status", () => {
+  const numstat = "3\t1\tsrc/a.ts\0" + "2\t0\tsrc/b.ts\0" + "-\t-\timg.png\0";
+  const names = "src/a.ts\0img.png\0";
+  const status = "M  src/a.ts\0" + " M src/b.ts\0" + " M src/c.ts\0" + "?? notes/new.md\0";
+  assert.deepEqual(localFiles(numstat, names, status), [
+    { path: "img.png", add: 0, del: 0, binary: true, committed: true, uncommitted: false, fresh: false },
+    { path: "notes/new.md", add: 0, del: 0, binary: false, committed: false, uncommitted: true, fresh: true },
+    { path: "src/a.ts", add: 3, del: 1, binary: false, committed: true, uncommitted: true, fresh: false },
+    { path: "src/b.ts", add: 2, del: 0, binary: false, committed: false, uncommitted: true, fresh: false },
+  ]);
+  assert.deepEqual(localFiles("", "", ""), []);
+  assert.deepEqual(localFiles(null, undefined, null), []);
+});
+
+test("localBadges names why a file is local", () => {
+  assert.deepEqual(localBadges({ committed: true, uncommitted: true, fresh: false }), ["not pushed", "not committed"]);
+  assert.deepEqual(localBadges({ committed: true, uncommitted: false, fresh: false }), ["not pushed"]);
+  assert.deepEqual(localBadges({ committed: false, uncommitted: true, fresh: true }), ["new"]);
+});
+
+test("lineCount counts lines with or without the last newline", () => {
+  assert.equal(lineCount(""), 0);
+  assert.equal(lineCount("a"), 1);
+  assert.equal(lineCount("a\nb\n"), 2);
+});
+
+test("newFilePatch shows a new file as added lines", () => {
+  assert.equal(newFilePatch("a\nb\n"), "@@ -0,0 +1,2 @@\n+a\n+b");
+  assert.equal(newFilePatch(""), "");
+  assert.equal(newFilePatch("a\0b"), null);
+  assert.deepEqual(diffRows(newFilePatch("x\n")), [{ kind: "@", text: "@@ -0,0 +1,1 @@" }, { kind: "+", number: 1, text: "x" }]);
+  assert.equal(newFilePatch(Array(2000).fill("l").join("\n")).split("\n").length, 1501);
+});
+
+test("localAutoOpen opens the local files up to AUTO_OPEN_LINES changed lines", () => {
+  assert.equal(localAutoOpen([{ add: 2000, del: 1000 }]), true);
+  assert.equal(localAutoOpen([{ add: 2000, del: 1001 }]), false);
+  assert.equal(localAutoOpen([]), true);
+});

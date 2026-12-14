@@ -380,6 +380,63 @@ export function autoOpen(pr, path, groups) {
   return (pr?.additions ?? 0) + (pr?.deletions ?? 0) <= AUTO_OPEN_LINES || Boolean(groups?.has(path));
 }
 
+/** Do the files of the Local section start open? Yes when they change at most AUTO_OPEN_LINES lines in all. */
+export function localAutoOpen(files) {
+  return (files ?? []).reduce((n, f) => n + (f.add ?? 0) + (f.del ?? 0), 0) <= AUTO_OPEN_LINES;
+}
+
+/**
+ * The files of the Local section (in a worktree, not on GitHub) as [{ path, add, del, binary, committed,
+ * uncommitted, fresh }], sorted by path. The three inputs are git outputs with -z:
+ * - numstat: `git diff <base> --numstat -z --no-renames`, base to the working tree. base is the last commit that is
+ *   already on GitHub. Each of its files is a row, with its add and del counts.
+ * - names: `git diff <base> HEAD --name-only -z --no-renames`: committed is true for these (commits not pushed).
+ * - status: `git status --porcelain=v1 -z --no-renames --untracked-files=all`: uncommitted is true for its files.
+ *   A "??" entry is a new file (fresh): it is a row too, with add 0 (the view counts its lines from its text).
+ * A status entry that numstat does not list and that is not new is left out: it has no change against base.
+ */
+export function localFiles(numstat, names, status) {
+  const split = (s) => String(s ?? "").split("\0").filter(Boolean);
+  const committed = new Set(split(names)), touched = new Set(), fresh = new Set();
+  for (const entry of split(status)) {
+    const path = entry.slice(3);
+    if (entry.startsWith("??")) fresh.add(path); else touched.add(path);
+  }
+  const files = new Map();
+  for (const entry of split(numstat)) {
+    const [a, d, ...parts] = entry.split("\t");
+    if (!parts.length) continue;
+    const path = parts.join("\t");
+    files.set(path, { path, add: Number(a) || 0, del: Number(d) || 0, binary: a === "-", committed: committed.has(path), uncommitted: touched.has(path), fresh: false });
+  }
+  for (const path of fresh) {
+    if (!files.has(path)) files.set(path, { path, add: 0, del: 0, binary: false, committed: false, uncommitted: true, fresh: true });
+  }
+  return [...files.values()].sort((x, y) => x.path.localeCompare(y.path));
+}
+
+/** Why a Local file is not on GitHub, as badges: "not pushed" (in a commit), then "new" or "not committed". */
+export function localBadges(f) {
+  return [f.committed ? "not pushed" : null, f.fresh ? "new" : f.uncommitted ? "not committed" : null].filter(Boolean);
+}
+
+/** The number of lines of a text; a last newline does not start a line. A copy of countLines in omarchy-changes/main.js. */
+export function lineCount(text) {
+  return text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
+}
+
+/**
+ * A new file's text as a diff with every line added ("@@ -0,0 +1,n @@", then "+" lines), as omarchy-changes shows a
+ * new file. At most 400 000 characters and 1500 lines. "" for an empty text, null for a binary text (it has "\0").
+ */
+export function newFilePatch(text) {
+  const s = String(text ?? "");
+  if (s.includes("\0")) return null;
+  if (!s) return "";
+  const lines = s.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 1500);
+  return [`@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => `+${l}`)].join("\n");
+}
+
 /**
  * Where the annotations of one file go in its diff rows (from diffRows): { under, top }. under is
  * Map<row index, annotation[]>: an annotation goes under the first "+" or " " row whose number is its endLine.

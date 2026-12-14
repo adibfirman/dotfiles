@@ -11,13 +11,17 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, settings, exec, readTextFile, notify, appHome, home, shared, setShared, props as given, window as host, spaces, panes, run, closeOverlay, openOverlay } from "herdr";
-import { BUSY_BEAT_MS, DIFF_SHOW_MAX, activity, addPrArgs, ago, annotationCounts, annotationGroups, annotationHeading, autoOpen, bodyParts, checkLine, diffRows, goTarget, metaLine, overview, parseWorktrees, placeAnnotations, prState, prUrlLines, restoreView, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
+import { BUSY_BEAT_MS, DIFF_SHOW_MAX, activity, addPrArgs, ago, annotationCounts, annotationGroups, annotationHeading, autoOpen, bodyParts, checkLine, diffRows, goTarget, lineCount, localAutoOpen, localBadges, localFiles, metaLine, newFilePatch, overview, parseWorktrees, placeAnnotations, prState, prUrlLines, restoreView, sortChecks, sortPrs, stateIcon, timeline, worktreeList, worstLevel } from "./model.js";
 import { fetchPrDetail, fetchPrPatches, fetchRunPr } from "./github.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
 
 const REFRESH_MS = 120_000;
+// Git reads write nothing under .git (no index lock, no fsmonitor cookie). A copy of READ in omarchy-changes/main.js.
+const GIT_READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
+// The Local section shows at most this many files: the same limit as the GitHub files.
+const LOCAL_MAX = 100;
 const forgeBin = () => `${home()}/.local/bin/forge`;
 const alpha = (hex, a) => (/^#[0-9a-f]{6}$/i.test(hex) ? hex + Math.round(a * 255).toString(16).padStart(2, "0") : hex);
 
@@ -47,7 +51,10 @@ export default class Prs extends View {
       // The add row of the list: open or not, and the error of the last add.
       addOpen: false, addError: null,
       // The diffs of the Files changed tab: the row key that loads them now, and the error of the last load.
-      patchLoading: null, patchError: null });
+      patchLoading: null, patchError: null,
+      // The Local section of the Files changed tab: its data { key, files, patches } (on this view only), the row key
+      // that loads it now, and the error of the last load.
+      localDiff: null, localLoading: null, localError: null });
     this.form = TextareaState.new({ placeholder: "The URL of a pull request that exists already (one per line)", rows: 1 });
     this.form.set_auto_grow(1, 6);
     const v = restoreView(shared("prs.cache"), this.run, given0.reset === true);
@@ -89,8 +96,9 @@ export default class Prs extends View {
   refresh(cx) {
     if (this.loading || !this.run) return;
     this.loading = true;
-    // A refresh tries the diffs again after a failed load.
+    // A refresh tries the diffs and the local files again after a failed load.
     this.patchError = null;
+    this.localError = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
@@ -137,8 +145,11 @@ export default class Prs extends View {
         // The open row got another pull request (or its first one): its detail loads for that one.
         const now = this.open ? got.get(this.open) : null;
         if (now && now.url !== old.get(this.open)?.url) this.loadDetail(cx, this.open);
-        // The open Files changed tab loads the diffs again when the head commit changed.
-        if (this.open && this.sub === "files") this.loadPatches(cx, this.open);
+        // The open Files changed tab loads the diffs again when the head commit changed, and the local files always.
+        if (this.open && this.sub === "files") {
+          this.loadPatches(cx, this.open);
+          this.loadLocal(cx, this.open);
+        }
         this.local = await local;
       } catch (e) {
         this.error = String(e?.message ?? e);
@@ -243,6 +254,53 @@ export default class Prs extends View {
         this.patchError = { key, text: String(e?.message ?? e) };
       } finally {
         if (this.patchLoading === key) this.patchLoading = null;
+        cx.notify();
+      }
+    });
+  }
+
+  // The Local section's data for the open pull request: the files of the row's worktree that are committed but not
+  // pushed, or not committed. The base is the merge base of HEAD and origin/<head>, so commits on GitHub that are not
+  // pulled yet do not show. Loads when the Files changed tab opens and on each refresh while it is open. It lives on
+  // this view only (this.localDiff), not in a shared value. A row with no worktree has no Local section.
+  loadLocal(cx, key) {
+    const item = this.items.find((i) => i.key === key);
+    const pr = item?.pr, cwd = item?.fr?.worktree ?? null;
+    if (!pr || !cwd || this.localLoading === key) return;
+    this.localLoading = key;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const git = async (args) => {
+        const r = await exec("git", [...GIT_READ, ...args], { cwd, timeout: 30_000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout || `git exit ${r.code}`).trim().slice(0, 300));
+        return r.stdout;
+      };
+      try {
+        const base = (await git(["merge-base", "HEAD", `origin/${pr.head}`])).trim();
+        const [numstat, names, status] = await Promise.all([
+          git(["diff", base, "--numstat", "-z", "--no-renames"]),
+          git(["diff", base, "HEAD", "--name-only", "-z", "--no-renames"]),
+          git(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]),
+        ]);
+        const files = localFiles(numstat, names, status);
+        // A new file has no diff in git: its text is the diff, every line added.
+        const patches = new Map(await Promise.all(files.slice(0, LOCAL_MAX).map(async (f) => {
+          if (f.fresh) {
+            const text = await readTextFile(`${cwd}/${f.path}`).catch(() => null);
+            if (text !== null && !text.includes("\0")) f.add = lineCount(text);
+            return [f.path, { path: f.path, patch: text === null ? null : newFilePatch(text) }];
+          }
+          if (f.binary) return [f.path, { path: f.path, patch: null }];
+          const patch = await git(["diff", base, "--no-ext-diff", "--no-textconv", "--no-color", "--", f.path]).catch(() => null);
+          return [f.path, { path: f.path, patch }];
+        })));
+        // A load that ends after another row opened writes nothing.
+        if (this.open === key) this.localDiff = { key, files, patches };
+        if (this.localError?.key === key) this.localError = null;
+      } catch (e) {
+        this.localError = { key, text: String(e?.message ?? e) };
+      } finally {
+        if (this.localLoading === key) this.localLoading = null;
         cx.notify();
       }
     });
@@ -502,7 +560,7 @@ export default class Prs extends View {
     const on = this.sub === key;
     return h_flex().id(`prs-sub-${key}`).h(34).px(10).gap(6).items_center().text_size(12.5).border_b(2)
       .border_color(on ? t.accent : t.background).text_color(on ? t.foreground : t.muted)
-      .when(!on, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.sub = key; this.saveCache(); if (key === "files") this.loadPatches(cx, this.open); cx.notify(); }))
+      .when(!on, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.sub = key; this.saveCache(); if (key === "files") { this.loadPatches(cx, this.open); this.loadLocal(cx, this.open); } cx.notify(); }))
       .child(label)
       .when(count != null, (e) => e.child(div().px(6).rounded(9).bg(t.raised).text_size(11).text_color(t.muted).child(String(count))));
   }
@@ -737,6 +795,8 @@ export default class Prs extends View {
   // Each file of the pull request: its row (a click opens or closes its diff), then, when open, its diff with each
   // check annotation under its line. A file starts open as autoOpen says; a click flips that (fold key "df:<path>").
   files(t, body, pr, d, key) {
+    // The Local section comes first, and shows before the GitHub data loads.
+    this.localSection(t, body, pr, key);
     if (!d) return this.pending(t, body, key);
     // A cache from before annotations existed has no `annotations`.
     const anns = d.annotations ?? [];
@@ -765,20 +825,56 @@ export default class Prs extends View {
       .when(d.fileCount > d.files.length, (e) => e.child(div().text_size(11).text_color(t.dim).child(`Showing ${d.files.length} of ${d.fileCount}. The rest are on GitHub.`)));
   }
 
+  // The Local section, on top of the Files changed tab: the files of the row's worktree that are committed but not
+  // pushed, or not committed. Hidden with no worktree, before the first load, and with no local files. Each row
+  // opens or closes its diff (fold key "lf:<path>"); the files start open as localAutoOpen says.
+  localSection(t, body, pr, key) {
+    const failed = this.localLoading !== key && this.localError?.key === key ? this.localError.text : null;
+    if (failed) {
+      body.child(div().text_size(11).text_color(t.blocked).child(`Could not read local changes: ${failed}`));
+      return;
+    }
+    const have = this.localDiff?.key === key ? this.localDiff : null;
+    if (!have?.files.length) return;
+    const add = have.files.reduce((n, f) => n + f.add, 0), del = have.files.reduce((n, f) => n + f.del, 0);
+    const start = localAutoOpen(have.files), shown = have.files.slice(0, LOCAL_MAX);
+    body.child(v_flex().id("prs-local").min_w(0).gap(2).pb(8).border_b(1).border_color(t.border)
+      .child(h_flex().gap(8).text_size(11.5)
+        .child(div().font_semibold().child("Local"))
+        .child(div().text_color(t.dim).child(`· ${have.files.length} file${have.files.length === 1 ? "" : "s"}`))
+        .child(div().text_color(t.done).child(`+${add}`)).child(div().text_color(t.blocked).child(`−${del}`))
+        .child(div().text_color(t.dim).child("· not on GitHub")))
+      .children(shown.map((f, i) => {
+        const fold = `lf:${f.path}`;
+        const open = start !== this.unfolded.has(fold);
+        return v_flex().id(`local-${i}`).min_w(0)
+          .child(h_flex().id(`local-${i}-head`).gap(6).py(2).items_center().rounded(4).text_size(11.5).cursor_pointer()
+            .hover((s) => s.bg(t.hover)).on_click(this.fold(fold))
+            .child(div().flex_none().flex().items_center().text_color(t.dim).child(ico(open ? "chevron-down" : "chevron-right", 12)))
+            .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(f.path))
+            .children(localBadges(f).map((b) => div().flex_none().px(6).rounded(9).border_1().border_color(t.border).text_size(10.5).text_color(t.muted).child(b)))
+            .child(div().text_color(t.done).child(`+${f.add}`)).child(div().text_color(t.blocked).child(`−${f.del}`)))
+          .when(open, (e) => e.child(this.fileDiff(t, `local-${i}`, pr, have.patches, f.path, [], false, true)));
+      }))
+      .when(have.files.length > shown.length, (e) => e.child(div().text_size(11).text_color(t.dim).child(`Showing ${shown.length} of ${have.files.length}. The rest are only in the worktree.`))));
+  }
+
   // The open diff of one file: at most DIFF_SHOW_MAX rows, each annotation under the row of its endLine, and on top
   // the annotations whose line is not in the rows. Before the diffs load: the annotations and a shimmer. With no
-  // diff text (binary, too large, or a failed load): the annotations and a link to GitHub.
-  fileDiff(t, id, pr, patches, path, list, failed) {
+  // diff text (binary, too large, or a failed load): the annotations and a link to GitHub. local: a file of the Local
+  // section, which is not on GitHub, so its notes are plain text with no link.
+  fileDiff(t, id, pr, patches, path, list, failed, local = false) {
     const box = (a) => this.annotationBox(t, a, `${id}-ann-${list.indexOf(a)}`);
     const boxes = (items) => v_flex().gap(6).py(4).min_w(0).children(items.map(box));
     const gh = (text) => div().id(`${id}-gh`).py(4).text_size(11).text_color(t.accent).cursor_pointer()
       .on_click(() => this.openUrl(`${pr.url}/files`)).child(text);
+    const note = (text) => div().py(4).text_size(11).text_color(t.dim).child(text);
     const wrap = v_flex().min_w(0).pb(8);
     if (!patches) return wrap.when(list.length > 0, (e) => e.child(boxes(list))).when(!failed, (e) => e.child(shimmer(t, null, 12)));
     const p = patches.get(path);
     const rows = p?.patch ? diffRows(p.patch) : null;
     if (!rows) return wrap.when(list.length > 0, (e) => e.child(boxes(list)))
-      .child(p && p.patch === "" ? div().py(4).text_size(11).text_color(t.dim).child("No text changes.") : gh("Diff too large. Open on GitHub."));
+      .child(p && p.patch === "" ? note("No text changes.") : local ? note("Binary file, or no text diff.") : gh("Diff too large. Open on GitHub."));
     const rowsShown = rows.slice(0, DIFF_SHOW_MAX), more = rows.length - rowsShown.length;
     const { under, top } = placeAnnotations(rowsShown, list);
     const mono = settings().font_family ?? "JetBrains Mono";
@@ -788,7 +884,7 @@ export default class Prs extends View {
           const line = this.diffLine(t, r, mono);
           return under.has(k) ? v_flex().min_w(0).child(line).child(div().px(6).child(boxes(under.get(k)))) : line;
         })))
-      .when(more > 0, (e) => e.child(gh(`${more} more line${more === 1 ? "" : "s"}. Open on GitHub.`)));
+      .when(more > 0, (e) => e.child(local ? note(`${more} more line${more === 1 ? "" : "s"} not shown.`) : gh(`${more} more line${more === 1 ? "" : "s"}. Open on GitHub.`)));
   }
 
   // One diff row. A long line wraps, and its number stays on the first row.
