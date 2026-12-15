@@ -22,12 +22,12 @@ Use the paths that your task names. Paths below are relative to the run's `laws`
 
 - A rule about logic or state always gets a law. Examples: what an operation returns for each state, which change of state is allowed, a count or an amount, who can call or see something, and two actors that act at the same time.
 - A rule about access gets the mark `SEC`, as the 4th field of its law line. "About access" means: who can call or see something, a boundary between tenants or users, or a rise in rights (for example a user becomes an admin, or a token starts to allow writes).
-- A rule about the text on a screen, the layout, or a call to an outside service becomes a test line. End the test line with the reason in parentheses, for example `(screen text)`.
-- A rule about which value a screen shows is a rule about state, not about screen text. Example: "the switch shows the consent of the user". It gets a law when the model has the def that reads that value.
+- A rule about the text on a screen, the layout, what a view reader draws, or a call to an outside service becomes a test line. End the test line with the reason in parentheses, for example `(screen text)` or `(view)`. A view reader has a line under `## Left out` of `laws/model.md` with a reason that starts with `view:`.
+- A rule about which value a screen shows is a rule about state when the value has more than one copy. Example: "the switch shows the consent of the user", where the device keeps a stored copy of the consent. It gets a law when the model has the def that reads that value.
 - Never make a rule about logic or state a test line by choice. The one exception is a fix case where the note of the user says so (see "Fix case").
 - When a rule about logic or state cannot be a law because the model does not have its operation or its state, make it a test line and end it with the reason `(not in the model: <the missing part>)`. The user sees these lines before the laws are approved.
 - The number of laws has no limit. A spec can have 0 laws.
-- Each rule is in exactly one line: a law line or a test line. A law line can name more than one rule.
+- Each rule is in exactly one line: a law line or a test line. A law line can name more than one rule. The one exception is a rule with a state part and a view part: it gets a law line for the state part, and a test line with the reason `(view)` for what the screen draws.
 
 ## Format of `laws/laws.md`
 

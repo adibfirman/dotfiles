@@ -25,11 +25,13 @@ A law reads only what the model has. When the code keeps one fact in two places 
 
 - `copy`: the code keeps a copy of a value of the model, and the model has no field for the copy.
 - `writer`: a place in the code writes a value of the model, or a copy of it, and the model has no operation and no event for that write. A write with no guard is a `writer` finding when the model has only the write with the guard.
-- `reader`: a place in the code reads a value of the model, or a copy of it, to decide something or to show it, and the model has no def for that read.
+- `reader`: a place in the code reads a value of the model, or a copy of it, the read is a deciding reader, and the model has no def for that read. A read is a deciding reader when the value has more than one copy, when its result is a guard in the code that runs an action, when its rule is about access, or when it checks data from outside the app before the user can open or use that data.
 - `state`: the code has a state or a field next to the values of the model, the model lacks it, and `## Left out` of the map does not name it.
 - `other`: another difference between the model and the code. Examples: the map cites `R<n>` for a part that the code already has; the model has a guard that the code does not have; a reason under `## Left out` does not hold.
 
 A reason under `## Left out` holds when no place in the code uses the left out part to write or to read a value of the model.
+
+A reason that starts with `view:` is the reason of a view reader: a read that only maps a value of the model to what the screen draws. It holds when the read is no deciding reader: the value has one copy, the result is no guard of an action, the rule is not about access, the read checks no data from outside the app, and the read applies no count or amount of a rule. When it does not hold, write a finding of the kind `other`.
 
 These are no findings:
 
@@ -37,6 +39,7 @@ These are no findings:
 - A bug of the code that the model has too. The model is the code as it is. A law finds that bug later.
 - A name or a style that you would choose in another way.
 - A part of the code that no value of the model and no copy of it touches.
+- A view reader. A view reader that a rule names has a `view:` line under `## Left out`, and you judge its reason. A view reader that no rule names has no line.
 
 ## The form of a finding
 

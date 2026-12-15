@@ -384,7 +384,7 @@ func Model(in ModelInput) string {
 	b.WriteString("\nThe map has exactly these 3 sections. Each line has this form:\n")
 	b.WriteString("## Defs\n- <def name> | <path:line of the code, or R<n>, or model>\n")
 	b.WriteString("## States\n- <Type.Constructor> | <path:line of the code, or R<n>>\n")
-	b.WriteString("## Left out\n- <name> | <path:line of the code> | <reason>\n")
+	b.WriteString("## Left out\n- <name> | <path:line of the code, or R<n>> | <reason>\n")
 	if len(in.ChangedRules) > 0 {
 		fmt.Fprintf(&b, "\n## Rules that are new or changed in this round\n%s\n", strings.Join(in.ChangedRules, ", "))
 		b.WriteString("Read the code of each of these rules again. A rule about logic or state must have its operation and its state in the model. When you leave a part out, name it under `## Left out` of the map with the reason. Keep the rest of the model as it is.\n")

@@ -549,7 +549,7 @@ func TestModelTaskShowsTheMapFormAndTheChangedRules(t *testing.T) {
 	for _, want := range []string{
 		"## Defs\n- <def name> | <path:line of the code, or R<n>, or model>",
 		"## States\n- <Type.Constructor> | <path:line of the code, or R<n>>\n## Left out",
-		"## Left out\n- <name> | <path:line of the code> | <reason>",
+		"## Left out\n- <name> | <path:line of the code, or R<n>> | <reason>",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("the model task lacks %q:\n%s", want, plain)
