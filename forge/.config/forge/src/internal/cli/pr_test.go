@@ -549,3 +549,51 @@ func TestPrCleanKeepsChangesAndOpenPullRequests(t *testing.T) {
 		t.Fatalf("repos = %+v, want only the open pull request, with its worktree", run.Repos)
 	}
 }
+
+// stoppedAtPublish saves round 1 of the run as a round that stopped at the publish node of a repo.
+func stoppedAtPublish(t *testing.T, dir, repo string) {
+	t.Helper()
+	round := store.Round{N: 1, Status: store.RoundStopped, Step: store.StepExecute, StopReason: "the publish waits for you", Nodes: []store.Node{
+		{ID: "commit-" + repo, Kind: store.KindCommit, Repo: repo, Status: store.NodeDone},
+		{ID: "publish-" + repo, Kind: store.KindPublish, Repo: repo, Status: store.NodeStopped},
+	}}
+	if err := store.SaveRound(loadRunFile(t, dir), round); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPrCleanKeepsAnEntryThatTheOpenRoundNeeds checks forge pr clean while a round is stopped at the publish node of
+// the merged repo: the entry and its worktree stay, with the reason, so that a resume can finish the round.
+func TestPrCleanKeepsAnEntryThatTheOpenRoundNeeds(t *testing.T) {
+	e, _, _, _, dir, _ := prSetup(t, "feat/x")
+	e.Gh = cleanGh(e, map[string]string{"feat/run": "MERGED"}, nil)
+	wt := prEntry(t, dir, "app").Worktree
+	stoppedAtPublish(t, dir, "app")
+
+	code, out, errOut := runCmd(e, "pr", "clean", "--run", dir, "--yes")
+	if code != 0 || !strings.Contains(out, "keep worktree "+wt+": "+keepRoundNeeds) {
+		t.Fatalf("pr clean --yes with a round that needs the repo: exit %d, %q, %q, want the kept worktree with the reason", code, out, errOut)
+	}
+	if !pathExists(wt) || len(loadRunFile(t, dir).Repos) != 1 {
+		t.Fatal("pr clean took away an entry or a worktree that the open round needs")
+	}
+}
+
+// TestPrRemoveRefusesAnEntryThatTheOpenRoundNeeds checks forge pr remove for an added pull request while a round is
+// stopped at its publish node: the command is refused, and the entry and its worktree stay.
+func TestPrRemoveRefusesAnEntryThatTheOpenRoundNeeds(t *testing.T) {
+	e, _, _, _, dir, _ := prSetup(t, "feat/x")
+	if code, _, errOut := runCmd(e, "pr", "add", prURL, "--run", dir); code != 0 {
+		t.Fatalf("pr add exit %d: %s", code, errOut)
+	}
+	added := prEntry(t, dir, "app-pr-7").Worktree
+	stoppedAtPublish(t, dir, "app-pr-7")
+
+	code, _, errOut := runCmd(e, "pr", "remove", prURL, "--run", dir)
+	if code != 1 || !strings.Contains(errOut, "repo app-pr-7 stays in the run") {
+		t.Fatalf("pr remove with a round that needs the repo: exit %d, stderr %q, want a refusal", code, errOut)
+	}
+	if !pathExists(added) || len(loadRunFile(t, dir).Repos) != 2 {
+		t.Fatal("pr remove took away an entry or a worktree that the open round needs")
+	}
+}

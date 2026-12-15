@@ -140,6 +140,14 @@ type Repo struct {
 	// its own branch, and its name is not a folder of the workspace. `forge remove` deletes its worktree also
 	// when the worktree was there before the pull request was added.
 	FromPR bool `json:"fromPr,omitempty"`
+	// FollowUp is the number of the follow-up branch that the entry is on: 2 for `<branch>-2`. 0 means the first
+	// branch of the entry. The publish moves an entry to a follow-up branch when the pull request of its branch
+	// is merged.
+	FollowUp int `json:"followUp,omitempty"`
+	// MovedInRound is the round in which the entry moved to the branch that it is on now. The pull request text
+	// of a round before it describes the merged pull request, so a commit node does not read that text. 0 means
+	// that the entry never moved.
+	MovedInRound int `json:"movedInRound,omitempty"`
 }
 
 // Folder returns the folder name of the main checkout of the repo. It is the name of the repo in the config file
@@ -241,6 +249,9 @@ type Node struct {
 	Task string `json:"task"`
 	// Repo is the repo name that the node works in.
 	Repo string `json:"repo"`
+	// TextOnly is true for a commit node that runs again only to write the pull request text, after the publish
+	// moved its repo to a follow-up branch. Such a run starts an agent also when nothing is left to commit.
+	TextOnly bool `json:"textOnly,omitempty"`
 	// Deps lists the node ids that must finish first.
 	Deps []string `json:"deps"`
 	// Status is the state of the node.

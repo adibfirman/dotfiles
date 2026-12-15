@@ -107,6 +107,8 @@ Before you answer a question about the run, read these files:
 - Read that file. Show the user the command, the error, and the likely cause. Examples: the remote branch has commits that the local branch lacks, `gh` is not logged in, or the network is down.
 - Propose one fix. Apply it only after the user says yes, under the user's normal rules. Never force-push unless the user asks for it in plain words.
 - Then run `forge resume --run <run dir>`. The publish runs again, and the round ends with its report.
+- When the pull request of a branch is merged, the publish moves the new commits to a follow-up branch, for example `fix/INT-1-2`, and opens a new draft pull request for it. Never make such a branch or such a pull request by hand. When the move stops with a conflict, the file names the files: show them to the user, and ask what to do.
+- `forge pr clean` and `forge pr remove` keep a repo that the round still needs, and say so. Run `forge resume` first, so that the round ends.
 - You never need to push or open the pull request of a round by hand: the publish does it. A run on the base branch, for example `main`, is never pushed by forge. Push it only when the user asks.
 
 ## Resume a stopped round

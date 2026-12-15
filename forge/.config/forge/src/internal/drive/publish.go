@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"forge/internal/gitx"
+	"forge/internal/refs"
 	"forge/internal/store"
 	"forge/internal/tasks"
 )
@@ -176,10 +179,13 @@ func madeCommit(run store.Run, r store.Round, repo string) (bool, error) {
 	return start != "" && after != "" && start != after, nil
 }
 
-// openPR is the open pull request of a branch, from gh pr list.
-type openPR struct {
-	Number int    `json:"number"`
-	URL    string `json:"url"`
+// branchPR is one pull request of a branch, from gh pr list or gh pr view.
+type branchPR struct {
+	Number    int    `json:"number"`
+	State     string `json:"state"`
+	URL       string `json:"url"`
+	Head      string `json:"headRefOid"`
+	CreatedAt string `json:"createdAt"`
 }
 
 // publishStep is one command of a publish, for the error file.
@@ -188,17 +194,98 @@ type publishStep struct {
 	err     error
 }
 
-// publishRepo pushes the branch of a repo and makes its pull request match the round. It pushes HEAD to origin.
-// With no open pull request for the branch, it opens a draft one, with the pull request text of the round. An
-// open pull request is never changed: its title and its body can hold the edits of the user. It returns the
-// summary of what it did, or the step that failed.
-func publishRepo(run store.Run, d *Deps, r store.Round, rp store.Repo) (string, *publishStep) {
-	fail := func(command string, err error) (string, *publishStep) {
-		return "", &publishStep{command: command, err: err}
+// followUp is a move of a repo to a follow-up branch, after the pull request of its branch was merged.
+type followUp struct {
+	from       branchPR // the merged pull request
+	old        string   // the branch before the move
+	branch     string   // the follow-up branch
+	number     int      // its number: 2 for <branch>-2
+	base       string   // the base branch
+	baseCommit string   // the commit of the base branch where the follow-up branch starts
+	commits    int      // the count of the commits that moved
+}
+
+// publishResult is what one publish of a repo did. With moved set, the repo is on a follow-up branch and nothing is
+// pushed yet: the commit node writes the text of the new pull request first. newPR is the number of a pull request
+// that the publish opened for an entry of forge pr add, or 0.
+type publishResult struct {
+	summary string
+	moved   *followUp
+	newPR   int
+}
+
+// pullRequestOf returns the pull request that decides the publish of a repo: the one with the number of the entry,
+// or else an open pull request of the branch, or else the newest pull request of the branch in any state. ok is
+// false when the branch has none.
+func pullRequestOf(d *Deps, rp store.Repo, branch string) (pr branchPR, ok bool, failed *publishStep) {
+	if rp.PR > 0 {
+		args := []string{"pr", "view", strconv.Itoa(rp.PR), "--json", "number,state,url,headRefOid"}
+		command := "gh " + strings.Join(args, " ")
+		out, err := d.gh(rp.Worktree, args...)
+		if err != nil {
+			return branchPR{}, false, &publishStep{command: command, err: err}
+		}
+		if err := json.Unmarshal([]byte(out), &pr); err != nil {
+			return branchPR{}, false, &publishStep{command: command, err: fmt.Errorf("the answer is not JSON: %w", err)}
+		}
+		pr.Number = rp.PR
+		return pr, true, nil
+	}
+	args := []string{"pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid,createdAt"}
+	command := "gh " + strings.Join(args, " ")
+	out, err := d.gh(rp.Worktree, args...)
+	if err != nil {
+		return branchPR{}, false, &publishStep{command: command, err: err}
+	}
+	var all []branchPR
+	if err := json.Unmarshal([]byte(out), &all); err != nil {
+		return branchPR{}, false, &publishStep{command: command, err: fmt.Errorf("the answer is not JSON: %w", err)}
+	}
+	for _, p := range all {
+		if p.State == "OPEN" {
+			return p, true, nil
+		}
+	}
+	// The times are in one ISO form, so the text order is the time order.
+	for _, p := range all {
+		if !ok || p.CreatedAt > pr.CreatedAt {
+			pr, ok = p, true
+		}
+	}
+	return pr, ok, nil
+}
+
+// textOnlyCommit reports whether the commit node of a repo ran again only for the pull request text.
+func textOnlyCommit(r store.Round, repo string) bool {
+	n := r.Node("commit-" + repo)
+	return n != nil && n.TextOnly
+}
+
+// prNumberOf returns the number at the end of the URL of a pull request, or 0.
+func prNumberOf(url string) int {
+	n, err := strconv.Atoi(url[strings.LastIndex(url, "/")+1:])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// publishRepo pushes the branch of a repo and makes its pull request match the round. It reads the pull request
+// of the branch first. An open one gets the push and is never changed: its title and its body can hold the edits
+// of the user. With none, or with a closed one, it pushes and opens a draft one, with the pull request text of the
+// round. A merged one starts a move to a follow-up branch (see moveToFollowUp): then nothing is pushed in this
+// call. A closed pull request with a number of forge pr add gets no push. It returns what it did, or the step
+// that failed.
+func publishRepo(run store.Run, d *Deps, r store.Round, rp store.Repo) (publishResult, *publishStep) {
+	done := func(format string, a ...any) (publishResult, *publishStep) {
+		return publishResult{summary: fmt.Sprintf(format, a...)}, nil
+	}
+	fail := func(command string, err error) (publishResult, *publishStep) {
+		return publishResult{}, &publishStep{command: command, err: err}
 	}
 	branch, ok := publishBranch(rp)
 	if !ok {
-		return "nothing to publish: the branch is the base branch", nil
+		return done("nothing to publish: the branch is the base branch")
 	}
 	committed, err := madeCommit(run, r, rp.Name)
 	if err != nil {
@@ -209,29 +296,28 @@ func publishRepo(run store.Run, d *Deps, r store.Round, rp store.Repo) (string, 
 		return fail("git rev-list --count HEAD --not --remotes=origin", err)
 	}
 	if !committed && ahead == 0 {
-		return "nothing to publish: this round made no commit, and every commit is on origin", nil
+		return done("nothing to publish: this round made no commit, and every commit is on origin")
 	}
-	if rp.PR > 0 {
-		return publishToPR(d, rp, branch)
+	pr, has, failed := pullRequestOf(d, rp, branch)
+	if failed != nil {
+		return publishResult{}, failed
+	}
+	if has && pr.State == "MERGED" {
+		return moveToFollowUp(rp, branch, pr)
+	}
+	if rp.PR > 0 && pr.State != "OPEN" {
+		return done("no push to %s: the pull request #%d is not open (%s): %s. The commits stay in the worktree", branch, rp.PR, strings.ToLower(pr.State), pr.URL)
 	}
 	if _, err := runPublishCommand(rp.Worktree, "git", "push", "-u", "origin", "HEAD"); err != nil {
 		return fail("git push -u origin HEAD", err)
 	}
-	listArgs := []string{"pr", "list", "--head", branch, "--state", "open", "--json", "number,url", "--limit", "1"}
-	out, err := d.gh(rp.Worktree, listArgs...)
-	if err != nil {
-		return fail("gh "+strings.Join(listArgs, " "), err)
+	if has && pr.State == "OPEN" {
+		return done("pushed to %s. The pull request stays as it is: %s", branch, pr.URL)
 	}
-	var open []openPR
-	if err := json.Unmarshal([]byte(out), &open); err != nil {
-		return fail("gh "+strings.Join(listArgs, " "), fmt.Errorf("the answer is not JSON: %w", err))
-	}
-	if len(open) > 0 {
-		return fmt.Sprintf("pushed to %s. The pull request stays as it is: %s", branch, open[0].URL), nil
-	}
-	// The pull request text of the round describes the commit of the round. With no commit, it is not used.
+	// The pull request text of the round describes the commit of the round, or the commits that moved to a follow-up
+	// branch. With neither, it is not used.
 	title, body, hasText := "", "", false
-	if committed {
+	if committed || textOnlyCommit(r, rp.Name) {
 		if title, body, hasText, err = prText(run, r, rp.Name); err != nil {
 			return fail("read "+prPath(run, r, rp.Name), err)
 		}
@@ -248,37 +334,124 @@ func publishRepo(run store.Run, d *Deps, r store.Round, rp store.Repo) (string, 
 	} else {
 		args = append(args, "--fill")
 	}
-	url, err := d.gh(rp.Worktree, args...)
+	out, err := d.gh(rp.Worktree, args...)
 	if err != nil {
 		return fail("gh "+strings.Join(args, " "), err)
 	}
-	return fmt.Sprintf("pushed to %s, and a draft pull request is open: %s", branch, lastLine(url)), nil
+	url := lastLine(out)
+	res := publishResult{summary: fmt.Sprintf("pushed to %s, and a draft pull request is open: %s", branch, url)}
+	if rp.FromPR {
+		// An entry of forge pr add names its pull request by number. Its old one is merged, so it gets the new one.
+		res.newPR = prNumberOf(url)
+	}
+	return res, nil
 }
 
-// publishToPR publishes a repo entry whose pull request has a number: the user added that pull request to the run
-// with forge pr add. The program pushes to it only while it is open, and it never opens a new pull request for
-// the entry. For a merged or closed pull request the commits stay in the worktree, and the summary says so.
-func publishToPR(d *Deps, rp store.Repo, branch string) (string, *publishStep) {
-	viewArgs := []string{"pr", "view", strconv.Itoa(rp.PR), "--json", "state,url"}
-	command := "gh " + strings.Join(viewArgs, " ")
-	out, err := d.gh(rp.Worktree, viewArgs...)
+// firstFollowUp is the number of the first follow-up branch: the first branch of an entry counts as 1.
+const firstFollowUp = 2
+
+// commitID matches a full commit id of git: 40 hex characters, or 64 in a SHA-256 repo.
+var commitID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// followUpName returns the name and the number of the next follow-up branch of a repo: <first branch>-2, or the
+// next number that neither the local repo nor origin has.
+func followUpName(rp store.Repo, branch string) (string, int, *publishStep) {
+	root := branch
+	if rp.FollowUp > 0 {
+		root = strings.TrimSuffix(branch, "-"+strconv.Itoa(rp.FollowUp))
+	}
+	for n := max(rp.FollowUp+1, firstFollowUp); ; n++ {
+		name := root + "-" + strconv.Itoa(n)
+		if _, err := gitx.Git(rp.Worktree, "show-ref", "--verify", "--quiet", "refs/heads/"+name); err == nil {
+			continue
+		}
+		out, err := runPublishCommand(rp.Worktree, "git", "ls-remote", "origin", "refs/heads/"+name)
+		if err != nil {
+			return "", 0, &publishStep{command: "git ls-remote origin refs/heads/" + name, err: err}
+		}
+		if out == "" {
+			return name, n, nil
+		}
+	}
+}
+
+// moveToFollowUp moves the commits of a repo to a follow-up branch, because the pull request of its branch is
+// merged: a push to that branch would not reach the base, and a new pull request from it would hold the merged
+// commits again. The follow-up branch starts at the base branch of origin, and gets the commits after the head of
+// the merged pull request. A cherry-pick that fails is taken back: the worktree is on the old branch again, and the
+// step that failed names the files with a conflict. Nothing is pushed here.
+func moveToFollowUp(rp store.Repo, branch string, pr branchPR) (publishResult, *publishStep) {
+	git := func(args ...string) (string, error) {
+		return runPublishCommand(rp.Worktree, "git", args...)
+	}
+	fail := func(command string, err error) (publishResult, *publishStep) {
+		return publishResult{}, &publishStep{command: command, err: err}
+	}
+	// The head goes to git as an argument, and it comes from GitHub. Only a full commit id is taken, so git can
+	// never read it as an option.
+	if !commitID.MatchString(pr.Head) {
+		return fail("read the head commit of the merged pull request", fmt.Errorf("gh gave %q as the head commit of the pull request #%d, which is not a commit id", pr.Head, pr.Number))
+	}
+	base := strings.TrimPrefix(firstNonEmpty(rp.Base, "main"), "origin/")
+	if _, err := git("fetch", "origin", base); err != nil {
+		return fail("git fetch origin "+base, err)
+	}
+	baseCommit, err := git("rev-parse", "FETCH_HEAD")
 	if err != nil {
-		return "", &publishStep{command: command, err: err}
+		return fail("git rev-parse FETCH_HEAD", err)
 	}
-	var pr struct {
-		State string `json:"state"`
-		URL   string `json:"url"`
+	// The head of the pull request can be a commit that the local repo lacks, when another person pushed to the
+	// branch. GitHub keeps it under refs/pull/<n>/head. Another host may not, so the check below decides.
+	pullRef := fmt.Sprintf("refs/pull/%d/head", pr.Number)
+	_, fetchErr := git("fetch", "origin", pullRef)
+	if _, err := git("cat-file", "-e", pr.Head+"^{commit}"); err != nil {
+		return fail("git cat-file -e "+pr.Head, errors.Join(fmt.Errorf("the head of the merged pull request #%d is not in the local repo: %w", pr.Number, err), fetchErr))
 	}
-	if err := json.Unmarshal([]byte(out), &pr); err != nil {
-		return "", &publishStep{command: command, err: fmt.Errorf("the answer is not JSON: %w", err)}
+	list, err := git("rev-list", "--reverse", pr.Head+"..HEAD")
+	if err != nil {
+		return fail("git rev-list --reverse "+pr.Head+"..HEAD", err)
 	}
-	if pr.State != "OPEN" {
-		return fmt.Sprintf("no push to %s: the pull request #%d is not open (%s): %s. The commits stay in the worktree", branch, rp.PR, strings.ToLower(pr.State), pr.URL), nil
+	commits := strings.Fields(list)
+	if len(commits) == 0 {
+		return publishResult{summary: fmt.Sprintf("no push to %s: the pull request #%d is merged, and the branch has no commit after it: %s", branch, pr.Number, pr.URL)}, nil
 	}
-	if _, err := runPublishCommand(rp.Worktree, "git", "push", "-u", "origin", "HEAD"); err != nil {
-		return "", &publishStep{command: "git push -u origin HEAD", err: err}
+	name, number, failed := followUpName(rp, branch)
+	if failed != nil {
+		return publishResult{}, failed
 	}
-	return fmt.Sprintf("pushed to %s. The pull request stays as it is: %s", branch, pr.URL), nil
+	if _, err := git("switch", "-c", name, "--no-track", baseCommit); err != nil {
+		return fail("git switch -c "+name+" --no-track "+baseCommit, err)
+	}
+	// back puts the worktree on the old branch again and deletes the follow-up branch.
+	back := func() error {
+		if _, err := git("switch", branch); err != nil {
+			return err
+		}
+		_, err := git("branch", "-D", name)
+		return err
+	}
+	if _, err := git(append([]string{"cherry-pick", "--empty=drop"}, commits...)...); err != nil {
+		files, filesErr := git("diff", "--name-only", "--diff-filter=U")
+		_, abortErr := git("cherry-pick", "--abort")
+		detail := errors.Join(fmt.Errorf("%w\nfiles with a conflict:\n%s", err, orNone(files)), filesErr, abortErr, back())
+		return fail(fmt.Sprintf("git cherry-pick of %d commits of %s onto %s", len(commits), branch, base), detail)
+	}
+	count, err := git("rev-list", "--count", baseCommit+"..HEAD")
+	if err != nil {
+		return fail("git rev-list --count "+baseCommit+"..HEAD", errors.Join(err, back()))
+	}
+	moved, err := strconv.Atoi(count)
+	if err != nil {
+		return fail("git rev-list --count "+baseCommit+"..HEAD", errors.Join(fmt.Errorf("read the count of the moved commits: %q", count), back()))
+	}
+	if moved == 0 {
+		// Each commit was empty on the base: the base has the changes already.
+		if err := back(); err != nil {
+			return fail("git switch "+branch, err)
+		}
+		return publishResult{summary: fmt.Sprintf("no push to %s: the pull request #%d is merged, and %s has the changes of the branch already: %s", branch, pr.Number, base, pr.URL)}, nil
+	}
+	return publishResult{moved: &followUp{from: pr, old: branch, branch: name, number: number, base: base, baseCommit: baseCommit, commits: moved}}, nil
 }
 
 // publishLines lists the result of each publish node of the round, for the report.
@@ -338,7 +511,7 @@ func runPublish(run *store.Run, d *Deps, r *store.Round, id string) error {
 		node.Ended = d.stamp()
 		return publishDone(run, d, r, id, repoLeftSummary)
 	}
-	summary, failed := publishRepo(*run, d, *r, *rp)
+	res, failed := publishRepo(*run, d, *r, *rp)
 	node.Ended = d.stamp()
 	if failed != nil {
 		node.Tries++
@@ -355,7 +528,72 @@ func runPublish(run *store.Run, d *Deps, r *store.Round, id string) error {
 		}
 		return stopRound(run, d, r, fmt.Sprintf("%s: %s: %s failed. Read %s", publishStop, rp.Name, failed.command, path))
 	}
-	return publishDone(run, d, r, id, summary)
+	if res.moved != nil {
+		return applyFollowUp(run, d, r, id, rp.Name, *res.moved)
+	}
+	if res.newPR > 0 {
+		rp.PR = res.newPR
+		if err := store.SaveRun(*run); err != nil {
+			return err
+		}
+	}
+	return publishDone(run, d, r, id, res.summary)
+}
+
+// applyFollowUp records a move of a repo to a follow-up branch, and puts two nodes back in the queue. The entry of
+// the repo gets the new branch and the new base commit, so that the pull request range of a commit node starts at
+// the follow-up branch. The commit node of the repo runs again for the pull request text only: the text of the
+// round describes the range of the merged pull request. The publish node runs again after it, and then it pushes
+// the follow-up branch and opens its pull request.
+func applyFollowUp(run *store.Run, d *Deps, r *store.Round, id, repo string, fu followUp) error {
+	rp := repoByName(*run, repo)
+	rp.Branch, rp.BaseCommit, rp.FollowUp, rp.MovedInRound = fu.branch, fu.baseCommit, fu.number, r.N
+	// An entry of forge pr add named the merged pull request. It gets the number of the new one when that one opens.
+	rp.PR = 0
+	if err := store.SaveRun(*run); err != nil {
+		return err
+	}
+	if r.BaseCommits == nil {
+		r.BaseCommits = map[string]string{}
+	}
+	r.BaseCommits[repo] = fu.baseCommit
+	commitID := "commit-" + repo
+	// The commits of the round have new ids on the follow-up branch. The range of the commit node starts at the
+	// follow-up branch, so the report lists the moved commits and no commit of the base branch.
+	if err := writeText(commitStartHeadPath(*run, r.N, commitID), fu.baseCommit+"\n"); err != nil {
+		return err
+	}
+	if c := r.Node(commitID); c != nil {
+		c.TextOnly = true
+		if err := bump(run, d, r, commitID); err != nil {
+			return err
+		}
+	} else {
+		var deps []string
+		if r.Node("review") != nil {
+			deps = []string{"review"}
+		}
+		c := newNode(commitID, store.StepExecute, store.KindCommit, deps)
+		c.Repo, c.TextOnly = repo, true
+		c.Title = tasks.Title("commit", "", "", "", "", commitTitleRepo(*run, repo))
+		r.Upsert(c)
+	}
+	node := r.Node(id)
+	addDep(node, commitID)
+	node.Status = store.NodeWaiting
+	note := fmt.Sprintf("the pull request #%d of %s is merged: %s. Moved %d commit(s) to the new branch %s, which starts at %s. The commit node writes the text of the new pull request, then the publish runs again",
+		fu.from.Number, fu.old, fu.from.URL, fu.commits, fu.branch, fu.base)
+	if err := logLine(run, d, r.N, id, "notice", note); err != nil {
+		return err
+	}
+	// The note tells the agents of a later round why the repo is on another branch. A failed write is no reason to
+	// stop the publish: the log has the same text.
+	ref := fmt.Sprintf("%s: PR %s (repo %s, branch %s) is merged. Forge moved %d commit(s) of the run to the new branch %s, which starts at %s.",
+		d.now().Format("2006-01-02"), fu.from.URL, repo, fu.old, fu.commits, fu.branch, fu.base)
+	if _, err := refs.AddFrom(run.Dir, []string{ref}, run.Dir, refs.DefaultDeps()); err != nil {
+		return logLine(run, d, r.N, id, "notice", "could not add the note of the move to the references: "+err.Error())
+	}
+	return nil
 }
 
 // publishDone ends a publish node as done, with the summary of what it did.

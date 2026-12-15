@@ -1915,7 +1915,8 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 			return err
 		}
 	}
-	if node.Kind == store.KindCommit {
+	// A commit node that runs for the pull request text only needs an agent also when nothing is left to commit.
+	if node.Kind == store.KindCommit && !node.TextOnly {
 		// A repo with nothing left to commit needs no agent: the program ends the node.
 		nothing, err := madeNoCommit(*run, *r, node)
 		if err != nil {
@@ -2481,8 +2482,9 @@ func buildCommit(run store.Run, r store.Round, node store.Node) (string, error) 
 	return tasks.Commit(tasks.CommitInput{
 		RunBaseCommit:  rp.BaseCommit,
 		EarlierPRPath:  earlier,
+		TextOnly:       node.TextOnly,
 		Repo:           repoRef(*rp),
-		Branch:         run.Branch,
+		Branch:         firstNonEmpty(rp.Branch, run.Branch),
 		BaseCommit:     base,
 		ChangedFiles:   dirty,
 		RecentSubjects: subjects,
@@ -2493,9 +2495,14 @@ func buildCommit(run store.Run, r store.Round, node store.Node) (string, error) 
 }
 
 // earlierPRPath returns the pull request text that the newest earlier round wrote for a repo, or "" when no
-// earlier round has one. A follow-up round reads it, so that the new text covers the whole branch.
+// earlier round has one. A follow-up round reads it, so that the new text covers the whole branch. A round before
+// the move of the repo to a follow-up branch is not read: its text describes the merged pull request.
 func earlierPRPath(run store.Run, r store.Round, repo string) (string, error) {
-	for m := r.N - 1; m >= 1; m-- {
+	first := 1
+	if rp := repoByName(run, repo); rp != nil && rp.MovedInRound > first {
+		first = rp.MovedInRound
+	}
+	for m := r.N - 1; m >= first; m-- {
 		if !exists(run.RoundPath(m)) {
 			continue
 		}

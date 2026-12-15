@@ -56,6 +56,7 @@ Write no other file.
     - Then `## Changes`: at most 6 list items, for the whole range.
     - Then `## Tested`: 1 or 2 lines, taken from the test result line of your task.
     - When you made no commit (rule 6), still write `PR.md` for the range. The program uses it only after a commit.
+    - Your task can say that nothing is left to commit, and that the commits of the range are on a new branch. Then the program moved them there, because the pull request of the old branch is merged. Make no commit. Write `PR.md` for the commits of the range only: they are the whole new pull request.
 
 ## The output format
 

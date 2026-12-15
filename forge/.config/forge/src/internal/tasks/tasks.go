@@ -293,7 +293,10 @@ type CommitInput struct {
 	RunBaseCommit string
 	// EarlierPRPath is the pull request text of the newest earlier round for this repo, empty when there is none.
 	EarlierPRPath string
-	OutputPath    string
+	// TextOnly is true when the node runs again only for the pull request text: the program moved the commits of
+	// the repo to a follow-up branch, and that branch gets a new pull request.
+	TextOnly   bool
+	OutputPath string
 }
 
 // WithRetry adds the section about earlier tries to a task text.
@@ -661,6 +664,9 @@ func Commit(in CommitInput) string {
 	}
 	if in.EarlierPRPath != "" {
 		fmt.Fprintf(&b, "Pull request text of the earlier round, input for the new text: %s\n", in.EarlierPRPath)
+	}
+	if in.TextOnly {
+		b.WriteString("Nothing is left to commit: make no commit. The commits of this range are on a new branch, and that branch gets a new pull request. Write only PR.md, for the commits of the range above. The pull request text of an earlier round describes a pull request that is merged: do not read it.\n")
 	}
 	fmt.Fprintf(&b, "Your output file: %s\n", in.OutputPath)
 	b.WriteString("\n" + endRule + "\n")

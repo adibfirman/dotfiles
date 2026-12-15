@@ -266,6 +266,13 @@ func (e Env) prRemove(args []string, out io.Writer) error {
 		fmt.Fprintf(out, "repo %s no longer names pull request #%d. Its worktree stays: it is the worktree of the run\n", rp.Name, ref.Number)
 		return nil
 	}
+	needed, err := roundNeeds(run, rp.Name)
+	if err != nil {
+		return err
+	}
+	if needed {
+		return refusef("repo %s stays in the run: %s", rp.Name, keepRoundNeeds)
+	}
 	if err := e.removePRWorktree(run, rp, f.flag("force"), out); err != nil {
 		return err
 	}
@@ -315,11 +322,28 @@ func (e Env) removePRWorktree(run store.Run, rp store.Repo, force bool, out io.W
 	return nil
 }
 
-// keepNotMerged and keepNoPR are the reasons of forge pr clean to keep a worktree.
+// keepNotMerged, keepNoPR, and keepRoundNeeds are the reasons of forge pr clean to keep a worktree. forge pr remove
+// refuses with keepRoundNeeds too.
 const (
-	keepNotMerged = "the pull request is not merged"
-	keepNoPR      = "the branch has no pull request"
+	keepNotMerged  = "the pull request is not merged"
+	keepNoPR       = "the branch has no pull request"
+	keepRoundNeeds = "the round that is not finished still has work for this repo: finish it with forge resume, or send a follow-up first"
 )
+
+// roundNeeds reports whether the newest round is not finished and has a node of the repo that is not done. Such
+// a node needs the entry: a commit node or a publish node of a repo that is not in the run cannot do its work.
+func roundNeeds(run store.Run, repo string) (bool, error) {
+	r, ok, err := store.LatestRound(run)
+	if err != nil || !ok || r.Status == store.RoundDone || r.Closed {
+		return false, err
+	}
+	for _, n := range r.Nodes {
+		if n.Repo == repo && n.Status != store.NodeDone {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 // cleanItem is one repo entry in the plan of forge pr clean: its pull request and its worktree.
 type cleanItem struct {
@@ -414,6 +438,15 @@ func (e Env) buildCleanPlan(run store.Run) (cleanPlan, error) {
 			plan.Keep = append(plan.Keep, it)
 			continue
 		}
+		needed, err := roundNeeds(run, rp.Name)
+		if err != nil {
+			return plan, err
+		}
+		if needed {
+			it.Reason = keepRoundNeeds
+			plan.Keep = append(plan.Keep, it)
+			continue
+		}
 		if reason := keepReason(run, rp, used, terms); reason != "" {
 			it.Reason = reason
 			plan.Keep = append(plan.Keep, it)
@@ -459,6 +492,12 @@ func (e Env) prClean(args []string, out io.Writer) error {
 		printCleanPlan(plan, out)
 		fmt.Fprintln(out, "nothing deleted: run again with --yes to delete the worktrees above")
 		return nil
+	}
+	// A merged pull request that stays is no silent result: the user asked to clean it, so the reason is shown.
+	for _, it := range plan.Keep {
+		if it.State == "MERGED" {
+			fmt.Fprintf(out, "keep worktree %s: %s\n", it.Path, it.Reason)
+		}
 	}
 	if len(plan.Delete) == 0 {
 		fmt.Fprintln(out, "no worktree of a merged pull request to delete")
