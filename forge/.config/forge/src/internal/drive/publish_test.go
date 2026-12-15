@@ -257,3 +257,65 @@ func TestPublishDoesNotPushToAPullRequestThatIsNotOpen(t *testing.T) {
 		t.Fatalf("publish summary = %q", got)
 	}
 }
+
+// TestPublishOfARepoThatLeftTheRunEndsTheRound checks a publish node whose repo entry left the run after the
+// publish failed, as forge pr clean does for a merged pull request: a resume ends the node with the reason, and
+// the round reaches its report.
+func TestPublishOfARepoThatLeftTheRunEndsTheRound(t *testing.T) {
+	e, gh, _ := publishEnv(t)
+	gh.failOn = "create"
+	e.toPublish()
+	if r := e.latest(); !WaitsForPublish(r) {
+		t.Fatalf("round = %s, reason %q; want a round that waits after a failed publish", r.Status, r.StopReason)
+	}
+	run, err := store.LoadRun(e.run.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.Repos = nil
+	if err := store.SaveRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if err := Resume(e.run); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	got := e.node("publish-app")
+	if r := e.latest(); r.Status != store.RoundDone || got.Status != store.NodeDone {
+		t.Fatalf("after the resume: round = %s, publish = %s; want both done", r.Status, got.Status)
+	}
+	if !strings.Contains(got.Summary, "no push: the repo left the run") {
+		t.Fatalf("publish summary = %q, want the reason that the repo left the run", got.Summary)
+	}
+	report, _ := os.ReadFile(e.run.ReportPath(1))
+	if !strings.Contains(string(report), "app: no push: the repo left the run") {
+		t.Fatalf("the report does not say that the repo was not pushed:\n%s", report)
+	}
+}
+
+// TestPublishFailureFileHoldsTheOutputOfAPrePushHook checks a push that a pre-push hook of the repo refuses: the
+// hook prints its cause to stdout, and the error file shows that text, not only the last line of git.
+func TestPublishFailureFileHoldsTheOutputOfAPrePushHook(t *testing.T) {
+	e, _, _ := publishEnv(t)
+	hooks := filepath.Join(t.TempDir(), "hooks")
+	writeTo(t, filepath.Join(hooks, "pre-push"), "#!/bin/sh\necho 'unused export: oldHelper'\nexit 1\n")
+	if err := os.Chmod(filepath.Join(hooks, "pre-push"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, e.run.Main, "config", "core.hooksPath", hooks)
+	e.toPublish()
+	r := e.latest()
+	if !WaitsForPublish(r) {
+		t.Fatalf("round = %s, reason %q; want a round that waits after a failed publish", r.Status, r.StopReason)
+	}
+	paths := PublishErrorPaths(e.run, r)
+	if len(paths) != 1 {
+		t.Fatalf("error files = %v, want 1", paths)
+	}
+	text, _ := os.ReadFile(paths[0])
+	for _, want := range []string{"git push -u origin HEAD", "unused export: oldHelper"} {
+		if !strings.Contains(string(text), want) {
+			t.Fatalf("the error file lacks %q:\n%s", want, text)
+		}
+	}
+}

@@ -46,7 +46,8 @@ func PublishErrorPaths(run store.Run, r store.Round) []string {
 const publishTimeout = 2 * time.Minute
 
 // runPublishCommand runs one command of a publish in dir and returns its trimmed stdout. It never asks for input:
-// git and gh get no terminal prompt. A failure carries the trimmed stderr.
+// git and gh get no terminal prompt. A failure carries the trimmed stderr, and the stdout when it has text: a
+// pre-push hook of the repo prints its cause there, and git itself then says only that the push failed.
 func runPublishCommand(dir, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()
@@ -60,7 +61,11 @@ func runPublishCommand(dir, name string, args ...string) (string, error) {
 		if ctx.Err() == context.DeadlineExceeded {
 			return "", fmt.Errorf("%s: no answer after %s", cmd.String(), publishTimeout)
 		}
-		return "", fmt.Errorf("%s: %w: %s", cmd.String(), err, strings.TrimSpace(stderr.String()))
+		detail := strings.TrimSpace(stderr.String())
+		if out := strings.TrimSpace(stdout.String()); out != "" {
+			detail = strings.TrimSpace(detail + "\noutput of the command:\n" + out)
+		}
+		return "", fmt.Errorf("%s: %w: %s", cmd.String(), err, detail)
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
@@ -314,17 +319,24 @@ func lastLine(text string) string {
 	return lines[len(lines)-1]
 }
 
+// repoLeftSummary is the summary of a publish node whose repo entry is no longer in the run.
+const repoLeftSummary = "no push: the repo left the run. Its commits stay on its branch"
+
 // runPublish runs one publish node to its end. A failed command writes the error file and stops the round: the
 // user sees it in the chat of the run, fixes the cause, and forge resume runs the node again.
 func runPublish(run *store.Run, d *Deps, r *store.Round, id string) error {
 	node := r.Node(id)
 	rp := repoByName(*run, node.Repo)
-	if rp == nil {
-		return fmt.Errorf("publish node %s names repo %s, which is not in the run", id, node.Repo)
-	}
 	node.Started = d.stamp()
 	if err := logLine(run, d, r.N, id, "start", fmt.Sprintf("try %d", node.Tries+1)); err != nil {
 		return err
+	}
+	if rp == nil {
+		// The entry left the run after the round made this node, for example through forge pr clean after its pull
+		// request was merged. Nothing can be pushed from here. The node ends, so that the round reaches its report:
+		// an error here would end the driver at each resume.
+		node.Ended = d.stamp()
+		return publishDone(run, d, r, id, repoLeftSummary)
 	}
 	summary, failed := publishRepo(*run, d, *r, *rp)
 	node.Ended = d.stamp()
@@ -343,6 +355,12 @@ func runPublish(run *store.Run, d *Deps, r *store.Round, id string) error {
 		}
 		return stopRound(run, d, r, fmt.Sprintf("%s: %s: %s failed. Read %s", publishStop, rp.Name, failed.command, path))
 	}
+	return publishDone(run, d, r, id, summary)
+}
+
+// publishDone ends a publish node as done, with the summary of what it did.
+func publishDone(run *store.Run, d *Deps, r *store.Round, id, summary string) error {
+	node := r.Node(id)
 	node.Status = store.NodeDone
 	node.Summary = summary
 	node.LastError = ""
