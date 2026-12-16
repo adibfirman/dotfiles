@@ -517,7 +517,9 @@ func parseLawSite(rest string) (LawSite, bool) {
 	if i <= 0 || i == len(ref)-1 {
 		return LawSite{}, false
 	}
-	n, err := strconv.Atoi(ref[i+1:])
+	// A range such as 28-56 counts as its first line.
+	lineText, _, _ := strings.Cut(ref[i+1:], "-")
+	n, err := strconv.Atoi(lineText)
 	if err != nil || n <= 0 {
 		return LawSite{}, false
 	}

@@ -61,6 +61,18 @@ func TestParseReviewLawsSection(t *testing.T) {
 	}
 }
 
+// TestParseReviewLawsSectionRange checks that a line range such as x.go:28-56 counts as its first line.
+func TestParseReviewLawsSectionRange(t *testing.T) {
+	text := "VERDICT: pass\nCOMPARE: match\n## Laws in the code\n- one-window: app/cart.go:28-56 (the lock)\n"
+	r, problems := ParseReview(text)
+	if containsProblem(problems, "bad line under ## Laws in the code") {
+		t.Fatalf("got problems %q, want no bad line", problems)
+	}
+	if got := r.Laws["one-window"]; got.File != "app/cart.go" || got.Line != 28 {
+		t.Errorf("one-window = %+v, want app/cart.go:28", got)
+	}
+}
+
 // TestParseReviewLawsSectionProblems checks the bad forms of a line under ## Laws in the code.
 func TestParseReviewLawsSectionProblems(t *testing.T) {
 	tests := []struct {
@@ -70,6 +82,8 @@ func TestParseReviewLawsSectionProblems(t *testing.T) {
 	}{
 		{name: "no line number", line: "- one-window: cart.go", wantProblem: "bad line under ## Laws in the code"},
 		{name: "line zero", line: "- one-window: cart.go:0 (x)", wantProblem: "bad line under ## Laws in the code"},
+		{name: "range from line zero", line: "- one-window: cart.go:0-5 (x)", wantProblem: "bad line under ## Laws in the code"},
+		{name: "range with no first line", line: "- one-window: cart.go:-5 (x)", wantProblem: "bad line under ## Laws in the code"},
 		{name: "two lines for one law", line: "- one-window: cart.go:1 (x)\n- one-window: cart.go:2 (y)", wantProblem: "has two lines for law one-window"},
 	}
 	for _, tt := range tests {
