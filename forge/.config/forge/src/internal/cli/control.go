@@ -21,6 +21,9 @@ import (
 	"forge/internal/view"
 )
 
+// followupStarts are the start steps that --start accepts.
+var followupStarts = []string{"explore", "plan"}
+
 // askLogLines is how many log lines the coordinator reads for `forge ask`.
 const askLogLines = 80
 
@@ -31,7 +34,7 @@ func cmdFollowup(e Env, args []string, out io.Writer) error {
 		return err
 	}
 	if len(f.all("source")) > 0 {
-		return refusef("--source is gone: a follow-up always starts at explore")
+		return refusef("--source is gone: a follow-up starts at explore, or at plan with --start plan")
 	}
 	if len(f.pos) < 2 {
 		return usagef(`forge followup needs a run and a text: forge followup <run> "<text>"`)
@@ -40,10 +43,11 @@ func cmdFollowup(e Env, args []string, out io.Writer) error {
 	if text == "" {
 		return refusef("the follow-up text is empty")
 	}
-	// A follow-up always starts at explore. The flag stays, so that an old command with --start explore still works.
+	// A follow-up starts at explore. --start plan is for a follow-up that changes only the plan: the driver starts
+	// its round at plan when the spec and the laws of the run are whole, and at explore in every other case.
 	start := firstOf(f.get("start"), "explore")
-	if start != "explore" {
-		return refusef("--start must be explore, not %q: a follow-up always starts at explore, and the later steps do again only what changed", start)
+	if !contains(followupStarts, start) {
+		return refusef("--start must be explore or plan, not %q", start)
 	}
 	explore := f.get("explore")
 	if explore != "" && explore != "me" {

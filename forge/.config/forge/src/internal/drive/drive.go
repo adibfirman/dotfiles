@@ -258,7 +258,7 @@ func stoppedTick(run *store.Run, d *Deps, r *store.Round) (TickResult, error) {
 			return TickResult{}, err
 		}
 	}
-	if err := openClosedFollowup(run, d, r.N+1, pending[0], r.N); err != nil {
+	if err := openClosedFollowup(run, d, r.N+1, pending[0], *r); err != nil {
 		return TickResult{}, err
 	}
 	return TickResult{Changed: true}, nil
@@ -649,37 +649,45 @@ func openRound(run *store.Run, d *Deps, n int, start store.Step, f *store.Follow
 		}
 		r.BaseCommits[repo.Name] = head
 	}
-	r.Nodes = firstNodes()
+	r.Nodes = firstNodes(start)
 	if err := store.SaveRound(*run, r); err != nil {
 		return err
 	}
 	return logLine(run, d, n, "", "round", fmt.Sprintf("round %d starts at %s: %s", n, start, reason))
 }
 
-// firstNodes returns the nodes that a round starts with. Every round starts at EXPLORE, with the questions node.
-func firstNodes() []store.Node {
+// firstNodes returns the nodes that a round starts with. A round that starts at PLAN has the plan node. Every other
+// round starts at EXPLORE, with the questions node.
+func firstNodes(start store.Step) []store.Node {
+	if start == store.StepPlan {
+		return []store.Node{newNode("plan", store.StepPlan, store.KindPlan, nil)}
+	}
 	return []store.Node{newNode("questions", store.StepExplore, store.KindQuestions, nil)}
 }
 
-// openFollowup opens round n for a follow-up. A follow-up always starts at explore: the explore step reads the real
-// state, and the later steps do again only what changed. It adds the note to SPEC.md first, when the run has a spec.
+// openFollowup opens round n for a follow-up, after a done round. A follow-up starts at explore: the explore step
+// reads the real state, and the later steps do again only what changed. A follow-up that names plan starts at plan
+// when the run allows it (see followupStart). It adds the note to SPEC.md first, when the run has a spec.
 func openFollowup(run *store.Run, d *Deps, n int, f store.Followup) error {
+	start, reason := followupStart(*run, f, nil)
 	if err := addFollowupNote(run, d, f); err != nil {
 		return err
 	}
 	followup := f
-	return openRound(run, d, n, store.StepExplore, &followup, "a follow-up always starts at explore")
+	return openRound(run, d, n, start, &followup, reason)
 }
 
-// openClosedFollowup opens round n for a follow-up that closed round closed. It always starts at explore,
-// because a stopped round can leave the spec, the laws, or the code in a half state, and explore reads the real state.
-func openClosedFollowup(run *store.Run, d *Deps, n int, f store.Followup, closed int) error {
+// openClosedFollowup opens round n for a follow-up that closed the stopped round closed. It starts at explore,
+// because a stopped round can leave the spec, the laws, or the code in a half state, and explore reads the real
+// state. A follow-up that names plan starts at plan when the round stopped in the execute step: then only the code
+// can be in a half state, and the plan and the code nodes handle that (see followupStart).
+func openClosedFollowup(run *store.Run, d *Deps, n int, f store.Followup, closed store.Round) error {
+	start, reason := followupStart(*run, f, &closed)
 	if err := addFollowupNote(run, d, f); err != nil {
 		return err
 	}
 	followup := f
-	reason := fmt.Sprintf("round %d was stopped and is closed, so the round starts at explore", closed)
-	return openRound(run, d, n, store.StepExplore, &followup, reason)
+	return openRound(run, d, n, start, &followup, reason)
 }
 
 // addFollowupNote adds the note of a follow-up to SPEC.md, when the run has a spec.

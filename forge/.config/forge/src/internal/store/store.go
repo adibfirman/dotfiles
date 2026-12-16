@@ -195,8 +195,8 @@ type Followup struct {
 	ID int `json:"id"`
 	// Text is what the follow-up asks for.
 	Text string `json:"text"`
-	// Start is the start step that the follow-up names. Every follow-up round starts at explore, so the driver does
-	// not read it. An old line can hold prove.
+	// Start is the start step that the follow-up names: explore or plan. The driver starts the round at plan only
+	// when the run allows it, and at explore in every other case. An old line can hold prove, which counts as explore.
 	Start string `json:"start"`
 	// Source is the label of the old format (qa, pr, or user). No new follow-up sets it.
 	Source string `json:"source,omitempty"`
@@ -305,6 +305,9 @@ type Round struct {
 	Closed bool `json:"closed,omitempty"`
 	// Reproved is true when the round proved laws again.
 	Reproved bool `json:"reproved"`
+	// PlanReturned is true when the plan node of a round that started at plan sent the round back to the model and
+	// the laws. It happens at most one time in a round.
+	PlanReturned bool `json:"planReturned,omitempty"`
 	// BaseCommits maps each repo name to its commit at the start of the round.
 	BaseCommits map[string]string `json:"baseCommits"`
 	// Nodes lists the nodes of the round.

@@ -892,7 +892,7 @@ func TestFollowupStartsRound(t *testing.T) {
 		if got := readFile(t, e.run.SpecPath()); !strings.Contains(got, "- 2026-11-23: also do Y") {
 			t.Fatalf("SPEC.md note = %q, want a note with no source label", got)
 		}
-		if got := e.logLines("round"); len(got) != 1 || !strings.Contains(got[0].Text, "a follow-up always starts at explore") {
+		if got := e.logLines("round"); len(got) != 1 || !strings.Contains(got[0].Text, "a follow-up starts at explore") {
 			t.Fatalf("round log = %+v, want the explore reason", got)
 		}
 	})

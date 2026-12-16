@@ -486,8 +486,8 @@ func TestRunsListsNewAndOld(t *testing.T) {
 	}
 }
 
-// TestFollowupSavesAndStartsDriver checks a follow-up on a new run with --start explore, and that the start steps
-// prove and plan and the old --source flag are refused.
+// TestFollowupSavesAndStartsDriver checks a follow-up on a new run with --start explore, that the start step prove
+// and the old --source flag are refused, and that --start plan is saved in the follow-up.
 func TestFollowupSavesAndStartsDriver(t *testing.T) {
 	repo := newRepo(t)
 	e, h := testEnv(t, repo, nil)
@@ -506,18 +506,22 @@ func TestFollowupSavesAndStartsDriver(t *testing.T) {
 	if len(h.runs) != 1 {
 		t.Fatalf("started %d terminals, want 1", len(h.runs))
 	}
-	for _, start := range []string{"prove", "plan"} {
-		code, _, errOut = runCmd(e, "followup", dir, "Bad start", "--start", start)
-		if code != 1 || !strings.Contains(errOut, `--start must be explore, not "`+start+`"`) {
-			t.Fatalf("start %s: exit %d, stderr %q", start, code, errOut)
-		}
-	}
-	if fus, err := store.ReadFollowups(loadRunFile(t, dir)); err != nil || len(fus) != 1 {
-		t.Fatalf("followups after the refused starts = %+v, %v, want still 1", fus, err)
+	code, _, errOut = runCmd(e, "followup", dir, "Bad start", "--start", "prove")
+	if code != 1 || !strings.Contains(errOut, `--start must be explore or plan, not "prove"`) {
+		t.Fatalf("start prove: exit %d, stderr %q", code, errOut)
 	}
 	code, _, errOut = runCmd(e, "followup", dir, "Old flag", "--source", "qa")
-	if code != 1 || !strings.Contains(errOut, "--source is gone: a follow-up always starts at explore") {
+	if code != 1 || !strings.Contains(errOut, "--source is gone: a follow-up starts at explore, or at plan with --start plan") {
 		t.Fatalf("old source flag: exit %d, stderr %q", code, errOut)
+	}
+	if fus, err := store.ReadFollowups(loadRunFile(t, dir)); err != nil || len(fus) != 1 {
+		t.Fatalf("followups after the refused commands = %+v, %v, want still 1", fus, err)
+	}
+	if code, _, errOut = runCmd(e, "followup", dir, "Only the plan", "--start", "plan"); code != 0 {
+		t.Fatalf("start plan: exit %d, stderr %q", code, errOut)
+	}
+	if fus, err := store.ReadFollowups(loadRunFile(t, dir)); err != nil || len(fus) != 2 || fus[1].Start != "plan" {
+		t.Fatalf("followups after --start plan = %+v, %v, want a second follow-up with the start plan", fus, err)
 	}
 }
 

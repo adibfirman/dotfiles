@@ -413,7 +413,7 @@ func buildReport(run store.Run, r store.Round) string {
 		fmt.Fprintf(&b, "## Stopped\n%s\n\n", r.StopReason)
 	}
 	// The proof gaps appear only when the round has one.
-	if gaps := proofGapLines(r); len(gaps) > 0 {
+	if gaps := proofGapLines(run, r); len(gaps) > 0 {
 		writeSection(&b, "Proof gaps", gaps)
 	}
 	// The conformance gaps appear only when the plan has one.
@@ -451,12 +451,28 @@ func writeSection(b *strings.Builder, title string, items []string) {
 	b.WriteString("\n")
 }
 
-// proofGapLines returns one line for each proof gap of the round: the slug, the title, and the reason.
-func proofGapLines(r store.Round) []string {
+// proofGapLines returns one line for each proof gap of the round: the slug, the title, and the reason. A round that
+// ran no prove step has no proof node: there, a law with no proof that holds now is a gap, and its line says that
+// the round ran no proof for it. A list that cannot be read gives the gaps of the nodes.
+func proofGapLines(run store.Run, r store.Round) []string {
 	var out []string
+	inRound := map[string]bool{}
 	for _, n := range r.Nodes {
-		if n.Kind == store.KindProof && n.Gap {
+		if n.Kind != store.KindProof {
+			continue
+		}
+		inRound[n.Law] = true
+		if n.Gap {
 			out = append(out, fmt.Sprintf("%s, %s: %s", n.Law, n.Title, strings.TrimPrefix(n.Summary, "proof gap: ")))
+		}
+	}
+	slugs, err := proofGapSlugs(run, r)
+	if err != nil {
+		return out
+	}
+	for _, slug := range slugs {
+		if !inRound[slug] {
+			out = append(out, fmt.Sprintf("%s: the law has no proof for the model and the law as they are now, and this round ran no proof for it", slug))
 		}
 	}
 	return out
@@ -496,7 +512,9 @@ func writeCover(b *strings.Builder, run store.Run, r store.Round) {
 		}
 		rv, _ := judge.ParseReview(text)
 		gaps := map[string]bool{}
-		for _, slug := range proofGapSlugs(r) {
+		// A list that cannot be read leaves the map empty: the report is always written.
+		gapSlugs, _ := proofGapSlugs(run, r)
+		for _, slug := range gapSlugs {
 			gaps[slug] = true
 		}
 		for _, l := range laws {

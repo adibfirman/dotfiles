@@ -52,14 +52,16 @@ Before you answer a question about the run, read these files:
 ## Work that forge must do again
 
 - Send that work through a follow-up. Never edit `SPEC.md`, the laws, `round.json`, or `proved.json` by hand.
-- The command is `forge followup <run dir> "<text>" [--target <repo>]... [--explore me]`.
+- The command is `forge followup <run dir> "<text>" [--start plan] [--target <repo>]... [--explore me]`.
 - A run can have two entries of one repo: the repo of the run, and a repo `<folder>-pr-<number>` for a pull request that the user added. The two are two branches of the same code. Before each follow-up of such a run, ask the user which repo entries the follow-up changes. Show the repos with their branches and pull requests: `forge runs --json` has the newest list, and your prompt has the list from the start of the chat. Pass each answer as one `--target <repo>`. A repo folder of the workspace that the run does not have yet is a target too.
 - The program refuses a follow-up with no target in such a run. It also refuses a plan task of the new round that changes a repo that is no target. A run where each repo has one entry needs no target, also with several repos: ask no target question there. Pass `--target` in such a run only when the user asks to hold the follow-up to some repos.
 - When the user asks for work on a pull request of the run, the target is the repo of that pull request. Still ask, and name that repo as your recommendation.
-- A follow-up always starts a new round at explore. The explore step reads the real state, also for a code fault, a review comment, or a failed test. The later steps do again only what changed: a law that did not change keeps its approval and its proof, and a task of the plan that did not change gets no code agent.
+- A follow-up starts a new round at explore. The explore step reads the real state, also for a code fault, a review comment, or a failed test. The later steps do again only what changed: a law that did not change keeps its approval and its proof, and a task of the plan that did not change gets no code agent.
+- `--start plan` starts the round at the plan, with no explore, no model, and no laws step. Use it only when the follow-up changes the plan and nothing else: no rule of the spec, no behaviour of the model, and no law changes. Examples: a task must write a conformance test in another way, a conformance gap gets a test, a task names a wrong file or a wrong line. Say in the follow-up text that the model, the laws, and the product code do not change. When you are not sure, leave the flag out.
+- The program starts the round at the plan only when the run allows it: the run has a spec and a laws list, each law has the approval of the user, and the newest round is done or stopped in the execute step. In every other case the round starts at explore, and the round log says why. When the plan agent finds that the follow-up needs a change of the model or the laws, the round runs the model and the laws again by itself, one time. A second such need stops the round: then send the follow-up again with no `--start plan`.
 - A follow-up round decides each open choice by itself (mode auto), also on a run that started in mode me. `--explore me` makes the explore step send its choice questions to the user, who answers them here in the chat. Leave it out unless the user asks for it.
 - A follow-up starts a new round at once. Show the command and its text to the user first.
-- A follow-up on a run with a stopped round closes that round and starts a new round at explore. To continue the stopped round, use `forge resume` and send no follow-up.
+- A follow-up on a run with a stopped round closes that round and starts a new round, at explore or at the plan as above. To continue the stopped round, use `forge resume` and send no follow-up.
 - Run the follow-up only after the user says yes.
 - Write each decision in the text as a plain statement, so forge can copy it.
 

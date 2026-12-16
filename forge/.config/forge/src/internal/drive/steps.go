@@ -168,6 +168,9 @@ func judgeDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 		}
 		return moreFacts(run, d, r, id)
 	}
+	if node.Kind == store.KindPlan && wantsModelChange(text) {
+		return planNeedsModel(run, d, r, id, text)
+	}
 	problem, err := checkKind(run, d, r, *node, text)
 	if err != nil {
 		return err
@@ -974,17 +977,6 @@ func cutOverTimeProof(run *store.Run, d *Deps, r *store.Round, id string) (bool,
 		return false, err
 	}
 	return true, makeProofGap(run, d, r, id, fmt.Sprintf("time limit, no result after %d minutes", minutes))
-}
-
-// proofGapSlugs returns the laws of the round that are a proof gap.
-func proofGapSlugs(r store.Round) []string {
-	var out []string
-	for _, n := range r.Nodes {
-		if n.Kind == store.KindProof && n.Gap {
-			out = append(out, n.Law)
-		}
-	}
-	return out
 }
 
 // openFixes returns the open fix cases of a laws node. A node written before Fixes existed has one case in Law.
@@ -2086,8 +2078,9 @@ func buildModel(run store.Run, r store.Round, node store.Node) (string, error) {
 			return "", err
 		}
 	}
+	// A round that did not start at explore has no explore node that put the follow-up into the spec.
 	var followup *tasks.FollowupText
-	if r.Start == store.StepProve {
+	if r.Start != store.StepExplore {
 		followup = followupText(r)
 	}
 	var folders []string
@@ -2175,8 +2168,9 @@ func buildLaws(run store.Run, r store.Round, node store.Node) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A round that did not start at explore has no explore node that put the follow-up into the spec.
 	var followup *tasks.FollowupText
-	if r.Start == store.StepProve {
+	if r.Start != store.StepExplore {
 		followup = followupText(r)
 	}
 	return tasks.Laws(tasks.LawsInput{
@@ -2280,6 +2274,10 @@ func buildPlan(run store.Run, d *Deps, r store.Round, node store.Node) (string, 
 	if err != nil {
 		return "", err
 	}
+	proofGaps, err := proofGapSlugs(run, r)
+	if err != nil {
+		return "", err
+	}
 	return tasks.Plan(tasks.PlanInput{
 		SpecPath:     run.SpecPath(),
 		LawsPath:     lawsMdPath(run),
@@ -2291,7 +2289,7 @@ func buildPlan(run store.Run, d *Deps, r store.Round, node store.Node) (string, 
 		Repos:        repoCmds(run, d),
 		Followup:     followupText(r),
 		LastPlanPath: newestPlan(run, r.N-1),
-		Gaps:         proofGapSlugs(r),
+		Gaps:         proofGaps,
 		Tables:       tables,
 		NoTable:      noTable,
 	}), nil
@@ -2480,13 +2478,17 @@ func buildReview(run store.Run, r store.Round, node store.Node) (string, error) 
 	for _, cl := range gaps {
 		conformGapRefs = append(conformGapRefs, tasks.ConformGap{Def: cl.Def, Repo: cl.Repo, Reason: cl.Gap, TablePath: tablePath(run, cl.Def)})
 	}
+	proofGaps, err := proofGapSlugs(run, r)
+	if err != nil {
+		return "", err
+	}
 	return tasks.Review(tasks.ReviewInput{
 		Repos:       repos,
 		SpecPath:    run.SpecPath(),
 		LawsPath:    lawsMdPath(run),
 		OutputPath:  run.OutPath(r.N, node.ID),
 		Tests:       tests,
-		Gaps:        proofGapSlugs(r),
+		Gaps:        proofGaps,
 		ConformGaps: conformGapRefs,
 	}), nil
 }
