@@ -9,6 +9,9 @@
     "unverifiedTries": 2,
     "timeLimitMinutes": 8
   },
+  "conformance": {
+    "repairs": 2
+  },
   "coordinator": {
     "sendBacks": 2
   },

@@ -245,7 +245,14 @@ type CodeInput struct {
 	Parallel bool
 }
 
-// FixInput holds what a fix task needs. Kind is "tests", "review", or "counterexample".
+// ConformRepair is one conformance test whose own code is wrong, as the fix node for failing tests named it.
+type ConformRepair struct {
+	Repo  string
+	Test  string // the path of the test file in the repo, as the plan names it
+	Cause string // the cause that the fix node for failing tests gave
+}
+
+// FixInput holds what a fix task needs. Kind is "tests", "review", "counterexample", or "conformance".
 type FixInput struct {
 	Kind           string
 	TestOutputPath string
@@ -253,6 +260,8 @@ type FixInput struct {
 	MustFix        string // the ## Must fix text of the review
 	Law            string
 	UseCase        string
+	Conformance    []ConformRepair // the conformance tests to repair, for the kind "conformance"
+	TablesDir      string          // the folder of the tables in the run folder, for the kind "conformance"
 	Repos          []RepoCmd
 	SpecPath       string
 	PlanPath       string
@@ -576,6 +585,15 @@ func Fix(in FixInput) string {
 	case "counterexample":
 		fmt.Fprintf(&b, "## What to fix: counterexample\nLaw: %s\nUse case: %s\n", in.Law, in.UseCase)
 		b.WriteString("Change the code so that the law holds in this use case.\n")
+	case "conformance":
+		b.WriteString("## What to fix: the code of a conformance test\n")
+		b.WriteString("The fix node for the failing tests read the failure, and it says that the code of each test below is wrong. It says that the code of the repo and the rows of the table are correct.\n")
+		for _, c := range in.Conformance {
+			fmt.Fprintf(&b, "- %s | %s | %s\n", c.Repo, c.Test, c.Cause)
+		}
+		fmt.Fprintf(&b, "Full output of the failed test run: %s\n", in.TestOutputPath)
+		fmt.Fprintf(&b, "Tables: %s\n", in.TablesDir)
+		b.WriteString("Repair the code of each test, as the rules for a repair of a conformance test in your role file say. Change only files with `forgeconf` in the name. Never change a file of the repo, and never change a table.\n")
 	default:
 		fmt.Fprintf(&b, "## What to fix\nUnknown fix kind %q. End with `STATUS: failed: unknown fix kind`.\n", in.Kind)
 	}

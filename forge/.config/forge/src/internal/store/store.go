@@ -245,6 +245,11 @@ type Node struct {
 	Returns int `json:"returns,omitempty"`
 	// Passes counts the passes of an audit node in the round that wrote their findings.
 	Passes int `json:"passes,omitempty"`
+	// Repairs counts how many times the program asked the fix-conformance node for a repair in the round.
+	Repairs int `json:"repairs,omitempty"`
+	// RepoPrint is the fingerprint of the repo files when the program asked the fix-conformance node for a repair.
+	// A repair changes only conformance files, which git ignores, so the fingerprint must be the same when it ends.
+	RepoPrint string `json:"repoPrint,omitempty"`
 	// Task is the plan task id, for example T1.
 	Task string `json:"task"`
 	// Repo is the repo name that the node works in.

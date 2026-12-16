@@ -73,6 +73,9 @@ type Spec struct {
 	Try int
 	// Role is the agent role, which picks the prompt, the model, and the MCP config.
 	Role string
+	// ModelRole is the row of the models file that the node takes its model and its effort from, when that row
+	// is not the row of Role. A fix node has the code role and the model row "fix". Empty means Role.
+	ModelRole string
 	// Cwd is the folder the terminal starts in.
 	Cwd string
 	// Task is the task text that the agent gets.
@@ -131,7 +134,11 @@ func defaultTrustWaitFromEnv() time.Duration {
 // answers the start dialogs, sends the task when it did not arrive, and writes the spawn record.
 // A dialog that stays open closes the terminal and returns an error.
 func (s Starter) Start(sp Spec) (Started, error) {
-	choice, err := s.model(sp.Role)
+	modelRole := sp.Role
+	if sp.ModelRole != "" {
+		modelRole = sp.ModelRole
+	}
+	choice, err := s.model(modelRole)
 	if err != nil {
 		return Started{}, err
 	}

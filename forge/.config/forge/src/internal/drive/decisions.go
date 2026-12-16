@@ -23,8 +23,8 @@ func DecisionsPath(run store.Run, n int) string {
 }
 
 // cannotFixLines returns the "Cannot fix:" items of the ## Notes section of a fix output, without the list mark.
-// roles/code.md defines these lines: a finding that the spec forbids, a plan that must change, and a model that
-// differs from the code.
+// roles/code.md defines these lines: a finding that the spec forbids, a plan that must change, a model that
+// differs from the code, and a conformance test whose own code is wrong.
 func cannotFixLines(text string) []string {
 	notes, _ := judge.Section(text, "Notes")
 	var out []string

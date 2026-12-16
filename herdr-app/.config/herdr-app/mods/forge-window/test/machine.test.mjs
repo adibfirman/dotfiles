@@ -114,6 +114,7 @@ test("groupStatus, groupNote, loopLabel, kindName: the small rules", () => {
   assert.equal(groupNote([{ note: " 2 tries " }]), "2 tries");
   assert.equal(groupNote([{ status: "done" }, { status: "running" }]), "1 of 2 done");
   assert.equal(loopLabel({ name: "proof.returns", count: 1, limit: 0 }), "law came back: 1 time");
+  assert.equal(loopLabel({ name: "conformance.repairs", count: 1, limit: 2 }), "test repair: 1 of 2");
   assert.equal(loopLabel({ name: "other.loop", count: 2, limit: 5 }), "other.loop: 2 of 5");
   assert.equal(kindName("commit"), "Commits");
   assert.equal(kindName("lint"), "lint");

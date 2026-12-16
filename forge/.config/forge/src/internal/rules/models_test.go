@@ -42,6 +42,31 @@ func TestModelForTakesTheRoleValueThenTheDefault(t *testing.T) {
 	}
 }
 
+// TestModelForAFixNodeTakesTheFixRowThenTheCodeRow checks the row of a fix node. A fix node reads the prompt of the
+// code role, so a field that the fix row does not name comes from the code row, and then from the default.
+func TestModelForAFixNodeTakesTheFixRowThenTheCodeRow(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		file string
+		want ModelChoice
+	}{
+		{name: "no fix row and no code row gives the default", file: `{"default":{"model":"haiku","effort":"medium"}}`, want: ModelChoice{Model: "haiku", Effort: "medium"}},
+		{name: "no fix row gives the code row", file: `{"default":{"model":"haiku","effort":"medium"},"roles":{"code":{"model":"sonnet","effort":"low"}}}`, want: ModelChoice{Model: "sonnet", Effort: "low"}},
+		{name: "the fix row wins over the code row", file: `{"default":{"model":"haiku"},"roles":{"code":{"model":"sonnet","effort":"low"},"fix":{"model":"opus","effort":"high"}}}`, want: ModelChoice{Model: "opus", Effort: "high"}},
+		{name: "a fix row with only a model takes the effort of the code row", file: `{"default":{"model":"haiku","effort":"medium"},"roles":{"code":{"effort":"low"},"fix":{"model":"opus"}}}`, want: ModelChoice{Model: "opus", Effort: "low"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ModelFor(modelsHome(t, tt.file), FixRole)
+			if err != nil || got != tt.want {
+				t.Fatalf("ModelFor(fix) = %+v, %v, want %+v", got, err, tt.want)
+			}
+		})
+	}
+}
+
 // TestModelsListsEveryAgentRole checks that each agent role has a model, and that the chat is no agent role.
 func TestModelsListsEveryAgentRole(t *testing.T) {
 	t.Parallel()

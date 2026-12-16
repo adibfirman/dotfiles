@@ -663,9 +663,10 @@ type LoopInfo struct {
 
 // loopsOf returns the loops of a round, always in the same order and with no limit set. The fact loop counts the
 // newest fact round. The audit loop counts the passes of the audit node. The unverified loop counts the highest
-// number of one proof. The returns loop counts the laws that came back, over all proofs.
+// number of one proof. The returns loop counts the laws that came back, over all proofs. The repairs loop counts
+// the repairs of a conformance test.
 func loopsOf(rnodes []store.Node) []LoopInfo {
-	facts, passes, unverified, returns := 0, 0, 0, 0
+	facts, passes, unverified, returns, repairs := 0, 0, 0, 0, 0
 	for _, n := range rnodes {
 		if k, _, ok := factKey(n.ID); ok && k > facts {
 			facts = k
@@ -677,12 +678,14 @@ func loopsOf(rnodes []store.Node) []LoopInfo {
 			unverified = n.Unverified
 		}
 		returns += n.Returns
+		repairs += n.Repairs
 	}
 	return []LoopInfo{
 		{Name: "explore.factRounds", From: "explore", To: "fact", Count: facts},
 		{Name: "audit.rounds", From: "audit", To: "model", Count: passes},
 		{Name: "proof.unverifiedTries", From: "proof", To: "proof", Count: unverified},
 		{Name: "proof.returns", From: "proof", To: "model", Count: returns},
+		{Name: "conformance.repairs", From: "tests", To: "tests", Count: repairs},
 	}
 }
 

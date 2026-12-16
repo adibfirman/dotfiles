@@ -17,7 +17,7 @@ import (
 func TestLoopsPrintsEachLimit(t *testing.T) {
 	e, _ := testEnv(t, newRepo(t), nil)
 	code, out, errOut := runCmd(e, "loops")
-	want := "explore.factRounds: 2\naudit.rounds: 2\nproof.unverifiedTries: 2\nproof.timeLimitMinutes: 8\ncoordinator.sendBacks: 2\nparallel: 4\n"
+	want := "explore.factRounds: 2\naudit.rounds: 2\nproof.unverifiedTries: 2\nproof.timeLimitMinutes: 8\nconformance.repairs: 2\ncoordinator.sendBacks: 2\nparallel: 4\n"
 	if code != 0 || out != want {
 		t.Fatalf("loops: exit %d, stderr %q, stdout:\n%s\nwant:\n%s", code, errOut, out, want)
 	}
@@ -76,11 +76,11 @@ func TestSettingsGivesTheLoopLimitsToTheDialog(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &v); err != nil {
 		t.Fatalf("settings is not JSON: %v\n%s", err, out)
 	}
-	if v.Loops["audit.rounds"] != 3 || v.Loops["parallel"] != 4 || len(v.Loops) != 6 {
-		t.Fatalf("loops = %v, want 3 audit rounds from the file and the default of the 5 other numbers", v.Loops)
+	if v.Loops["audit.rounds"] != 3 || v.Loops["parallel"] != 4 || len(v.Loops) != 7 {
+		t.Fatalf("loops = %v, want 3 audit rounds from the file and the default of the 6 other numbers", v.Loops)
 	}
-	if strings.Join(v.LoopKeys, ",") != "explore.factRounds,audit.rounds,proof.unverifiedTries,proof.timeLimitMinutes,coordinator.sendBacks,parallel" {
-		t.Fatalf("loopKeys = %v, want the 6 names in the order of the file", v.LoopKeys)
+	if strings.Join(v.LoopKeys, ",") != "explore.factRounds,audit.rounds,proof.unverifiedTries,proof.timeLimitMinutes,conformance.repairs,coordinator.sendBacks,parallel" {
+		t.Fatalf("loopKeys = %v, want the 7 names in the order of the file", v.LoopKeys)
 	}
 	if v.Files.Loops != filepath.Join(e.Home, "loops.json") {
 		t.Fatalf("files.loops = %q, want the loops file of the forge home", v.Files.Loops)

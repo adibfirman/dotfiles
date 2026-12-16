@@ -123,8 +123,10 @@ func keysCalls(calls []string) []string {
 // and a bare role that starts in safe mode.
 func TestClaudeArgsOrder(t *testing.T) {
 	tests := []struct {
-		name       string
-		role       string
+		name string
+		role string
+		// modelRole is the row of the models file, when the node does not take the row of its role.
+		modelRole  string
 		wantStrict bool
 		wantSafe   bool
 		wantModel  string
@@ -136,12 +138,15 @@ func TestClaudeArgsOrder(t *testing.T) {
 		{name: "laws starts in safe mode", role: "laws", wantStrict: true, wantSafe: true, wantModel: "opus", wantEffort: "high"},
 		{name: "proof starts in safe mode", role: "proof", wantStrict: true, wantSafe: true, wantModel: "sonnet", wantEffort: "low"},
 		{name: "commit starts in safe mode", role: "commit", wantStrict: true, wantSafe: true, wantModel: "sonnet"},
+		{name: "a model role gives the model and the effort, and the role gives the rest", role: "code", modelRole: "laws", wantStrict: false, wantSafe: false, wantModel: "opus", wantEffort: "high"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
 			writeTest(t, filepath.Join(f.home, "roles", tt.role+".md"), "ROLE\n")
-			if _, err := f.starter.Start(f.spec(tt.role)); err != nil {
+			spec := f.spec(tt.role)
+			spec.ModelRole = tt.modelRole
+			if _, err := f.starter.Start(spec); err != nil {
 				t.Fatalf("Start: %v", err)
 			}
 			argv := f.client.runs[0].Argv

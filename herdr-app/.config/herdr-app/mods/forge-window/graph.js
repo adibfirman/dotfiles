@@ -266,6 +266,7 @@ const LOOP_WORD = {
   "audit.rounds": "audit",
   "proof.unverifiedTries": "unverified",
   "proof.returns": "law came back",
+  "conformance.repairs": "test repair",
 };
 
 /** The text of a loop arrow: its plain name, its count, and its limit when it has one. */

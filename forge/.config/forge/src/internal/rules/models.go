@@ -120,12 +120,26 @@ func checkChoice(role string, c ModelChoice) error {
 	return nil
 }
 
-// For returns the model and the effort of an agent role: its own value, else the default of the file. The chat is
-// no agent: it gets only its own value, and an empty choice when the file has none.
+// FixRole is the role name of a fix node in the models file. A fix node reads the prompt of the code role, so a
+// field that the fix row does not name comes from the code row.
+const FixRole = "fix"
+
+// For returns the model and the effort of an agent role: its own value, else the default of the file. A field
+// that the fix row does not name comes from the code row first. The chat is no agent: it gets only its own value,
+// and an empty choice when the file has none.
 func (f ModelsFile) For(role string) ModelChoice {
 	own := f.Roles[role]
 	if role == ChatRole {
 		return own
+	}
+	if role == FixRole {
+		code := f.Roles["code"]
+		if own.Model == "" {
+			own.Model = code.Model
+		}
+		if own.Effort == "" {
+			own.Effort = code.Effort
+		}
 	}
 	if own.Model == "" {
 		own.Model = f.Default.Model

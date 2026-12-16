@@ -24,6 +24,7 @@ type LoopsFile struct {
 	Explore     ExploreLoops     `json:"explore"`
 	Audit       AuditLoops       `json:"audit"`
 	Proof       ProofLoops       `json:"proof"`
+	Conformance ConformanceLoops `json:"conformance"`
 	Coordinator CoordinatorLoops `json:"coordinator"`
 	// Parallel is how many parallel agent nodes (proofs, fact searches, code tasks) run at once.
 	Parallel int `json:"parallel"`
@@ -49,6 +50,13 @@ type ProofLoops struct {
 	TimeLimitMinutes int `json:"timeLimitMinutes"`
 }
 
+// ConformanceLoops holds the limits of the repair of a conformance test.
+type ConformanceLoops struct {
+	// Repairs is how many times one round can repair the code of a conformance test that a fix for failing tests
+	// names as wrong. The next such result stops the round for the user.
+	Repairs int `json:"repairs"`
+}
+
 // CoordinatorLoops holds the limits of the coordinator.
 type CoordinatorLoops struct {
 	// SendBacks is how many times the coordinator can send one cause of a stop back in a round.
@@ -67,6 +75,7 @@ var loopKeys = []loopKey{
 	{"audit.rounds", func(f *LoopsFile) *int { return &f.Audit.Rounds }},
 	{"proof.unverifiedTries", func(f *LoopsFile) *int { return &f.Proof.UnverifiedTries }},
 	{"proof.timeLimitMinutes", func(f *LoopsFile) *int { return &f.Proof.TimeLimitMinutes }},
+	{"conformance.repairs", func(f *LoopsFile) *int { return &f.Conformance.Repairs }},
 	{"coordinator.sendBacks", func(f *LoopsFile) *int { return &f.Coordinator.SendBacks }},
 	{"parallel", func(f *LoopsFile) *int { return &f.Parallel }},
 }
@@ -77,6 +86,7 @@ func DefaultLoops() LoopsFile {
 		Explore:     ExploreLoops{FactRounds: 2},
 		Audit:       AuditLoops{Rounds: 2},
 		Proof:       ProofLoops{UnverifiedTries: 2, TimeLimitMinutes: 8},
+		Conformance: ConformanceLoops{Repairs: 2},
 		Coordinator: CoordinatorLoops{SendBacks: 2},
 		Parallel:    4,
 	}

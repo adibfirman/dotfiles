@@ -19,6 +19,7 @@ import (
 	"forge/internal/gitx"
 	"forge/internal/hc"
 	"forge/internal/judge"
+	"forge/internal/rules"
 	"forge/internal/store"
 	"forge/internal/tasks"
 )
@@ -196,6 +197,10 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 		return checkPlan(run, d, r)
 	case store.KindCode:
 		return checkCode(*run, *r, node)
+	case store.KindFix:
+		if node.ID == conformRepairID {
+			return checkConformRepair(*run, node)
+		}
 	case store.KindReview:
 		laws, _, err := lawsList(*run)
 		if err != nil {
@@ -1068,11 +1073,17 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 				return err
 			}
 		}
+		// A fix for failing tests that names only wrong conformance tests gets a repair of those tests in this round.
+		if node.ID == "fix-tests" {
+			if repair, err := repairConformTests(run, d, r, text); repair || err != nil {
+				return err
+			}
+		}
 		// A finding that only the user can decide stops the round at once, with decisions.md.
 		if stopped, err := stopForDecisions(run, d, r, id, text); stopped || err != nil {
 			return err
 		}
-		if node.ID != "fix-tests" {
+		if !isTestsLoopFix(node.ID) {
 			if err := recordFixDone(*run, *r); err != nil {
 				return err
 			}
@@ -1934,15 +1945,16 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 	if err != nil {
 		return err
 	}
-	// The review loop record belongs to the fixes that the review checks. A fix of failing tests does not touch it.
-	if node.Kind == store.KindFix && id != "fix-tests" {
+	// The review loop record belongs to the fixes that the review checks. A fix of failing tests and a repair of a
+	// conformance test do not touch it.
+	if node.Kind == store.KindFix && !isTestsLoopFix(id) {
 		if err := recordFixStart(*run, *r, id); err != nil {
 			return err
 		}
 	}
 	try := node.Tries + 1
 	started, err := d.Agent.Start(agent.Spec{
-		Run: *run, Round: r.N, Node: id, Try: try, Role: roleOf(node),
+		Run: *run, Round: r.N, Node: id, Try: try, Role: roleOf(node), ModelRole: modelRoleOf(node),
 		Cwd: cwd, Task: task, ExtraDirs: extra,
 	})
 	if err != nil {
@@ -2388,6 +2400,26 @@ func buildFix(run store.Run, d *Deps, r store.Round, node store.Node) (string, e
 		if err != nil {
 			return "", err
 		}
+	case conformRepairID:
+		in.Kind = "conformance"
+		in.Conformance, err = conformRepairs(run, r.N)
+		if err != nil {
+			return "", err
+		}
+		failing, err := failingRepos(run, r.N)
+		if err != nil {
+			return "", err
+		}
+		var paths []string
+		for _, name := range failing {
+			paths = append(paths, run.TestsPath(r.N, name))
+		}
+		in.TestOutputPath = strings.Join(paths, ", ")
+		in.TablesDir = tablesDir(run)
+		in.Repos, err = repoCmdsFor(run, d, failing)
+		if err != nil {
+			return "", err
+		}
 	case "fix-review":
 		in.Kind = "review"
 		in.MustFix, _ = judge.Section(review, "Must fix")
@@ -2545,7 +2577,7 @@ func folderFor(run store.Run, r store.Round, node store.Node) (string, []string,
 		names = []string{node.Repo}
 	case node.ID == "code-followup":
 		names = repoNames(run)
-	case node.ID == "fix-tests":
+	case isTestsLoopFix(node.ID):
 		names, err = failingRepos(run, r.N)
 	case node.Kind == store.KindReview, node.Kind == store.KindFix:
 		names, err = changedNames(run, r)
@@ -2605,6 +2637,15 @@ func roleOf(node store.Node) string {
 		return "commit"
 	}
 	return "code"
+}
+
+// modelRoleOf returns the row of the models file of a node, when it is not the row of its role. A fix node reads
+// the prompt of the code role, and it has its own row for the model. Every other node returns "".
+func modelRoleOf(node store.Node) string {
+	if node.Kind == store.KindFix {
+		return rules.FixRole
+	}
+	return ""
 }
 
 // bump sends a finished or waiting node back to the queue as a new run. The run counts as a try,
@@ -2719,6 +2760,8 @@ func fixTitle(id string) string {
 		return "Fix: failing tests"
 	case "fix-review":
 		return "Fix: review findings"
+	case conformRepairID:
+		return "Fix: a conformance test"
 	}
 	return "Fix: code that the spec rejects"
 }
