@@ -165,12 +165,16 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 			failing = append(failing, name)
 		}
 	}
+	// A plain resume after a stop for decisions asks for one more run of the fix node. This test run uses the ask up.
+	fixAgain := r.FixAgain
+	r.FixAgain = false
 	if len(failing) > 0 {
 		// A repo that fails again in the same way, with no file changed since its last failed run, gets no new fix: the
 		// fix changed nothing, and this run already ruled out a flaky test. A fix that changed only ignored files, such as
-		// generated code, can change the failure: then the repo gets a new fix.
+		// generated code, can change the failure: then the repo gets a new fix. After a plain resume from a stop for
+		// decisions the fix node runs one more time, so that one resume is enough to go on.
 		for _, name := range failing {
-			if old, ok := prev[name]; ok && old.failed() && old.Fingerprint != "" && old.Fingerprint == recs[name].Fingerprint && old.OutputPrint == recs[name].OutputPrint {
+			if old, ok := prev[name]; ok && !fixAgain && old.failed() && old.Fingerprint != "" && old.Fingerprint == recs[name].Fingerprint && old.OutputPrint == recs[name].OutputPrint {
 				return stopRound(run, d, r, fmt.Sprintf("the tests of %s still fail in the same way, and no file changed since the last failed run. Read %s", name, run.TestsOutPath(r.N)))
 			}
 		}
@@ -419,6 +423,10 @@ func buildReport(run store.Run, r store.Round) string {
 	// The conformance gaps appear only when the plan has one.
 	if gaps := conformGapLines(run, r.N); len(gaps) > 0 {
 		writeSection(&b, "Conformance gaps", gaps)
+	}
+	// The conformance repairs appear only when the round repaired the code of a conformance test.
+	if repairs := conformRepairLines(run, r); len(repairs) > 0 {
+		writeSection(&b, "Conformance repairs", repairs)
 	}
 	// The tests section appears only when a repo was not run.
 	if notRun := testsNotRun(run, r.N); len(notRun) > 0 {

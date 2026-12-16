@@ -308,6 +308,9 @@ type Round struct {
 	// PlanReturned is true when the plan node of a round that started at plan sent the round back to the model and
 	// the laws. It happens at most one time in a round.
 	PlanReturned bool `json:"planReturned,omitempty"`
+	// FixAgain is true from a plain resume after a stop for decisions until the next test run. When that run
+	// fails in the same way as before, the fix node for failing tests runs one more time, and the round does not stop.
+	FixAgain bool `json:"fixAgain,omitempty"`
 	// BaseCommits maps each repo name to its commit at the start of the round.
 	BaseCommits map[string]string `json:"baseCommits"`
 	// Nodes lists the nodes of the round.

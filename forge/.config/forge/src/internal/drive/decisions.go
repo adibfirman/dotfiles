@@ -49,7 +49,7 @@ func stopForDecisions(run *store.Run, d *Deps, r *store.Round, id, text string) 
 	for _, l := range lines {
 		fmt.Fprintf(&b, "- %s\n", l)
 	}
-	b.WriteString("\nAnswer with forge resume --note \"<your decision>\" for a change of the model or the laws, or with forge followup \"<text>\" for a change of the plan. A plain forge resume runs the tests and the review of the other fixes.\n")
+	b.WriteString("\nAnswer with forge resume --note \"<your decision>\" for a change of the model or the laws, or with forge followup \"<text>\" for a change of the plan. A plain forge resume runs the tests and the review of the other fixes. When the tests fail in the same way again, the fix node for failing tests runs one more time.\n")
 	path := DecisionsPath(*run, r.N)
 	if err := writeText(path, b.String()); err != nil {
 		return true, err

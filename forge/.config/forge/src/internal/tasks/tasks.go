@@ -247,9 +247,9 @@ type CodeInput struct {
 
 // ConformRepair is one conformance test whose own code is wrong, as the fix node for failing tests named it.
 type ConformRepair struct {
-	Repo  string
-	Test  string // the path of the test file in the repo, as the plan names it
-	Cause string // the cause that the fix node for failing tests gave
+	Repo  string `json:"repo"`
+	Test  string `json:"test"`  // the path of the test file in the repo, as the plan names it
+	Cause string `json:"cause"` // the cause that the fix node for failing tests gave
 }
 
 // FixInput holds what a fix task needs. Kind is "tests", "review", "counterexample", or "conformance".

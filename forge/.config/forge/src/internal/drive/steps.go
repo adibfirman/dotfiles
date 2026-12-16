@@ -2731,8 +2731,10 @@ func runAgainAfterStop(run *store.Run, d *Deps, r *store.Round, reason string) e
 	// A round that stopped on the review loop runs the review again. No coordinator is asked at once, so the
 	// must fixes of the last review are forgotten here.
 	// A round that stopped for decisions has its fix done. The tests and the review of the other fixes wait for it,
-	// so nothing runs again here: the next tick runs them.
+	// so nothing runs again here: the next tick runs them. When the tests then fail in the same way, the fix node for
+	// failing tests gets one more run: the user asked to go on, and its rules or the code can be new.
 	if strings.HasPrefix(reason, decisionsStop) {
+		r.FixAgain = true
 		return nil
 	}
 	if strings.HasPrefix(reason, fixLoopReason) {

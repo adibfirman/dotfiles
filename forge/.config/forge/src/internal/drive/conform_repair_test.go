@@ -82,6 +82,84 @@ func TestAWrongConformanceTestIsRepairedInTheSameRound(t *testing.T) {
 	if got := readFile(t, e.conformTest()); got != repaired {
 		t.Fatalf("the conformance test of the review = %q, want the repaired test", got)
 	}
+	// The report names the repaired test, its cause, and what the repair node says, so a person sees the change.
+	report := buildReport(e.run, e.latest())
+	for _, want := range []string{"## Conformance repairs\n- app, " + conformTestFile + ": " + wrongTestCause + "\n", "- The repair node says: repaired\n"} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("the report must have %q:\n%s", want, report)
+		}
+	}
+}
+
+// TestAResumeAfterDecisionsRunsTheTestsFixAgain checks a plain resume of a round that stopped for the decisions of
+// the fix node for failing tests. The tests run and fail in the same way, with no file changed. The round does not
+// stop for that: the fix node runs one more time, and its new result can start the repair. One resume is enough.
+func TestAResumeAfterDecisionsRunsTheTestsFixAgain(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toWrongConformTest("## Changes\nnone\n\n## Notes\n- Cannot fix: the failing tests are in a file of forge.\n\nSUMMARY: no fix\nSTATUS: done\n")
+	if r := e.latest(); !WaitsForDecisions(r) {
+		t.Fatalf("round = %s %q, want a stop for decisions", r.Status, r.StopReason)
+	}
+	run, err := store.LoadRun(e.run.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Resume(run); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	e.tick()
+
+	r := e.latest()
+	if r.Status != store.RoundRunning {
+		t.Fatalf("round = %s %q, want running: the fix node runs one more time", r.Status, r.StopReason)
+	}
+	if fix := e.node("fix-tests"); fix.Status != store.NodeRunning || fix.Tries != 1 {
+		t.Fatalf("fix-tests = %s with %d tries, want a second run", fix.Status, fix.Tries)
+	}
+	e.out("fix-tests", wrongTestOut)
+	e.tick()
+	if last := e.ag.starts[len(e.ag.starts)-1]; last.Node != conformRepairID {
+		t.Fatalf("last start = %s, want %s after the second run of the fix node", last.Node, conformRepairID)
+	}
+}
+
+// TestAResumeGivesTheTestsFixOnlyOneMoreRun checks that the ask of a resume is used up by one test run: when the
+// second run of the fix node changes nothing too, the tests fail in the same way again, and the round stops.
+func TestAResumeGivesTheTestsFixOnlyOneMoreRun(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toWrongConformTest("## Changes\nnone\n\n## Notes\n- Cannot fix: the failing tests are in a file of forge.\n\nSUMMARY: no fix\nSTATUS: done\n")
+	run, err := store.LoadRun(e.run.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Resume(run); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	e.tick()
+	e.out("fix-tests", "## Changes\nnone\n\nSUMMARY: no fix\nSTATUS: done\n")
+	e.tick()
+
+	r := e.latest()
+	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "still fail in the same way") {
+		t.Fatalf("round = %s %q, want a stop: one resume gives one more run of the fix node", r.Status, r.StopReason)
+	}
+	if got := e.node("fix-tests").Tries; got != 1 {
+		t.Fatalf("fix-tests tries = %d, want 1: the fix node ran two times in all", got)
+	}
+}
+
+// TestTestsThatFailInTheSameWayStopTheRound checks the stop that the resume rule must not change: a fix node that
+// changed nothing, with no resume of the user, gets no second run, and the round stops.
+func TestTestsThatFailInTheSameWayStopTheRound(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toWrongConformTest("## Changes\nnone\n\nSUMMARY: no fix\nSTATUS: done\n")
+	r := e.latest()
+	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "still fail in the same way") {
+		t.Fatalf("round = %s %q, want a stop because the tests fail in the same way", r.Status, r.StopReason)
+	}
+	if got := e.node("fix-tests").Tries; got != 0 {
+		t.Fatalf("fix-tests tries = %d, want 0: no second run with no resume", got)
+	}
 }
 
 // TestARepairStartsFromTheCopyOfTheProgram checks that a change of the fix node for failing tests does not reach the
