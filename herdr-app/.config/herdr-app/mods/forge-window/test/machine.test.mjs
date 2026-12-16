@@ -61,6 +61,16 @@ test("layoutMachine: the arrows to the next kind follow the order, down in an ar
   assert.equal(down.points[0].x, down.points[1].x);
 });
 
+test("layoutMachine: a loop to a box of another area stays at its own box", () => {
+  const g = layoutMachine({ nodes: [], loops: [{ name: "plan.proveReturns", from: "plan", to: "model", count: 0, limit: 1 }] });
+  const back = g.edges.find((e) => e.loop === "plan.proveReturns");
+  const plan = g.boxes.find((b) => b.id === back.from);
+  assert.equal(back.to, g.boxes.find((b) => b.kind === "model").id);
+  assert.equal(back.points[3].x, plan.x + plan.w, "ends at its own box");
+  assert.ok(back.points.every((p) => p.x >= plan.x + plan.w), "no part of the line is at the left of the plan box");
+  assert.deepEqual(g.labels.map((l) => l.text), ["plan back to prove: 0 of 1"]);
+});
+
 test("layoutMachine: each loop is an arrow that goes back at the right of its area, with a label", () => {
   const g = layoutMachine({ nodes: [], loops: LOOPS });
   const back = g.edges.filter((e) => e.loop);
@@ -115,6 +125,8 @@ test("groupStatus, groupNote, loopLabel, kindName: the small rules", () => {
   assert.equal(groupNote([{ status: "done" }, { status: "running" }]), "1 of 2 done");
   assert.equal(loopLabel({ name: "proof.returns", count: 1, limit: 0 }), "law came back: 1 time");
   assert.equal(loopLabel({ name: "conformance.repairs", count: 1, limit: 2 }), "test repair: 1 of 2");
+  assert.equal(loopLabel({ name: "plan.proveReturns", count: 0, limit: 1 }), "plan back to prove: 0 of 1");
+  assert.equal(loopLabel({ name: "review.proveReturns", count: 1, limit: 1 }), "review back to prove: 1 of 1");
   assert.equal(loopLabel({ name: "other.loop", count: 2, limit: 5 }), "other.loop: 2 of 5");
   assert.equal(kindName("commit"), "Commits");
   assert.equal(kindName("lint"), "lint");

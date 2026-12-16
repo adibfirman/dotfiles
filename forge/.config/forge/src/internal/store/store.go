@@ -303,11 +303,15 @@ type Round struct {
 	ApprovalDue bool `json:"approvalDue,omitempty"`
 	// Closed is true when a follow-up closed the stopped round and started the next round.
 	Closed bool `json:"closed,omitempty"`
-	// Reproved is true when the round proved laws again.
+	// Reproved is true when the round proved laws again after a mismatch of the review.
 	Reproved bool `json:"reproved"`
-	// PlanReturned is true when the plan node of a round that started at plan sent the round back to the model and
-	// the laws. It happens at most one time in a round.
-	PlanReturned bool `json:"planReturned,omitempty"`
+	// Reproves counts how many times a mismatch of the review ran the model and the laws again in the round. The
+	// limit is review.proveReturns of the loops file. A round from before the count has Reproved and 0 here: it
+	// counts as 1 (see MismatchReturns).
+	Reproves int `json:"reproves,omitempty"`
+	// PlanReturns counts how many times the plan node of a round that started at plan sent the round back to the
+	// model and the laws. The limit is plan.proveReturns of the loops file.
+	PlanReturns int `json:"planReturns,omitempty"`
 	// FixAgain is true from a plain resume after a stop for decisions until the next test run. When that run
 	// fails in the same way as before, the fix node for failing tests runs one more time, and the round does not stop.
 	FixAgain bool `json:"fixAgain,omitempty"`
@@ -315,6 +319,15 @@ type Round struct {
 	BaseCommits map[string]string `json:"baseCommits"`
 	// Nodes lists the nodes of the round.
 	Nodes []Node `json:"nodes"`
+}
+
+// MismatchReturns returns how many times a mismatch of the review ran the model and the laws again in the round.
+// A round that was written before the count existed has only the mark Reproved, which counts as one time.
+func (r Round) MismatchReturns() int {
+	if r.Reproves == 0 && r.Reproved {
+		return 1
+	}
+	return r.Reproves
 }
 
 // LogLine is one entry of the log of a round.

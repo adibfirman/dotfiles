@@ -9,8 +9,14 @@
     "unverifiedTries": 2,
     "timeLimitMinutes": 8
   },
+  "plan": {
+    "proveReturns": 1
+  },
   "conformance": {
     "repairs": 2
+  },
+  "review": {
+    "proveReturns": 1
   },
   "coordinator": {
     "sendBacks": 2

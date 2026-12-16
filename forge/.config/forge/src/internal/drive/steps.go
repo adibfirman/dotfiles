@@ -1410,10 +1410,10 @@ func afterReview(run *store.Run, d *Deps, r *store.Round, text string) error {
 			return err
 		}
 		return requeueChecks(run, d, r, "fix-review")
-	case rv.Compare == "mismatch" && !r.Reproved:
-		return reproveOnce(run, d, r, rv.Mismatch)
+	case rv.Compare == "mismatch" && r.MismatchReturns() < d.loops().Review.ProveReturns:
+		return reprove(run, d, r, rv.Mismatch)
 	case rv.Compare == "mismatch":
-		return stopFromResult(run, d, r, "review", causeMismatch, secondMismatchReason+" after one proof round: "+firstLine(rv.Mismatch))
+		return stopFromResult(run, d, r, "review", causeMismatch, secondMismatchReason+" after "+proofRounds(r.MismatchReturns())+": "+firstLine(rv.Mismatch))
 	}
 	return finishExecute(run, d, r)
 }
@@ -1433,8 +1433,18 @@ func requeueChecks(run *store.Run, d *Deps, r *store.Round, fixID string) error 
 	return nil
 }
 
-// reproveOnce adds the mismatch to SPEC.md and runs the laws again. It runs once per round.
-func reproveOnce(run *store.Run, d *Deps, r *store.Round, mismatch string) error {
+// proofRounds names a count of proof rounds in a stop reason: "one proof round", or "<n> proof rounds".
+func proofRounds(n int) string {
+	if n == 1 {
+		return "one proof round"
+	}
+	return fmt.Sprintf("%d proof rounds", n)
+}
+
+// reprove adds the mismatch to SPEC.md and runs the model and the laws again. A round does it at most
+// review.proveReturns times: the caller checks the limit of the loops file.
+func reprove(run *store.Run, d *Deps, r *store.Round, mismatch string) error {
+	r.Reproves = r.MismatchReturns() + 1
 	r.Reproved = true
 	spec, err := readOptional(run.SpecPath())
 	if err != nil {

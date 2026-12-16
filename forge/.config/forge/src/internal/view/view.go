@@ -116,7 +116,7 @@ func Build(run store.Run, rounds []store.Round, pick int, notice string) Status 
 	sortNodes(st.Nodes)
 	st.Steps = stepStatuses(st.Nodes, roundState{start: string(cur.Start), step: string(cur.Step), status: string(cur.Status)})
 	st.Edges = newEdges(st.Nodes, depsOf(cur.Nodes))
-	st.Loops = loopsOf(cur.Nodes)
+	st.Loops = loopsOf(cur)
 	return st
 }
 
@@ -664,10 +664,11 @@ type LoopInfo struct {
 // loopsOf returns the loops of a round, always in the same order and with no limit set. The fact loop counts the
 // newest fact round. The audit loop counts the passes of the audit node. The unverified loop counts the highest
 // number of one proof. The returns loop counts the laws that came back, over all proofs. The repairs loop counts
-// the repairs of a conformance test.
-func loopsOf(rnodes []store.Node) []LoopInfo {
+// the repairs of a conformance test. The two prove returns count how many times the plan, and a mismatch of the
+// review, sent the round back to the model and the laws.
+func loopsOf(r store.Round) []LoopInfo {
 	facts, passes, unverified, returns, repairs := 0, 0, 0, 0, 0
-	for _, n := range rnodes {
+	for _, n := range r.Nodes {
 		if k, _, ok := factKey(n.ID); ok && k > facts {
 			facts = k
 		}
@@ -685,7 +686,9 @@ func loopsOf(rnodes []store.Node) []LoopInfo {
 		{Name: "audit.rounds", From: "audit", To: "model", Count: passes},
 		{Name: "proof.unverifiedTries", From: "proof", To: "proof", Count: unverified},
 		{Name: "proof.returns", From: "proof", To: "model", Count: returns},
+		{Name: "plan.proveReturns", From: "plan", To: "model", Count: r.PlanReturns},
 		{Name: "conformance.repairs", From: "tests", To: "tests", Count: repairs},
+		{Name: "review.proveReturns", From: "review", To: "model", Count: r.MismatchReturns()},
 	}
 }
 

@@ -155,3 +155,23 @@ func TestLoopRefusesALoopsFileWithAFault(t *testing.T) {
 		t.Fatal("the driver opened a round with a loops file that has a fault")
 	}
 }
+
+// TestTheMismatchLimitComesFromTheLoopsFile checks review.proveReturns: with a limit of 2, the second mismatch of
+// the review in a round runs the model and the laws again, and the coordinator is not asked about a stop.
+func TestTheMismatchLimitComesFromTheLoopsFile(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.setLoops(`{"review":{"proveReturns":2}}`)
+	e.mismatchToSecond()
+	e.tick()
+
+	r := e.latest()
+	if r.Status != store.RoundRunning || r.MismatchReturns() != 2 {
+		t.Fatalf("round = %s %q, mismatch returns = %d, want running with 2 returns", r.Status, r.StopReason, r.MismatchReturns())
+	}
+	if last := e.ag.starts[len(e.ag.starts)-1]; last.Node != "model" {
+		t.Fatalf("last start = %s, want the model node after the second mismatch", last.Node)
+	}
+	if len(e.co.stopInputs) != 0 {
+		t.Fatalf("the coordinator was asked about a stop %d times, and the limit allows a second return", len(e.co.stopInputs))
+	}
+}

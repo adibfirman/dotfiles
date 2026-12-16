@@ -266,7 +266,9 @@ const LOOP_WORD = {
   "audit.rounds": "audit",
   "proof.unverifiedTries": "unverified",
   "proof.returns": "law came back",
+  "plan.proveReturns": "plan back to prove",
   "conformance.repairs": "test repair",
+  "review.proveReturns": "review back to prove",
 };
 
 /** The text of a loop arrow: its plain name, its count, and its limit when it has one. */
@@ -353,12 +355,14 @@ export function layoutMachine(status, opts = {}) {
     laneOf.set(a.x, n + 1);
     const lane = a.x + a.w + o.loopLane * (n + 1);
     const right = a.x + a.w;
-    const self = a === b;
+    // A loop to a box of another area is drawn as a loop on its own box: a line across two areas would cross the
+    // boxes between them. Its label names where the round goes back to.
+    const self = a === b || a.x !== b.x;
     const k = endsAt.get(b.id) ?? 0;
     if (!self) endsAt.set(b.id, k + 1);
     const sy = a.y + a.h * (self ? 0.45 : 0.7);
     const ey = self ? a.y + a.h * 0.2 : b.y + b.h * LOOP_END[Math.min(k, LOOP_END.length - 1)];
-    edges.push({ from: a.id, to: b.id, loop: l.name, curve: false, points: [{ x: right, y: sy }, { x: lane, y: sy }, { x: lane, y: ey }, { x: b.x + b.w, y: ey }] });
+    edges.push({ from: a.id, to: b.id, loop: l.name, curve: false, points: [{ x: right, y: sy }, { x: lane, y: sy }, { x: lane, y: ey }, { x: self ? right : b.x + b.w, y: ey }] });
     labels.push({ loop: l.name, text: loopLabel(l), x: a.x + a.w + o.loopLane * (perArea.get(a.x) ?? 1) + 8, y: (sy + ey) / 2 - o.statusH / 2 });
   }
   const width = areas[areas.length - 1].x + o.w + o.pad;

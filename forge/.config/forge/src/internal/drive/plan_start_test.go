@@ -155,8 +155,8 @@ func TestThePlanSendsARoundThatStartedAtPlanBackToProveOneTime(t *testing.T) {
 	e.tick()
 
 	r := e.latest()
-	if r.Status != store.RoundRunning || !r.PlanReturned {
-		t.Fatalf("round = %s %q, returned = %v, want a running round that went back to prove", r.Status, r.StopReason, r.PlanReturned)
+	if r.Status != store.RoundRunning || r.PlanReturns != 1 {
+		t.Fatalf("round = %s %q, returns = %d, want a running round that went back to prove one time", r.Status, r.StopReason, r.PlanReturns)
 	}
 	model := e.ag.starts[len(e.ag.starts)-1]
 	if model.Node != "model" || !strings.Contains(model.Task, planFollowup) {
@@ -180,8 +180,33 @@ func TestThePlanSendsARoundThatStartedAtPlanBackToProveOneTime(t *testing.T) {
 	e.out("plan", modelChangeOut)
 	e.tick()
 	r = e.latest()
-	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "a second time") || !strings.Contains(r.StopReason, "send it again with no --start plan") {
-		t.Fatalf("round = %s %q, want a stop that names explore after the second ask", r.Status, r.StopReason)
+	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "went back to prove 1 time, which is the limit plan.proveReturns") || !strings.Contains(r.StopReason, "send it again with no --start plan") {
+		t.Fatalf("round = %s %q, want a stop that names the limit and explore after the second ask", r.Status, r.StopReason)
+	}
+}
+
+// TestThePlanReturnLimitComesFromTheLoopsFile checks plan.proveReturns: with a limit of 2, the second MODEL: change
+// of a round sends it back to the model again, and no stop comes.
+func TestThePlanReturnLimitComesFromTheLoopsFile(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.setLoops(`{"plan":{"proveReturns":2}}`)
+	e.config("true")
+	e.finishSimple()
+	e.planFollowupNow()
+	for want := 1; want <= 2; want++ {
+		e.out("plan", modelChangeOut)
+		e.tick()
+		r := e.latest()
+		if r.Status != store.RoundRunning || r.PlanReturns != want {
+			t.Fatalf("after ask %d: round = %s %q, returns = %d, want running with %d returns", want, r.Status, r.StopReason, r.PlanReturns, want)
+		}
+		e.modelDone()
+		e.writeLaws(noLawsText)
+		e.out("laws", "SUMMARY: laws written\nSTATUS: done\n")
+		e.tick()
+		if last := e.ag.starts[len(e.ag.starts)-1]; last.Node != "plan" {
+			t.Fatalf("after ask %d: last start = %s, want plan after the model and the laws", want, last.Node)
+		}
 	}
 }
 
@@ -217,7 +242,7 @@ func TestModelChangeIsOnlyForARoundThatStartedAtPlan(t *testing.T) {
 		if plan := r.Node("plan"); plan.Tries != 1 || !strings.Contains(plan.LastError, "needs the section ## Model change") {
 			t.Fatalf("plan tries = %d, last error = %q, want one failed try", plan.Tries, plan.LastError)
 		}
-		if r.PlanReturned || r.Node("model") != nil {
+		if r.PlanReturns != 0 || r.Node("model") != nil {
 			t.Fatalf("the round went back to prove with no section that says what must change")
 		}
 	})

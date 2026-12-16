@@ -70,15 +70,24 @@ func planStartProblem(run store.Run, closed *store.Round) (string, error) {
 	return "", nil
 }
 
+// countTimes writes a count for a stop reason: "1 time", or "<n> times".
+func countTimes(n int) string {
+	if n == 1 {
+		return "1 time"
+	}
+	return fmt.Sprintf("%d times", n)
+}
+
 // wantsModelChange reports whether the output of the plan node ends with the line MODEL: change.
 func wantsModelChange(text string) bool {
 	return strings.EqualFold(lastValue(text, modelChangeLabel), "change")
 }
 
 // planNeedsModel handles a plan node of a round that started at plan, when its follow-up needs a change of the
-// model or the laws. The round goes back to the model and the laws one time: the need goes to SPEC.md as a note,
-// the model, the audit, and the laws run again, and the plan node runs again after them. A second ask stops the
-// round: then the follow-up needs a new rule, and only explore writes a rule.
+// model or the laws. The round goes back to the model and the laws: the need goes to SPEC.md as a note, the model,
+// the audit, and the laws run again, and the plan node runs again after them. A round does this at most
+// plan.proveReturns times (the loops file, 1 when it names no number). The next ask stops the round: then the
+// follow-up needs a new rule, and only explore writes a rule.
 func planNeedsModel(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	if r.Start != store.StepPlan {
 		return failTry(run, d, r, id, "MODEL: change is only for a round that starts at plan. In this round the model and the laws already ran with the follow-up, so write the plan")
@@ -88,10 +97,10 @@ func planNeedsModel(run *store.Run, d *Deps, r *store.Round, id, text string) er
 	if what == "" {
 		return failTry(run, d, r, id, "MODEL: change needs the section ## "+modelChangeSection+" that says what must change in the model or the laws")
 	}
-	if r.PlanReturned {
-		return stopRound(run, d, r, "the plan asks for a change of the model or the laws a second time. The follow-up needs explore: send it again with no --start plan. The plan says: "+firstLine(what))
+	if limit := d.loops().Plan.ProveReturns; r.PlanReturns >= limit {
+		return stopRound(run, d, r, fmt.Sprintf("the plan asks again for a change of the model or the laws, and the round already went back to prove %s, which is the limit plan.proveReturns. The follow-up needs explore: send it again with no --start plan. The plan says: %s", countTimes(r.PlanReturns), firstLine(what)))
 	}
-	r.PlanReturned = true
+	r.PlanReturns++
 	spec, err := readOptional(run.SpecPath())
 	if err != nil {
 		return err

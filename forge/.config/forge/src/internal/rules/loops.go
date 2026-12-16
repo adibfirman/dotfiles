@@ -24,7 +24,9 @@ type LoopsFile struct {
 	Explore     ExploreLoops     `json:"explore"`
 	Audit       AuditLoops       `json:"audit"`
 	Proof       ProofLoops       `json:"proof"`
+	Plan        PlanLoops        `json:"plan"`
 	Conformance ConformanceLoops `json:"conformance"`
+	Review      ReviewLoops      `json:"review"`
 	Coordinator CoordinatorLoops `json:"coordinator"`
 	// Parallel is how many parallel agent nodes (proofs, fact searches, code tasks) run at once.
 	Parallel int `json:"parallel"`
@@ -48,6 +50,20 @@ type ProofLoops struct {
 	UnverifiedTries int `json:"unverifiedTries"`
 	// TimeLimitMinutes is how long one try of a proof agent can run.
 	TimeLimitMinutes int `json:"timeLimitMinutes"`
+}
+
+// PlanLoops holds the limits of the plan node.
+type PlanLoops struct {
+	// ProveReturns is how many times the plan node of a round that started at plan can send the round back to the
+	// model and the laws. The next ask stops the round for the user.
+	ProveReturns int `json:"proveReturns"`
+}
+
+// ReviewLoops holds the limits of the review node.
+type ReviewLoops struct {
+	// ProveReturns is how many times a mismatch of the review can run the model and the laws again in one round.
+	// The next mismatch goes to the coordinator, and can stop the round.
+	ProveReturns int `json:"proveReturns"`
 }
 
 // ConformanceLoops holds the limits of the repair of a conformance test.
@@ -75,7 +91,9 @@ var loopKeys = []loopKey{
 	{"audit.rounds", func(f *LoopsFile) *int { return &f.Audit.Rounds }},
 	{"proof.unverifiedTries", func(f *LoopsFile) *int { return &f.Proof.UnverifiedTries }},
 	{"proof.timeLimitMinutes", func(f *LoopsFile) *int { return &f.Proof.TimeLimitMinutes }},
+	{"plan.proveReturns", func(f *LoopsFile) *int { return &f.Plan.ProveReturns }},
 	{"conformance.repairs", func(f *LoopsFile) *int { return &f.Conformance.Repairs }},
+	{"review.proveReturns", func(f *LoopsFile) *int { return &f.Review.ProveReturns }},
 	{"coordinator.sendBacks", func(f *LoopsFile) *int { return &f.Coordinator.SendBacks }},
 	{"parallel", func(f *LoopsFile) *int { return &f.Parallel }},
 }
@@ -86,7 +104,9 @@ func DefaultLoops() LoopsFile {
 		Explore:     ExploreLoops{FactRounds: 2},
 		Audit:       AuditLoops{Rounds: 2},
 		Proof:       ProofLoops{UnverifiedTries: 2, TimeLimitMinutes: 8},
+		Plan:        PlanLoops{ProveReturns: 1},
 		Conformance: ConformanceLoops{Repairs: 2},
+		Review:      ReviewLoops{ProveReturns: 1},
 		Coordinator: CoordinatorLoops{SendBacks: 2},
 		Parallel:    4,
 	}

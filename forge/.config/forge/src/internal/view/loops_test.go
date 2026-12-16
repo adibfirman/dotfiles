@@ -18,19 +18,22 @@ func TestStatusCountsTheLoopsOfTheRound(t *testing.T) {
 	second.Law, second.Unverified, second.Returns = "b", 2, 2
 	repair := mkNode("fix-conformance", store.StepExecute, store.KindFix, store.NodeDone, 1)
 	repair.Repairs = 1
-	round := store.Round{N: 1, Start: store.StepExplore, Step: store.StepProve, Status: store.RoundRunning, Nodes: []store.Node{
+	round := store.Round{N: 1, Start: store.StepExplore, Step: store.StepProve, Status: store.RoundRunning, PlanReturns: 1, Reproved: true, Nodes: []store.Node{
 		mkNode("fact-r1-q1", store.StepExplore, store.KindFact, store.NodeDone, 1),
 		mkNode("fact-r2-q3", store.StepExplore, store.KindFact, store.NodeDone, 1),
 		audit, first, second, repair,
 	}}
 	st := Build(store.Run{ID: "x", Dir: t.TempDir()}, []store.Round{round}, 0, "")
-	st.SetLimits(map[string]int{"explore.factRounds": 3, "audit.rounds": 2, "proof.unverifiedTries": 4, "conformance.repairs": 2, "parallel": 9})
+	st.SetLimits(map[string]int{"explore.factRounds": 3, "audit.rounds": 2, "proof.unverifiedTries": 4, "plan.proveReturns": 1, "conformance.repairs": 2, "review.proveReturns": 3, "parallel": 9})
 	want := []LoopInfo{
 		{Name: "explore.factRounds", From: "explore", To: "fact", Count: 2, Limit: 3},
 		{Name: "audit.rounds", From: "audit", To: "model", Count: 2, Limit: 2},
 		{Name: "proof.unverifiedTries", From: "proof", To: "proof", Count: 2, Limit: 4},
 		{Name: "proof.returns", From: "proof", To: "model", Count: 3, Limit: 0},
+		{Name: "plan.proveReturns", From: "plan", To: "model", Count: 1, Limit: 1},
 		{Name: "conformance.repairs", From: "tests", To: "tests", Count: 1, Limit: 2},
+		// A round from before the count has only the mark reproved: it counts as one return.
+		{Name: "review.proveReturns", From: "review", To: "model", Count: 1, Limit: 3},
 	}
 	if !reflect.DeepEqual(st.Loops, want) {
 		t.Fatalf("loops = %+v\nwant   %+v", st.Loops, want)
