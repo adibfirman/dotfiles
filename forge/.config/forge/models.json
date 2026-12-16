@@ -5,27 +5,33 @@
   },
   "roles": {
     "audit": {
-      "model": "opus",
-      "effort": "high"
+      "model": "opus"
     },
-    "explore": {
+    "coordinator": {
       "model": "sonnet"
     },
-    "laws": {
-      "model": "opus",
+    "explore": {
+      "model": "sonnet",
       "effort": "high"
+    },
+    "laws": {
+      "model": "opus"
     },
     "model": {
-      "model": "opus",
-      "effort": "high"
+      "model": "opus"
     },
     "plan": {
-      "model": "opus",
-      "effort": "high"
+      "model": "opus"
+    },
+    "proof": {
+      "model": "sonnet"
     },
     "questions": {
       "model": "opus",
       "effort": "high"
+    },
+    "review": {
+      "model": "sonnet"
     }
   }
 }
