@@ -253,6 +253,29 @@ func TestFindRun(t *testing.T) {
 		}
 	})
 
+	t.Run("relative run folder gives an absolute Dir", func(t *testing.T) {
+		useRegistry(t)
+		main := t.TempDir()
+		run := newRun(t, main, "int-1")
+		rel, err := filepath.Rel(main, run.Dir)
+		if err != nil {
+			t.Fatalf("Rel: %v", err)
+		}
+		t.Chdir(main)
+		got, err := FindRun(rel, "")
+		if err != nil {
+			t.Fatalf("FindRun(%q): %v", rel, err)
+		}
+		if !filepath.IsAbs(got.Dir) {
+			t.Fatalf("FindRun(%q).Dir = %q, want an absolute path", rel, got.Dir)
+		}
+		want, _ := filepath.EvalSymlinks(run.Dir)
+		gotReal, _ := filepath.EvalSymlinks(got.Dir)
+		if gotReal != want {
+			t.Errorf("FindRun(%q).Dir = %q, want %q", rel, got.Dir, run.Dir)
+		}
+	})
+
 	t.Run("single run above cwd", func(t *testing.T) {
 		useRegistry(t)
 		main := t.TempDir()

@@ -538,7 +538,12 @@ func LoadRun(dir string) (Run, error) {
 	if err := json.Unmarshal(data, &run); err != nil {
 		return Run{}, fmt.Errorf("store: parse run.json in %s: %w", dir, err)
 	}
-	run.Dir = dir
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return Run{}, fmt.Errorf("store: resolve %s: %w", dir, err)
+	}
+	// An absolute Dir keeps every path of the run valid when an agent starts in another folder.
+	run.Dir = abs
 	return run, nil
 }
 
