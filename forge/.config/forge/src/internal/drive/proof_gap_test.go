@@ -27,6 +27,97 @@ func proofToRunning(t *testing.T, e *env) {
 	}
 }
 
+// finishRoundWithProofGap runs round 1 to its end with the law draft-keeps-row as a proof gap: two unverified
+// results, then the plan, the code, the review, and the commit.
+func finishRoundWithProofGap(t *testing.T, e *env) {
+	t.Helper()
+	e.config("true")
+	proofToRunning(t, e)
+	e.writeProof("draft-keeps-row", unverifiedResult)
+	e.tick()
+	e.writeProof("draft-keeps-row", unverifiedResult)
+	e.tick()
+	writeTo(t, e.run.PlanPath(1), planText)
+	e.out("plan", "SUMMARY: plan written\nSTATUS: done\n")
+	e.tick()
+	e.writeCode()
+	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
+	e.tick()
+	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\n"+lawsInCode+"STATUS: done\n")
+	e.tick()
+	e.commitAll()
+	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
+	e.tick()
+	if r := e.latest(); r.Status != store.RoundDone {
+		t.Fatalf("round 1 = %s %q, want done", r.Status, r.StopReason)
+	}
+}
+
+// toLawsOfRoundTwo sends a follow-up after round 1 and runs round 2 from explore to the done laws node. changeLaw
+// runs before the laws node ends: it can change the law, as the laws agent does.
+func toLawsOfRoundTwo(t *testing.T, e *env, changeLaw func()) {
+	t.Helper()
+	if _, err := store.AppendFollowup(e.run, store.Followup{Text: "also add the name", Start: "explore"}); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	e.tick()
+	writeTo(t, e.run.QuestionsPath(1), questionsNoFacts)
+	e.out("questions", "SUMMARY: questions listed\nSTATUS: done\n")
+	e.tick()
+	e.out("explore", "SUMMARY: spec read\nSTATUS: done\n")
+	e.tick()
+	e.modelDone()
+	changeLaw()
+	e.out("laws", "SUMMARY: laws written\nSTATUS: done\n")
+	e.tick()
+}
+
+// TestAProofGapIsKeptInTheNextRound checks that a law that round 1 left as a proof gap gets no proof agent in round
+// 2 when the model and the law are the same: its node is done and a gap, its summary has the reason and the round,
+// and the plan starts and names the gap.
+func TestAProofGapIsKeptInTheNextRound(t *testing.T) {
+	e := newEnv(t, "auto")
+	finishRoundWithProofGap(t, e)
+	starts := e.proofStarts("proof-draft-keeps-row")
+	toLawsOfRoundTwo(t, e, func() {})
+
+	p := e.node("proof-draft-keeps-row")
+	if p.Status != store.NodeDone || !p.Gap {
+		t.Fatalf("the proof of round 2 = %s, gap = %v, want a done gap", p.Status, p.Gap)
+	}
+	if p.Summary != "proof gap: The search is too big. (kept from round 1: the model and the law did not change)" {
+		t.Fatalf("summary = %q, want the reason of round 1 and the round", p.Summary)
+	}
+	if got := e.proofStarts("proof-draft-keeps-row"); got != starts {
+		t.Fatalf("proof starts = %d, want %d: a kept gap starts no agent", got, starts)
+	}
+	plan := e.ag.starts[len(e.ag.starts)-1]
+	if plan.Node != "plan" || !strings.Contains(plan.Task, "draft-keeps-row") {
+		t.Fatalf("last start = %s, want the plan with the proof gap in its task:\n%s", plan.Node, plan.Task)
+	}
+}
+
+// TestAProofGapWithAChangedLawGetsANewTry checks that the gap of round 1 is not kept when the law changed: round 2
+// starts a proof agent for it.
+func TestAProofGapWithAChangedLawGetsANewTry(t *testing.T) {
+	e := newEnv(t, "auto")
+	finishRoundWithProofGap(t, e)
+	starts := e.proofStarts("proof-draft-keeps-row")
+	toLawsOfRoundTwo(t, e, func() {
+		writeTo(t, filepath.Join(e.run.LawDir("draft-keeps-row"), "LAWS.bend"), "run:\n  M.draft_keeps\n# the law says more now\n")
+		e.approveLaws("draft-keeps-row")
+	})
+
+	p := e.node("proof-draft-keeps-row")
+	if p.Status != store.NodeRunning || p.Gap {
+		t.Fatalf("the proof of round 2 = %s, gap = %v, want a running proof for the changed law", p.Status, p.Gap)
+	}
+	if got := e.proofStarts("proof-draft-keeps-row"); got != starts+1 {
+		t.Fatalf("proof starts = %d, want %d: a changed law gets a new try", got, starts+1)
+	}
+}
+
 // TestUnverifiedFirstTryRunsAgainWithBlockedText checks that the first UNVERIFIED result runs the proof again, with
 // the Blocked text in the task, and that no coordinator call and no failed line come from it.
 func TestUnverifiedFirstTryRunsAgainWithBlockedText(t *testing.T) {

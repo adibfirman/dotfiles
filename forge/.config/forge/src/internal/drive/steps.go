@@ -948,7 +948,39 @@ func makeProofGap(run *store.Run, d *Deps, r *store.Round, id, blocked string) e
 	if err := clearOverride(*run, r.N, id); err != nil {
 		return err
 	}
+	if err := recordProofGap(*run, r.N, node.Law, reason); err != nil {
+		return err
+	}
 	return logLine(run, d, r.N, id, "notice", fmt.Sprintf("law %s is a proof gap: no proof and no counterexample after %d tries", node.Law, node.Tries+1))
+}
+
+// recordProofGap saves a proof gap in gaps.json, with the hashes of the model and of the law as they are now. A law
+// whose files cannot be hashed gets no record, so the next round tries its proof again.
+func recordProofGap(run store.Run, n int, slug, reason string) error {
+	now, err := bendx.Hashes(run.LawsDir(), slug)
+	if err != nil {
+		return nil
+	}
+	gaps, err := store.LoadGaps(run)
+	if err != nil {
+		return err
+	}
+	gaps[slug] = store.ProofGap{Model: now.Model, Laws: now.Laws, Reason: reason, Round: n}
+	return store.SaveGaps(run, gaps)
+}
+
+// keptProofGap returns the record of a law that an earlier round left as a proof gap, when the model and the law
+// are the same as then. Such a law gets no new proof try: the same agent on the same files gives the same result.
+func keptProofGap(run store.Run, gaps map[string]store.ProofGap, slug string) (store.ProofGap, bool) {
+	gap, ok := gaps[slug]
+	if !ok {
+		return store.ProofGap{}, false
+	}
+	now, err := bendx.Hashes(run.LawsDir(), slug)
+	if err != nil || now.Model != gap.Model || now.Laws != gap.Laws {
+		return store.ProofGap{}, false
+	}
+	return gap, true
 }
 
 // cutOverTimeProof closes a running proof whose try has run for the time limit of the loops file. Its law becomes a
@@ -1585,6 +1617,10 @@ func advanceProofs(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	for slug, p := range proved {
 		hashes[slug] = bendx.Hash{Model: p.Model, Laws: p.Laws, Proof: p.Proof}
 	}
+	gaps, err := store.LoadGaps(*run)
+	if err != nil {
+		return false, err
+	}
 	changed := closeProofsOfRemovedLaws(r, slugs)
 	for _, slug := range bendx.NeedsProof(run.LawsDir(), slugs, hashes) {
 		id := "proof-" + slug
@@ -1612,6 +1648,18 @@ func advanceProofs(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		n := newNode(id, store.StepProve, store.KindProof, []string{"laws"})
 		n.Law = slug
 		n.Title = tasks.Title("proof", slug, lawTitle(laws, slug), "", "", "")
+		if gap, ok := keptProofGap(*run, gaps, slug); ok {
+			// The node is done with no agent. It is a gap of this round too, so the plan, the review, and the report name it.
+			n.Status = store.NodeDone
+			n.Gap = true
+			n.Summary = fmt.Sprintf("proof gap: %s (kept from round %d: the model and the law did not change)", gap.Reason, gap.Round)
+			r.Upsert(n)
+			if err := logLine(run, d, r.N, id, "notice", fmt.Sprintf("law %s stays a proof gap from round %d: the model and the law did not change, so no proof runs", slug, gap.Round)); err != nil {
+				return false, err
+			}
+			changed = true
+			continue
+		}
 		r.Upsert(n)
 		changed = true
 	}

@@ -751,6 +751,46 @@ func SaveProved(run Run, m map[string]Proved) error {
 	return writeJSON(run.ProvedPath(), m)
 }
 
+// ProofGap is the record of one law that got no proof and no counterexample. It is stored in gaps.json. A later
+// round with the same model and the same law keeps the gap, and starts no proof agent for it.
+type ProofGap struct {
+	// Model is the hash of MODEL.bend when the law became a proof gap.
+	Model string `json:"model"`
+	// Laws is the hash of LAWS.bend when the law became a proof gap.
+	Laws string `json:"laws"`
+	// Reason is the one line that says why the proof has no result.
+	Reason string `json:"reason"`
+	// Round is the round whose proof node made the gap.
+	Round int `json:"round"`
+}
+
+// GapsPath returns the path of gaps.json: the laws that are a proof gap, with their hashes.
+func (r Run) GapsPath() string { return filepath.Join(r.Dir, "laws", "gaps.json") }
+
+// LoadGaps reads gaps.json. A missing file gives an empty map.
+func LoadGaps(run Run) (map[string]ProofGap, error) {
+	m := map[string]ProofGap{}
+	data, err := os.ReadFile(run.GapsPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: read gaps.json: %w", err)
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("store: parse gaps.json: %w", err)
+	}
+	return m, nil
+}
+
+// SaveGaps writes gaps.json.
+func SaveGaps(run Run, m map[string]ProofGap) error {
+	if m == nil {
+		m = map[string]ProofGap{}
+	}
+	return writeJSON(run.GapsPath(), m)
+}
+
 // Approved is the record of one law that the user approved. It is stored in approved.json.
 type Approved struct {
 	// Model is the hash of MODEL.bend when the user approved the law.

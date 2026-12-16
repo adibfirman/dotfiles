@@ -470,10 +470,20 @@ func proofGapLines(run store.Run, r store.Round) []string {
 	if err != nil {
 		return out
 	}
+	// A gap that an earlier round recorded for the same model and the same law has its reason.
+	gaps, err := store.LoadGaps(run)
+	if err != nil {
+		gaps = nil
+	}
 	for _, slug := range slugs {
-		if !inRound[slug] {
-			out = append(out, fmt.Sprintf("%s: the law has no proof for the model and the law as they are now, and this round ran no proof for it", slug))
+		if inRound[slug] {
+			continue
 		}
+		if gap, ok := keptProofGap(run, gaps, slug); ok {
+			out = append(out, fmt.Sprintf("%s: %s (a proof gap from round %d, and this round ran no proof)", slug, gap.Reason, gap.Round))
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s: the law has no proof for the model and the law as they are now, and this round ran no proof for it", slug))
 	}
 	return out
 }

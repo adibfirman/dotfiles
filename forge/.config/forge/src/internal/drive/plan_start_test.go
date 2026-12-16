@@ -224,29 +224,10 @@ func TestModelChangeIsOnlyForARoundThatStartedAtPlan(t *testing.T) {
 }
 
 // TestARoundThatStartedAtPlanNamesTheLawsWithNoProof checks the proof gaps of a round with no proof node: a law that
-// round 1 left as a proof gap is a gap in the plan task and in the report of round 2.
+// round 1 left as a proof gap is a gap in the plan task of round 2, and in its report with the reason of round 1.
 func TestARoundThatStartedAtPlanNamesTheLawsWithNoProof(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.config("true")
-	proofToRunning(t, e)
-	e.writeProof("draft-keeps-row", unverifiedResult)
-	e.tick()
-	e.writeProof("draft-keeps-row", unverifiedResult)
-	e.tick()
-	writeTo(t, e.run.PlanPath(1), planText)
-	e.out("plan", "SUMMARY: plan written\nSTATUS: done\n")
-	e.tick()
-	e.writeCode()
-	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
-	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\n"+lawsInCode+"STATUS: done\n")
-	e.tick()
-	e.commitAll()
-	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
-	e.tick()
-	if r := e.latest(); r.Status != store.RoundDone {
-		t.Fatalf("round 1 = %s %q, want done", r.Status, r.StopReason)
-	}
+	finishRoundWithProofGap(t, e)
 
 	r := e.planFollowupNow()
 	if r.Start != store.StepPlan {
@@ -255,7 +236,7 @@ func TestARoundThatStartedAtPlanNamesTheLawsWithNoProof(t *testing.T) {
 	if task := e.lastStart("plan").Task; !strings.Contains(task, "draft-keeps-row") {
 		t.Fatalf("the plan task of round 2 does not name the proof gap draft-keeps-row:\n%s", task)
 	}
-	if report := buildReport(e.run, r); !strings.Contains(report, "## Proof gaps\n- draft-keeps-row: the law has no proof") {
-		t.Fatalf("the report of round 2 does not list the proof gap:\n%s", report)
+	if report := buildReport(e.run, r); !strings.Contains(report, "## Proof gaps\n- draft-keeps-row: The search is too big. (a proof gap from round 1, and this round ran no proof)") {
+		t.Fatalf("the report of round 2 does not list the proof gap with its reason:\n%s", report)
 	}
 }

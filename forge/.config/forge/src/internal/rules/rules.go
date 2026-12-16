@@ -364,6 +364,8 @@ func StateDenies(runDir, main string) []string {
 		filepath.Join(run, "run.json"),
 		run + "/**/round.json",
 		filepath.Join(run, "laws", "proved.json"),
+		// The proof gaps of the run: an agent that writes a record there would make the next round skip a proof.
+		filepath.Join(run, "laws", "gaps.json"),
 		filepath.Join(run, "laws", "approved.json"),
 		filepath.Join(run, "laws", "proposal.md"),
 		filepath.Join(run, "laws", "audit.json"),

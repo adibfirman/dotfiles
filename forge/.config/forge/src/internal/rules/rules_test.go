@@ -308,6 +308,18 @@ func TestStateDeniesCoversRefs(t *testing.T) {
 	}
 }
 
+// TestStateDeniesCoversTheProofGaps checks that an agent cannot edit the record of the proof gaps: a record with the
+// hashes of a law makes the next round start no proof for that law.
+func TestStateDeniesCoversTheProofGaps(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	got := StateDenies(runDir, t.TempDir())
+	want := "Edit(//" + strings.TrimPrefix(filepath.Join(absPath(runDir), "laws", "gaps.json"), "/") + ")"
+	if !slices.Contains(got, want) {
+		t.Errorf("StateDenies lacks %q: %q", want, got)
+	}
+}
+
 // TestStateDeniesCoversTheConformanceCopies checks that an agent cannot edit a copy of a conformance test in the
 // run folder: the program puts that copy back into the worktree, so a changed copy would pass as the test.
 func TestStateDeniesCoversTheConformanceCopies(t *testing.T) {
