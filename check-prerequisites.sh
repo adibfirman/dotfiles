@@ -53,6 +53,7 @@ TOOLS=(
     "Colima|colima|--version"
     "OpenCode|opencode|--version"
     "Pi|pi|--version"
+    "Antigravity CLI|agy|--version"
     "Herdr|herdr|--version"
     "Herdr App|herdr-app|--version"
     "Herdr Notify|notify-send|--version"
@@ -477,6 +478,26 @@ check_tool() {
         return 1
     fi
 
+    # Special handling for Antigravity CLI: installs to ~/.local/bin/agy, which may not be
+    # on PATH before stowing zshrc (installer is run with --skip-path).
+    if [ "$display_name" = "Antigravity CLI" ]; then
+        local agy_bin=""
+        if command -v agy >/dev/null 2>&1; then
+            agy_bin="agy"
+        elif [ -x "$HOME/.local/bin/agy" ]; then
+            agy_bin="$HOME/.local/bin/agy"
+        fi
+        if [ -n "$agy_bin" ]; then
+            local version
+            version=$("$agy_bin" --version 2>&1 | head -1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || echo "unknown")
+            print_success "Found (v$version)"
+            ((PASSED++))
+            return 0
+        fi
+        print_error "Missing"
+        return 1
+    fi
+
     # Special handling for Forge CLI: it comes from the forge package (stow forge).
     if [ "$display_name" = "Forge CLI" ]; then
         if command -v forge >/dev/null 2>&1; then
@@ -705,6 +726,9 @@ get_install_command() {
         "Pi")
             echo "curl -fsSL https://pi.dev/install.sh | sh"
             ;;
+        "Antigravity CLI")
+            echo "curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --skip-path"
+            ;;
         "Herdr")
             case "$OS" in
                 macos) echo "brew install herdr" ;;
@@ -873,6 +897,7 @@ step_additional_tools() {
     
     run_check "OpenCode"
     run_check "Pi"
+    run_check "Antigravity CLI"
     run_check "Herdr"
     run_check "Herdr App"
     run_check "Herdr Notify"

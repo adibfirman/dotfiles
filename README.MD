@@ -82,6 +82,7 @@ This repository contains system configurations managed with [GNU Stow](https://w
 |------|--------------|---------|
 | [OpenCode](https://opencode.ai/) | See website | AI coding assistant |
 | [Pi](https://pi.dev/) | `curl -fsSL https://pi.dev/install.sh \| sh` | Target unified AI coding harness |
+| [Antigravity CLI](https://antigravity.google/) | `curl -fsSL https://antigravity.google/cli/install.sh \| bash -s -- --skip-path` | Google Antigravity terminal agent CLI (`agy`) |
 | [Herdr](https://herdr.dev/) | `brew install herdr` / `curl -fsSL https://herdr.dev/install.sh \| sh` | Terminal-native multi-repo/worktree agent workspace manager |
 | [Herdr App](https://herdr.dev/) | `brew install --cask herdr-app` / `curl -fsSL https://releases.herdr.dev/app/install.sh \| sh` | Herdr desktop app, keyboard-driven with a `ctrl-s` which-key popup |
 | Herdr Notify | built by `check-prerequisites.sh` (macOS, needs `xcode-select --install`) / `yay -S libnotify` (Linux) | System notifications for Herdr App agent alerts |
