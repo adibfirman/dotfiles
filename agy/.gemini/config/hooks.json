@@ -1,0 +1,37 @@
+{
+  "bash-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/bash-guard.sh"
+          }
+        ]
+      }
+    ]
+  },
+  "rtk": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rtk hook antigravity"
+          }
+        ]
+      }
+    ]
+  },
+  "repo-context": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "~/.claude/hooks/repo-context.sh",
+        "timeout": 10
+      }
+    ]
+  }
+}

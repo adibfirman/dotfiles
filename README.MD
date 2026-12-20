@@ -246,10 +246,26 @@ The OpenCode configuration includes the auto-loaded RTK plugin (`~/.config/openc
 
 No manual configuration needed — the plugin is active once RTK is installed and OpenCode is running.
 
+### Antigravity CLI
+
+Global Antigravity CLI customizations and settings live in `agy/.gemini/`:
+
+```bash
+stow claude agy
+```
+
+- `config/skills.json` registers `~/.claude/skills` so Antigravity shares your Claude skills without duplicating them.
+- `config/mcp_config.json` symlinks directly to `claude/.claude/mcp-servers.json`.
+- `config/config.json` tracks plugin toggles (such as `swarm`).
+- `config/rules/` wraps the tracked Claude instruction files from `~/.claude/` with `trigger: always_on` frontmatter and `@[label](path)` includes as a single source of truth (each under Antigravity's 24 KB per-file cap). Machine-local `CLAUDE.work.md` is gitignored at `agy/.gemini/config/rules/CLAUDE.work.md`.
+- `config/hooks.json` wires `rtk hook antigravity` plus the dual-format `bash-guard.sh` and `repo-context.sh` hooks from `claude/.claude/hooks/`.
+- `antigravity-cli/settings.json` syncs CLI preferences (`trustedWorkspaces` is kept empty in git).
+
 ## Directory Structure
 
 ```
 .
+├── agy/            # Antigravity CLI global config (~/.gemini/config)
 ├── alacritty/      # Alacritty terminal config
 ├── bashrc/         # Bash configuration
 ├── claude/         # Claude skills and configuration

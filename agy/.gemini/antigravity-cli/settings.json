@@ -1,0 +1,15 @@
+{
+  "altScreenMode": "always",
+  "colorScheme": "tokyo night",
+  "model": "Gemini Neon (Medium)",
+  "showTips": false,
+  "toolPermission": "always-proceed",
+  "trustedWorkspaces": [
+    "/Users/cataengineer/dotfiles"
+  ],
+  "usageIndicators": [
+    "context",
+    "quota",
+    "reset"
+  ]
+}

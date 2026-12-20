@@ -1,16 +1,29 @@
 #!/bin/sh
-# bash-guard: a PreToolUse hook for the Bash tool. It only denies a command. It never rewrites one,
-# so it runs next to the RTK rewrite hook. A deny wins over an allow.
+# bash-guard: a PreToolUse hook for Claude Code (Bash) and Antigravity CLI (run_command).
+# It only denies a command. It never rewrites one, so it runs next to the RTK rewrite hook.
+# A deny wins over an allow.
 # It denies:
 #   - a dev-server start, because a dev server never exits and the user's rules ban it;
 #   - a tool run from node_modules/.bin by path, because that skips the forge queue shims.
 
 command -v jq >/dev/null 2>&1 || exit 0
-cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
+input=$(cat)
+agy_cmd=$(printf '%s' "$input" | jq -r '.toolCall.args.CommandLine // empty' 2>/dev/null) || exit 0
+if [ -n "$agy_cmd" ]; then
+  format=agy
+  cmd=$agy_cmd
+else
+  format=claude
+  cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
+fi
 [ -n "$cmd" ] || exit 0
 
 deny() {
-  jq -n --arg reason "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
+  if [ "$format" = "agy" ]; then
+    jq -n --arg reason "$1" '{decision: "deny", reason: $reason}'
+  else
+    jq -n --arg reason "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
+  fi
   exit 0
 }
 

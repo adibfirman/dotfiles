@@ -27,3 +27,6 @@ herdr-app/.config/herdr-app/backgrounds/desktop/
 
 # forge CLI: dev dependencies (type definitions only)
 forge/.config/forge/cli/node_modules/
+
+# Antigravity CLI: machine-local work rules symlink
+agy/.gemini/config/rules/CLAUDE.work.md
