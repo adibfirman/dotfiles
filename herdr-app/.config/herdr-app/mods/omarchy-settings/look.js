@@ -1,6 +1,7 @@
+import { inputFrame } from "./ui.js";
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
-import { run, themes, fonts, settings, layouts, shared } from "herdr";
+import { run, themes, fonts, settings, layouts, shared, layout, layoutOptions } from "herdr";
 import { heading, row, button, stepper, toggle } from "./controls.js";
 
 const I = (name) => `mods/omarchy-settings/${name}.svg`;
@@ -98,6 +99,58 @@ function layoutPicker(view, t, cx) {
     );
 }
 
+// The active layout's own settings, saved under layouts.<name> in settings.json.
+function layoutOptionRows(view, t, cx) {
+  const shown = layout();
+  const entries = Object.entries(shown?.options ?? {}).filter(([, option]) => option.kind === "switch" || option.kind === "choice");
+  if (!entries.length) return null;
+  const name = shared("layout") ?? "main";
+  const title = shown.title?.trim() || LOOKS[name] || name.charAt(0).toUpperCase() + name.slice(1);
+  const active = layoutOptions();
+  const change = (key, value, cx) => view.change((p) => {
+    p.layouts = { ...p.layouts, [name]: { ...p.layouts?.[name], [key]: value } };
+  }, cx);
+  return v_flex()
+    .w_full()
+    .pt(14)
+    .child(h_flex().flex_wrap().gap(8).items_center().pb(4)
+      .child(div().text_size(12).font_medium().text_color(t.muted).child(`${title} options`))
+      .child(div().text_size(12).text_color(t.dim).child("Only affects this layout.")))
+    .children(entries.map(([key, option]) => {
+      const id = `st-opt-${key}`;
+      const value = Object.hasOwn(active, key) ? active[key] : option.default;
+      if (option.kind === "switch") {
+        return row(t, option.label, option.description, toggle(t, id, value === true, (_e, cx) => change(key, value !== true, cx)));
+      }
+      return row(t, option.label, option.description, layoutOptionPicker(t, id, option.choices, value, (v, cx) => change(key, v, cx)));
+    }));
+}
+
+function layoutOptionPicker(t, id, choices, selected, choose) {
+  return h_flex()
+    .max_w(256)
+    .flex_wrap()
+    .p(2)
+    .gap(2)
+    .rounded(0)
+    .border_1()
+    .border_color(t.border)
+    .bg(t.background)
+    .children(choices.map(({ value, label }, index) => div()
+      .id(`${id}-${index}`)
+      .max_w(240)
+      .truncate()
+      .tooltip(label)
+      .px(12)
+      .py(4)
+      .rounded(0)
+      .text_size(13)
+      .when(selected === value, (el) => el.bg(t.raised).text_color(t.foreground).border_1().border_color(t.border))
+      .when(selected !== value, (el) => el.text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)))
+      .on_click((_e, cx) => choose(value, cx))
+      .child(label)));
+}
+
 function appearancePicker(view, t, cx) {
   const now = view.person.appearance ?? null;
   return h_flex()
@@ -185,15 +238,12 @@ function themePicker(t, light) {
 // The font in use, written in itself; a click opens the list.
 function fontButton(view, t, which, family) {
   const open = view.picking === which;
-  return div()
+  return inputFrame(t, div(), open)
     .id(`st-f-${which}`)
     .w(220)
-    .px(12)
-    .py(6)
-    .rounded(0)
-    .border_1()
-    .border_color(open ? t.accent : t.border)
-    .bg(t.raised)
+    .flex()
+    .items_center()
+    .overflow_hidden()
     .cursor_pointer()
     .hover((s) => s.bg(t.hover))
     .on_click((_e, cx) => {
@@ -204,12 +254,12 @@ function fontButton(view, t, which, family) {
       else view.handle.focus();
       cx.notify();
     })
-    .child(div().font_family(family).text_size(13.5).text_color(t.foreground).child(family));
+    .child(div().flex_1().min_w(0).truncate().tooltip(family).font_family(family).text_size(13).text_color(t.foreground).child(family));
 }
 
 function fontList(view, t, which, def) {
   const q = view.filter.toLowerCase();
-  const matches = fonts().filter((f) => f.toLowerCase().includes(q)).slice(0, 200);
+  const matches = fonts().filter((f) => f.toLowerCase().includes(q)).slice(0, 40);
   const choose = (name, cx) => {
     view.change((p) => {
       if (name === null) delete p[which];
@@ -222,13 +272,16 @@ function fontList(view, t, which, def) {
   const item = (id, label, family, onClick) =>
     div()
       .id(id)
+      .h(30)
+      .w_full()
+      .flex()
+      .items_center()
       .px(10)
-      .py(5)
       .rounded(0)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click(onClick)
-      .child(div().font_family(family).text_size(13.5).text_color(t.foreground).child(label));
+      .child(div().flex_1().min_w(0).truncate().tooltip(label).font_family(family).text_size(13).text_color(t.foreground).child(label));
   return v_flex()
     .w_full()
     .mb(8)
@@ -259,6 +312,7 @@ function fontList(view, t, which, def) {
 }
 
 export function look(view, t, cx) {
+  const options = layoutOptionRows(view, t, cx);
   const s = settings();
   const p = view.person;
   const own = (key, composed, def) => (p[key] ?? def) !== composed;
@@ -284,6 +338,7 @@ export function look(view, t, cx) {
     .w_full()
     .child(heading(t, "Layout"))
     .child(layoutPicker(view, t, cx))
+    .when(Boolean(options), (el) => el.child(options))
     .child(div().h(18))
     .child(heading(t, "Theme"))
     .child(row(t, "Appearance", "Light or dark, or as your system is now.", appearancePicker(view, t, cx)))

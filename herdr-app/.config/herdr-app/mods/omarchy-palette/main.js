@@ -5,9 +5,13 @@
 // a name ask for it. Enter runs, ↑/↓ move, Esc closes.
 // The app's own mod: rewritten from the binary on every start.
 
+import { surface, inputFrame, UI } from "./ui.js";
+import { runOmarchy } from "./ui-actions.js";
 import { View, div, svg } from "gpui-kit";
+import { requestClose } from "./close.js";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { commands, layouts, keys, run, theme, props, closeOverlay, openOverlay, shared, window as win } from "herdr";
+import { commands, layouts, keys, theme, props, closeOverlay, shared, window as win } from "herdr";
+import { keyOf } from "./key-of.js";
 
 // The list keeps one height while you move: rows and group titles have fixed
 // heights, and the window shows as many as fit in LIST_H.
@@ -50,8 +54,8 @@ const NAMED = [
   ["window.minimize", {}, "Window", "Minimize window", ""],
   ["window.maximize", {}, "Window", "Maximize window", "restore"],
   ["window.close", {}, "Window", "Close window", "quit"],
-  ["app.settings", {}, "App", "Settings", "preferences options config look font theme sound"],
-  ["app.help", {}, "App", "Keys", "keybindings shortcuts help"],
+  ["mod.open", { name: "omarchy-settings" }, "App", "Settings", "preferences options config look font theme sound layout spacing gaps borders hide show compact line height scroll"],
+  ["app.help", {}, "App", "Keyboard shortcuts", "keys keybindings change rebind edit help"],
   ["app.welcome", {}, "App", "Welcome", "intro start onboarding"],
   ["app.whats_new", {}, "App", "What's new", "release changes news update"],
   ["app.reset", {}, "App", "Reset to the default screen", "escape hatch broken restore"],
@@ -83,6 +87,7 @@ function entries() {
   const list = NAMED.filter(([n]) => known.has(n))
     .filter(([n]) => !(mac && n.startsWith("window.")))
     .map(([name, args, group, title, words]) => ({ name, args, group, title, words }));
+  if (!mac) list.push({ name: "window.titlebar", args: {}, group: "Window", title: win()?.titlebar === "none" ? "Show system title bar" : "Hide system title bar", words: "native toolbar titlebar decorations" });
   for (const l of layouts()) {
     const t = { main: "Herdr", terminals: "Terminals", win98: "Herdr 98" }[l] ?? l.charAt(0).toUpperCase() + l.slice(1);
     list.push({ name: "layout.switch", args: { name: l }, group: "Layout", title: `Layout: ${t}`, words: `look ${l}` });
@@ -94,14 +99,6 @@ function entries() {
     list.push({ name: c.name, args: {}, ...titleOf(c.name), words: c.about });
   }
   return list.map((e) => ({ ...e, id: `${e.name}:${JSON.stringify(e.args)}` }));
-}
-
-// The key bound to an entry: `name` or `name:value` in keys.json.
-function keyOf(e, bound) {
-  const v = Object.values(e.args)[0];
-  const want = v === undefined ? e.name : `${e.name}:${v}`;
-  const k = bound.find((b) => b.section === "global" && b.action === want);
-  return k ? k.keys : null;
 }
 
 // "ctrl-shift-p" -> ["ctrl", "shift", "p"]; "ctrl--" -> ["ctrl", "-"].
@@ -152,13 +149,10 @@ export default class Palette extends View {
     this.recent = [e.id, ...this.recent.filter((r) => r !== e.id)].slice(0, 20);
     localStorage.setItem("recent", JSON.stringify(this.recent));
     this.close();
-    if (e.name === "mod.clone") {
-      openOverlay({ mod: "prompt", kind: "dialog", width: 380, props: {
-        title: "Duplicate mod", hint: "Mod to copy; creates <name>-copy",
-        command: { name: "mod.clone", args: {} },
-      } });
+    if (e.name === "tab.close" || e.name === "pane.close") {
+      requestClose(e.name, e.args);
     } else {
-      run(e.name, e.name === "layout.clone" ? { name: shared("layout") ?? "main" } : e.args);
+      runOmarchy(e.name, e.name === "layout.clone" ? { name: shared("layout") ?? "main" } : e.args);
     }
   }
 
@@ -244,7 +238,7 @@ export default class Palette extends View {
       if (head && visible(title, row)) list.push(place(h_flex(), title, row).px(14).pb(4).items_end().text_size(11).font_semibold().text_color(t.dim).child(r.head));
       if (!visible(row, row + ROW_H)) return;
       const on = i === this.at;
-      const k = keyOf(r.e, bound);
+      const k = keyOf(r.e, bound, shared("layout") ?? "main");
       list.push(
         place(h_flex(), row, row + ROW_H)
           .id(`pl-${i}`)
@@ -263,14 +257,13 @@ export default class Palette extends View {
           .when(Boolean(k), (el) => el.child(key(k))),
       );
     });
-    return v_flex()
+    return surface(t, v_flex())
       .id("palette")
       .track_focus(this.handle)
       .w_full()
       .min_h(0)
-      .p(18)
-      .gap(10)
-      .bg(t.popover)
+      .p(UI.padding)
+      .gap(8)
       .on_key_down((e, cx) => {
         const k = e.key;
         if (k === "escape") return this.close();
@@ -284,16 +277,7 @@ export default class Palette extends View {
         cx.notify();
       })
       .child(
-        h_flex()
-          .h(36)
-          .flex_none()
-          .px(10)
-          .gap(10)
-          .items_center()
-          .rounded(0)
-          .border_1()
-          .border_color(t.accent)
-          .bg(t.background)
+        inputFrame(t, h_flex(), true).flex_none().gap(UI.gap).items_center()
           .child(svg("mods/omarchy-palette/command.svg").size(16).text_color(t.dim))
           .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground))
           .child(div().text_size(11).text_color(t.dim).child("Esc")),

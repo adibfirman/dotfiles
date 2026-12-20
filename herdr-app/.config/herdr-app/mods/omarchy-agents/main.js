@@ -1,6 +1,9 @@
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 // A viewed done agent stays in Done until left. A forge run's top terminal keeps done until its run is opened and left.
 
+import { surface, menuRow } from "./ui.js";
+import { ScrollRail } from "./scroll-rail.js";
+import { requestClose } from "./close.js";
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, home } from "herdr";
@@ -109,6 +112,7 @@ function openForgePeek(terminal) {
 
 export default class Agents extends View {
   init(_props, cx) {
+    this.rail = new ScrollRail();
     if (props()?.sortMenu) return;
     this.folded = new Set();
     // Each agent's last state and when it changed (ms), kept across restarts.
@@ -202,21 +206,13 @@ export default class Agents extends View {
 
   sortMenu(t) {
     const on = sortOf().id;
-    return v_flex()
+    return surface(t, v_flex(), "menu")
       .w_full()
-      .p(5)
-      .bg(t.popover)
+      .p(4)
       .text_size(12)
       .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).child("sort agents"))
-      .children(SORTS.map((s) => h_flex()
+      .children(SORTS.map((s) => menuRow(t, h_flex(), s.id === on)
         .id(`sort-${s.id}`)
-        .h(26)
-        .px(8)
-        .gap(9)
-        .rounded(0)
-        .items_center()
-        .text_color(t.foreground)
-        .hover((el) => el.bg(t.foreground + "14"))
         .on_click(() => {
           setShared("agents.sort", s.id);
           closeOverlay(props().overlay);
@@ -252,6 +248,7 @@ export default class Agents extends View {
     const on = k.address === shown;
     return h_flex()
       .id(`sub-${k.address}`)
+      .tooltip(k.address)
       .pl(39)
       .pr(8)
       .rounded(0)
@@ -279,8 +276,8 @@ export default class Agents extends View {
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(0))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(s.name || k.name || k.template || k.program?.name || k.address))
-      .when(this.hovered === k.address || this.arming === k.address, (el) => el.child(this.closer(t, k.address, st)))
-      .child(this.status(t, { status: st }, compact));
+      .child(this.status(t, { status: st }, compact))
+      .when(this.hovered === k.address || this.arming === k.address, (el) => el.child(this.closer(t, k.address, st)));
   }
 
   // Stops the agent. One that is working or needs you takes a second click within 3s.
@@ -289,6 +286,7 @@ export default class Agents extends View {
     return div()
       .id(`kill-${address}`)
       .flex_none()
+      .ml(4)
       .p(2)
       .rounded(0)
       .text_color(armed ? t.blocked : t.dim)
@@ -305,7 +303,7 @@ export default class Agents extends View {
         } else {
           this.arming = null;
           this.hovered = null;
-          run("terminal.kill", { terminal: address });
+          requestClose("terminal.kill", { terminal: address });
         }
         cx.notify();
       })
@@ -474,7 +472,7 @@ export default class Agents extends View {
           .border(1)
           .text_size(11)
           .font_bold()
-          .tooltip([label(a), more, machine].filter(Boolean).join(" \u00b7 "))
+          .tooltip([label(a), more, a.address].filter(Boolean).join(" \u00b7 "))
           .when(a.focused, (el) => el.bg(t.foreground + "2e").border_color(t.foreground + "40"))
           .when(!a.focused, (el) => el.border_color(t.border).hover((s) => s.bg(t.foreground + "14").border_color(t.foreground + "40")))
           .on_click(() => run("pane.focus", { pane: a.pane }))
@@ -512,6 +510,7 @@ export default class Agents extends View {
       const fitsMore = Boolean(also) && also !== name && (name?.length ?? 0) + also.length + 3 <= room();
       return h_flex()
         .id(`ag-${a.address}`)
+        .tooltip([name, also !== name ? also : null, a.address].filter(Boolean).join(" · "))
         .relative()
         .px(squeezed ? 6 : 8)
         .h(26)
@@ -542,9 +541,9 @@ export default class Agents extends View {
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
-        .when(this.hovered === a.address || this.arming === a.address, el => el.child(this.closer(t, a.address, a.status)))
-        .when(this.hovered !== a.address && Boolean(when) && !squeezed, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
-        .child(this.status(t, a, byPriority && !isPinned));
+        .when(Boolean(when) && !squeezed, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
+        .child(this.status(t, a, byPriority && !isPinned))
+        .when(this.hovered === a.address || this.arming === a.address, el => el.child(this.closer(t, a.address, a.status)));
     };
 
     const forgeRow = (g) => h_flex()
@@ -689,7 +688,7 @@ export default class Agents extends View {
                 .hover((s) => s.bg(t.foreground + "14").text_color(t.foreground))
                 .on_click((_e, cx) => {
                   cx.stop_propagation();
-                  openOverlay({ mod: "omarchy-agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } });
+                  openOverlay({ frame: "none", mod: "omarchy-agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } });
                 })
                 .tooltip(`Sort agents: ${sort.label}`)
                 .child(svg(`mods/omarchy-chrome/${sort.icon}.svg`).size(14)),
@@ -699,7 +698,9 @@ export default class Agents extends View {
       .when(list.length === 0 && !forgeGroups.length && !collapsed && !folded, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
-      .when(!folded, (el) => el.child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 10).when(collapsed, (el) => el.pt(10).gap(6).items_center()).pb(10).overflow_y_scrollbar().mode("always").children(rows)))
+      .when(!folded, (el) => el.child(collapsed
+        ? this.rail.render("agents-rail", rows, t.chrome, 10)
+        : v_flex().id("ag-list").flex_1().min_h(0).px(10).pb(10).overflow_y_scrollbar().mode("always").children(rows)))
       .when(collapsed, (el) =>
         el.child(
           h_flex()

@@ -5,7 +5,9 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions } from "herdr";
+import { runOmarchy } from "./ui-actions.js";
+import { ScrollRail } from "./scroll-rail.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -79,6 +81,7 @@ export function tone(t, status) {
 
 export default class Spaces extends View {
   init(_props, cx) {
+    this.rail = new ScrollRail();
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
     this.trees = {}; // where() -> [{ repo: name, null for the place's own repo, items: [{ path, branch }] }]
     this.checked = {}; // where() -> when it was last looked at
@@ -308,7 +311,7 @@ export default class Spaces extends View {
 
   menu(w) {
     // A popup is as tall as its items; height is only the most.
-    openOverlay({ mod: "omarchy-menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
+    openOverlay({ frame: "none", mod: "omarchy-menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
   }
 
   orderingDue(now) {
@@ -343,10 +346,25 @@ export default class Spaces extends View {
       const r = openIn(o, it.path);
       if (r && !listedBy.has(r.w.id)) listedBy.set(r.w.id, o);
     }
+    const ACTIVE = new Set(["working", "blocked", "done"]);
+    const recency = (w) => ACTIVE.has(w.status) ? Math.max(0, ...(w.tabs ?? []).map((t) => t.changed_at ?? 0)) : -1;
+    const autoPin = layoutOptions().auto_pin_sessions !== false;
+    const topList = list.filter((r) => !listedBy.has(r.w.id));
+    if (autoPin) {
+      const block = (r) => list.findIndex((k) => machineOf(k.w) === machineOf(r.w));
+      const score = (r) => {
+        let best = recency(r.w);
+        for (const [id, o] of listedBy) if (o === r) {
+          const kid = list.find((k) => k.w.id === id);
+          if (kid) best = Math.max(best, recency(kid.w));
+        }
+        return best;
+      };
+      topList.sort((a, b) => block(a) - block(b) || score(b) - score(a));
+    }
     const rows = [];
     const order = [];
-    for (const r of list) {
-      if (listedBy.has(r.w.id)) continue;
+    for (const r of topList) {
       order.push(r.w.id);
       for (const [id, o] of listedBy) if (o === r) order.push(id);
       if (!this.shown.has(r.w.id)) continue;
@@ -555,7 +573,7 @@ export default class Spaces extends View {
         } else {
           this.arming = null;
           this.hovered = null;
-          run("space.close", { id: w.id, confirmed: armed });
+          runOmarchy("space.close", { id: w.id, confirmed: armed });
         }
         cx.notify();
       })
@@ -690,8 +708,6 @@ export default class Spaces extends View {
         .on_click((_e, cx) => { cx.stop_propagation(); run("space.new"); }).child(svg("mods/omarchy-chrome/plus.svg").size(14)));
     return v_flex().size_full().min_h(0).bg(t.chrome).pt(10).text_size(12)
       .child(head)
-      .when(!folded, el => el.child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 10).pt(6).pb(10).gap(collapsed ? 6 : 2).when(collapsed, el => el.items_center()).overflow_y_scrollbar().mode("always")
-        .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
-        .children(this.grouped(t, collapsed))));
+      .when(!folded, el => el.child((collapsed ? this.rail.render("spaces-rail", this.grouped(t, true), t.chrome) : v_flex().flex_1().min_h(0).px(10).pt(6).pb(10).gap(2).overflow_y_scrollbar().mode("always").children(this.grouped(t, false))).on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })));
   }
 }

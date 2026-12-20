@@ -1,7 +1,506 @@
 {
   "id": "root",
+  "options": {
+    "auto_pin_sessions": {
+      "kind": "switch",
+      "label": "Auto-pin sessions",
+      "description": "Move a space to the top when one of its agents starts working.",
+      "default": true
+    },
+    "spacing": {
+      "kind": "choice",
+      "group": "Space",
+      "label": "Spacing",
+      "description": "The gaps between tiles, where the wallpaper shows.",
+      "default": "normal",
+      "choices": [
+        {
+          "value": "none",
+          "label": "None"
+        },
+        {
+          "value": "compact",
+          "label": "Compact"
+        },
+        {
+          "value": "normal",
+          "label": "Normal"
+        },
+        {
+          "value": "roomy",
+          "label": "Roomy"
+        }
+      ],
+      "set": {
+        "none": {
+          "desk": {
+            "padding": 0,
+            "gap": 0
+          },
+          "sidebar": {
+            "gap": 0
+          },
+          "work": {
+            "gap": 0
+          },
+          "work-body": {
+            "gap": 0
+          },
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 0
+              }
+            }
+          }
+        },
+        "compact": {
+          "desk": {
+            "padding": 4,
+            "gap": 4
+          },
+          "sidebar": {
+            "gap": 4
+          },
+          "work": {
+            "gap": 4
+          },
+          "work-body": {
+            "gap": 4
+          },
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 4
+              }
+            }
+          }
+        },
+        "roomy": {
+          "desk": {
+            "padding": 16,
+            "gap": 16
+          },
+          "sidebar": {
+            "gap": 16
+          },
+          "work": {
+            "gap": 16
+          },
+          "work-body": {
+            "gap": 16
+          },
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 16
+              }
+            }
+          }
+        }
+      }
+    },
+    "bars": {
+      "kind": "choice",
+      "group": "Space",
+      "label": "Bar height",
+      "description": "The top bar, the tabs and the pane titles.",
+      "default": "normal",
+      "choices": [
+        {
+          "value": "compact",
+          "label": "Compact"
+        },
+        {
+          "value": "normal",
+          "label": "Normal"
+        }
+      ],
+      "set": {
+        "compact": {
+          "topbar": {
+            "size": {
+              "px": 26
+            }
+          },
+          "tabs": {
+            "size": {
+              "px": 30
+            }
+          },
+          "main": {
+            "content": {
+              "pane": {
+                "header": {
+                  "height": 24
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "text_padding": {
+      "kind": "choice",
+      "group": "Space",
+      "label": "Terminal padding",
+      "description": "The room between a terminal's text and its frame.",
+      "default": "normal",
+      "choices": [
+        {
+          "value": "none",
+          "label": "None"
+        },
+        {
+          "value": "compact",
+          "label": "Compact"
+        },
+        {
+          "value": "normal",
+          "label": "Normal"
+        },
+        {
+          "value": "roomy",
+          "label": "Roomy"
+        }
+      ],
+      "set": {
+        "none": {
+          "root": {
+            "terminal_padding": [
+              0,
+              0
+            ]
+          }
+        },
+        "compact": {
+          "root": {
+            "terminal_padding": [
+              6,
+              4
+            ]
+          }
+        },
+        "roomy": {
+          "root": {
+            "terminal_padding": [
+              20,
+              18
+            ]
+          }
+        }
+      }
+    },
+    "borders": {
+      "kind": "choice",
+      "group": "Frames",
+      "label": "Borders",
+      "description": "How thick the line around each tile is.",
+      "default": "normal",
+      "choices": [
+        {
+          "value": "thin",
+          "label": "Thin"
+        },
+        {
+          "value": "normal",
+          "label": "Normal"
+        },
+        {
+          "value": "thick",
+          "label": "Thick"
+        }
+      ],
+      "set": {
+        "thin": {
+          "spaces": {
+            "border": {
+              "width": 1,
+              "color": "border"
+            }
+          },
+          "runs": {
+            "border": {
+              "width": 1,
+              "color": "border"
+            }
+          },
+          "agents": {
+            "border": {
+              "width": 1,
+              "color": "border"
+            }
+          },
+          "sidebar-footer": {
+            "border": {
+              "width": 1,
+              "color": "border"
+            }
+          },
+          "tabs": {
+            "border": {
+              "width": 1,
+              "color": "border"
+            }
+          },
+          "panel": {
+            "border": {
+              "width": 1,
+              "color": "border"
+            }
+          },
+          "main": {
+            "content": {
+              "pane": {
+                "border": {
+                  "width": 1,
+                  "color": "border"
+                },
+                "focus": {
+                  "width": 1,
+                  "color": "accent"
+                }
+              }
+            }
+          }
+        },
+        "thick": {
+          "spaces": {
+            "border": {
+              "width": 3,
+              "color": "border"
+            }
+          },
+          "runs": {
+            "border": {
+              "width": 3,
+              "color": "border"
+            }
+          },
+          "agents": {
+            "border": {
+              "width": 3,
+              "color": "border"
+            }
+          },
+          "sidebar-footer": {
+            "border": {
+              "width": 3,
+              "color": "border"
+            }
+          },
+          "tabs": {
+            "border": {
+              "width": 3,
+              "color": "border"
+            }
+          },
+          "panel": {
+            "border": {
+              "width": 3,
+              "color": "border"
+            }
+          },
+          "main": {
+            "content": {
+              "pane": {
+                "border": {
+                  "width": 3,
+                  "color": "border"
+                },
+                "focus": {
+                  "width": 3,
+                  "color": "accent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "corners": {
+      "kind": "choice",
+      "group": "Frames",
+      "label": "Corners",
+      "description": "Square, as on the Omarchy desktop, or rounded.",
+      "default": "square",
+      "choices": [
+        {
+          "value": "square",
+          "label": "Square"
+        },
+        {
+          "value": "rounded",
+          "label": "Rounded"
+        }
+      ],
+      "set": {
+        "rounded": {
+          "spaces": {
+            "radius": 8
+          },
+          "runs": {
+            "radius": 8
+          },
+          "agents": {
+            "radius": 8
+          },
+          "sidebar-footer": {
+            "radius": 8
+          },
+          "tabs": {
+            "radius": 8
+          },
+          "panel": {
+            "radius": 8
+          },
+          "main": {
+            "content": {
+              "pane": {
+                "radius": 8
+              }
+            }
+          }
+        }
+      }
+    },
+    "pane_titles": {
+      "kind": "choice",
+      "group": "Show",
+      "label": "Pane titles",
+      "description": "On hover, the title draws over the terminal and takes no room.",
+      "default": "always",
+      "choices": [
+        {
+          "value": "always",
+          "label": "Always"
+        },
+        {
+          "value": "hover",
+          "label": "On hover"
+        }
+      ],
+      "set": {
+        "hover": {
+          "main": {
+            "content": {
+              "pane": {
+                "header": {
+                  "reveal": "hover"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "top_bar": {
+      "kind": "switch",
+      "group": "Show",
+      "label": "Top bar",
+      "description": "The menu, search and AI usage. Off also hides the window buttons.",
+      "default": true,
+      "set": {
+        "off": {
+          "topbar": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "ai_usage": {
+      "kind": "switch",
+      "group": "Show",
+      "label": "AI usage",
+      "description": "The quota meters in the top bar.",
+      "default": true,
+      "set": {
+        "off": {
+          "ai-usage": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "tab_bar": {
+      "kind": "switch",
+      "group": "Show",
+      "label": "Tabs",
+      "description": "The row of tabs. Tab shortcuts keep working without it.",
+      "default": true,
+      "set": {
+        "off": {
+          "tabs": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "spaces_list": {
+      "kind": "switch",
+      "group": "Show",
+      "label": "Spaces list",
+      "description": "The top half of the sidebar.",
+      "default": true,
+      "set": {
+        "off": {
+          "spaces": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "agents_list": {
+      "kind": "switch",
+      "group": "Show",
+      "label": "Agents list",
+      "description": "The bottom half of the sidebar.",
+      "default": true,
+      "set": {
+        "off": {
+          "agents": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "sidebar_footer": {
+      "kind": "switch",
+      "group": "Show",
+      "label": "Sidebar buttons",
+      "description": "Settings, Keybindings, Mods and Add machine.",
+      "default": true,
+      "set": {
+        "off": {
+          "sidebar-footer": {
+            "hidden": true
+          }
+        }
+      }
+    }
+  },
   "type": "column",
   "children": [
+    {
+      "id": "omarchy-dialog-controller",
+      "type": "block",
+      "content": {
+        "mod": "omarchy-dialog"
+      },
+      "size": {
+        "px": 0
+      }
+    },
+    {
+      "id": "omarchy-close-controller",
+      "type": "block",
+      "content": {
+        "mod": "omarchy-close"
+      },
+      "size": {
+        "px": 0
+      }
+    },
     {
       "id": "topbar",
       "type": "row",
@@ -17,7 +516,8 @@
           },
           "size": {
             "weight": 3
-          }
+          },
+          "window_drag": true
         },
         {
           "id": "sys-monitor",
@@ -27,17 +527,22 @@
           },
           "size": {
             "px": 170
-          }
+          },
+          "window_drag": true
         },
         {
           "id": "ai-usage",
           "type": "block",
           "content": {
-            "mod": "claude-usage"
+            "mod": "omarchy-ai-usage",
+            "props": {
+              "compact": true
+            }
           },
           "size": {
             "weight": 2.5
-          }
+          },
+          "window_drag": true
         },
         {
           "id": "bar-right",
@@ -50,15 +555,15 @@
           },
           "size": {
             "px": 0
-          }
+          },
+          "window_drag": true
         }
       ],
       "size": {
         "px": 30
       },
       "background": "chrome",
-      "resizable": false,
-      "window_drag": true
+      "resizable": false
     },
     {
       "id": "desk",
@@ -136,7 +641,7 @@
             }
           ],
           "size": {
-            "px": 325
+            "px": 285
           },
           "min": 44,
           "max": 480,
@@ -237,24 +742,16 @@
                             }
                           ],
                           "active": "changes-view"
-                        },
-                        {
-                          "id": "browser-notes",
-                          "type": "block",
-                          "content": {
-                            "mod": "omarchy-browser"
-                          }
                         }
                       ],
                       "active": "changes"
                     }
                   ],
                   "size": {
-                    "px": 553
+                    "px": 456
                   },
                   "min": 280,
                   "max": 900,
-                  "hidden": true,
                   "background": "chrome",
                   "border": {
                     "width": 2,

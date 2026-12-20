@@ -1,6 +1,6 @@
 # Omarchy layout for Herdr
 
-Copied from https://github.com/shafiqimtiaz/herdr-omarchy at commit `168840b` (2026-11-12), after a read-only review of every file.
+Copied from https://github.com/shafiqimtiaz/herdr-omarchy at commit `1d5420f` (2026-12-18), after a read-only review of every file.
 
 Licenses:
 - `LICENSE-omarchy` is the license file that repo ships (Omarchy, MIT).
@@ -8,10 +8,13 @@ Licenses:
 - `mods/omarchy-changes/` and `mods/omarchy-files/` keep `CHARMED-LICENSE.md` (MIT).
 
 Changes from upstream:
-- Left out: `omarchy-mod-manager`, `omarchy-ai-usage`, `omarchy-toast`, `patches/`, the tests, and the repo's `keys.json` (its `layout:omarchy` section is merged into `keys.json` by hand).
-- `omarchy-bar`: no updater (`update.js` removed), no browser button, no zoom border.
-- `omarchy-chrome`: no Mods row.
+- Left out: `omarchy-mod-manager`, `omarchy-toast`, `extensions/`, `scripts/`, the tests, and the repo's `keys.json` (its `layout:omarchy` section is merged into `keys.json` by hand).
+- `omarchy-bar`: no updater (`update.js` removed), no browser button, no zoom border; keeps `sys-monitor` width in `fit()` and macOS desktop wallpaper support in `wallpaper.js`.
+- `omarchy-chrome`: no Mods row; adds sidebar fold logic and Lucide SVG icons used by forge mods.
 - `omarchy-tabs`: no reopen scan on macOS.
-- `layouts/omarchy.json`: the `agent-notify` toast, the `copy-toast` block, the Kode Mono font, and `claude-usage` in place of `omarchy-ai-usage`.
+- `omarchy-spaces` and `omarchy-agents`: keep forge run/worktree integration and flat sidebar fold.
+- `omarchy-settings` and `omarchy-themes`: keep `omarchy-bar.match-wallpaper` on theme change and macOS desktop wallpaper note.
+- `omarchy-picker`: keeps shared `frame.js`/`frame-math.js` (synced with `forge-picker`).
+- `layouts/omarchy.json`: keeps `agent-notify` toast, `copy-toast`, `sys-monitor`, `runs` (`forge-runs`), flat sidebar (no `sidebar-lists`), merged single `options` object (fixing upstream duplicate `"options"` key), and `starship` theme.
 
 To update: diff a fresh clone against these files, review the changes, then copy them by hand.

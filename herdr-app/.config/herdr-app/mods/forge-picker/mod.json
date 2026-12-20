@@ -1,1 +1,1 @@
-{ "place": "none", "title": "Forge picker", "overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 640, "height": 0.8 } }
+{ "place": "none", "title": "Forge picker", "overlay": { "frame": "none", "kind": "popup", "at": "top", "offset": 40, "width": 640, "height": 0.8 } }
