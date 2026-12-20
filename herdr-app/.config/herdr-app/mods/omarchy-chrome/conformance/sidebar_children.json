@@ -9,17 +9,25 @@
       "in": [],
       "out": {
         "$": "Con",
-        "head": "Spaces",
+        "head": "Usage",
         "tail": {
           "$": "Con",
-          "head": "Runs",
+          "head": "Stats",
           "tail": {
             "$": "Con",
-            "head": "Agents",
+            "head": "Spaces",
             "tail": {
               "$": "Con",
-              "head": "Footer",
-              "tail": "Nil"
+              "head": "Runs",
+              "tail": {
+                "$": "Con",
+                "head": "Agents",
+                "tail": {
+                  "$": "Con",
+                  "head": "Footer",
+                  "tail": "Nil"
+                }
+              }
             }
           }
         }

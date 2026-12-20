@@ -7,7 +7,7 @@ const REMOVED_MOD = ["pr", "review"].join("-");
 const REMOVED_ID = ["re", "views"].join("");
 const REMOVED_NAME = "Reviews";
 
-const SECTION_IDS = { Spaces: "spaces", Runs: "runs", Agents: "agents", Footer: "sidebar-footer" };
+const SECTION_IDS = { Usage: "usage-side", Stats: "machine-stats", Spaces: "spaces", Runs: "runs", Agents: "agents", Footer: "sidebar-footer" };
 
 const layoutUrl = new URL("../../../layouts/omarchy.json", import.meta.url);
 const layoutText = readFileSync(layoutUrl, "utf8");

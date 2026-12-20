@@ -8,13 +8,13 @@ Licenses:
 - `mods/omarchy-changes/` and `mods/omarchy-files/` keep `CHARMED-LICENSE.md` (MIT).
 
 Changes from upstream:
-- Left out: `omarchy-mod-manager`, `omarchy-toast`, `extensions/`, `scripts/`, the tests, and the repo's `keys.json` (its `layout:omarchy` section is merged into `keys.json` by hand).
-- `omarchy-bar`: no updater (`update.js` removed), no browser button, no zoom border; keeps `sys-monitor` width in `fit()` and macOS desktop wallpaper support in `wallpaper.js`.
+- Left out: `omarchy-mod-manager`, `omarchy-toast`, `omarchy-ai-usage`, `extensions/`, `scripts/`, the tests, and the repo's `keys.json` (its `layout:omarchy` section is merged into `keys.json` by hand).
+- `omarchy-bar`: no updater (`update.js` removed), no browser button, no zoom border; `fit()` sets `bar-left` to `weight: 1` without `sys-monitor` or `ai-usage`, and keeps macOS desktop wallpaper support in `wallpaper.js`.
 - `omarchy-chrome`: no Mods row; adds sidebar fold logic and Lucide SVG icons used by forge mods.
 - `omarchy-tabs`: no reopen scan on macOS.
 - `omarchy-spaces` and `omarchy-agents`: keep forge run/worktree integration and flat sidebar fold.
 - `omarchy-settings` and `omarchy-themes`: keep `omarchy-bar.match-wallpaper` on theme change and macOS desktop wallpaper note.
 - `omarchy-picker`: keeps shared `frame.js`/`frame-math.js` (synced with `forge-picker`).
-- `layouts/omarchy.json`: keeps `agent-notify` toast, `copy-toast`, `sys-monitor`, `runs` (`forge-runs`), flat sidebar (no `sidebar-lists`), merged single `options` object (fixing upstream duplicate `"options"` key), and `starship` theme.
+- `layouts/omarchy.json`: keeps `agent-notify` toast, `copy-toast`, `agent-usage` (`usage-side`) and `machine-stats` from `powertools/` in the sidebar, `runs` (`forge-runs`), flat sidebar (no `sidebar-lists`), merged single `options` object (fixing upstream duplicate `"options"` key), and `starship` theme.
 
 To update: diff a fresh clone against these files, review the changes, then copy them by hand.

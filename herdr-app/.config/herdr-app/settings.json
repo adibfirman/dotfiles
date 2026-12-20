@@ -10,7 +10,7 @@
       "spacing": "normal",
       "borders": "thick",
       "corners": "square",
-      "pane_titles": "hover",
+      "pane_titles": "always",
       "agents_list": true,
       "sidebar_footer": false,
       "top_bar": true

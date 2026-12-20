@@ -17,6 +17,7 @@
     "cmd-n": "space.new",
     "cmd-p": "mod.open:picker",
     "cmd-shift-p": "app.palette",
+    "cmd-shift-u": "mod.open:agent-usage",
     "cmd-escape": "mod.open:forge-close",
     "cmd-,": "app.settings",
     "cmd-d": "pane.split:right",

@@ -12,6 +12,18 @@
   "rows": [
     {
       "in": [
+        "Usage"
+      ],
+      "out": true
+    },
+    {
+      "in": [
+        "Stats"
+      ],
+      "out": true
+    },
+    {
+      "in": [
         "Spaces"
       ],
       "out": true

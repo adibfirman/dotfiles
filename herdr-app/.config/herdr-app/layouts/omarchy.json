@@ -213,6 +213,18 @@
       ],
       "set": {
         "thin": {
+          "usage-side": {
+            "border": {
+              "width": 1,
+              "color": "border"
+            }
+          },
+          "machine-stats": {
+            "border": {
+              "width": 1,
+              "color": "border"
+            }
+          },
           "spaces": {
             "border": {
               "width": 1,
@@ -265,6 +277,18 @@
           }
         },
         "thick": {
+          "usage-side": {
+            "border": {
+              "width": 3,
+              "color": "border"
+            }
+          },
+          "machine-stats": {
+            "border": {
+              "width": 3,
+              "color": "border"
+            }
+          },
           "spaces": {
             "border": {
               "width": 3,
@@ -336,6 +360,12 @@
       ],
       "set": {
         "rounded": {
+          "usage-side": {
+            "radius": 8
+          },
+          "machine-stats": {
+            "radius": 8
+          },
           "spaces": {
             "radius": 8
           },
@@ -408,15 +438,29 @@
         }
       }
     },
-    "ai_usage": {
+    "agent_usage": {
       "kind": "switch",
       "group": "Show",
-      "label": "AI usage",
-      "description": "The quota meters in the top bar.",
+      "label": "Agent usage",
+      "description": "The usage widget at the top of the sidebar.",
       "default": true,
       "set": {
         "off": {
-          "ai-usage": {
+          "usage-side": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "machine_stats": {
+      "kind": "switch",
+      "group": "Show",
+      "label": "Machine stats",
+      "description": "CPU, GPU, RAM and disk bars in the sidebar.",
+      "default": true,
+      "set": {
+        "off": {
+          "machine-stats": {
             "hidden": true
           }
         }
@@ -515,32 +559,7 @@
             }
           },
           "size": {
-            "weight": 3
-          },
-          "window_drag": true
-        },
-        {
-          "id": "sys-monitor",
-          "type": "block",
-          "content": {
-            "mod": "system-monitor"
-          },
-          "size": {
-            "px": 170
-          },
-          "window_drag": true
-        },
-        {
-          "id": "ai-usage",
-          "type": "block",
-          "content": {
-            "mod": "omarchy-ai-usage",
-            "props": {
-              "compact": true
-            }
-          },
-          "size": {
-            "weight": 2.5
+            "weight": 1
           },
           "window_drag": true
         },
@@ -573,6 +592,41 @@
           "id": "sidebar",
           "type": "column",
           "children": [
+            {
+              "id": "usage-side",
+              "type": "block",
+              "content": {
+                "mod": "agent-usage",
+                "props": {
+                  "role": "side"
+                }
+              },
+              "size": {
+                "px": 58
+              },
+              "min": 44,
+              "background": "chrome",
+              "border": {
+                "width": 2,
+                "color": "border"
+              }
+            },
+            {
+              "id": "machine-stats",
+              "type": "block",
+              "content": {
+                "mod": "machine-stats"
+              },
+              "size": {
+                "px": 86
+              },
+              "min": 44,
+              "background": "chrome",
+              "border": {
+                "width": 2,
+                "color": "border"
+              }
+            },
             {
               "id": "spaces",
               "type": "block",
