@@ -11,6 +11,7 @@ Changes from upstream:
 - Left out: `omarchy-mod-manager`, `omarchy-toast`, `omarchy-ai-usage`, `extensions/`, `scripts/`, the tests, and the repo's `keys.json` (its `layout:omarchy` section is merged into `keys.json` by hand).
 - `omarchy-bar`: no updater (`update.js` removed), no browser button, no zoom border; `fit()` sets `bar-left` to `weight: 1` without `sys-monitor` or `ai-usage`, and keeps macOS desktop wallpaper support in `wallpaper.js`.
 - `omarchy-chrome`: no Mods row; adds sidebar fold logic and Lucide SVG icons used by forge mods.
+- `omarchy-close`: closing the last tab or pane of a space opens the `omarchy-dialog` "Close space?" confirmation instead of creating a replacement shell tab; `keys.json` binds `cmd-w` and `cmd-shift-w` to `omarchy-close`.
 - `omarchy-tabs`: no reopen scan on macOS.
 - `omarchy-spaces` and `omarchy-agents`: keep forge run/worktree integration and flat sidebar fold.
 - `omarchy-settings` and `omarchy-themes`: keep `omarchy-bar.match-wallpaper` on theme change and macOS desktop wallpaper note.

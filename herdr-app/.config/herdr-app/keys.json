@@ -111,6 +111,8 @@
     "ctrl-up": "pane.go:up",
     "ctrl-down": "pane.go:down",
     "super-return": "terminal.open",
+    "cmd-w": "omarchy-close.tab",
+    "cmd-shift-w": "omarchy-close.pane",
     "super-w": "omarchy-close.pane",
     "ctrl-shift-w": "omarchy-close.tab",
     "ctrl-shift-x": "omarchy-close.pane",

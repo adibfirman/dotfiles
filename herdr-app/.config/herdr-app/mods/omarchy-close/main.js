@@ -1,5 +1,5 @@
 import { View, div } from "gpui-kit";
-import { spaces, panes, focused, exec, notify, nextCommand, shared, setShared } from "herdr";
+import { spaces, panes, focused, run, openOverlay, notify, nextCommand, shared, setShared } from "herdr";
 import { closeSafely } from "./safe-close.js";
 
 export default class OmarchyClose extends View {
@@ -7,14 +7,20 @@ export default class OmarchyClose extends View {
     cx.spawn(async (cx) => {
       const api = {
         spaces, panes, focused, notify,
-        sleep: ms => cx.sleep(ms),
-        command: async (command, args) => {
-          const result = await exec("herdr-app", ["do", command, JSON.stringify(args)]);
-          if (result.code !== 0) throw new Error(result.stderr || result.stdout);
-          const value = JSON.parse(result.stdout);
-          if (value.error) throw new Error(value.error);
-          return value;
-        },
+        command: (command, args) => run(command, args),
+        confirmCloseSpace: (space) => openOverlay({
+          mod: "omarchy-dialog",
+          kind: "dialog",
+          frame: "none",
+          width: 420,
+          height: space.name ? 150 : 130,
+          props: {
+            mode: "confirm",
+            title: "Close space?",
+            detail: space.name,
+            command: { name: "space.close", args: { id: space.id, confirmed: true } },
+          },
+        }),
       };
       for (;;) {
         const command = await nextCommand();
