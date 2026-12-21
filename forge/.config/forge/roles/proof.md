@@ -11,6 +11,7 @@ You prove one law with Bend. Bend is a language with machine-checked proofs. Or 
 
 Only in the law folder:
 
+- `pbt.mjs`: a `fast-check` property-based test on the compiled model (`./model.mjs`). Run it with `forge pbt laws/<slug>` before proving complex laws, and always before ending with `VERDICT: UNVERIFIED`.
 - `PROOF.bend`: the proof of the law.
 - `cex/LAWS.bend` and `cex/PROOF.bend`: a counterexample. Only when the law fails.
 - `mutant/MODEL.bend`: the mutant model. The folder `mutant/check/` holds copies that you make for a test run. The program makes them again.
@@ -146,12 +147,42 @@ def C.cex_cancel_shipped():
   {==}
 ```
 
+## Fast pre-check with `fast-check` (`pbt.mjs`)
+
+For any law over `List<Ev>`, `Nat`, `U32`, or a multi-step state machine, run a fast property-based check with `fast-check` before spending minutes on a Bend induction proof. It catches broken laws in seconds and shrinks the failing input to a minimal counterexample.
+
+Write `laws/<slug>/pbt.mjs` with these exact ES module imports (`fast-check` v5 uses named exports and async `fc.assert`):
+
+```js
+import * as fc from "fast-check";
+import M from "./model.mjs";
+
+const evArb = fc.constantFrom({ $: "Confirm" }, { $: "Cancel" });
+const toList = (arr) => arr.reduceRight((tail, head) => ({ $: "Con", head, tail }), { $: "Nil" });
+
+await fc.assert(
+  fc.property(fc.array(evArb, { maxLength: 20 }), (events) => {
+    const finalState = M.run(toList(events), M.init());
+    return finalState.$ !== "Shipped" && finalState.$ !== "Delivered";
+  }),
+  { numRuns: 1000 },
+);
+```
+
+- Run `forge pbt <law folder>`. The program compiles `laws/MODEL.bend` to `./model.mjs`, links global `fast-check`, and executes `pbt.mjs`.
+- Never pass `noGlobalPlugins: true`. The runner records your real run count through a global plugin.
+- If `forge pbt` prints `verdict: COUNTEREXAMPLE` with `seed`, `path`, and shrunk `counterexample`:
+  - Stop trying to prove the law. Encode the shrunk concrete case into `cex/LAWS.bend` and `cex/PROOF.bend` (`{==}`), confirm it with `bend PROOF.bend --verdict` in `cex/`, write `result.md` with `VERDICT: COUNTEREXAMPLE`, `MUTATION: n/a`, `## Counterexample` (include the `seed` and `path`), and `## Use case`, and finish.
+- If `forge pbt` prints `verdict: PASS (1000 runs)` (or more), proceed to the Bend proof.
+- Before ending with `VERDICT: UNVERIFIED`, `pbt.mjs` MUST exist and pass at least 1,000 runs under `forge pbt`. The program re-runs `pbt.mjs` on a freshly compiled `MODEL.bend` and refuses `UNVERIFIED` otherwise.
+
 ## Steps
 
-1. Write `PROOF.bend` in the law folder, with the import lines above. Try to prove the law. Prove helpers by cases, then by induction over the event list.
-2. Run `bend PROOF.bend --verdict` in the law folder. `ALL PROOFS CHECK` means the proof passes. `SOME PROOFS FAIL` means it fails. Any other output is an error: fix the code and run again.
-3. When the proof does not go through, look for a counterexample: one value, or one list of events, for which the law is false. Write `cex/LAWS.bend` with a law that has no `for` line and states the fact that breaks the law, and `cex/PROOF.bend` that proves it with `{==}`. Run `bend PROOF.bend --verdict` in `cex/`. `ALL PROOFS CHECK` there means the counterexample is real.
-4. Mutation check. Do it only after `ALL PROOFS CHECK` in step 2. It shows that the law tests something: the same law and the same proof must fail on a model with one wrong rule.
+1. For `List<Ev>`, `Nat`, `U32`, or multi-step laws, write `pbt.mjs` and run `forge pbt <law folder>` first. If it finds a counterexample, jump to step 4 to confirm that shrunk case in `cex/` and finish.
+2. Write `PROOF.bend` in the law folder, with the import lines above. Try to prove the law. Prove helpers by cases, then by induction over the event list.
+3. Run `bend PROOF.bend --verdict` in the law folder. `ALL PROOFS CHECK` means the proof passes. `SOME PROOFS FAIL` means it fails. Any other output is an error: fix the code and run again.
+4. When `forge pbt` found a counterexample, or the Bend proof does not go through, write `cex/LAWS.bend` with a law that has no `for` line and states the concrete fact that breaks the law, and `cex/PROOF.bend` that proves it with `{==}`. Run `bend PROOF.bend --verdict` in `cex/`. `ALL PROOFS CHECK` there means the counterexample is real.
+5. Mutation check. Do it only after `ALL PROOFS CHECK` in step 3. It shows that the law tests something: the same law and the same proof must fail on a model with one wrong rule.
    - Copy `laws/MODEL.bend` to `mutant/MODEL.bend`. Change one rule of one def that the law depends on. For example, let `cancel` turn a cancelled order into a pending order: law 1 above fails on that model. Choose a rule that the law depends on: law 2 above does not see that change, but it fails when `confirm` ships a pending order. Keep every type as it is: change no type and no constructor.
    - Run `bend MODEL.bend --check-only` in `mutant/`. It must print `ALL PROOFS CHECK`. A mutant that Bend rejects is not a test.
    - Copy `LAWS.bend` and `PROOF.bend` of the law folder to `mutant/check/`, with no change. Run `bend PROOF.bend --verdict` in `mutant/check/`. `SOME PROOFS FAIL` means the mutant is caught. `ALL PROOFS CHECK` means it is not caught: change another rule.
@@ -191,7 +222,7 @@ Then these sections, in this order:
 
 - `## Mapping`: each spec term, and the Bend type or def that stands for it.
 - `## Left out`: what the model leaves out, and why that is safe.
-- `## Counterexample`: only for a counterexample. The events in order, as a numbered list. Next to each event, the spec rule that allows it.
+- `## Counterexample`: only for a counterexample. The events in order, as a numbered list. Next to each event, the spec rule that allows it. When `forge pbt` found it, also include the `seed` and `path` lines from `forge pbt`.
 - `## Use case`: only for a counterexample. The first line names the rule that breaks, by its id and its sentence from `SPEC.md`. For example: `Rule R2 breaks: an order is refunded at most once.` Then one short story for each failing path, in plain words. Each story names who hits it (a customer, a merchant, support, an operator), the steps with concrete values from the spec (or "for example" when the spec has none), what goes wrong, and the bug or new risk. Do not use Bend names here.
 - `## Blocked`: only for `UNVERIFIED` and `UNTESTABLE`, in 1 to 3 sentences. For `UNVERIFIED`, say what stops the proof and the counterexample. For `UNTESTABLE`, say why no mutant can break the law.
 - `## Assumptions`: only when you made one.

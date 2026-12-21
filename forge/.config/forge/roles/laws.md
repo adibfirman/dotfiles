@@ -20,28 +20,44 @@ Use the paths that your task names. Paths below are relative to the run's `laws`
 
 ## Which rule gets a law
 
-- A rule about logic or state always gets a law. Examples: what an operation returns for each state, which change of state is allowed, a count or an amount, who can call or see something, and two actors that act at the same time.
-- A rule about access gets the mark `SEC`, as the 4th field of its law line. "About access" means: who can call or see something, a boundary between tenants or users, or a rise in rights (for example a user becomes an admin, or a token starts to allow writes).
-- A rule about the text on a screen, the layout, what a view reader draws, or a call to an outside service becomes a test line. End the test line with the reason in parentheses, for example `(screen text)` or `(view)`. A view reader has a line under `## Left out` of `laws/model.md` with a reason that starts with `view:`.
-- A rule about which value a screen shows is a rule about state when the value has more than one copy. Example: "the switch shows the consent of the user", where the device keeps a stored copy of the consent. It gets a law when the model has the def that reads that value.
-- Never make a rule about logic or state a test line by choice. The one exception is a fix case where the note of the user says so (see "Fix case").
-- When a rule about logic or state cannot be a law because the model does not have its operation or its state, make it a test line and end it with the reason `(not in the model: <the missing part>)`. The user sees these lines before the laws are approved.
-- The number of laws has no limit. A spec can have 0 laws.
-- Each rule is in exactly one line: a law line or a test line. A law line can name more than one rule. The one exception is a rule with a state part and a view part: it gets a law line for the state part, and a test line with the reason `(view)` for what the screen draws.
+Rules default to `## Tests`. A rule gets a law only when it belongs to one of 5 classes:
+
+- `SEC`: access, auth, tenant or user isolation, privilege boundaries, secret or error redaction, or checking data from outside the app before the user opens or uses it.
+- `RACE`: async races, retries, cancellations, stale reloads, multi-actor order, or deduplication and idempotence across events.
+- `SYNC`: one fact kept in 2 or more copies (server vs. cache, storage, cookie, or local state) where copies can drift and show or apply a stale value.
+- `STATE`: money or billing amounts, hard quotas or caps, irreversible lifecycle transitions (refund, cancel, delete, revoke), or persist-only-when-valid guards.
+- `USER`: any rule the user explicitly asked to prove in the request, follow-up, or `--note`.
+
+Every other rule becomes a test line under `## Tests`, with the reason in parentheses:
+
+- Single-step UI state (animations, timers, hover, scroll thresholds, keyboard shortcuts, empty/loading/error views, button states, toast or label cycles): `(ui state)` or `(view)`.
+- Screen text, layout, and view readers: `(screen text)`, `(layout)`, or `(view)`. A view reader has a line under `## Left out` of `laws/model.md` with a reason that starts with `view:`.
+- Pure single-step data formatting, truncation, grouping, or config/string transforms: `(formatting)` or `(config)`.
+- Log formats or levels, analytics, build/test wiring, or calls to an outside service: `(logging)`, `(build checks)`, or `(outside service)`.
+
+Other rules of the list:
+
+- Never skip a rule that fits one of the 5 classes by choice. The one exception is a fix case where the note of the user says so (see "Fix case").
+- When a rule in the 5 classes cannot be a law because the model does not have its operation or its state, make it a test line and end it with the reason `(not in the model: <the missing part>)`. The user sees these lines before the laws are approved.
+- The number of laws has no limit. A spec with no rule in the 5 classes has 0 laws.
+- Each rule is in exactly one line: a law line or a test line. A law line can name more than one rule. The one exception is a rule with a 5-class state/security part and a view part: it gets a law line for the state part, and a test line with the reason `(view)` for what the screen draws.
 
 ## Format of `laws/laws.md`
 
 ```
 ## Laws
-- no-double-refund | An order is refunded at most once | R2
+- no-double-refund | An order is refunded at most once | R2 | STATE
 - tenant-isolation | A tenant never reads another tenant's data | R5 | SEC
+- stale-reload-dropped | A late reload after leaving the chat is dropped | R6 | RACE
+- consent-copies-agree | Local consent copy matches the server value | R7 | SYNC
 
 ## Tests
 - R1 | The title of the window is "Orders" (screen text)
 - R4 | The cart button is on the right of the header (layout)
+- R8 | Closing the panel fades out over 220 ms (ui state)
 ```
 
-- The 4th field is optional. Write `SEC` for an access law, or leave the field out. No other value is allowed.
+- Every new law line has 4 fields. The 4th field is the law's class: `SEC`, `RACE`, `SYNC`, `STATE`, or `USER`. No other value is allowed. The program refuses a new law with no 4th-field class tag (old 3-field laws from earlier rounds stay valid when unchanged).
 - The slug uses only a-z, 0-9, and dashes.
 - The title is a short plain sentence of at most 10 words, for example `A cancelled job is never taken`. The graph shows it in a small box. Put the detail in `LAWS.bend`, not in the title.
 - Write both sections. A section with no line stays empty.

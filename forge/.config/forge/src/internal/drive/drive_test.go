@@ -39,7 +39,7 @@ none
 const noLawsText = "## Laws\n- none\n\n## Tests\n- R1 | the draft keeps its row\n- R2 | the name shows\n"
 
 // oneLawText has one law that uses one invariant of the model.
-const oneLawText = "## Laws\n- draft-keeps-row | Draft file keeps its row | R1\n\n## Tests\n- R2 | the name shows\n"
+const oneLawText = "## Laws\n- draft-keeps-row | Draft file keeps its row | R1 | STATE\n\n## Tests\n- R2 | the name shows\n"
 
 // lawsInCode is the section of a review that finds the code of draft-keeps-row in x.txt, which writeCode makes.
 const lawsInCode = "## Laws in the code\n- draft-keeps-row: x.txt:1 (the row is written)\n\n## Comments\n- none\n"
@@ -223,7 +223,12 @@ func (e *env) deps() *Deps {
 	writeTo(e.t, filepath.Join(home, "SOURCES.md"), "")
 	return &Deps{
 		Agent:       e.ag,
-		Bend:        bendx.Checker{Exec: fakeBend},
+		Bend: bendx.Checker{
+			Exec: fakeBend,
+			PBT: func(string, string) (bendx.PBTResult, error) {
+				return bendx.PBTResult{Passed: true, NumRuns: bendx.MinPBTRuns, Runs: []bendx.PBTRun{{NumRuns: bendx.MinPBTRuns}}}, nil
+			},
+		},
 		Coord:       e.co,
 		Now:         func() time.Time { return e.clock },
 		Sleep:       func(time.Duration) {},

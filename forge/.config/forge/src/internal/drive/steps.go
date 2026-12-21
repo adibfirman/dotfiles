@@ -546,6 +546,16 @@ func checkLaws(run store.Run, d *Deps, r store.Round) (string, error) {
 			issues = append(issues, "law "+s+" was proved and is now deleted")
 		}
 	}
+	for _, l := range laws {
+		if l.Class != "" {
+			continue
+		}
+		// Existing laws from earlier rounds (in lawsBefore or proved.json) keep working without a 4th-field class tag.
+		if _, isProved := proved[l.Slug]; isProved || contains(before, l.Slug) {
+			continue
+		}
+		issues = append(issues, "law "+l.Slug+" has no class tag: add SEC, RACE, SYNC, STATE, or USER as the 4th field")
+	}
 	for _, p := range d.Bend.CheckLaws(run.LawsDir(), slugs) {
 		issues = append(issues, p.Slug+": "+p.Text)
 	}
@@ -833,7 +843,7 @@ func judgeProof(run *store.Run, d *Deps, r *store.Round, id, text string) error 
 	case "counterexample", "untestable":
 		return keepProofCase(run, d, r, id, law, res.Kind)
 	case "unverified":
-		return unverifiedTry(run, d, r, id, res.Detail, text)
+		return unverifiedTry(run, d, r, id, res.Detail, text, res.PBTRuns)
 	}
 	return failTry(run, d, r, id, res.Detail)
 }
@@ -911,8 +921,8 @@ func queueModelAndLaws(run *store.Run, d *Deps, r *store.Round) error {
 
 // unverifiedTry handles a proof that Bend could not verify. A result below the limit of the loops file runs the
 // proof again, with the reason and the Blocked text in the task, and no coordinator call. The result that reaches
-// the limit makes the law a proof gap. Neither is a failed try.
-func unverifiedTry(run *store.Run, d *Deps, r *store.Round, id, detail, text string) error {
+// the limit makes the law a proof gap, recording the verified PBT pass count when present. Neither is a failed try.
+func unverifiedTry(run *store.Run, d *Deps, r *store.Round, id, detail, text string, pbtRuns int) error {
 	node := r.Node(id)
 	blocked, _ := judge.Section(text, "Blocked")
 	earlier := node.Unverified
@@ -924,7 +934,14 @@ func unverifiedTry(run *store.Run, d *Deps, r *store.Round, id, detail, text str
 	if node.Unverified < d.loops().Proof.UnverifiedTries {
 		return sendBackWithHint(run, d, r, id, detail, strings.TrimSpace(blocked))
 	}
-	return makeProofGap(run, d, r, id, blocked)
+	gapReason := firstLine(strings.TrimSpace(blocked))
+	if gapReason == "" {
+		gapReason = "the agent gave no reason"
+	}
+	if pbtRuns > 0 {
+		gapReason = fmt.Sprintf("%s (PBT passed: %d runs)", gapReason, pbtRuns)
+	}
+	return makeProofGap(run, d, r, id, gapReason)
 }
 
 // makeProofGap ends a proof node with no proof and no counterexample. The node is done, and nothing goes to

@@ -32,7 +32,7 @@ func TestParseLawNote(t *testing.T) {
 func TestProposal(t *testing.T) {
 	laws := []ProposalLaw{
 		{
-			Law:   Law{Slug: "cancel-idempotent", Title: "A second cancel changes nothing", Rules: []string{"R2", "R3"}},
+			Law:   Law{Slug: "cancel-idempotent", Title: "A second cancel changes nothing", Rules: []string{"R2", "R3"}, Class: "RACE"},
 			Note:  LawNote{Intent: "Cancel can run many times with the same result.", Why: "A retry must not change the order again."},
 			Text:  "import Base\nimport ../MODEL.bend as M\n\n# Law: a second cancel changes nothing.\nlaw cancel_idempotent:\n  for s: M.Status\n  {M.cancel(M.cancel(s)) == M.cancel(s) : M.Status}\n",
 			State: "new",
@@ -61,7 +61,7 @@ func TestProposal(t *testing.T) {
 		"## 3. A cancelled order stays cancelled",
 		"- State: changed since your last approval\n",
 		"## 1. A second cancel changes nothing",
-		"- Slug: `cancel-idempotent`. Rules: R2, R3.\n",
+		"- Slug: `cancel-idempotent`. Rules: R2, R3. Class: RACE.\n",
 		"- State: new\n",
 		"- Intent: Cancel can run many times with the same result.\n",
 		"- Why it matters: A retry must not change the order again.\n",

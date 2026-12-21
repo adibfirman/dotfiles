@@ -550,6 +550,46 @@ func writeTail(out io.Writer, tail string) {
 	fmt.Fprintln(out, strings.TrimRight(tail, "\n"))
 }
 
+// cmdPBT compiles MODEL.bend to JavaScript and runs pbt.mjs of one law folder with fast-check.
+func cmdPBT(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, nil, nil)
+	if err != nil {
+		return err
+	}
+	if len(f.pos) != 1 {
+		return usagef("forge pbt needs one law folder: forge pbt <law-dir>")
+	}
+	dir := filepath.Clean(e.absPath(f.pos[0]))
+	lawsDir := filepath.Dir(dir)
+	slug := filepath.Base(dir)
+	pathEnv := rules.AgentPath(e.loginPath)
+	c := bendx.Checker{NodePath: pathEnv}
+	res, err := c.RunPBT(lawsDir, slug, pathEnv)
+	if err != nil {
+		return refusef("pbt: %v", err)
+	}
+	if res.Passed {
+		fmt.Fprintf(out, "verdict: PASS (%d runs)\n", res.NumRuns)
+		return nil
+	}
+	for _, r := range res.Runs {
+		if !r.Failed {
+			continue
+		}
+		fmt.Fprintln(out, "verdict: COUNTEREXAMPLE")
+		fmt.Fprintf(out, "seed: %d\n", r.Seed)
+		if r.CounterexamplePath != "" {
+			fmt.Fprintf(out, "path: %s\n", r.CounterexamplePath)
+		}
+		if len(r.Counterexample) > 0 {
+			fmt.Fprintf(out, "counterexample: %s\n", string(r.Counterexample))
+		}
+		return nil
+	}
+	fmt.Fprintf(out, "verdict: ERROR (%s)\n", res.Error)
+	return exitError{code: exitRefused}
+}
+
 // cmdDoctor checks that the tools that agents need are on the agent PATH.
 func cmdDoctor(e Env, args []string, out io.Writer) error {
 	f, err := parseArgs(args, nil, nil)
@@ -584,6 +624,11 @@ func cmdDoctor(e Env, args []string, out io.Writer) error {
 		if t.required {
 			missing = append(missing, t.name)
 		}
+	}
+	if root, ver, err := bendx.FindFastCheck(pathEnv); err == nil {
+		fmt.Fprintf(out, "fast-check found %s (v%s)\n", filepath.Join(root, "fast-check"), ver)
+	} else {
+		fmt.Fprintf(out, "fast-check missing (%v)\n", err)
 	}
 	if len(missing) > 0 {
 		return exitError{code: exitRefused, msg: "missing: " + strings.Join(missing, ", ")}

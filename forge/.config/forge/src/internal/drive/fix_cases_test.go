@@ -9,7 +9,7 @@ import (
 )
 
 // twoLawsText has two laws, so two proofs run at the same time.
-const twoLawsText = "## Laws\n- draft-keeps-row | Draft file keeps its row | R1\n- name-shown | The name is shown | R2\n\n## Tests\n- none\n"
+const twoLawsText = "## Laws\n- draft-keeps-row | Draft file keeps its row | R1 | STATE\n- name-shown | The name is shown | R2 | SYNC\n\n## Tests\n- none\n"
 
 // TestTwoCounterexamplesBeforeLawsKeepBothCases checks that a counterexample of each of two running proofs gives one
 // stop with both cases, that the laws task after the note names both use cases, and that the laws node counts one try.

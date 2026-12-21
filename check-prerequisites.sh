@@ -67,6 +67,7 @@ TOOLS=(
     "Playwright CLI|playwright-cli|--version"
     "Bun|bun|--version"
     "Bend|bend|"
+    "Fast-check|fast-check|"
     "Forge CLI|forge|"
 )
 
@@ -478,6 +479,31 @@ check_tool() {
         return 1
     fi
 
+    # Special handling for Fast-check: forge runs property-based checks on the compiled Bend model with it.
+    if [ "$display_name" = "Fast-check" ]; then
+        local fc_required="5.0.1"
+        if ! command -v npm >/dev/null 2>&1; then
+            print_error "Missing (npm not found)"
+            return 1
+        fi
+        local npm_root
+        npm_root=$(npm root -g 2>/dev/null || true)
+        local fc_pkg="$npm_root/fast-check/package.json"
+        if [ -n "$npm_root" ] && [ -f "$fc_pkg" ]; then
+            local fc_version
+            fc_version=$(node -p "JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8')).version" "$fc_pkg" 2>/dev/null || echo "unknown")
+            if [ "$fc_version" != "$fc_required" ]; then
+                print_warning "Wrong version (v$fc_version, required: v$fc_required)"
+                return 1
+            fi
+            print_success "Found (v$fc_version)"
+            ((PASSED++))
+            return 0
+        fi
+        print_error "Missing"
+        return 1
+    fi
+
     # Special handling for Antigravity CLI: installs to ~/.local/bin/agy, which may not be
     # on PATH before stowing zshrc (installer is run with --skip-path).
     if [ "$display_name" = "Antigravity CLI" ]; then
@@ -747,6 +773,9 @@ get_install_command() {
         "Bend")
             echo "curl -fsSL https://bend-lang.com/install.sh | sh"
             ;;
+        "Fast-check")
+            echo "npm install -g fast-check@5.0.1"
+            ;;
         "Forge CLI")
             echo "cd \"$SCRIPT_DIR\" && stow forge"
             ;;
@@ -909,6 +938,7 @@ step_additional_tools() {
     run_check "Playwright CLI"
     run_check "Bun"
     run_check "Bend"
+    run_check "Fast-check"
     run_check "Forge CLI"
     run_check "Tectonic"
     run_check "Mermaid CLI"

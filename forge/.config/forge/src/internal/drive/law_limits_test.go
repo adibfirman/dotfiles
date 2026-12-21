@@ -15,7 +15,7 @@ func lawsN(n int) string {
 	var b strings.Builder
 	b.WriteString("## Laws\n")
 	for i := 1; i <= n; i++ {
-		fmt.Fprintf(&b, "- law-%d | Law number %d | R1\n", i, i)
+		fmt.Fprintf(&b, "- law-%d | Law number %d | R1 | STATE\n", i, i)
 	}
 	b.WriteString("\n## Tests\n- R2 | the name shows\n")
 	return b.String()
@@ -65,6 +65,38 @@ func (e *env) snapshotLaws() {
 	e.t.Helper()
 	if err := writeLawsBefore(e.run, e.latest().N); err != nil {
 		e.t.Fatal(err)
+	}
+}
+
+// TestNewLawRequiresClassTag checks that a new law without a 4th-field class tag fails checkLaws,
+// while an existing law from lawsBefore or proved.json without a tag still passes.
+func TestNewLawRequiresClassTag(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExplore()
+	e.snapshotLaws()
+	e.writeLaws("## Laws\n- fresh-law | Fresh law without tag | R1\n\n## Tests\n- R2 | the name shows\n", "fresh-law")
+	if problem := checkLawsNow(e); !strings.Contains(problem, "law fresh-law has no class tag") {
+		t.Fatalf("problem = %q, want missing class tag error", problem)
+	}
+
+	// An existing law recorded in lawsBefore keeps passing without a class tag (legacy run compatibility).
+	e.snapshotLaws()
+	if problem := checkLawsNow(e); problem != "" {
+		t.Fatalf("problem = %q, want none for a legacy law in lawsBefore", problem)
+	}
+}
+
+// TestProvedLegacyLawWithoutClassTagPasses checks that a proved law from an older run passes without a class tag.
+func TestProvedLegacyLawWithoutClassTagPasses(t *testing.T) {
+	e := newEnv(t, "auto")
+	e.toExplore()
+	e.snapshotLaws()
+	e.writeLaws("## Laws\n- old-law | Old law without tag | R1\n\n## Tests\n- R2 | the name shows\n", "old-law")
+	if err := store.SaveProved(e.run, map[string]store.Proved{"old-law": {Round: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if problem := checkLawsNow(e); problem != "" {
+		t.Fatalf("problem = %q, want none for a proved legacy law", problem)
 	}
 }
 

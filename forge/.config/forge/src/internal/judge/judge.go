@@ -22,13 +22,20 @@ var (
 	markRep    = strings.NewReplacer("*", "", "_", "", "`", "")
 )
 
-// Law is one law of the spec: a slug, a title, and the rules it proves.
-// Sec is true for an access law, the law whose line has the 4th field SEC.
+// Law is one law of the spec: a slug, a title, the rules it proves, and its class.
+// Class is SEC, RACE, SYNC, STATE, or USER (empty for old 3-field law lines).
+// Sec is true when Class is SEC.
 type Law struct {
 	Slug  string
 	Title string
 	Rules []string
+	Class string
 	Sec   bool
+}
+
+// lawClasses lists the allowed 4th-field class tags of a law line in laws.md.
+var lawClasses = map[string]bool{
+	"SEC": true, "RACE": true, "SYNC": true, "STATE": true, "USER": true,
 }
 
 // TestLine is one rule that has no law, and what its test must show.
@@ -270,9 +277,10 @@ func AddFollowupNote(spec, date, text string) string {
 }
 
 // ParseLaws reads the laws and the test lines of a laws.md file.
-// It returns a problem for each bad line, a bad slug, a duplicate slug, a 4th field other than SEC, and a law
+// It returns a problem for each bad line, a bad slug, a duplicate slug, a bad 4th-field class tag, and a law
 // with no title.
-// A 4th field SEC marks an access law. Without it a law line has 3 fields. The number of laws has no limit.
+// A 4th field names the law's class: SEC, RACE, SYNC, STATE, or USER. Old 3-field lines parse with an empty Class.
+// The number of laws has no limit.
 func ParseLaws(text string) ([]Law, []TestLine, []string) {
 	var laws []Law
 	var tests []TestLine
@@ -288,13 +296,13 @@ func ParseLaws(text string) ([]Law, []TestLine, []string) {
 				problems = append(problems, "bad law line: "+line)
 				continue
 			}
-			sec := false
+			class := ""
 			if len(parts) == 4 {
-				if !strings.EqualFold(strings.TrimSpace(parts[3]), "SEC") {
-					problems = append(problems, "bad law mark, the 4th field must be SEC: "+line)
+				class = strings.ToUpper(strings.TrimSpace(parts[3]))
+				if !lawClasses[class] {
+					problems = append(problems, "bad law class, the 4th field must be SEC, RACE, SYNC, STATE, or USER: "+line)
 					continue
 				}
-				sec = true
 			}
 			slug, title := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 			switch {
@@ -306,7 +314,7 @@ func ParseLaws(text string) ([]Law, []TestLine, []string) {
 				problems = append(problems, "law "+slug+" has no title")
 			default:
 				seen[slug] = true
-				laws = append(laws, Law{Slug: slug, Title: title, Rules: splitRules(parts[2]), Sec: sec})
+				laws = append(laws, Law{Slug: slug, Title: title, Rules: splitRules(parts[2]), Class: class, Sec: class == "SEC"})
 			}
 		}
 	}

@@ -108,6 +108,7 @@ func init() {
 		"resume":       cmdResume,
 		"remove":       cmdRemove,
 		"bend":         cmdBend,
+		"pbt":          cmdPBT,
 		"doctor":       cmdDoctor,
 		"models":       cmdModels,
 		"loops":        cmdLoops,
@@ -150,7 +151,8 @@ forge answer [--run <dir>]         continue a round that waits for your answers 
 forge conform [--run <dir>]        run the conformance tests of the run on the code as it is now, for example after a rebase. It starts no round and changes no code. Exit code 1 when a repo does not pass.
 forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
-forge doctor                       check hc, claude, bend, git, herdr
+forge pbt <law-dir>                run laws/<slug>/pbt.mjs with fast-check on compiled MODEL.bend
+forge doctor                       check hc, claude, bend, fast-check, git, herdr
 forge models                       the model and the effort of each role, from models.json in the forge home
 forge models set <role | default> [--model <name | default>] [--effort <level | default>]   change one row of models.json. It holds for every run, from the next agent
 forge loops                        the limit of each loop, from loops.json in the forge home

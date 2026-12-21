@@ -537,7 +537,9 @@ func writeCover(b *strings.Builder, run store.Run, r store.Round) {
 		}
 		for _, l := range laws {
 			name := l.Slug
-			if l.Sec {
+			if l.Class != "" {
+				name += " (" + l.Class + ")"
+			} else if l.Sec {
 				name += " (SEC)"
 			}
 			site, ok := rv.Laws[l.Slug]

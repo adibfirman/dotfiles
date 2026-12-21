@@ -20,21 +20,28 @@ Never change `SPEC.md`, `laws/laws.md`, or a file in a law folder.
 
 ## What the model covers
 
-- The model covers each operation that a rule of the spec touches. An operation is one thing that the code does to the state, for example: cancel an order, confirm an order, add a credit.
+- Rules default to normal tests. The model covers only rules that belong to one of 5 formal-verification classes:
+  - `SEC`: access, auth, tenant isolation, privilege boundaries, secret or error redaction, or checking data from outside the app before the user opens or uses it.
+  - `RACE`: async races, retries, cancellations, stale reloads, multi-actor order, or deduplication and idempotence across events.
+  - `SYNC`: one fact kept in 2 or more copies (for example server vs. cache, storage, cookie, or local state) where drift causes wrong behaviour.
+  - `STATE`: money or billing amounts, hard quotas or caps, irreversible lifecycle transitions, or persist-only-when-valid guards.
+  - `USER`: any rule the user explicitly asked to prove in the request, follow-up, or note.
+- Leave out single-step UI state (animations, timers, hover, scroll thresholds, keyboard shortcuts, empty/loading/error views, button states, toast or label cycles), pure single-step formatting or truncation, log formats or levels, and build or config scripts.
+- For each rule in the 5 classes, model each operation that the rule touches. An operation is one thing that the code does to the state, for example: cancel an order, confirm an order, add a credit.
 - Read the code of each such operation in the code folders. Search with several name variants, and read the callers.
 - Take the full state type of those operations: every state and every field that the code has, also the ones that the spec does not name. Do not follow the code past these operations, except for the next three points.
 - Every writer: for each value of that state, search every place in the code that writes it, not only the operation of the rule. Each such place is an operation and an event of the model. Examples: a fetch that ends and stores its response, a restore from storage at the start, a logout that clears the value.
 - Every copy: when the code keeps one fact in more than one place, the model has one field for each place. Examples: a value on the server and its stored copy on the device, a cache and its source, a stored record and a setting that the code applied from it. Never put two copies in one field: a law must be able to say that the copies agree. Each place that writes a copy is an operation and an event too.
 - Every deciding reader: when the code reads a value or a copy, and the read is a deciding reader, the model has a def for that read, for example `toggle_shows(s)`. The def reads the same copy that the code reads. A read is a deciding reader when one of these 4 points is true:
-  - The value has more than one copy. Then the read can use an old copy.
-  - The result is a guard in the code that runs an action: a send, a call, a save, or a change of the state.
-  - Its rule is about access: who can call or see something.
-  - It checks data from outside the app before the user can open or use that data.
-- A view reader has no def. A view reader maps a value that the model already has to what the screen draws: a component, a text, a skeleton, or a control that shows or hides. Its wrong result changes only the drawing. For a control that shows or hides, the deciding reader is the guard in the code that runs the action of the control. A read that applies a count or an amount of a rule is never a view reader, and it has a def: for example a title that is cut at a length, a list with a limit, or a page size.
+  - The value has more than one copy (`SYNC`). Then the read can use an old copy.
+  - The result is a guard in the code that runs an action: a send, a call, a save, or a change of the state (`RACE` or `STATE`).
+  - Its rule is about access: who can call or see something (`SEC`).
+  - It checks data from outside the app before the user can open or use that data (`SEC`).
+- A view reader has no def. A view reader maps a value that the model already has to what the screen draws: a component, a text, a skeleton, or a control that shows or hides. Its wrong result changes only the drawing. For a control that shows or hides, the deciding reader is the guard in the code that runs the action of the control. A read that applies a hard quota, cap, or money rule is never a view reader, and it has a def.
 - When one read has a condition and a choice of what to draw, split it. The condition is a def when one of the 4 points is true. The choice of what to draw is a view reader. Example: the check that a download URL is signed is a def, and the choice between a link and a text is a view reader.
-- A def that the model already has stays, also when these rules call it a view reader. These rules hold for a read that is new in this round.
+- A def that the model already has stays, also when these rules would now leave it out. These rules hold for a read or operation that is new in a round.
 - The model is the code as it is today, plus the change that the spec asks. Where the spec changes a behaviour, the model has the new behaviour, and the map names the rule.
-- A spec with no rule about logic or state has an empty model: `MODEL.bend` holds only `import Base`, and the three sections of the map are empty.
+- A spec with no rule in the 5 classes has an empty model: `MODEL.bend` holds only `import Base`, and the three sections of the map are empty.
 
 ## Pure logic only
 

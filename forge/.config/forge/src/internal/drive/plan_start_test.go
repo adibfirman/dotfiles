@@ -261,7 +261,7 @@ func TestARoundThatStartedAtPlanNamesTheLawsWithNoProof(t *testing.T) {
 	if task := e.lastStart("plan").Task; !strings.Contains(task, "draft-keeps-row") {
 		t.Fatalf("the plan task of round 2 does not name the proof gap draft-keeps-row:\n%s", task)
 	}
-	if report := buildReport(e.run, r); !strings.Contains(report, "## Proof gaps\n- draft-keeps-row: The search is too big. (a proof gap from round 1, and this round ran no proof)") {
+	if report := buildReport(e.run, r); !strings.Contains(report, "## Proof gaps\n- draft-keeps-row: The search is too big. (PBT passed: 1000 runs) (a proof gap from round 1, and this round ran no proof)") {
 		t.Fatalf("the report of round 2 does not list the proof gap with its reason:\n%s", report)
 	}
 }

@@ -86,7 +86,7 @@ func TestAProofGapIsKeptInTheNextRound(t *testing.T) {
 	if p.Status != store.NodeDone || !p.Gap {
 		t.Fatalf("the proof of round 2 = %s, gap = %v, want a done gap", p.Status, p.Gap)
 	}
-	if p.Summary != "proof gap: The search is too big. (kept from round 1: the model and the law did not change)" {
+	if p.Summary != "proof gap: The search is too big. (PBT passed: 1000 runs) (kept from round 1: the model and the law did not change)" {
 		t.Fatalf("summary = %q, want the reason of round 1 and the round", p.Summary)
 	}
 	if got := e.proofStarts("proof-draft-keeps-row"); got != starts {
@@ -155,7 +155,7 @@ func TestSecondUnverifiedMakesProofGap(t *testing.T) {
 	if p.Status != store.NodeDone || !p.Gap {
 		t.Fatalf("proof status = %s, gap = %v, want done and a gap", p.Status, p.Gap)
 	}
-	if p.Summary != "proof gap: The search is too big." {
+	if p.Summary != "proof gap: The search is too big. (PBT passed: 1000 runs)" {
 		t.Fatalf("proof summary = %q", p.Summary)
 	}
 	proved, err := store.LoadProved(e.run)
@@ -265,8 +265,27 @@ func TestProofGapInReport(t *testing.T) {
 	if !strings.Contains(report, "draft-keeps-row, ") || !strings.Contains(report, ": The search is too big.") {
 		t.Fatalf("the proof gap line lacks the slug, the title, or the reason:\n%s", report)
 	}
-	if !strings.Contains(report, "  - draft-keeps-row: proof gap, not named") {
+	if !strings.Contains(report, "  - draft-keeps-row (STATE): proof gap, not named") {
 		t.Fatalf("the cover line lacks the gap label:\n%s", report)
+	}
+}
+
+// TestUnverifiedFailsTryWhenPBTTooSmall checks that UNVERIFIED fails the try when pbt.mjs ran fewer than 1000 times.
+func TestUnverifiedFailsTryWhenPBTTooSmall(t *testing.T) {
+	e := newEnv(t, "auto")
+	proofToRunning(t, e)
+	e.d.Bend.PBT = func(string, string) (bendx.PBTResult, error) {
+		return bendx.PBTResult{Passed: true, NumRuns: 100, Runs: []bendx.PBTRun{{NumRuns: 100}}}, nil
+	}
+	e.writeProof("draft-keeps-row", unverifiedResult)
+	e.tick()
+
+	p := e.node("proof-draft-keeps-row")
+	if p.Gap {
+		t.Fatalf("proof became a gap despite only 100 PBT runs")
+	}
+	if len(e.co.inputs) == 0 || !strings.Contains(e.co.inputs[0].Error, "need at least 1000 passing runs") {
+		t.Fatalf("expected coordinator failure for too few PBT runs, got %+v", e.co.inputs)
 	}
 }
 

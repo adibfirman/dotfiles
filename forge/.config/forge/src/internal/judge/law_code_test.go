@@ -6,25 +6,34 @@ import (
 	"testing"
 )
 
-// TestParseLawsSecMark checks the 4th field of a law line: SEC marks an access law, and any other value is a problem.
+// TestParseLawsSecMark checks the 4th field of a law line: SEC, RACE, SYNC, STATE, or USER are accepted, old 3-field
+// lines parse with empty Class, and any other 4th field is a problem.
 func TestParseLawsSecMark(t *testing.T) {
 	tests := []struct {
 		name        string
 		text        string
 		wantLaws    int
+		wantClass   string
 		wantSec     bool
 		wantProblem string
 	}{
-		{name: "SEC field", text: "## Laws\n- tenant-isolation | A tenant never reads another tenant's data | R5 | SEC\n", wantLaws: 1, wantSec: true},
+		{name: "SEC field", text: "## Laws\n- tenant-isolation | A tenant never reads another tenant's data | R5 | SEC\n", wantLaws: 1, wantClass: "SEC", wantSec: true},
+		{name: "RACE field", text: "## Laws\n- detached-ignored | Detached stream never changes open chat | R1 | RACE\n", wantLaws: 1, wantClass: "RACE"},
+		{name: "SYNC field", text: "## Laws\n- copies-agree | Two copies of consent agree | R1 | SYNC\n", wantLaws: 1, wantClass: "SYNC"},
+		{name: "STATE field", text: "## Laws\n- no-double-refund | Order refunded at most once | R1 | STATE\n", wantLaws: 1, wantClass: "STATE"},
+		{name: "USER field", text: "## Laws\n- custom-check | Explicit user law | R1 | USER\n", wantLaws: 1, wantClass: "USER"},
 		{name: "three fields", text: "## Laws\n- one-window | At most one window is open | R1\n", wantLaws: 1},
-		{name: "SEC in another case", text: "## Laws\n- one-window | At most one window is open | R1 |  sec \n", wantLaws: 1, wantSec: true},
-		{name: "other 4th field", text: "## Laws\n- one-window | At most one window is open | R1 | ACCESS\n", wantProblem: "bad law mark, the 4th field must be SEC"},
+		{name: "SEC in another case", text: "## Laws\n- one-window | At most one window is open | R1 |  sec \n", wantLaws: 1, wantClass: "SEC", wantSec: true},
+		{name: "other 4th field", text: "## Laws\n- one-window | At most one window is open | R1 | ACCESS\n", wantProblem: "bad law class, the 4th field must be SEC, RACE, SYNC, STATE, or USER"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			laws, _, problems := ParseLaws(tt.text)
 			if len(laws) != tt.wantLaws {
 				t.Fatalf("got %d laws, want %d", len(laws), tt.wantLaws)
+			}
+			if tt.wantLaws == 1 && laws[0].Class != tt.wantClass {
+				t.Errorf("Class = %q, want %q", laws[0].Class, tt.wantClass)
 			}
 			if tt.wantLaws == 1 && laws[0].Sec != tt.wantSec {
 				t.Errorf("Sec = %v, want %v", laws[0].Sec, tt.wantSec)

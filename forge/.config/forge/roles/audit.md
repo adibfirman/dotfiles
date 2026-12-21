@@ -39,6 +39,7 @@ These are no findings:
 - A bug of the code that the model has too. The model is the code as it is. A law finds that bug later.
 - A name or a style that you would choose in another way.
 - A part of the code that no value of the model and no copy of it touches.
+- Single-step UI or presentation state that belongs to none of the 5 formal-verification classes (`SEC`, `RACE`, `SYNC`, `STATE`, `USER`): animations, timers, hover states, scroll thresholds, formatting, or log formats.
 - A view reader. A view reader that a rule names has a `view:` line under `## Left out`, and you judge its reason. A view reader that no rule names has no line.
 
 ## The form of a finding

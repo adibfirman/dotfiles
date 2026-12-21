@@ -130,6 +130,7 @@ func Defaults(home string) Deps {
 	agentPath := rules.AgentPath(rules.LoginShellPath)
 	return Deps{
 		Agent: liveAgents{starter},
+		Bend:  bendx.Checker{NodePath: agentPath},
 		Coord: coord.Coordinator{
 			Model:    coordinatorChoice(home).Model,
 			Effort:   coordinatorChoice(home).Effort,

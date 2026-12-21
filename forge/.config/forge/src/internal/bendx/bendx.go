@@ -25,8 +25,16 @@ const bendTimeout = 10 * time.Minute
 // Exec runs the Bend binary in dir with args. It returns the exit code and the output.
 type Exec func(dir string, args ...string) (code int, output string)
 
-// Checker runs the Bend checks. A nil Exec runs the real Bend binary.
-type Checker struct{ Exec Exec }
+// Checker runs the Bend and fast-check PBT checks. A nil Exec runs the real Bend binary.
+type Checker struct {
+	Exec Exec
+	// PBT runs the property-based check of one law. Nil runs the real fast-check runner via RunPBT.
+	PBT func(lawsDir, slug string) (PBTResult, error)
+	// NodePath is the PATH used to locate node and npm for RunPBT.
+	NodePath string
+	// FastCheckRoot overrides the global npm node_modules folder for tests.
+	FastCheckRoot string
+}
 
 // Problem is one law that the laws step refuses. Text says why, in plain English.
 type Problem struct{ Slug, Text string }
@@ -38,12 +46,14 @@ type Hash struct{ Model, Laws, Proof string }
 // this text in LastError when its last failed try was an unverified result.
 const UnverifiedDetail = "Bend could not verify the law"
 
-// Result is the named outcome of one law proof. Kind is proved, counterexample, untestable, or failed.
+// Result is the named outcome of one law proof. Kind is proved, counterexample, untestable, unverified, or failed.
 // UseCase holds the text of the "## Use case" section for a counterexample or an untestable law.
+// PBTRuns holds the verified fast-check run count for an unverified result.
 type Result struct {
 	Kind    string
 	Detail  string
 	UseCase string
+	PBTRuns int
 }
 
 // Verdict runs `bend PROOF.bend --verdict` in dir, saves the full output to dir/bend.out, and names the result.
@@ -175,12 +185,27 @@ func (c Checker) JudgeProof(lawsDir, slug string, atLaws Hash) Result {
 	}
 	switch verdict {
 	case "UNVERIFIED":
-		// The agent says Bend could not verify the law. With PROOF.bend in place, that is unverified, not a broken try.
-		// Without PROOF.bend, the files are not in order, so the try is broken.
+		// The agent says Bend could not verify the law. Require PROOF.bend and a verified fast-check run
+		// of at least MinPBTRuns passing inputs on the compiled model before accepting UNVERIFIED.
 		if !exists(filepath.Join(lawDir, "PROOF.bend")) {
 			return failed("PROOF.bend is missing")
 		}
-		return Result{Kind: "unverified", Detail: UnverifiedDetail}
+		pbt, err := c.runPBT(lawsDir, slug)
+		if err != nil {
+			return failed("pbt check failed before UNVERIFIED: " + err.Error())
+		}
+		if !pbt.Passed {
+			for _, r := range pbt.Runs {
+				if r.Failed {
+					return failed(fmt.Sprintf("pbt.mjs found a counterexample (seed %d, path %s): encode it in cex/LAWS.bend and cex/PROOF.bend and end with VERDICT: COUNTEREXAMPLE", r.Seed, r.CounterexamplePath))
+				}
+			}
+			return failed("pbt.mjs did not pass: " + pbt.Error)
+		}
+		if pbt.NumRuns < MinPBTRuns {
+			return failed(fmt.Sprintf("pbt.mjs ran only %d times, need at least %d passing runs before UNVERIFIED", pbt.NumRuns, MinPBTRuns))
+		}
+		return Result{Kind: "unverified", Detail: UnverifiedDetail, PBTRuns: pbt.NumRuns}
 	case "UNTESTABLE":
 		return c.judgeUntestable(lawDir, mutation, text)
 	case "PASS":

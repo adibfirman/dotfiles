@@ -280,10 +280,5 @@ func (c Checker) TableRows(lawsDir string, defs []TableDef, path string) (map[st
 // nodeBin finds node in the folders of path. With no node there, it returns the plain name, so that the PATH of
 // the program is used.
 func nodeBin(path string) string {
-	for _, dir := range filepath.SplitList(path) {
-		if p := filepath.Join(dir, "node"); dir != "" && exists(p) {
-			return p
-		}
-	}
-	return "node"
+	return toolBin("node", path)
 }

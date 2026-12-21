@@ -58,8 +58,11 @@ func Proposal(laws []ProposalLaw, tests []TestLine, mm ModelMap) string {
 	for i, l := range laws {
 		fmt.Fprintf(&b, "\n## %d. %s\n\n", i+1, l.Law.Title)
 		fmt.Fprintf(&b, "- Slug: `%s`. Rules: %s.", l.Law.Slug, strings.Join(l.Law.Rules, ", "))
-		if l.Law.Sec {
+		switch {
+		case l.Law.Sec || l.Law.Class == "SEC":
 			b.WriteString(" Access law (SEC).")
+		case l.Law.Class != "":
+			fmt.Fprintf(&b, " Class: %s.", l.Law.Class)
 		}
 		b.WriteString("\n")
 		fmt.Fprintf(&b, "- State: %s\n", proposalState(l.State))
