@@ -3,7 +3,7 @@ name: coder
 description: Applies a fully specified code change, shell command, or MCP tool call and verifies it. Also runs code searches and go to definition. Use proactively for every code edit, shell command, MCP tool call, and code search. Use one coder run per MCP tool call.
 subagent: true
 mainAgent: false
-model: inherit
+model: flash
 tools:
   - read_file
   - edit_file
