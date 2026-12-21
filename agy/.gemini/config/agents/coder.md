@@ -9,9 +9,6 @@ tools:
   - edit_file
   - write_file
   - run_command
-  - call_mcp_tool
-  - list_resources
-  - read_resource
   - manage_task
   - send_message
 ---
