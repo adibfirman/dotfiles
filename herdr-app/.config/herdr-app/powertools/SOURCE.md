@@ -13,3 +13,4 @@ Changes from upstream:
 - `agent-usage/limits.js`: sidebar `widgetRows` picks the shortest window (e.g. 5h) per subscription.
 - `agent-usage/glance.js`: Omarchy square bars, `pl(18)`/`pr(14)` padding, compact height (`44`/`58`/`80` px auto-resize), pace tick hidden, wider label column, and footer row hidden.
 - `machine-stats/main.js`: `pl(18)`/`pr(10)`/`pt(10)` padding aligned with Omarchy sidebar headers.
+- `machine-stats/parse.js`, `stats-row.js`, `stat-pressure.svg`: replace GPU in the sidebar row with Memory Pressure across all OSes, and add a Memory pressure section under CPU in the detail card while keeping GPU.

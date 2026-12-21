@@ -456,7 +456,7 @@
       "kind": "switch",
       "group": "Show",
       "label": "Machine stats",
-      "description": "CPU, GPU, RAM and disk bars in the sidebar.",
+      "description": "CPU, memory pressure, RAM and disk bars in the sidebar.",
       "default": true,
       "set": {
         "off": {

@@ -64,6 +64,15 @@ function inks(v, t, kind, failed) {
   return failed ? { text: t.dim, fill: t.dim } : { text: hot ?? t.foreground, fill: hot ?? k.fill };
 }
 
+const PRESSURE_LEVELS = { normal: "Normal", warn: "Warn", critical: "Critical" };
+function pressureInks(v, level, t, failed) {
+  if (failed) return { text: t.dim, fill: t.dim };
+  if (level === "critical") return { text: t.ansi13, fill: t.ansi13 };
+  if (level === "warn") return { text: t.ansi5, fill: t.ansi5 };
+  if (level === "normal") return { text: t.foreground, fill: t.ansi4 };
+  return inks(v, t, "load", false);
+}
+
 const icon = (mod, name) => svg(`mods/${mod}/stat-${name}.svg`).flex_none();
 
 // A load bar: a thin track on `border`, filled by the figure.
@@ -74,8 +83,8 @@ function bar(v, fill, t, h) {
 }
 
 // One column of the row: the icon and its figure, over the bar. The icon's name is its tooltip.
-function col(name, tip, v, kind, t, { id, mod, failed, size }) {
-  const ink = inks(v, t, kind, failed);
+function col(name, tip, v, kind, t, { id, mod, failed, size, ink: customInk }) {
+  const ink = customInk ?? inks(v, t, kind, failed);
   return v_flex().id(`stats-${id}-${name}`).flex_1().min_w(0).gap(3).tooltip(tip)
     .child(h_flex().gap(4).items_center()
       .child(icon(mod, name).size(size + 1).text_color(failed ? t.dim : t.muted))
@@ -237,6 +246,13 @@ function card(s, t, { title, local, mod, namesHidden }) {
     !(m.cores?.length > 0) && m.cpuMHz != null && pair("Clock", clock(m.cpuMHz)),
   );
 
+  const pInk = pressureInks(s.memPressure, s.memPressureLevel, t, failed);
+  const pLevel = PRESSURE_LEVELS[s.memPressureLevel] ?? null;
+  const pressure = s.memPressure != null && section(
+    heading(mod, "pressure", "Memory pressure", t, { detail: pLevel && words(pLevel, t.muted), value: pct(s.memPressure), ink: pInk.text }),
+    bar(s.memPressure, pInk.fill, t, BAR_H),
+  );
+
   const gpuName = m.gpuName ?? (s.os === "mac" && /^Apple/.test(m.cpuName ?? "") ? `${cpuLabel(m.cpuName)} GPU` : null);
   const gpu = (s.gpu != null || gpuName) && section(
     heading(mod, "gpu", "GPU", t, { detail: gpuName && words(gpuName, t.muted), value: s.gpu != null ? pct(s.gpu) : null, ink: load(s.gpu).text }),
@@ -289,7 +305,7 @@ function card(s, t, { title, local, mod, namesHidden }) {
   const err = failed && h_flex().gap(6).items_center().child(span("!", t.ansi5)).child(words(namesHidden ? "last read failed" : `last read failed: ${s.error}`, t.dim));
 
   // Sections apart, each under a hairline: the space between two is wider than inside one.
-  const parts = [cpu, gpu, ram, disk, vitals, err].filter(Boolean).flatMap((part) => [rule(), part]);
+  const parts = [cpu, pressure, gpu, ram, disk, vitals, err].filter(Boolean).flatMap((part) => [rule(), part]);
   return v_flex().w(CARD_W).p(14).gap(12).text_size(11)
     .bg(t.popover).border_1().border_color(t.border).rounded(8).shadow_lg()
     .children([head, ...parts]);
@@ -336,10 +352,11 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
   const row = h_flex().id(`stats-${id}`).flex_none().px(px).pt(3).pb(5).mb(2).gap_x(GAP).gap_y(6).items_start().text_size(size)
     .rounded(6).cursor_pointer().hover((st) => st.bg(t.hover))
     // Four columns: two pairs, which wrap into two lines on a very narrow sidebar.
-    .when(s.gpu != null, (el) => el.flex_wrap().child(pair(cpu, col("gpu", "GPU", s.gpu, "load", t, o))).child(pair(ram, disk)))
-    // No GPU reading (no NVIDIA GPU on Linux or Windows): no GPU column, and three columns fit
-    // down to the rail's width, so they stay on one line.
-    .when(s.gpu == null, (el) => el.child(cpu).child(ram).child(disk));
+    .when(s.memPressure != null, (el) => el.flex_wrap()
+      .child(pair(cpu, col("pressure", "Memory pressure", s.memPressure, "load", t, { ...o, ink: pressureInks(s.memPressure, s.memPressureLevel, t, o.failed) })))
+      .child(pair(ram, disk)))
+    // No memory pressure reading: three columns fit down to the rail's width, so they stay on one line.
+    .when(s.memPressure == null, (el) => el.child(cpu).child(ram).child(disk));
   // While names are hidden the card is titled by the OS's place, not the machine's name.
   const title = machine == null ? "This computer" : namesHidden ? "Remote" : machine;
   // A click opens the card, and a click outside it or Escape closes it: the pointer crosses the

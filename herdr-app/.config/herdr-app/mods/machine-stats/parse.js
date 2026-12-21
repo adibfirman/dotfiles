@@ -49,6 +49,8 @@ Darwin)
       END{if (mem > 0) printf "ram=%.1f\nram_used_kb=%.0f\nram_total_kb=%.0f\n", 100*(a+w+c)*ps/mem, (a+w+c)*ps/1024, mem/1024}'
     sysctl -n vm.swapusage 2>/dev/null | awk '{t=$3; u=$6; sub("M", "", t); sub("M", "", u); if (t > 0) printf "swap_used_kb=%.0f\nswap_total_kb=%.0f\n", u*1024, t*1024}'
   fi
+  memory_pressure -Q 2>/dev/null | awk '/System-wide memory free percentage:/{gsub("%","",$NF); if ($NF ~ /^[0-9]+$/) print "mem_pressure="(100-$NF)}'
+  sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null | awk '/^[0-9]+$/{print "mem_pressure_level="$1}'
   disk "$vol"
   # Every local volume: the data volume (shown as /) and each /dev disk under /Volumes. Only local
   # volumes are asked, picked from mount's list (which asks no volume): a network share that
@@ -121,6 +123,7 @@ VOLS
   echo "$e1 $e2" | awk 'NF==2 && $2>=$1 {printf "cpu_power=%.1f\n", ($2-$1)/1e6}'
   awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2}
     END{if (t) printf "ram=%.1f\nram_used_kb=%.0f\nram_total_kb=%.0f\n", 100*(1-a/t), t-a, t; if (st > 0) printf "swap_used_kb=%.0f\nswap_total_kb=%.0f\n", st-sf, st}' /proc/meminfo 2>/dev/null
+  awk '/^some / { for (i=2; i<=NF; i++) if ($i ~ /^avg10=/) { sub(/^avg10=/, "", $i); print "mem_pressure="$i; exit } }' /proc/pressure/memory 2>/dev/null
   for h in /sys/class/hwmon/hwmon*; do
     case "$(cat "$h/name" 2>/dev/null)" in
       coretemp|k10temp|zenpower|cpu_thermal|soc_thermal) milli cpu_temp "$h/temp1_input" && break;;
@@ -171,6 +174,7 @@ export const WIN_COUNTERS = [
   "\\Processor Information(_Total)\\Processor Frequency",
   "\\Processor Information(_Total)\\% Processor Performance",
   "\\Memory\\Available Bytes",
+  "\\Memory\\% Committed Bytes In Use",
   // Every drive: the system drive for the row, every lettered one for the card.
   "\\LogicalDisk(*)\\% Free Space",
   "\\LogicalDisk(*)\\Free Megabytes",
@@ -320,6 +324,7 @@ const bytes = (v, unit) => { const n = num(v); return n == null ? null : n * uni
 const list = (v) => (v ? String(v).split(",").map(num).filter((n) => n != null).map(clamp) : null);
 const name = (v) => (v && String(v).trim() && !/^\[?N\/A\]?$/i.test(String(v).trim()) ? String(v).trim() : null);
 const kind = (v) => (/^(SSD|SCM)$/i.test(v ?? "") ? "SSD" : /^HDD$/i.test(v ?? "") ? "HDD" : null);
+const pressureLevel = (v) => ({ 1: "normal", 2: "warn", 4: "critical" }[num(v)] ?? null);
 
 /**
  * What the hover card adds, all null when a machine can't tell it. Sizes are bytes, clocks MHz.
@@ -375,6 +380,7 @@ export function parseSh(text) {
   }
   const out = {
     os: kv.os ?? null, cpu: clamp(num(kv.cpu)), gpu: clamp(num(kv.gpu)), ram: clamp(num(kv.ram)), disk: clamp(num(kv.disk)),
+    memPressure: clamp(num(kv.mem_pressure)), memPressureLevel: pressureLevel(kv.mem_pressure_level),
     cpuW: num(kv.cpu_power), gpuW: num(kv.gpu_power),
   };
   const more = {
@@ -567,7 +573,7 @@ function english(names, local, seen) {
 export function parseTypeperf(text, drive = "C:", local = null, seen = null) {
   const lines = String(text ?? "").split(/\r?\n/).filter((l) => l.startsWith('"'));
   const head = lines.findIndex((l) => l.startsWith('"(PDH-CSV'));
-  const none = { cpu: null, availBytes: null, diskFree: null, cpuW: null, cores: null, cpuMHz: null, diskFreeMB: null, pagingPct: null, uptime: null, drives: null };
+  const none = { cpu: null, availBytes: null, memPressure: null, diskFree: null, cpuW: null, cores: null, cpuMHz: null, diskFreeMB: null, pagingPct: null, uptime: null, drives: null };
   if (head < 0 || !lines[head + 1]) return none;
   const names = english(csv(lines[head]), local, seen);
   // A Windows that writes "19,4" for 19.4 (typeperf follows the regional format on some).
@@ -601,6 +607,7 @@ export function parseTypeperf(text, drive = "C:", local = null, seen = null) {
   return {
     cpu: pick(/\\Processor Information\(_Total\)\\% Processor Utility$/i),
     availBytes: pick(/\\Memory\\Available Bytes$/i),
+    memPressure: pick(/\\Memory\\% Committed Bytes In Use$/i),
     diskFree: sys.pct ?? null,
     cpuW: mW == null ? null : mW / 1000,
     cores: cores.length ? cores.map((c) => c[2]) : null,
@@ -633,6 +640,7 @@ export function windowsStats(perf, nvidia, once) {
     os: "windows",
     // % Processor Utility can pass 100 under turbo, as Task Manager's does before it clamps.
     cpu: clamp(perf.cpu), gpu: clamp(nvidia.gpu), ram: clamp(ram),
+    memPressure: clamp(perf.memPressure), memPressureLevel: null,
     disk: clamp(perf.diskFree == null ? null : 100 - perf.diskFree),
     temp: nvidia.gpuTemp, tempFrom: nvidia.gpuTemp == null ? null : "GPU",
     watts: watts[0], wattsFrom: watts[1], cpuW: perf.cpuW, gpuW: nvidia.gpuW,
@@ -664,7 +672,7 @@ export function shownKey(s) {
   if (!s) return "";
   const r = (v) => (v == null ? "" : Math.round(v));
   // The card draws a failed read's message too (not while names are hidden).
-  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ?? "", moreKey(s.more)].join("|");
+  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.memPressure), s.memPressureLevel ?? "", r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ?? "", moreKey(s.more)].join("|");
 }
 
 // The hover card's figures, as coarse as it draws them (stats-row.js): a core's bar in its 14 px,
