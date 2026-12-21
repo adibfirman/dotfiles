@@ -37,6 +37,7 @@ func TestReadLoopsFillsTheDefaults(t *testing.T) {
 func TestReadLoopsRefusesAFileWithAFault(t *testing.T) {
 	for _, c := range []struct{ text, want string }{
 		{`{"proof":{"timeLimitMinutes":0}}`, "proof.timeLimitMinutes is 0"},
+		{`{"proof":{"pbtMinRuns":10001}}`, "proof.pbtMinRuns is 10001"},
 		{`{"parallel":1001}`, "parallel is 1001"},
 		{`{"proof":{"minutes":8}}`, "unknown field"},
 		{`{`, "is not valid"},
@@ -64,6 +65,14 @@ func TestSetLoopWritesOneNumber(t *testing.T) {
 	}
 	if v, ok := got.Value("audit.rounds"); !ok || v != 3 {
 		t.Fatalf("Value(audit.rounds) = %d, %v, want 3", v, ok)
+	}
+	if _, err := SetLoop(home, "proof.pbtMinRuns", 2500); err != nil {
+		t.Fatalf("SetLoop(proof.pbtMinRuns, 2500): %v", err)
+	}
+	want.Proof.PBTMinRuns = 2500
+	got, err = ReadLoops(home)
+	if err != nil || got != want {
+		t.Fatalf("after pbtMinRuns set = %+v, %v, want %+v", got, err, want)
 	}
 	before, _ := os.ReadFile(LoopsPath(home))
 	for _, c := range []struct {

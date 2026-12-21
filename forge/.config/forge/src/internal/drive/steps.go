@@ -824,7 +824,9 @@ func judgeProof(run *store.Run, d *Deps, r *store.Round, id, text string) error 
 	if !ok {
 		return failTry(run, d, r, id, "the laws node has no hashes for law "+law)
 	}
-	res := d.Bend.JudgeProof(run.LawsDir(), law, atLaws)
+	checker := d.Bend
+	checker.PBTMinRuns = d.loops().Proof.PBTMinRuns
+	res := checker.JudgeProof(run.LawsDir(), law, atLaws)
 	switch res.Kind {
 	case "proved":
 		h, err := bendx.Hashes(run.LawsDir(), law)
@@ -2124,7 +2126,8 @@ func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string,
 	case store.KindLaws:
 		return buildLaws(*run, r, node)
 	case store.KindProof:
-		return buildProof(*run, node, d.loops().Proof.TimeLimitMinutes)
+		pl := d.loops().Proof
+		return buildProof(*run, node, pl.TimeLimitMinutes, pl.PBTMinRuns)
 	case store.KindPlan:
 		return buildPlan(*run, d, r, node)
 	case store.KindCode:
@@ -2297,8 +2300,8 @@ func lawFixes(run store.Run, node store.Node) ([]tasks.LawFix, error) {
 }
 
 // buildProof builds the task of one proof node.
-// minutes is the time limit of one try, and the task names it.
-func buildProof(run store.Run, node store.Node, minutes int) (string, error) {
+// minutes is the time limit of one try, and pbtMinRuns is the fast-check minimum before UNVERIFIED.
+func buildProof(run store.Run, node store.Node, minutes, pbtMinRuns int) (string, error) {
 	laws, _, err := lawsList(run)
 	if err != nil {
 		return "", err
@@ -2310,6 +2313,7 @@ func buildProof(run store.Run, node store.Node, minutes int) (string, error) {
 		LawDir:    lawDir,
 		ModelPath: filepath.Join(run.LawsDir(), "MODEL.bend"),
 		Files: []string{
+			filepath.Join(lawDir, "pbt.mjs"),
 			filepath.Join(lawDir, "PROOF.bend"),
 			filepath.Join(lawDir, "mutant"),
 			filepath.Join(lawDir, "cex"),
@@ -2317,6 +2321,7 @@ func buildProof(run store.Run, node store.Node, minutes int) (string, error) {
 		},
 		CheckCommand:     "bend PROOF.bend --verdict",
 		TimeLimitMinutes: minutes,
+		PBTMinRuns:       pbtMinRuns,
 	})
 	return text + "\n" + proofOutputNote + "\n", nil
 }

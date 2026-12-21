@@ -1083,7 +1083,7 @@ func TestFollowupCommitTaskCoversTheWholeBranch(t *testing.T) {
 // TestProofTaskEndsWithOutputNote checks that the proof task ends with the note about result.md.
 func TestProofTaskEndsWithOutputNote(t *testing.T) {
 	e := newEnv(t, "auto")
-	text, err := buildProof(e.run, store.Node{ID: "proof-draft-keeps-row", Kind: store.KindProof, Law: "draft-keeps-row"}, 5)
+	text, err := buildProof(e.run, store.Node{ID: "proof-draft-keeps-row", Kind: store.KindProof, Law: "draft-keeps-row"}, 5, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1091,6 +1091,9 @@ func TestProofTaskEndsWithOutputNote(t *testing.T) {
 		t.Fatalf("proof task does not end with the output note:\n%s", text)
 	}
 	if want := "Time limit of one try: 5 minutes."; !strings.Contains(text, want) {
+		t.Fatalf("proof task lacks %q:\n%s", want, text)
+	}
+	if want := "fast-check minimum before UNVERIFIED: 1000 runs"; !strings.Contains(text, want) {
 		t.Fatalf("proof task lacks %q:\n%s", want, text)
 	}
 }

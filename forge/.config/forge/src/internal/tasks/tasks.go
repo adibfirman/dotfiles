@@ -203,6 +203,8 @@ type ProofInput struct {
 	CheckCommand string
 	// TimeLimitMinutes is how long one try can run. Zero writes no line.
 	TimeLimitMinutes int
+	// PBTMinRuns is the minimum fast-check runs required before UNVERIFIED. Zero writes no line.
+	PBTMinRuns int
 }
 
 // PlanInput holds what the plan task needs.
@@ -478,6 +480,9 @@ func Proof(in ProofInput) string {
 	fmt.Fprintf(&b, "\nCheck command, run it in the folder that the role file names: %s\n", in.CheckCommand)
 	if in.TimeLimitMinutes > 0 {
 		fmt.Fprintf(&b, "Time limit of one try: %d minutes. After that time the program closes your agent, and the law becomes a proof gap.\n", in.TimeLimitMinutes)
+	}
+	if in.PBTMinRuns > 0 {
+		fmt.Fprintf(&b, "PBT command: `forge pbt %s` (fast-check minimum before UNVERIFIED: %d runs).\n", in.LawDir, in.PBTMinRuns)
 	}
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()

@@ -6,7 +6,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, theme, exec, home, notify } from "herdr";
-import { rowsOf, optionsOf, nextOption, cellText, changedRows, setArgs, loopRowsOf, stepLoop, changedLoops, loopArgs } from "./model.js";
+import { rowsOf, optionsOf, nextOption, cellText, changedRows, setArgs, loopRowsOf, stepLoop, changedLoops, loopArgs, tabLabel } from "./model.js";
 
 const alpha = (hex, a) => (/^#[0-9a-f]{6}$/i.test(hex) ? hex + Math.round(a * 255).toString(16).padStart(2, "0") : hex);
 const forgeBin = () => `${home()}/.local/bin/forge`;
@@ -22,7 +22,7 @@ export default class ForgeModels extends View {
     const p = props() ?? {};
     // loaded: the rows as the file has them. rows: the rows as the dialog shows them, with the edits.
     // loopsLoaded and loops: the same pair for the loop limits of loops.json.
-    Object.assign(this, { overlay: p.overlay, loaded: null, rows: [], efforts: [], file: "", loopsLoaded: [], loops: [], loopsFile: "", error: null, busy: false });
+    Object.assign(this, { overlay: p.overlay, tab: "models", loaded: null, rows: [], efforts: [], file: "", loopsLoaded: [], loops: [], loopsFile: "", error: null, busy: false });
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.load(cx);
@@ -71,7 +71,7 @@ export default class ForgeModels extends View {
     if (this.busy) return;
     const row = this.loops.find((r) => r.key === key);
     if (!row) return;
-    row.value = stepLoop(row.value, by);
+    row.value = stepLoop(row.value, by, key);
     this.error = null;
     cx.notify();
   }
@@ -137,7 +137,7 @@ export default class ForgeModels extends View {
     return h_flex().id(`fm-loop-${row.key}`).gap(8).items_center()
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(row.key))
       .child(knob(`fm-loop-${row.key}-minus`, "−", -1))
-      .child(div().w(56).h(24).flex_none().flex().items_center().justify_center().rounded(6).border_1().text_size(12)
+      .child(div().w(68).h(24).flex_none().flex().items_center().justify_center().rounded(6).border_1().text_size(12)
         .border_color(own ? alpha(t.accent, 0.6) : t.border).bg(own ? alpha(t.accent, 0.12) : t.raised).text_color(own ? t.foreground : t.muted).child(String(row.value)))
       .child(knob(`fm-loop-${row.key}-plus`, "+", 1));
   }
@@ -145,13 +145,31 @@ export default class ForgeModels extends View {
   render(cx) {
     const t = theme();
     const changed = this.loaded ? changedRows(this.loaded, this.rows) : [];
-    const count = changed.length + changedLoops(this.loopsLoaded, this.loops).length;
+    const limitsChanged = changedLoops(this.loopsLoaded, this.loops);
+    const count = changed.length + limitsChanged.length;
     const ready = count > 0 && !this.busy;
     const button = (id, label, bg, fg, on, f) => h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(id === "fm-no" ? t.input : bg).bg(bg).text_color(fg)
       .when(on, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => f(cx)))
       .when(!on, (e) => e.opacity(0.4))
       .child(label);
+    const tabBtn = (id, label) => {
+      const active = this.tab === id;
+      return h_flex().id(`fm-tab-${id}`).h(28).px(12).items_center().rounded(6).border_1().text_size(12).cursor_pointer()
+        .border_color(active ? alpha(t.accent, 0.6) : t.border)
+        .bg(active ? alpha(t.accent, 0.14) : t.raised)
+        .text_color(active ? t.foreground : t.muted)
+        .when(active, (e) => e.font_semibold())
+        .hover((s) => s.bg(active ? alpha(t.accent, 0.18) : t.hover))
+        .on_click((_e, cx) => {
+          this.tab = id;
+          cx.notify();
+        })
+        .child(label);
+    };
     const head = (text, width) => div().w(width).flex_none().text_size(11).text_color(t.dim).child(text);
+    const subtitle = this.tab === "loops"
+      ? "The repeat, timeout, and PBT limits of each forge round. A change applies from the next check of the driver."
+      : "The model and the effort of each forge role. They hold for every run, and a change applies from the next agent.";
     return v_flex()
       .id("forge-models")
       .track_focus(this.handle)
@@ -168,22 +186,25 @@ export default class ForgeModels extends View {
       .bg(t.popover)
       .text_size(13)
       .child(h_flex().items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child("Forge models"))
+        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child("Forge settings"))
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
-      .child(div().text_color(t.muted).child("The model and the effort of each forge role. They hold for every run, and a change applies from the next agent."))
+      .child(h_flex().gap(8).items_center()
+        .child(tabBtn("models", tabLabel("Models", changed.length)))
+        .child(tabBtn("loops", tabLabel("Loop limits", limitsChanged.length))))
+      .child(div().text_color(t.muted).child(subtitle))
       .when(this.loaded === null && !this.error, (e) => e.child(div().text_color(t.dim).child("Loading…")))
-      .when(this.loaded !== null, (e) => e
+      .when(this.loaded !== null && this.tab === "models", (e) => e
         .child(h_flex().gap(8).px(6).child(head("Role", 120)).child(head("Model", 190)).child(head("Effort", 170)))
         .child(v_flex().id("fm-rows").flex_1().min_h(0).overflow_y_scrollbar().gap(4).p(6).rounded(6).bg(t.surface)
           .children(this.rows.map((row) => h_flex().id(`fm-row-${row.role}`).gap(8).items_center()
             .child(div().w(120).flex_none().truncate().text_size(12).text_color(row.role === "default" ? t.foreground : t.muted)
               .when(row.role === "default", (x) => x.font_semibold()).child(row.role))
             .child(this.cell(t, row, "model", 190))
-            .child(this.cell(t, row, "effort", 170))))))
-      .when(Boolean(this.file), (e) => e.child(div().text_size(11).text_color(t.dim).truncate().child(`File: ${this.file}`)))
-      .when(this.loops.length > 0, (e) => e
-        .child(div().flex_none().text_size(12).font_semibold().text_color(t.foreground).child("Loop limits"))
-        .child(v_flex().id("fm-loops").flex_none().gap(4).p(6).rounded(6).bg(t.surface).children(this.loops.map((row) => this.limitRow(t, row))))
+            .child(this.cell(t, row, "effort", 170)))))
+        .when(Boolean(this.file), (x) => x.child(div().text_size(11).text_color(t.dim).truncate().child(`File: ${this.file}`))))
+      .when(this.loaded !== null && this.tab === "loops", (e) => e
+        .child(v_flex().id("fm-loops").flex_1().min_h(0).overflow_y_scrollbar().gap(6).p(8).rounded(6).bg(t.surface)
+          .children(this.loops.map((row) => this.limitRow(t, row))))
         .when(Boolean(this.loopsFile), (x) => x.child(div().text_size(11).text_color(t.dim).truncate().child(`File: ${this.loopsFile}`))))
       .when(Boolean(this.error), (e) => e.child(div().p(8).rounded(6).bg(alpha(t.blocked, 0.12)).text_color(t.blocked).child(this.error)))
       .when(this.loaded === null, (e) => e.child(div().flex_1()))

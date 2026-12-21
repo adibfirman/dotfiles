@@ -79,6 +79,8 @@ export function modelText(choice) {
 /** The lowest and the highest number that forge accepts for a loop limit. */
 export const LOOP_MIN = 1;
 export const LOOP_MAX = 1000;
+export const PBT_RUNS_MAX = 10000;
+export const PBT_RUNS_STEP = 100;
 
 /** The loop rows of the dialog, in the order of loopKeys: { key, value } with the number that the loops file has. */
 export function loopRowsOf(settings) {
@@ -86,9 +88,21 @@ export function loopRowsOf(settings) {
   return (settings?.loopKeys ?? []).map((key) => ({ key, value: Number(values[key]) || 0 }));
 }
 
+/** The step size and upper bound of one loop limit key. proof.pbtMinRuns steps by 100 up to 10000. */
+export function loopBounds(key) {
+  if (key === "proof.pbtMinRuns") return { min: LOOP_MIN, max: PBT_RUNS_MAX, step: PBT_RUNS_STEP };
+  return { min: LOOP_MIN, max: LOOP_MAX, step: 1 };
+}
+
 /** The value of a loop row after a click on minus (by = -1) or plus (by = 1), inside the limits of forge. */
-export function stepLoop(value, by) {
-  return Math.max(LOOP_MIN, Math.min(LOOP_MAX, (Number(value) || 0) + by));
+export function stepLoop(value, by, key = "") {
+  const { min, max, step } = loopBounds(key);
+  return Math.max(min, Math.min(max, (Number(value) || 0) + by * step));
+}
+
+/** The label of one settings tab, with its unsaved change count when positive. */
+export function tabLabel(title, count) {
+  return count > 0 ? `${title} (${count})` : title;
 }
 
 /** The loop rows whose number differs from the loaded one. */

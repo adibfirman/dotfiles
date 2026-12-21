@@ -417,7 +417,7 @@ The limits of the loops come from one file, `loops.json` in the forge home. It h
 {
   "explore": { "factRounds": 2 },
   "audit": { "rounds": 2 },
-  "proof": { "unverifiedTries": 2, "timeLimitMinutes": 8 },
+  "proof": { "unverifiedTries": 2, "timeLimitMinutes": 8, "pbtMinRuns": 1000 },
   "plan": { "proveReturns": 1 },
   "conformance": { "repairs": 2 },
   "review": { "proveReturns": 1 },
@@ -430,12 +430,13 @@ The limits of the loops come from one file, `loops.json` in the forge home. It h
 - `audit.rounds`: how many times the audit can send the model back in one round.
 - `proof.unverifiedTries`: how many `UNVERIFIED` results a proof can have. The result that reaches the number makes the law a proof gap.
 - `proof.timeLimitMinutes`: how long one try of a proof agent can run.
+- `proof.pbtMinRuns`: minimum passing `fast-check` runs required before `UNVERIFIED` becomes a proof gap (1 to 10000, default 1000).
 - `plan.proveReturns`: how many times the plan node of a round that started at the plan can send the round back to the model and the laws. See "Follow-ups".
 - `conformance.repairs`: how many times one round can repair the code of a conformance test that the fix node for failing tests names as wrong. See "4. EXECUTE".
 - `review.proveReturns`: how many times a mismatch of the review can run the model and the laws again in one round. See "4. EXECUTE".
 - `coordinator.sendBacks`: how many times the coordinator can send one cause of a stop back in a round.
 - `parallel`: how many parallel agent nodes (proofs, fact searches, code tasks) run at once.
-- Each number is from 1 to 1000. A file with an unknown key, a number out of range, or text that is no JSON has a fault.
+- Each number is from 1 to 1000 (`proof.pbtMinRuns`: 1 to 10000). A file with an unknown key, a number out of range, or text that is no JSON has a fault.
 - The driver reads the file at each use of a number, so a change holds for a running round. The driver does not start on a file with a fault. When a fault comes while the driver runs, it keeps the numbers of the last good read.
 - `forge loops` prints each number. `forge loops set <key> <number>` changes one number and writes the file. It is refused for an agent, because the file holds for every run. `forge settings --json` gives the numbers to the dialog of herdr-app.
 - A loop with no number in this file has no limit of its own: a failed try, the fix after the tests, and the fix after the review. The coordinator decides there.

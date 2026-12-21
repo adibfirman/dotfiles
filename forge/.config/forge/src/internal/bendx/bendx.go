@@ -34,6 +34,8 @@ type Checker struct {
 	NodePath string
 	// FastCheckRoot overrides the global npm node_modules folder for tests.
 	FastCheckRoot string
+	// PBTMinRuns overrides MinPBTRuns (1000) when positive.
+	PBTMinRuns int
 }
 
 // Problem is one law that the laws step refuses. Text says why, in plain English.
@@ -202,8 +204,12 @@ func (c Checker) JudgeProof(lawsDir, slug string, atLaws Hash) Result {
 			}
 			return failed("pbt.mjs did not pass: " + pbt.Error)
 		}
-		if pbt.NumRuns < MinPBTRuns {
-			return failed(fmt.Sprintf("pbt.mjs ran only %d times, need at least %d passing runs before UNVERIFIED", pbt.NumRuns, MinPBTRuns))
+		minRuns := c.PBTMinRuns
+		if minRuns <= 0 {
+			minRuns = MinPBTRuns
+		}
+		if pbt.NumRuns < minRuns {
+			return failed(fmt.Sprintf("pbt.mjs ran only %d times, need at least %d passing runs before UNVERIFIED", pbt.NumRuns, minRuns))
 		}
 		return Result{Kind: "unverified", Detail: UnverifiedDetail, PBTRuns: pbt.NumRuns}
 	case "UNTESTABLE":

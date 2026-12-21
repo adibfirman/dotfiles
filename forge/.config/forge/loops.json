@@ -7,7 +7,8 @@
   },
   "proof": {
     "unverifiedTries": 2,
-    "timeLimitMinutes": 8
+    "timeLimitMinutes": 8,
+    "pbtMinRuns": 100
   },
   "plan": {
     "proveReturns": 1

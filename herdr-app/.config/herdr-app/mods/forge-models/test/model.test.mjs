@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MODEL_CHOICES, rowsOf, optionsOf, nextOption, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, loopRowsOf, stepLoop, changedLoops, loopArgs } from "../model.js";
+import { MODEL_CHOICES, rowsOf, optionsOf, nextOption, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, PBT_RUNS_MAX, loopRowsOf, stepLoop, tabLabel, changedLoops, loopArgs } from "../model.js";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const settings = () => ({
@@ -94,11 +94,20 @@ test("loopRowsOf: one row for each key of loopKeys, in that order, with the numb
   assert.deepEqual(loopRowsOf(null), []);
 });
 
-test("stepLoop: one up or one down, and never outside the limits of forge", () => {
+test("stepLoop: one up or one down, and proof.pbtMinRuns steps by 100 up to 10000", () => {
   assert.equal(stepLoop(2, 1), 3);
   assert.equal(stepLoop(2, -1), 1);
   assert.equal(stepLoop(LOOP_MIN, -1), LOOP_MIN);
   assert.equal(stepLoop(LOOP_MAX, 1), LOOP_MAX);
+  assert.equal(stepLoop(1000, 1, "proof.pbtMinRuns"), 1100);
+  assert.equal(stepLoop(1000, -1, "proof.pbtMinRuns"), 900);
+  assert.equal(stepLoop(50, -1, "proof.pbtMinRuns"), LOOP_MIN);
+  assert.equal(stepLoop(PBT_RUNS_MAX, 1, "proof.pbtMinRuns"), PBT_RUNS_MAX);
+});
+
+test("tabLabel: shows unsaved change count only when positive", () => {
+  assert.equal(tabLabel("Models", 0), "Models");
+  assert.equal(tabLabel("Loop limits", 2), "Loop limits (2)");
 });
 
 test("changedLoops and loopArgs: only a row with a new number is written, as forge loops set", () => {

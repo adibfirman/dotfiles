@@ -50,6 +50,8 @@ type ProofLoops struct {
 	UnverifiedTries int `json:"unverifiedTries"`
 	// TimeLimitMinutes is how long one try of a proof agent can run.
 	TimeLimitMinutes int `json:"timeLimitMinutes"`
+	// PBTMinRuns is the minimum number of passing fast-check runs required before UNVERIFIED becomes a proof gap.
+	PBTMinRuns int `json:"pbtMinRuns"`
 }
 
 // PlanLoops holds the limits of the plan node.
@@ -79,23 +81,29 @@ type CoordinatorLoops struct {
 	SendBacks int `json:"sendBacks"`
 }
 
-// loopKey is one number of the loops file: its name for `forge loops set`, and its place in the file.
+// maxPBTRuns is the highest value allowed for proof.pbtMinRuns.
+const maxPBTRuns = 10000
+
+// loopKey is one number of the loops file: its name for `forge loops set`, its upper bound (0 uses maxLoopValue),
+// and its place in the file.
 type loopKey struct {
 	name string
+	max  int
 	at   func(*LoopsFile) *int
 }
 
 // loopKeys lists the numbers of the loops file, in the order to show them.
 var loopKeys = []loopKey{
-	{"explore.factRounds", func(f *LoopsFile) *int { return &f.Explore.FactRounds }},
-	{"audit.rounds", func(f *LoopsFile) *int { return &f.Audit.Rounds }},
-	{"proof.unverifiedTries", func(f *LoopsFile) *int { return &f.Proof.UnverifiedTries }},
-	{"proof.timeLimitMinutes", func(f *LoopsFile) *int { return &f.Proof.TimeLimitMinutes }},
-	{"plan.proveReturns", func(f *LoopsFile) *int { return &f.Plan.ProveReturns }},
-	{"conformance.repairs", func(f *LoopsFile) *int { return &f.Conformance.Repairs }},
-	{"review.proveReturns", func(f *LoopsFile) *int { return &f.Review.ProveReturns }},
-	{"coordinator.sendBacks", func(f *LoopsFile) *int { return &f.Coordinator.SendBacks }},
-	{"parallel", func(f *LoopsFile) *int { return &f.Parallel }},
+	{"explore.factRounds", 0, func(f *LoopsFile) *int { return &f.Explore.FactRounds }},
+	{"audit.rounds", 0, func(f *LoopsFile) *int { return &f.Audit.Rounds }},
+	{"proof.unverifiedTries", 0, func(f *LoopsFile) *int { return &f.Proof.UnverifiedTries }},
+	{"proof.timeLimitMinutes", 0, func(f *LoopsFile) *int { return &f.Proof.TimeLimitMinutes }},
+	{"proof.pbtMinRuns", maxPBTRuns, func(f *LoopsFile) *int { return &f.Proof.PBTMinRuns }},
+	{"plan.proveReturns", 0, func(f *LoopsFile) *int { return &f.Plan.ProveReturns }},
+	{"conformance.repairs", 0, func(f *LoopsFile) *int { return &f.Conformance.Repairs }},
+	{"review.proveReturns", 0, func(f *LoopsFile) *int { return &f.Review.ProveReturns }},
+	{"coordinator.sendBacks", 0, func(f *LoopsFile) *int { return &f.Coordinator.SendBacks }},
+	{"parallel", 0, func(f *LoopsFile) *int { return &f.Parallel }},
 }
 
 // DefaultLoops returns the limits that hold when the loops file is missing, or when it does not name a number.
@@ -103,7 +111,7 @@ func DefaultLoops() LoopsFile {
 	return LoopsFile{
 		Explore:     ExploreLoops{FactRounds: 2},
 		Audit:       AuditLoops{Rounds: 2},
-		Proof:       ProofLoops{UnverifiedTries: 2, TimeLimitMinutes: 8},
+		Proof:       ProofLoops{UnverifiedTries: 2, TimeLimitMinutes: 8, PBTMinRuns: 1000},
 		Plan:        PlanLoops{ProveReturns: 1},
 		Conformance: ConformanceLoops{Repairs: 2},
 		Review:      ReviewLoops{ProveReturns: 1},
@@ -154,8 +162,12 @@ func ReadLoops(home string) (LoopsFile, error) {
 // check reports the first number of a loops file that is out of range.
 func (f LoopsFile) check() error {
 	for _, k := range loopKeys {
-		if v := *k.at(&f); v < 1 || v > maxLoopValue {
-			return fmt.Errorf("%s is %d, and it must be from 1 to %d", k.name, v, maxLoopValue)
+		limit := maxLoopValue
+		if k.max > 0 {
+			limit = k.max
+		}
+		if v := *k.at(&f); v < 1 || v > limit {
+			return fmt.Errorf("%s is %d, and it must be from 1 to %d", k.name, v, limit)
 		}
 	}
 	return nil
