@@ -2,7 +2,6 @@ package drive
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -30,7 +29,8 @@ func lawNotePath(run store.Run, slug string) string {
 }
 
 // lawStates returns the state of each law for the approval: "approved" when approved.json has the hashes that the
-// model and the law file have now, "changed" when it has other hashes, and "new" when it has none.
+// model and the law file have now, "changed" when its LAWS.bend hash differs, "model-changed" when only
+// MODEL.bend changed, and "new" when approved.json has no entry.
 func lawStates(run store.Run, slugs []string) (map[string]string, error) {
 	approved, err := store.LoadApproved(run)
 	if err != nil {
@@ -46,8 +46,10 @@ func lawStates(run store.Run, slugs []string) (map[string]string, error) {
 		switch {
 		case !ok:
 			states[slug] = "new"
-		case a.Model != h.Model || a.Laws != h.Laws:
+		case a.Laws != h.Laws:
 			states[slug] = "changed"
+		case a.Model != h.Model:
+			states[slug] = "model-changed"
 		default:
 			states[slug] = "approved"
 		}
@@ -71,7 +73,7 @@ func lawNoteProblems(run store.Run, slugs []string) ([]string, error) {
 	return problems, nil
 }
 
-// writeProposal writes laws/proposal.md from the laws, their notes, their Bend text, the map of the model, and the open findings of the audit.
+// writeProposal writes laws/proposal.md from the laws, their notes, the map of the model, and the open findings of the audit.
 func writeProposal(run store.Run, laws []judge.Law, tests []judge.TestLine, states map[string]string) error {
 	var list []judge.ProposalLaw
 	for _, l := range laws {
@@ -80,11 +82,7 @@ func writeProposal(run store.Run, laws []judge.Law, tests []judge.TestLine, stat
 			return err
 		}
 		parsed, _ := judge.ParseLawNote(note)
-		text, err := os.ReadFile(filepath.Join(run.LawDir(l.Slug), "LAWS.bend"))
-		if err != nil {
-			return err
-		}
-		list = append(list, judge.ProposalLaw{Law: l, Note: parsed, Text: string(text), State: states[l.Slug]})
+		list = append(list, judge.ProposalLaw{Law: l, Note: parsed, State: states[l.Slug]})
 	}
 	mapText, err := readOptional(modelMapPath(run))
 	if err != nil {

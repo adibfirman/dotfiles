@@ -85,7 +85,11 @@ Before you answer a question about the run, read these files:
 ## Approve the laws
 
 - A round stops after the laws node when a law is new or changed. `forge status` then says that the laws wait for the approval.
-- Read `laws/proposal.md` in the run folder. Show each proposed law to the user: its title, its state, its intent, why it matters, and its Bend text. Show the list "Rules about logic that have no law", and the parts that the model leaves out.
+- Read `laws/proposal.md` in the run folder. Keep the message compact:
+  - For each `new` or `changed` law, show only its title, its state (with class and rule ids), and a 1-2 sentence user story written from its `Intent` and `Why it matters`. Do not paste Bend code or repeat separate `Intent:` and `Why:` bullets unless the user asks.
+  - For laws whose file did not change (`model-changed`) or laws already approved, show a compact count or 1-line summary.
+  - Show the list "Rules about logic that have no law", the parts that the model leaves out, and any open audit findings.
+- Read `laws/<slug>/LAWS.bend` on demand when the user asks to see a law's Bend code, or when the user asks what you think.
 - When the user asks what you think, name each weak point: a law that is weaker than its rule, a rule about logic that has no law, and a state of the code that the model left out.
 - When the user approves, run `forge approve --run <run dir>`. Run it only after the user says yes to these laws.
 - When the user asks for a change, run `forge resume --run <run dir> --note "<what must change>"`. Write the note as plain statements, with the slug of each law that it names. The model node and the laws node run again, and the laws are proposed again.

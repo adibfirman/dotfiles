@@ -26,28 +26,30 @@ func TestParseLawNote(t *testing.T) {
 	}
 }
 
-// TestProposal checks the parts of the proposal: the count of the laws that wait, each law with its state, its
-// note, and its Bend text with no import line, the logic rules with no law, and the parts of the model that are
-// left out or come from a rule.
+// TestProposal checks the parts of the proposal: the count of the laws that wait, full entries (without Bend
+// code) for new and changed laws, compact 1-line lists for model-changed and already-approved laws, the logic
+// rules with no law, and the parts of the model that are left out or come from a rule.
 func TestProposal(t *testing.T) {
 	laws := []ProposalLaw{
 		{
 			Law:   Law{Slug: "cancel-idempotent", Title: "A second cancel changes nothing", Rules: []string{"R2", "R3"}, Class: "RACE"},
 			Note:  LawNote{Intent: "Cancel can run many times with the same result.", Why: "A retry must not change the order again."},
-			Text:  "import Base\nimport ../MODEL.bend as M\n\n# Law: a second cancel changes nothing.\nlaw cancel_idempotent:\n  for s: M.Status\n  {M.cancel(M.cancel(s)) == M.cancel(s) : M.Status}\n",
 			State: "new",
 		},
 		{
 			Law:   Law{Slug: "tenant-isolation", Title: "A tenant never reads another tenant's data", Rules: []string{"R5"}, Sec: true},
 			Note:  LawNote{Intent: "One tenant, one data set.", Why: "A leak is a breach."},
-			Text:  "import Base\n\nlaw tenant_isolation:\n  {1n == 1n : Nat}\n",
 			State: "approved",
 		},
 		{
 			Law:   Law{Slug: "cancel-stays", Title: "A cancelled order stays cancelled", Rules: []string{"R4"}},
 			Note:  LawNote{Intent: "A confirm cannot bring a cancelled order back.", Why: "A late event must not open the order again."},
-			Text:  "import Base\nimport ../MODEL.bend as M\n\nlaw cancel_stays:\n  for s: M.Status\n  {M.confirm(M.cancel(s)) == M.cancel(s) : M.Status}\n",
 			State: "changed",
+		},
+		{
+			Law:   Law{Slug: "quota-cap", Title: "Quota never goes negative", Rules: []string{"R6"}, Class: "STATE"},
+			Note:  LawNote{Intent: "Balance stays non-negative.", Why: "Negative quota lets a user overspend."},
+			State: "model-changed",
 		},
 	}
 	tests := []TestLine{
@@ -57,17 +59,18 @@ func TestProposal(t *testing.T) {
 	mm, _ := ParseModelMap(goodMap)
 	text := Proposal(laws, tests, mm)
 	for _, want := range []string{
-		"# Proposed laws: 2 of 3 wait for your approval",
-		"## 3. A cancelled order stays cancelled",
-		"- State: changed since your last approval\n",
+		"# Proposed laws: 3 of 4 wait for your approval",
 		"## 1. A second cancel changes nothing",
 		"- Slug: `cancel-idempotent`. Rules: R2, R3. Class: RACE.\n",
 		"- State: new\n",
 		"- Intent: Cancel can run many times with the same result.\n",
 		"- Why it matters: A retry must not change the order again.\n",
-		"```\n# Law: a second cancel changes nothing.\nlaw cancel_idempotent:\n  for s: M.Status\n  {M.cancel(M.cancel(s)) == M.cancel(s) : M.Status}\n```",
-		"- Slug: `tenant-isolation`. Rules: R5. Access law (SEC).\n",
-		"- State: approved before, and not changed\n",
+		"- File: `laws/cancel-idempotent/LAWS.bend`\n",
+		"## 2. A cancelled order stays cancelled",
+		"- State: changed since your last approval\n",
+		"- File: `laws/cancel-stays/LAWS.bend`\n",
+		"## Laws whose file did not change (model changed): 1\n\n- `quota-cap` (STATE, R6) — Quota never goes negative\n",
+		"## Already approved (unchanged): 1\n\n- `tenant-isolation` (SEC, R5) — A tenant never reads another tenant's data\n",
 		"## Rules about logic that have no law\n\n- R9 | payment_canceled carries the order ref no (not in the model: the payment intent cache)\n",
 		"- The model has 3 defs and 1 states.",
 		"  - Status.Archived | src/types.ts:15 | no rule of the spec touches it\n",
@@ -78,8 +81,10 @@ func TestProposal(t *testing.T) {
 			t.Fatalf("the proposal lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "import ") {
-		t.Fatalf("the proposal shows an import line:\n%s", text)
+	for _, forbid := range []string{"```", "One tenant, one data set.", "Balance stays non-negative."} {
+		if strings.Contains(text, forbid) {
+			t.Fatalf("the proposal must not contain %q:\n%s", forbid, text)
+		}
 	}
 	if strings.Contains(text, "- R7 |") {
 		t.Fatalf("the proposal lists a screen text rule as a logic rule with no law:\n%s", text)

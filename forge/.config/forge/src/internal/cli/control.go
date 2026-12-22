@@ -465,7 +465,7 @@ func waitMessage(run store.Run, r store.Round) string {
 	case drive.WaitsForAnswers(r):
 		return "The explore step of this run has choice questions for me. Read " + run.AsksPath() + " and show me the facts and each question with its options and the recommendation. Then ask me for my answers."
 	case drive.WaitsForApproval(r):
-		return "The laws of this run wait for my approval. Read " + drive.ProposalPath(run) + " and show me each proposed law with its intent, its reason, and its Bend text. Then ask me: approve, or what must change."
+		return "The laws of this run wait for my approval. Read " + drive.ProposalPath(run) + " and show each new or changed law as its title, state (with class and rules), and a 1-2 sentence user story from its intent and reason — do not paste Bend code unless I ask. Summarize any model-changed or already-approved laws concisely. Then ask me: approve, or what must change."
 	case drive.WaitsForProofCases(r):
 		return "The proofs of this run found a problem with a law. Read " + drive.CasesPath(run) + " and show me each case with its use case. Then ask me for my choice for each case."
 	case drive.WaitsForDecisions(r):

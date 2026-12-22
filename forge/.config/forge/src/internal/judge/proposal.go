@@ -34,28 +34,37 @@ func ParseLawNote(text string) (LawNote, []string) {
 	return note, problems
 }
 
-// ProposalLaw is one law of the proposal. Text is the text of its LAWS.bend. State is "new", "changed", or "approved".
+// ProposalLaw is one law of the proposal. State is "new", "changed", "model-changed", or "approved".
 type ProposalLaw struct {
 	Law   Law
 	Note  LawNote
-	Text  string
 	State string
 }
 
-// Proposal writes the text that the user reads before the approval of the laws: each law with its intent, its
-// reason, and its exact Bend text, then the rules about logic that have no law, then the parts that the model
-// leaves out or takes from a rule and not from the code.
+// Proposal writes the text that the user reads before the approval of the laws: each new or changed law with its
+// intent, its reason, and its file path (no inline Bend code), compact 1-line lists for laws whose file did not
+// change, then the rules about logic that have no law, then the parts that the model leaves out or takes from a
+// rule and not from the code.
 func Proposal(laws []ProposalLaw, tests []TestLine, mm ModelMap) string {
 	var b strings.Builder
+	var detailed, modelChanged, approved []ProposalLaw
 	pending := 0
 	for _, l := range laws {
 		if l.State != "approved" {
 			pending++
 		}
+		switch l.State {
+		case "model-changed":
+			modelChanged = append(modelChanged, l)
+		case "approved":
+			approved = append(approved, l)
+		default:
+			detailed = append(detailed, l)
+		}
 	}
 	fmt.Fprintf(&b, "# Proposed laws: %d of %d wait for your approval\n\n", pending, len(laws))
 	b.WriteString("Say \"approve\" in the chat of the run, or say what must change. Nothing is proved before you approve.\n")
-	for i, l := range laws {
+	for i, l := range detailed {
 		fmt.Fprintf(&b, "\n## %d. %s\n\n", i+1, l.Law.Title)
 		fmt.Fprintf(&b, "- Slug: `%s`. Rules: %s.", l.Law.Slug, strings.Join(l.Law.Rules, ", "))
 		switch {
@@ -68,7 +77,19 @@ func Proposal(laws []ProposalLaw, tests []TestLine, mm ModelMap) string {
 		fmt.Fprintf(&b, "- State: %s\n", proposalState(l.State))
 		fmt.Fprintf(&b, "- Intent: %s\n", l.Note.Intent)
 		fmt.Fprintf(&b, "- Why it matters: %s\n", l.Note.Why)
-		fmt.Fprintf(&b, "\n```\n%s\n```\n", lawBody(l.Text))
+		fmt.Fprintf(&b, "- File: `laws/%s/LAWS.bend`\n", l.Law.Slug)
+	}
+	if len(modelChanged) > 0 {
+		fmt.Fprintf(&b, "\n## Laws whose file did not change (model changed): %d\n\n", len(modelChanged))
+		for _, l := range modelChanged {
+			writeCompactLawLine(&b, l.Law)
+		}
+	}
+	if len(approved) > 0 {
+		fmt.Fprintf(&b, "\n## Already approved (unchanged): %d\n\n", len(approved))
+		for _, l := range approved {
+			writeCompactLawLine(&b, l.Law)
+		}
 	}
 	b.WriteString("\n## Rules about logic that have no law\n\n")
 	missing := 0
@@ -111,28 +132,31 @@ func AuditSection(findings []string) string {
 	return b.String()
 }
 
-// proposalState returns the words for the state of a law in the proposal.
+// proposalState returns the words for the state of a new or changed law in the proposal.
 func proposalState(state string) string {
-	switch state {
-	case "approved":
-		return "approved before, and not changed"
-	case "changed":
+	if state == "changed" {
 		return "changed since your last approval"
 	}
 	return "new"
 }
 
-// lawBody returns the text of a LAWS.bend file without its import lines, and without empty lines at its start
-// and its end.
-func lawBody(text string) string {
-	var out []string
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "import ") {
-			continue
-		}
-		out = append(out, line)
+// writeCompactLawLine writes one compact bullet line for a law whose own file did not change.
+func writeCompactLawLine(b *strings.Builder, l Law) {
+	var parts []string
+	switch {
+	case l.Sec || l.Class == "SEC":
+		parts = append(parts, "SEC")
+	case l.Class != "":
+		parts = append(parts, l.Class)
 	}
-	return strings.Trim(strings.Join(out, "\n"), "\n")
+	if len(l.Rules) > 0 {
+		parts = append(parts, strings.Join(l.Rules, ", "))
+	}
+	if len(parts) > 0 {
+		fmt.Fprintf(b, "- `%s` (%s) — %s\n", l.Slug, strings.Join(parts, ", "), l.Title)
+		return
+	}
+	fmt.Fprintf(b, "- `%s` — %s\n", l.Slug, l.Title)
 }
 
 // writeMapLines writes map lines as a nested list, or "none". With reason, each line ends with its reason.

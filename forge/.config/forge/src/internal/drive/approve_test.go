@@ -22,7 +22,7 @@ func toApprovalStop(t *testing.T, e *env) {
 }
 
 // TestLawsNodeStopsTheRoundForTheApproval checks that a new law stops the round after the laws node, that the
-// program writes the proposal with the note and the Bend text of the law, and that no proof starts.
+// program writes the proposal with the note and the path of LAWS.bend (without inline Bend code), and that no proof starts.
 func TestLawsNodeStopsTheRoundForTheApproval(t *testing.T) {
 	e := newEnv(t, "auto")
 	toApprovalStop(t, e)
@@ -34,10 +34,13 @@ func TestLawsNodeStopsTheRoundForTheApproval(t *testing.T) {
 		t.Fatalf("a proof node exists before the approval")
 	}
 	proposal := readFile(t, ProposalPath(e.run))
-	for _, want := range []string{"# Proposed laws: 1 of 1 wait for your approval", "Draft file keeps its row", "- State: new", "- Intent: the draft file keeps its row.", "M.draft_keeps"} {
+	for _, want := range []string{"# Proposed laws: 1 of 1 wait for your approval", "Draft file keeps its row", "- State: new", "- Intent: the draft file keeps its row.", "- File: `laws/draft-keeps-row/LAWS.bend`"} {
 		if !strings.Contains(proposal, want) {
 			t.Fatalf("the proposal lacks %q:\n%s", want, proposal)
 		}
+	}
+	if strings.Contains(proposal, "M.draft_keeps") || strings.Contains(proposal, "```") {
+		t.Fatalf("the proposal must not embed Bend code:\n%s", proposal)
 	}
 }
 
@@ -219,5 +222,42 @@ func TestANoteIsGoneWhenTheLawsNeedNoNewApproval(t *testing.T) {
 	}
 	if r.Note != "" {
 		t.Fatalf("the round still has the note %q after the laws needed no new approval", r.Note)
+	}
+}
+
+// TestModelOnlyChangeUsesModelChangedSection checks that changing only MODEL.bend without editing LAWS.bend
+// still waits for approval, and lists the law under the compact model-changed section rather than as a changed law file.
+func TestModelOnlyChangeUsesModelChangedSection(t *testing.T) {
+	e := newEnv(t, "auto")
+	toApprovalStop(t, e)
+	if _, err := Approve(e.run); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	if err := Stop(e.run, e.d, "the user stopped the round"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResumeWithNote(e.run, "update the model only"); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	e.modelDoneWith("# updated model\n"+testModel, testModelMap)
+	e.out("laws", "STATUS: done\n")
+	e.tick()
+	if r := e.latest(); !WaitsForApproval(r) {
+		t.Fatalf("round = %s %q, want a stop for the approval after MODEL.bend changed", r.Status, r.StopReason)
+	}
+	proposal := readFile(t, ProposalPath(e.run))
+	for _, want := range []string{
+		"# Proposed laws: 1 of 1 wait for your approval",
+		"## Laws whose file did not change (model changed): 1",
+		"- `draft-keeps-row` (STATE, R1) — Draft file keeps its row",
+	} {
+		if !strings.Contains(proposal, want) {
+			t.Fatalf("the proposal lacks %q:\n%s", want, proposal)
+		}
+	}
+	if strings.Contains(proposal, "- State: changed since your last approval") {
+		t.Fatalf("a model-only change must not render as a changed law file:\n%s", proposal)
 	}
 }
