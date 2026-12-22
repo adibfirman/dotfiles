@@ -48,9 +48,8 @@ if [ -z "$USED" ]; then
     [ -z "$USED" ] && USED=0
   fi
 fi
-CPCT=$(printf '%s' "$CW" | jq -r '.used_percentage // empty')
-CPCT=${CPCT%.*}
-[ -z "$CPCT" ] && CPCT=$(( USED * 100 / WINDOW ))
+# Not used_percentage: since v2.1.336 it is relative to the auto-compact window.
+CPCT=$(( (USED * 100 + WINDOW / 2) / WINDOW ))
 sep
 printf '%sctx[%s%%] %s%s %s%s/%s%s' "$(ucol "$CPCT")" "$CPCT" "$(bar "$CPCT" 10)" "$RST" "$DIM" "$(hk "$USED")" "$(hk "$WINDOW")" "$RST"
 
@@ -73,7 +72,9 @@ elif [ -n "$TTL" ] && [ "$TTL" != "1h" ]; then
   printf '%sidle ttl %s%s' "$DIM" "$TTL" "$RST"
 else
   IPCT=$(( USED * 100 / TH ))
-  printf '%sidle[%s%%] %s%s %s%s/%s%s' "$(ucol "$IPCT")" "$IPCT" "$(bar "$IPCT" 10)" "$RST" "$DIM" "$(hk "$USED")" "$(hk "$TH")" "$RST"
+  ILBL="$IPCT%"; ICOL=$(ucol "$IPCT")
+  [ "$USED" -ge "$TH" ] && { ILBL=ready; ICOL=$'\033[38;5;220m'; }
+  printf '%sidle[%s] %s%s %s%s/%s%s' "$ICOL" "$ILBL" "$(bar "$IPCT" 10)" "$RST" "$DIM" "$(hk "$USED")" "$(hk "$TH")" "$RST"
   [ "$TTL" = "1h" ] && [ "$USED" -ge "$TH" ] && IDLE_MET=1
 fi
 
