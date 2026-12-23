@@ -18,6 +18,9 @@ import { fetchPrDetail, fetchPrPatches, fetchRunPr } from "./github.js";
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
 
 const REFRESH_MS = 120_000;
+const STANDALONE_TTL_MS = 300_000;
+const STANDALONE_CACHE_MAX = 50;
+const STANDALONE_PATCHES = new Map();
 // Git reads write nothing under .git (no index lock, no fsmonitor cookie). A copy of READ in omarchy-changes/main.js.
 const GIT_READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 // The Local section shows at most this many files: the same limit as the GitHub files.
@@ -44,7 +47,8 @@ export default class Prs extends View {
   init(props0, cx) {
     const given0 = props0 ?? given() ?? {};
     this.run = given0.run ?? null;
-    Object.assign(this, { items: [], local: new Map(), error: null, loading: false, pending: 0, at: null, open: null, sub: "overview",
+    this.standalone = given0.pr ?? null;
+    Object.assign(this, { items: [], local: new Map(), error: null, loading: false, pending: 0, at: null, open: this.standalone ? `${this.standalone.repo}#${this.standalone.number}` : null, sub: "overview",
       details: new Map(), detailLoading: null, detailError: null, busy: null, config: {},
       // The checks list (closed at first), and the opened folds of the activity list (resolved threads, older commits).
       checksOpen: false, unfolded: new Set(),
@@ -57,22 +61,35 @@ export default class Prs extends View {
       localDiff: null, localLoading: null, localError: null });
     this.form = TextareaState.new({ placeholder: "The URL of a pull request that exists already (one per line)", rows: 1 });
     this.form.set_auto_grow(1, 6);
-    const v = restoreView(shared("prs.cache"), this.run, given0.reset === true);
+    const v = this.run ? restoreView(shared("prs.cache"), this.run, given0.reset === true) : null;
     if (v) {
       Object.assign(this, { items: v.items, local: new Map(v.local), at: v.at, open: v.open,
         sub: v.sub, details: new Map(v.details) });
       // A reset opens the list: the cache holds open: null at once.
       if (given0.reset === true) this.saveCache();
     }
+    let standaloneFresh = false;
+    if (this.standalone) {
+      const key = `${this.standalone.repo}#${this.standalone.number}`;
+      const cached = shared("prs.standaloneCache")?.[key];
+      if (cached?.items?.length) {
+        this.items = cached.items;
+        this.at = cached.at ?? null;
+        if (cached.detail) this.details.set(key, cached.detail);
+        standaloneFresh = Boolean(cached.detail) && typeof cached.fetchedAt === "number" && Date.now() - cached.fetchedAt < STANDALONE_TTL_MS;
+      }
+    }
     // A new copy runs no action yet: a lock left by a closed copy goes.
     if (this.run && shared("prs.busy")?.run === this.run) setShared("prs.busy", null);
-    if (!this.run) return;
-    cx.timer.every(REFRESH_MS, (cx) => this.refresh(cx));
-    cx.timer.every(BUSY_BEAT_MS, () => this.beat());
-    // A clean up in the remove-run dialog writes shared "prs.cleaned" ({ run, at }): the list loads again.
-    this.cleanedAt = shared("prs.cleaned")?.at ?? null;
-    cx.timer.every(1000, (cx) => this.afterClean(cx));
-    this.refresh(cx);
+    if (!this.run && !this.standalone) return;
+    if (this.run) {
+      cx.timer.every(REFRESH_MS, (cx) => this.refresh(cx));
+      cx.timer.every(BUSY_BEAT_MS, () => this.beat());
+      // A clean up in the remove-run dialog writes shared "prs.cleaned" ({ run, at }): the list loads again.
+      this.cleanedAt = shared("prs.cleaned")?.at ?? null;
+      cx.timer.every(1000, (cx) => this.afterClean(cx));
+    }
+    if (!standaloneFresh) this.refresh(cx);
   }
 
   // The window goes (a tab switch reopens it). No save here: every change already saved the cache, and a late
@@ -83,6 +100,23 @@ export default class Prs extends View {
 
   // shared "prs.cache": this run's list, details, open row, and sub-tab (one run only). Written only when it changed.
   saveCache() {
+    if (this.standalone) {
+      const key = `${this.standalone.repo}#${this.standalone.number}`;
+      if (!this.items.length) return;
+      const entry = { items: this.items, detail: this.details.get(key) ?? null, at: this.at, fetchedAt: Date.now() };
+      const sig = JSON.stringify({ items: entry.items, detail: entry.detail, at: entry.at });
+      if (sig === this.cacheKey) return;
+      this.cacheKey = sig;
+      const prev = shared("prs.standaloneCache") ?? {};
+      const next = { ...prev, [key]: entry };
+      const keys = Object.keys(next);
+      if (keys.length > STANDALONE_CACHE_MAX) {
+        keys.sort((a, b) => (next[a]?.fetchedAt ?? 0) - (next[b]?.fetchedAt ?? 0));
+        for (const oldKey of keys.slice(0, keys.length - STANDALONE_CACHE_MAX)) delete next[oldKey];
+      }
+      setShared("prs.standaloneCache", next);
+      return;
+    }
     if (!this.run) return;
     const c = { run: this.run, at: this.at, items: this.items, local: [...this.local], open: this.open, sub: this.sub, details: [...this.details] };
     const key = JSON.stringify(c);
@@ -94,7 +128,7 @@ export default class Prs extends View {
   // ---------------------------------------------------------------- data
 
   refresh(cx) {
-    if (this.loading || !this.run) return;
+    if (this.loading || (!this.run && !this.standalone)) return;
     this.loading = true;
     // A refresh tries the diffs and the local files again after a failed load.
     this.patchError = null;
@@ -166,6 +200,9 @@ export default class Prs extends View {
   // This run's rows. A workspace run gives one row per repo in it; a repo run (or a workspace run with no repo yet)
   // one row.
   async runRows() {
+    if (this.standalone) {
+      return [{ dir: `${this.standalone.repo}#${this.standalone.number}`, repo: this.standalone.repo, prNumber: this.standalone.number, title: this.standalone.title || `${this.standalone.repo}#${this.standalone.number}` }];
+    }
     const r = await exec(forgeBin(), ["runs", "--json"], { timeout: 30_000 });
     if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "forge runs failed");
     const fr = JSON.parse(r.stdout).find((x) => x.dir === this.run);
@@ -240,6 +277,11 @@ export default class Prs extends View {
   loadPatches(cx, key) {
     const pr = this.items.find((i) => i.key === key)?.pr;
     if (!pr || this.patchLoading === key) return;
+    const patchCacheKey = `${key}@${pr.headOid ?? ""}`;
+    if (this.standalone && STANDALONE_PATCHES.has(patchCacheKey)) {
+      setShared("prs.patches", { key, headOid: pr.headOid ?? null, files: STANDALONE_PATCHES.get(patchCacheKey) });
+      return;
+    }
     const have = shared("prs.patches");
     if (have?.key === key && have.headOid === (pr.headOid ?? null)) return;
     this.patchLoading = key;
@@ -247,6 +289,10 @@ export default class Prs extends View {
     cx.spawn(async (cx) => {
       try {
         const files = await twice(() => fetchPrPatches(pr));
+        if (this.standalone) {
+          STANDALONE_PATCHES.set(patchCacheKey, files);
+          if (STANDALONE_PATCHES.size > 20) STANDALONE_PATCHES.delete(STANDALONE_PATCHES.keys().next().value);
+        }
         // A load that ends after another row opened writes nothing: it would replace that row's diffs.
         if (this.open === key) setShared("prs.patches", { key, headOid: pr.headOid ?? null, files });
         if (this.patchError?.key === key) this.patchError = null;
@@ -318,6 +364,7 @@ export default class Prs extends View {
 
   // What this copy sees, for debugging without a screenshot.
   async writeState() {
+    if (!this.run) return;
     await fs.mkdir(`${appHome()}/data/prs`, { recursive: true }).catch(() => {});
     await fs.writeFile(`${appHome()}/data/prs/last-state.json`, JSON.stringify({
       at: new Date().toISOString(), run: this.run, error: this.error,
@@ -444,10 +491,18 @@ export default class Prs extends View {
   render(cx) {
     const t = theme();
     const item = this.open && this.items.find((i) => i.key === this.open);
+    const body = item
+      ? this.detail(t, item)
+      : this.standalone
+        ? v_flex().size_full().min_h(0).p(16).gap(10)
+            .child(div().text_size(15).font_semibold().child(this.standalone.title || `${this.standalone.repo} #${this.standalone.number}`))
+            .when(Boolean(this.error), (e) => e.child(div().text_size(12).text_color(t.blocked).child(this.error)))
+            .when(!this.error, (e) => e.child(shimmer(t, 280, 12)).child(shimmer(t, null, 48)).child(shimmer(t, 220, 12)))
+        : this.list(t);
     return v_flex().id("prs").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).overflow_hidden()
       // In a run window, a press that reaches the window drags it: stop presses here, so the window stays where it is.
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(item ? this.detail(t, item) : this.list(t));
+      .child(body);
   }
 
   color(t, kind) {
@@ -568,7 +623,7 @@ export default class Prs extends View {
   detail(t, item) {
     const { pr, fr } = item, l = this.local.get(item.key);
     const d = this.details.get(item.key) ?? null;
-    const ticket = pr?.ticket ?? (fr && !fr.ticket.startsWith("local-") ? fr.ticket : null);
+    const ticket = pr?.ticket ?? (fr?.ticket && !fr.ticket.startsWith("local-") ? fr.ticket : null);
     const ticketUrl = ticket && this.config.ticketUrl ? this.config.ticketUrl.replace("{key}", ticket) : null;
     const onBase = Boolean(l?.branch) && l.branch === l.base;
     const icon = pr ? stateIcon(pr) : null;
@@ -607,23 +662,24 @@ export default class Prs extends View {
       // a failing call hides the worktree target
     }
     const target = goTarget(shared("forge.runs"), spaceList, this.run, worktreeList(l, fr, pr?.repo ?? fr?.repo ?? null), pr?.repo ?? null, pr?.head ?? null, paneList, pr ? null : (fr?.worktree ? { path: fr.worktree, branch: fr.branch ?? null } : null));
+    const refreshBtn = h_flex().id("prs-detail-refresh").gap(4).items_center().text_size(12).text_color(t.muted)
+      .tooltip(this.loading ? "Loading…" : this.at ? `Updated ${ago(this.at)}` : "Refresh")
+      .when(!this.loading, (x) => x.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refresh(cx)))
+      .child("Refresh").child(ico(this.loading ? "spinner" : "refresh-cw", 12).when(this.loading, (e) => e.spin(900)));
     return v_flex().size_full().min_h(0)
-      .child(h_flex().h(40).flex_none().px(12).items_center().justify_between().border_b(1).border_color(t.border)
+      .when(!this.standalone, (el) => el.child(h_flex().h(40).flex_none().px(12).items_center().justify_between().border_b(1).border_color(t.border)
         .child(h_flex().id("prs-back").gap(2).items_center().text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.open = null; this.saveCache(); cx.notify(); }).child(ico("chevron-left", 13)).child("List"))
         .child(h_flex().gap(12).items_center()
           .when(Boolean(target), (e) => e.child(h_flex().id("prs-space").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().tooltip(target.tooltip).on_click(() => this.goTo(target)).child("Space").child(ico("layers", 12))))
           .when(Boolean(pr), (e) => e.child(h_flex().id("prs-gh").gap(4).items_center().text_size(12).text_color(t.muted).cursor_pointer().on_click(() => this.openUrl(pr.url)).child("GitHub").child(ico("external-link", 12))))
-          // The same refresh as the list header: the rows, then this pull request. A click while it loads does nothing.
-          .child(h_flex().id("prs-detail-refresh").gap(4).items_center().text_size(12).text_color(t.muted)
-            .tooltip(this.loading ? "Loading…" : this.at ? `Updated ${ago(this.at)}` : "Refresh")
-            .when(!this.loading, (x) => x.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refresh(cx)))
-            .child("Refresh").child(ico(this.loading ? "spinner" : "refresh-cw", 12).when(this.loading, (e) => e.spin(900))))))
+          .child(refreshBtn))))
       .child(head)
-      .when(Boolean(pr), (e) => e.child(h_flex().flex_none().px(10).gap(2).border_b(1).border_color(t.border)
+      .when(Boolean(pr), (e) => e.child(h_flex().flex_none().px(10).gap(2).items_center().border_b(1).border_color(t.border)
         .child(this.subTab(t, "overview", "Overview", null))
         .child(this.subTab(t, "commits", "Commits", d ? d.commitCount : null))
-        .child(this.subTab(t, "files", "Files changed", d ? d.fileCount : pr.changedFiles))))
+        .child(this.subTab(t, "files", "Files changed", d ? d.fileCount : pr.changedFiles))
+        .when(Boolean(this.standalone), (r) => r.child(div().flex_1()).child(refreshBtn))))
       .child(body)
       // The foot shows only while an action of this tab runs, for example an Add that began in the list.
       .when(Boolean(this.busy), (e) => e.child(h_flex().h(32).flex_none().px(12).items_center().border_t(1).border_color(t.border)
@@ -802,7 +858,9 @@ export default class Prs extends View {
     const anns = d.annotations ?? [];
     const { groups, shown } = annotationGroups(d.files, anns);
     const have = shared("prs.patches");
-    const patches = have?.key === key ? new Map(have.files.map((f) => [f.path, f])) : null;
+    const memFiles = this.standalone ? STANDALONE_PATCHES.get(`${key}@${pr.headOid ?? ""}`) : null;
+    const rawFiles = have?.key === key ? have.files : memFiles;
+    const patches = rawFiles ? new Map(rawFiles.map((f) => [f.path, f])) : null;
     const failed = !patches && this.patchLoading !== key && this.patchError?.key === key ? this.patchError.text : null;
     body.child(h_flex().gap(8).text_size(11.5)
         .child(div().text_color(t.dim).child(`${d.fileCount} file${d.fileCount === 1 ? "" : "s"}`))

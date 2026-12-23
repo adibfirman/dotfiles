@@ -833,6 +833,19 @@
       "size": {
         "px": 0
       }
+    },
+    {
+      "id": "pr-review-daemon",
+      "type": "block",
+      "content": {
+        "mod": "pr-review",
+        "props": {
+          "part": "daemon"
+        }
+      },
+      "size": {
+        "px": 0
+      }
     }
   ],
   "background": {

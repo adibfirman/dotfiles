@@ -1,0 +1,96 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { pollReviewCard, pollFetchJob, hcStatusOf, isTrustPrompt, trustKeys } from "../runner.js";
+import { STEPS } from "../model.js";
+
+function makeCard(overrides = {}) {
+  return {
+    id: "github:acme/api#1",
+    owner: "acme",
+    repo: "api",
+    repoFull: "acme/api",
+    number: 1,
+    step: STEPS.REVIEWING,
+    terminal: "t99",
+    runDir: "/tmp/pr-review/acme-api-1",
+    promptPending: false,
+    trustSent: false,
+    ...overrides,
+  };
+}
+
+test("pollReviewCard moves to waiting, kills terminal, and removes clone on valid verdict", async () => {
+  const killed = [];
+  const removed = [];
+  const deps = {
+    now: () => "2026-01-01T12:00:00Z",
+    readFile: async (p) => p.endsWith("result.json") ? JSON.stringify({ verdict: "approve", sha: "abc1234", review_url: "https://gh/r1" }) : null,
+    hc: async (args) => { if (args[0] === "kill") killed.push(args[1]); return { code: 0, stdout: "" }; },
+    rm: async (p) => { removed.push(p); },
+  };
+  const { card, event } = await pollReviewCard(makeCard(), deps);
+  assert.equal(card.step, STEPS.WAITING);
+  assert.equal(card.verdict, "approve");
+  assert.equal(card.terminal, "");
+  assert.deepEqual(killed, ["t99"]);
+  assert.deepEqual(removed, ["/tmp/pr-review/acme-api-1"]);
+  assert.equal(event.kind, "done");
+});
+
+test("pollReviewCard sends down+enter when No, exit precedes Yes, I trust this folder", async () => {
+  const keys = [];
+  const deps = {
+    now: () => "2026-01-01T12:00:00Z",
+    readFile: async () => null,
+    hc: async (args) => {
+      if (args[0] === "get") return { code: 0, stdout: JSON.stringify({ state: "live", status: { state: "blocked" } }) };
+      if (args[0] === "read") return { code: 0, stdout: "Trust this folder?\n ❯ No, exit\n   Yes, I trust this folder" };
+      if (args[0] === "keys") keys.push(args);
+      return { code: 0, stdout: "" };
+    },
+    rm: async () => {},
+  };
+  const { card, event } = await pollReviewCard(makeCard({ promptPending: true }), deps);
+  assert.equal(card.trustSent, true);
+  assert.equal(card.promptPending, true);
+  assert.equal(card.step, STEPS.REVIEWING);
+  assert.deepEqual(keys, [["keys", "t99", "down", "enter"]]);
+  assert.equal(event, null);
+  assert.deepEqual(trustKeys("Yes, I trust this folder"), ["enter"]);
+});
+
+test("pollReviewCard moves to asks when agent writes a question", async () => {
+  const deps = {
+    now: () => "2026-01-01T12:00:00Z",
+    readFile: async () => JSON.stringify({ question: "Skip flaky test?" }),
+    hc: async () => ({ code: 0, stdout: "" }),
+    rm: async () => {},
+  };
+  const { card, event } = await pollReviewCard(makeCard(), deps);
+  assert.equal(card.step, STEPS.ASKS);
+  assert.equal(card.question, "Skip flaky test?");
+  assert.equal(event.kind, "request");
+});
+
+test("pollFetchJob parses result.json and cleans up terminal and folder", async () => {
+  const killed = [];
+  const removed = [];
+  const job = { source: { id: "s1", label: "Custom" }, terminal: "t55", runDir: "/tmp/fetch/s1" };
+  const deps = {
+    readFile: async () => JSON.stringify({ ok: true, items: [{ prUrl: "https://github.com/acme/api/pull/3" }] }),
+    hc: async (args) => { if (args[0] === "kill") killed.push(args[1]); return { code: 0, stdout: "" }; },
+    rm: async (p) => { removed.push(p); },
+  };
+  const res = await pollFetchJob(job, deps);
+  assert.equal(res.done, true);
+  assert.equal(res.items.length, 1);
+  assert.deepEqual(killed, ["t55"]);
+  assert.deepEqual(removed, ["/tmp/fetch/s1"]);
+});
+
+test("hcStatusOf reads both object and string shapes and isTrustPrompt detects trust dialog", () => {
+  assert.equal(hcStatusOf({ status: { state: "working" } }), "working");
+  assert.equal(hcStatusOf({ status: "idle" }), "idle");
+  assert.equal(isTrustPrompt("Yes, I trust this folder"), true);
+  assert.equal(isTrustPrompt("Running tests..."), false);
+});
