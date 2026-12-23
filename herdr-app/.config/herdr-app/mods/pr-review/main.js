@@ -1,14 +1,15 @@
 // pr-review: vendor-agnostic PR Review board mod for herdr-app.
 // props.part:
-//   "daemon":   0px background controller in layouts/omarchy.json
-//   "peek-bar": header bar of the live agent terminal modal
-//   "board":    full 4-group PR Review board (default, opens as a tab)
+//   "daemon":     0px background controller in layouts/omarchy.json
+//   "peek-bar":   header bar of the live agent terminal modal
+//   "editor-bar": titlebar of the floating nvim prompt editor window
+//   "board":      full 4-group PR Review board (default, opens as a tab)
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, TextareaState, Scrollbar } from "gpui-base";
-import { props, theme, exec, checking, openOverlay, closeOverlay, shared, setShared, knownAgents, readTextFile, window as hostWin } from "herdr";
+import { v_flex, h_flex, InputState, Scrollbar } from "gpui-base";
+import { props, theme, exec, hc, checking, openOverlay, closeOverlay, shared, setShared, knownAgents, readTextFile, writeTextFile, window as hostWin } from "herdr";
 import DaemonView, { SHARED_STATE, sendCommand } from "./daemon.js";
 import { STEPS, COLUMNS, needsYou, groupCards, ago } from "./model.js";
-import { normalizeConfig, DEFAULT_STAGE_REVIEW, DEFAULT_STAGE_SUBMIT, DEFAULT_STAGE_PUBLISH, DEFAULT_FETCH_SLACK_BRIEF } from "./config.js";
+import { normalizeConfig, safeBriefFilename, DEFAULT_STAGE_REVIEW, DEFAULT_STAGE_SUBMIT, DEFAULT_STAGE_PUBLISH, DEFAULT_FETCH_SLACK_BRIEF } from "./config.js";
 import Prs from "./prs/main.js";
 import { renderCardHeader, pillButton } from "./detail.js";
 import { renderAddPrForm, renderEditThreadForm, renderSettingsPanel } from "./settings-ui.js";
@@ -58,6 +59,17 @@ function closeAgentPeek() {
   setShared("pr-review.peek", null);
 }
 
+function closeBriefEditor(killTerm = false) {
+  const old = shared("pr-review.editor");
+  if (killTerm && old?.terminal) {
+    hc(["kill", old.terminal]).catch(() => {});
+  }
+  if (old?.id) {
+    try { closeOverlay(old.id); } catch {}
+  }
+  setShared("pr-review.editor", null);
+}
+
 // Concise status line for sidebar cards (never overflows or truncates).
 function cardSubLine(t, c) {
   if (c.step === STEPS.CLONING) return { icon: "spinner", color: t.working, text: "cloning…", spin: true };
@@ -98,7 +110,7 @@ export default class PrReview extends View {
       this.daemon.init(this.own, cx);
       return;
     }
-    if (this.own.part === "peek-bar") return;
+    if (this.own.part === "peek-bar" || this.own.part === "editor-bar") return;
 
     this.handle = cx.focus_handle();
     if (!checking()) this.handle.focus();
@@ -109,7 +121,9 @@ export default class PrReview extends View {
     this.agents = [];
     this.draft = null;
     this.setInputs = null;
-    this.briefInputs = null;
+    this.briefPreviews = {};
+    this.editingTerminal = null;
+    this.editorPolling = false;
     this.prEntity = null;
     this.prEntityFor = null;
     this.mountingFor = null;
@@ -128,6 +142,7 @@ export default class PrReview extends View {
       this.agents = await knownAgents().catch(() => []);
       cx.notify();
     });
+    cx.timer.every(1000, (cx) => this.pollEditor(cx));
   }
 
   close() {
@@ -182,66 +197,112 @@ export default class PrReview extends View {
     this.draft = normalizeConfig(cfg);
     this.formError = null;
     this.rebuildSettingsInputs();
-    this.rebuildBriefInputs({});
     this.mode = "settings";
     cx.notify();
+    this.loadBriefPreviews(cx);
+  }
 
-    const dir = st.paths?.briefsDir;
-    if (!dir) return;
+  loadBriefPreviews(cx) {
+    const dir = this.state().paths?.briefsDir;
+    const wf = this.draft?.workflow;
+    if (!dir || !wf) return;
+    const names = new Set([
+      wf.reviewBrief,
+      wf.submitBrief,
+      wf.publishBrief,
+      ...this.draft.sources.filter((s) => s.type === "agent-fetch").map((s) => s.brief),
+    ]);
     cx.spawn(async (cx) => {
-      const wf = this.draft?.workflow;
-      if (!wf) return;
-      const names = new Set([
-        wf.reviewBrief,
-        wf.submitBrief,
-        wf.publishBrief,
-        ...this.draft.sources.filter((s) => s.type === "agent-fetch").map((s) => s.brief),
-      ]);
       const loaded = {};
       await Promise.all([...names].map(async (name) => {
         if (!name) return;
-        loaded[name] = await readTextFile(`${dir}/${name}`).catch(() => null);
+        const txt = await readTextFile(`${dir}/${name}`).catch(() => null);
+        if (txt !== null) loaded[name] = txt;
       }));
       if (this.mode !== "settings" || !this.draft) return;
-      this.rebuildBriefInputs(loaded);
+      this.briefPreviews = { ...this.briefPreviews, ...loaded };
       cx.notify();
     });
   }
 
-  currentBriefMap() {
-    const out = {};
-    if (!this.draft || !this.briefInputs) return out;
-    const wf = this.draft.workflow;
-    if (this.briefInputs.review) out[wf.reviewBrief] = this.briefInputs.review.value();
-    if (this.briefInputs.submit) out[wf.submitBrief] = this.briefInputs.submit.value();
-    if (this.briefInputs.publish) out[wf.publishBrief] = this.briefInputs.publish.value();
-    this.draft.sources.forEach((s, i) => {
-      if (s.type === "agent-fetch" && this.briefInputs.sources?.[i]) {
-        out[s.brief] = this.briefInputs.sources[i].value();
+  pollEditor(cx) {
+    const term = this.editingTerminal;
+    if (!term || this.editorPolling) return;
+    this.editorPolling = true;
+    cx.spawn(async (cx) => {
+      try {
+        const res = await hc(["get", "--json", term]).catch(() => ({ code: 1, stdout: "" }));
+        let live = false;
+        if (res.code === 0 && res.stdout) {
+          try { live = JSON.parse(res.stdout)?.state === "live"; } catch {}
+        }
+        if (!live && this.editingTerminal === term) {
+          this.editingTerminal = null;
+          setShared("pr-review.editor", null);
+          if (this.mode === "settings") this.loadBriefPreviews(cx);
+        }
+      } finally {
+        this.editorPolling = false;
       }
     });
-    return out;
   }
 
-  rebuildBriefInputs(loaded = {}) {
-    const d = this.draft;
-    const wf = d.workflow;
-    const mkArea = (val, placeholder = "") => {
-      const st = TextareaState.new({ placeholder, rows: 5 });
-      st.set_auto_grow(4, 14);
-      st.set_value(String(val ?? ""));
-      return st;
-    };
-    this.briefInputs = {
-      review: mkArea(loaded[wf.reviewBrief] ?? DEFAULT_STAGE_REVIEW, "Review instructions…"),
-      submit: mkArea(loaded[wf.submitBrief] ?? DEFAULT_STAGE_SUBMIT, "Submit PR instructions…"),
-      publish: mkArea(loaded[wf.publishBrief] ?? DEFAULT_STAGE_PUBLISH, "Channel recap instructions…"),
-      sources: d.sources.map((s) => (
-        s.type === "agent-fetch"
-          ? mkArea(loaded[s.brief] ?? DEFAULT_FETCH_SLACK_BRIEF, "Fetch source prompt…")
-          : null
-      )),
-    };
+  openBriefEditor(cx, rawName, kind) {
+    const name = safeBriefFilename(rawName, "");
+    const dir = this.state().paths?.briefsDir;
+    if (!name || !name.endsWith(".md") || !dir) return;
+    const filePath = `${dir}/${name}`;
+    const fallback = kind === "review" ? DEFAULT_STAGE_REVIEW
+      : kind === "submit" ? DEFAULT_STAGE_SUBMIT
+      : kind === "publish" ? DEFAULT_STAGE_PUBLISH
+      : DEFAULT_FETCH_SLACK_BRIEF;
+
+    cx.spawn(async (cx) => {
+      const existing = await readTextFile(filePath).catch(() => null);
+      if (existing === null) {
+        await writeTextFile(filePath, fallback, null).catch(() => {});
+      }
+      closeBriefEditor(true);
+      const slug = name.replace(/[^a-z0-9_-]/gi, "-").slice(0, 18);
+      const r = await hc([
+        "run", "--bg", "--json", "--no-parent",
+        "--name", `edit-${slug}`, "--cwd", dir,
+        "--", "zsh", "-lc", 'exec nvim "$1"', "_", filePath,
+      ]).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+      if (r.code !== 0 || !r.stdout) {
+        this.formError = (r.stderr || r.stdout || "Failed to launch nvim").trim().slice(0, 200);
+        cx.notify();
+        return;
+      }
+      let addr = "";
+      try {
+        const data = JSON.parse(r.stdout);
+        addr = data.address || data.id || "";
+      } catch {}
+      if (!addr) {
+        this.formError = "Failed to open nvim terminal";
+        cx.notify();
+        return;
+      }
+      this.formError = null;
+      this.editingTerminal = addr;
+      const id = openOverlay({
+        kind: "window",
+        key: "pr-review-editor",
+        width: 0.78,
+        height: 0.82,
+        layout: {
+          type: "column",
+          background: "chrome",
+          children: [
+            { type: "block", size: { px: 34 }, content: { mod: "pr-review", props: { part: "editor-bar", title: name, terminal: addr } } },
+            { type: "block", size: { weight: 1 }, content: { terminal: addr } },
+          ],
+        },
+      });
+      setShared("pr-review.editor", { id, terminal: addr, file: name });
+      cx.notify();
+    });
   }
 
   rebuildSettingsInputs() {
@@ -272,7 +333,6 @@ export default class PrReview extends View {
   saveSettings(cx) {
     const d = this.draft;
     const inp = this.setInputs;
-    const bi = this.briefInputs;
     const sources = d.sources.map((s, i) => (
       s.type === "github-search"
         ? { ...s, query: inp.sources[i].query.value().trim() }
@@ -301,18 +361,7 @@ export default class PrReview extends View {
       },
       sources,
     };
-    const briefs = {};
-    if (bi) {
-      if (bi.review) briefs[workflow.reviewBrief] = bi.review.value();
-      if (bi.submit) briefs[workflow.submitBrief] = bi.submit.value();
-      if (bi.publish) briefs[workflow.publishBrief] = bi.publish.value();
-      sources.forEach((s, i) => {
-        if (s.type === "agent-fetch" && bi.sources?.[i]) {
-          briefs[s.brief] = bi.sources[i].value();
-        }
-      });
-    }
-    sendCommand("save-config", { config: next, briefs });
+    sendCommand("save-config", { config: next });
     this.mode = "board";
     cx.notify();
   }
@@ -372,6 +421,15 @@ export default class PrReview extends View {
       .child(pillButton(t, "peek-close", "Close", closeAgentPeek));
   }
 
+  renderEditorBar(t) {
+    const p = this.own;
+    return h_flex().id("pr-editor-bar").size_full().px(12).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .child(ico("terminal", 14))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(`nvim · ${p.title || "brief.md"}`))
+      .child(div().text_size(11).text_color(t.dim).child(":wq to save & close"))
+      .child(pillButton(t, "editor-close", "Close", () => closeBriefEditor(true)));
+  }
+
   renderSidebar(t, cx, groups, selected) {
     const listContent = v_flex().w_full().min_w(0).pl(8).pr(16).py(10).gap(14)
       .children(COLUMNS.map((col) => {
@@ -409,6 +467,7 @@ export default class PrReview extends View {
     if (this.own.part === "daemon") return this.daemon.render(cx);
     const t = theme();
     if (this.own.part === "peek-bar") return this.renderPeekBar(t);
+    if (this.own.part === "editor-bar") return this.renderEditorBar(t);
 
     const st = this.state();
     const groups = groupCards(st.cards);
@@ -446,31 +505,28 @@ export default class PrReview extends View {
         onSubmit: (_e, cx) => { sendCommand("edit-thread", { id: selected.id, threadUrl: this.threadIn.value().trim() }); this.mode = "board"; cx.notify(); },
         onCancel: (_e, cx) => { this.mode = "board"; cx.notify(); },
       });
-    } else if (this.mode === "settings" && this.draft && this.setInputs && this.briefInputs) {
+    } else if (this.mode === "settings" && this.draft && this.setInputs) {
       right = renderSettingsPanel({
         t, tab: this.settingsTab, draft: this.draft, agents: this.agents, paths: st.paths,
-        inputs: this.setInputs, briefInputs: this.briefInputs, error: this.formError,
-        onSwitchTab: (tab) => { this.settingsTab = tab; cx.notify(); },
+        inputs: this.setInputs, briefPreviews: this.briefPreviews, error: this.formError,
+        onSwitchTab: (tab) => { this.settingsTab = tab; if (tab === "workflow") this.loadBriefPreviews(cx); cx.notify(); },
         onToggleSource: (i) => { this.draft.sources[i].enabled = !this.draft.sources[i].enabled; cx.notify(); },
         onAddAgentSource: () => {
-          const cur = this.currentBriefMap();
           const n = this.draft.sources.length + 1;
           this.draft.sources.push({ id: `chat-${n}`, type: "agent-fetch", label: `Chat ${n}`, enabled: true, channels: ["#review"], lookBackDays: 3, brief: `fetch-chat-${n}.md` });
           this.rebuildSettingsInputs();
-          this.rebuildBriefInputs(cur);
           cx.notify();
         },
         onRemoveSource: (i) => {
-          const cur = this.currentBriefMap();
           this.draft.sources.splice(i, 1);
           this.rebuildSettingsInputs();
-          this.rebuildBriefInputs(cur);
           cx.notify();
         },
         onPickAgent: (cmd) => { this.draft.agent.command = cmd; this.setInputs.agentCmd.set_value(cmd); cx.notify(); },
         onToggleInterval: (k) => { this.draft.intervals[k] = !this.draft.intervals[k]; cx.notify(); },
         onToggleNotify: (k) => { this.draft.notifications[k] = !this.draft.notifications[k]; cx.notify(); },
         onSetWorkflow: (k, v) => { this.draft.workflow[k] = v; cx.notify(); },
+        onEditBrief: (name, kind) => this.openBriefEditor(cx, name, kind),
         onSave: (_e, cx) => this.saveSettings(cx),
         onCancel: (_e, cx) => { this.mode = "board"; cx.notify(); },
       });
@@ -484,8 +540,6 @@ export default class PrReview extends View {
         .child(div().id("pr-shared-panel").flex_1().min_h(0).w_full().overflow_hidden().when(Boolean(this.prEntity), (e) => e.child(this.prEntity)));
     }
 
-    const autoFetch = Boolean(st.config?.intervals?.autoFetch);
-    const autoCheck = Boolean(st.config?.intervals?.autoCheck);
     const isOverlay = Boolean(this.own?.overlay);
 
     return v_flex().id("pr-review-board").size_full().overflow_hidden().when(isOverlay, (e) => e.border_2().border_color(t.accent)).bg(t.background).text_color(t.foreground)
@@ -512,9 +566,7 @@ export default class PrReview extends View {
         .when(Boolean(st.busy || st.fetchRunning), (e) => e.child(div().text_size(11.5).text_color(t.working).child(st.busy || "Fetching sources…")))
         .child(div().flex_1())
         .child(headerBtn("btn-fetch", st.lastFetchAt ? `Fetch (${ago(st.lastFetchAt)})` : "Fetch", () => sendCommand("fetch")))
-        .child(headerBtn("btn-autofetch", `Auto fetch: ${autoFetch ? "on" : "off"}`, () => sendCommand("toggle-interval", { key: "autoFetch" }), autoFetch))
         .child(headerBtn("btn-check", st.lastCheckAt ? `Check (${ago(st.lastCheckAt)})` : "Check", () => sendCommand("check")))
-        .child(headerBtn("btn-autocheck", `Auto check: ${autoCheck ? "on" : "off"}`, () => sendCommand("toggle-interval", { key: "autoCheck" }), autoCheck))
         .child(headerBtn("btn-add", "+ Add PR", (_e, cx) => { this.prIn.set_value(""); this.threadIn.set_value(""); this.formError = null; this.mode = "add"; cx.notify(); }, this.mode === "add"))
         .child(headerBtn("btn-settings", "Settings", (_e, cx) => this.openSettings(cx), this.mode === "settings"))
         .when(isOverlay, (e) => e.child(headerBtn("btn-close", "Esc", () => this.closeSelf()))))

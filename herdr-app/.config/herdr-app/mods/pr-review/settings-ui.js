@@ -1,6 +1,6 @@
 // Inline forms (Add PR, Edit thread) and 2-tab (General | Workflow) Settings panel for pr-review.
 import { div } from "gpui-kit";
-import { v_flex, h_flex, Input, Textarea, Scrollbar } from "gpui-base";
+import { v_flex, h_flex, Input, Scrollbar } from "gpui-base";
 import { pillButton } from "./detail.js";
 
 function fieldBox(t, label, hint, state) {
@@ -12,13 +12,21 @@ function fieldBox(t, label, hint, state) {
       .child(Input.new(state).h_full().text_size(12)));
 }
 
-function promptBox(t, label, varsHint, state) {
-  return v_flex().gap(4)
-    .child(h_flex().gap(8).justify_between().items_center().text_size(11.5)
-      .child(div().font_semibold().text_color(t.muted).child(label))
-      .when(Boolean(varsHint), (e) => e.child(div().text_size(11).text_color(t.dim).child(varsHint))))
-    .child(div().w_full().px(10).py(8).border_1().border_color(t.input).bg(t.background)
-      .child(Textarea.new(state).text_size(12)));
+function previewLines(text) {
+  const lines = String(text ?? "").split("\n").map((l) => l.trimEnd()).filter((l) => l.trim().length > 0);
+  if (!lines.length) return ["(empty prompt file)"];
+  return lines.length > 3 ? [...lines.slice(0, 3), "…"] : lines;
+}
+
+function promptPreviewBox(t, id, label, varsHint, text, onEdit) {
+  return v_flex().gap(5)
+    .child(h_flex().gap(8).justify_between().items_center()
+      .child(h_flex().gap(8).items_center().flex_1().min_w(0)
+        .child(div().text_size(11.5).font_semibold().text_color(t.muted).child(label))
+        .when(Boolean(varsHint), (e) => e.child(div().text_size(11).text_color(t.dim).truncate().child(varsHint))))
+      .child(pillButton(t, id, "Edit in nvim", onEdit)))
+    .child(v_flex().w_full().px(10).py(7).gap(2).border_1().border_color(t.border).bg(t.background)
+      .children(previewLines(text).map((line) => div().text_size(11.5).text_color(t.muted).truncate().child(line))));
 }
 
 function toggleChip(t, id, label, on, onClick) {
@@ -101,35 +109,37 @@ function renderGeneralTab({
       .when(src.type === "agent-fetch" && Boolean(inputs.sources[i]?.channels), (e) => v_flex().gap(8)
         .child(fieldBox(t, "Channels / scope", "Comma-separated (e.g. #review-pr)", inputs.sources[i].channels))
         .child(h_flex().gap(10)
-          .child(div().flex_1().child(fieldBox(t, "Brief file", "Editable in Workflow tab", inputs.sources[i].brief)))
+          .child(div().flex_1().child(fieldBox(t, "Brief file", "Edit in Workflow tab with nvim", inputs.sources[i].brief)))
           .child(div().w(120).child(fieldBox(t, "Look-back days", "1–30", inputs.sources[i].lookBackDays)))))))
     .child(h_flex().gap(8)
       .child(pillButton(t, "src-add-agent", "+ Add chat/agent source", onAddAgentSource)))
 
     .child(heading("Timers & notifications"))
     .child(h_flex().gap(8).flex_wrap()
-      .child(toggleChip(t, "int-autofetch", `Auto fetch: ${draft.intervals.autoFetch ? "On" : "Off"}`, draft.intervals.autoFetch, () => onToggleInterval("autoFetch")))
       .child(toggleChip(t, "int-autocheck", `Auto check: ${draft.intervals.autoCheck ? "On" : "Off"}`, draft.intervals.autoCheck, () => onToggleInterval("autoCheck")))
       .child(toggleChip(t, "not-enabled", `Toasts: ${draft.notifications.enabled ? "On" : "Off"}`, draft.notifications.enabled, () => onToggleNotify("enabled")))
       .child(toggleChip(t, "not-sound", `Sounds: ${draft.notifications.sound ? "On" : "Off"}`, draft.notifications.sound, () => onToggleNotify("sound"))))
     .child(h_flex().gap(10)
-      .child(div().flex_1().child(fieldBox(t, "Fetch interval (min)", "5–240", inputs.fetchMin)))
+      .child(div().flex_1().child(fieldBox(t, "Fetch interval (min)", "5–240 (toggle in Workflow)", inputs.fetchMin)))
       .child(div().flex_1().child(fieldBox(t, "Check interval (min)", "1–60", inputs.checkMin))))
     .child(div().text_size(11).text_color(t.dim).child(`Config file: ${paths?.configFile ?? ""}`));
 }
 
 function renderWorkflowTab({
-  t, draft, paths, inputs, briefInputs, onToggleInterval, onSetWorkflow,
+  t, draft, paths, inputs, briefPreviews, onToggleInterval, onSetWorkflow, onEditBrief,
 }) {
   const wf = draft.workflow;
+  const previews = briefPreviews ?? {};
   const fetchBodies = [];
   draft.sources.forEach((src, i) => {
-    if (src.type !== "agent-fetch" || !briefInputs?.sources?.[i]) return;
-    fetchBodies.push(promptBox(
+    if (src.type !== "agent-fetch") return;
+    fetchBodies.push(promptPreviewBox(
       t,
+      `wf-edit-src-${i}`,
       `${src.label} · ${src.brief}${src.enabled ? "" : " (disabled)"}`,
-      "Vars: {{sourceLabel}} {{channels}} {{sinceIso}}",
-      briefInputs.sources[i],
+      "{{sourceLabel}} {{channels}} {{sinceIso}}",
+      previews[src.brief],
+      () => onEditBrief(src.brief, "fetch"),
     ));
   });
   if (!fetchBodies.length) {
@@ -154,7 +164,7 @@ function renderWorkflowTab({
         h_flex().gap(10).items_end()
           .child(div().w(140).child(fieldBox(t, "Max parallel", "1–5 reviews", inputs.maxParallel)))
           .child(div().flex_1().pb(6).text_size(11).text_color(t.dim).child("Auto runs on INBOX and PRs with new commits or dismissed reviews (skips failed, asks, draft).")),
-        promptBox(t, `Prompt (${wf.reviewBrief})`, "Vars: {{pr}} {{url}} {{headSha}} {{threadUrl}}", briefInputs.review),
+        promptPreviewBox(t, "wf-edit-review", wf.reviewBrief, "{{pr}} {{url}} {{headSha}} {{threadUrl}}", previews[wf.reviewBrief], () => onEditBrief(wf.reviewBrief, "review")),
       ],
     ))
     .child(stageArrow(t))
@@ -164,7 +174,7 @@ function renderWorkflowTab({
         .child(toggleChip(t, "wf-sub-auto", "Auto", wf.submitMode !== "approval", () => onSetWorkflow("submitMode", "auto")))
         .child(toggleChip(t, "wf-sub-wait", "Wait approval", wf.submitMode === "approval", () => onSetWorkflow("submitMode", "approval"))),
       [
-        promptBox(t, `Prompt (${wf.submitBrief})`, "Vars: {{pr}} {{url}} {{headSha}}", briefInputs.submit),
+        promptPreviewBox(t, "wf-edit-submit", wf.submitBrief, "{{pr}} {{url}} {{headSha}}", previews[wf.submitBrief], () => onEditBrief(wf.submitBrief, "submit")),
       ],
     ))
     .child(stageArrow(t))
@@ -176,17 +186,17 @@ function renderWorkflowTab({
         .child(toggleChip(t, "wf-pub-off", "Off", wf.publishMode === "off", () => onSetWorkflow("publishMode", "off"))),
       wf.publishMode === "off"
         ? [div().text_size(11.5).text_color(t.dim).child("Channel replies are turned off.")]
-        : [promptBox(t, `Prompt (${wf.publishBrief})`, "Vars: {{pr}} {{url}} {{threadUrl}}", briefInputs.publish)],
+        : [promptPreviewBox(t, "wf-edit-publish", wf.publishBrief, "{{pr}} {{url}} {{threadUrl}}", previews[wf.publishBrief], () => onEditBrief(wf.publishBrief, "publish"))],
     ))
     .child(v_flex().pt(6).gap(2).text_size(11).text_color(t.dim)
-      .child(`Prompts saved directly in: ${paths?.briefsDir ?? ""}`)
+      .child(`Prompts live in: ${paths?.briefsDir ?? ""}`)
       .child("Note: ./result.json protocol rules are appended automatically by the runner. Revert any prompt edit with git checkout."));
 }
 
 export function renderSettingsPanel({
-  t, tab, draft, agents, paths, inputs, briefInputs, error,
+  t, tab, draft, agents, paths, inputs, briefPreviews, error,
   onSwitchTab, onToggleSource, onAddAgentSource, onRemoveSource, onPickAgent,
-  onToggleInterval, onToggleNotify, onSetWorkflow, onSave, onCancel,
+  onToggleInterval, onToggleNotify, onSetWorkflow, onEditBrief, onSave, onCancel,
 }) {
   const content = v_flex().w_full().min_w(0).p(20).gap(14)
     .child(h_flex().justify_between().items_center()
@@ -199,7 +209,7 @@ export function renderSettingsPanel({
       .child(tabButton(t, "set-tab-workflow", "Workflow", tab === "workflow", () => onSwitchTab("workflow"))))
     .when(Boolean(error), (e) => e.child(div().text_size(12).text_color(t.blocked).child(error)))
     .child(tab === "workflow"
-      ? renderWorkflowTab({ t, draft, paths, inputs, briefInputs, onToggleInterval, onSetWorkflow })
+      ? renderWorkflowTab({ t, draft, paths, inputs, briefPreviews, onToggleInterval, onSetWorkflow, onEditBrief })
       : renderGeneralTab({ t, draft, agents, paths, inputs, onToggleSource, onAddAgentSource, onRemoveSource, onPickAgent, onToggleInterval, onToggleNotify }));
 
   return div().relative().flex_1().min_w(0).h_full().min_h(0).overflow_hidden().bg(t.background)

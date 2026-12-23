@@ -9,7 +9,7 @@ import {
 } from "./model.js";
 import {
   DEFAULT_STAGE_REVIEW, DEFAULT_STAGE_SUBMIT, DEFAULT_STAGE_PUBLISH, DEFAULT_FETCH_SLACK_BRIEF,
-  normalizeConfig, safeBriefFilename, pathsOf,
+  normalizeConfig, pathsOf,
 } from "./config.js";
 import { createGitHubHost } from "./hosts/github.js";
 import { startReview, pollReviewCard, approveDraftCard, runSources, pollFetchJob, cleanupCardAgent } from "./runner.js";
@@ -186,7 +186,7 @@ export default class DaemonView extends View {
     const now = Date.now();
     const needsBootPoll = this.pendingFetches.some((j) => j.promptPending) || this.cards.some((c) => c.step === STEPS.REVIEWING && c.terminal && c.promptPending);
     const pollMs = needsBootPoll ? 2000 : (this.config.intervals?.agentPollSeconds ?? 15) * 1000;
-    const hasActiveAgents = this.pendingFetches.length > 0 || this.cards.some((c) => c.step === STEPS.REVIEWING && c.terminal);
+    const hasActiveAgents = this.pendingFetches.length > 0 || this.cards.some((c) => (c.step === STEPS.REVIEWING || c.step === STEPS.DRAFT) && c.terminal);
     if (hasActiveAgents && now - this.agentTickAt >= pollMs) {
       this.agentTickAt = now;
       cx.spawn(async () => { await this.pollAgents(); });
@@ -236,8 +236,7 @@ export default class DaemonView extends View {
       else if (type === "cancel-review") await this.cancelReview(p.id);
       else if (type === "approve-draft") await this.approveDraft(p.id);
       else if (type === "answered") await this.markAnswered(p.id);
-      else if (type === "save-config") await this.saveConfig(p.config, p.briefs);
-      else if (type === "toggle-interval") await this.toggleInterval(p.key);
+      else if (type === "save-config") await this.saveConfig(p.config);
     } catch (e) {
       this.error = String(e?.message ?? e);
       this.busy = null;
@@ -245,25 +244,11 @@ export default class DaemonView extends View {
     }
   }
 
-  async saveConfig(nextRaw, briefsMap = null) {
+  async saveConfig(nextRaw) {
     this.config = normalizeConfig(nextRaw);
     await writeAtomic(this.paths.configFile, JSON.stringify(this.config, null, 2));
-    if (briefsMap && typeof briefsMap === "object") {
-      await fs.mkdir(this.paths.briefsDir, { recursive: true }).catch(() => {});
-      for (const [rawName, text] of Object.entries(briefsMap)) {
-        const name = safeBriefFilename(rawName, "");
-        if (!name || !name.endsWith(".md") || typeof text !== "string") continue;
-        await writeAtomic(`${this.paths.briefsDir}/${name}`, text);
-      }
-    }
     this.publish();
     this.maybeAutoReview(null);
-  }
-
-  async toggleInterval(key) {
-    if (key !== "autoFetch" && key !== "autoCheck") return;
-    const next = { ...this.config, intervals: { ...this.config.intervals, [key]: !this.config.intervals[key] } };
-    await this.saveConfig(next);
   }
 
   async fetchNow() {
@@ -459,7 +444,7 @@ export default class DaemonView extends View {
       }
       if (addedCount > 0) this.alert("request", `${addedCount} new PR${addedCount > 1 ? "s" : ""} fetched`, "Open PR Review to inspect.");
 
-      const reviewTargets = this.cards.filter((c) => c.step === STEPS.REVIEWING && c.terminal);
+      const reviewTargets = this.cards.filter((c) => (c.step === STEPS.REVIEWING || c.step === STEPS.DRAFT) && c.terminal);
       for (const c of reviewTargets) {
         const { card, event } = await pollReviewCard(c, this.deps);
         if (card === c) continue;

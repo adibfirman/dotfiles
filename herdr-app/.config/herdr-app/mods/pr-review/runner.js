@@ -151,6 +151,29 @@ export async function approveDraftCard(card, config, deps) {
   return { ok: true };
 }
 
+function sameDraft(a, b) {
+  if (!a || !b) return false;
+  return (
+    a.stage === b.stage &&
+    a.verdict === b.verdict &&
+    a.sha === b.sha &&
+    a.summary === b.summary &&
+    a.commentsCount === b.commentsCount &&
+    a.replyPreview === b.replyPreview &&
+    a.reviewUrl === b.reviewUrl
+  );
+}
+
+async function isTerminalLive(terminal, deps) {
+  const res = await deps.hc(["get", "--json", terminal]).catch(() => ({ code: 1, stdout: "" }));
+  if (res.code !== 0 || !res.stdout) return false;
+  try {
+    return JSON.parse(res.stdout)?.state === "live";
+  } catch {
+    return false;
+  }
+}
+
 export async function pollReviewCard(card, deps) {
   if (!card.runDir || !card.terminal) return { card, event: null };
   const nowIso = deps.now();
@@ -177,6 +200,26 @@ export async function pollReviewCard(card, deps) {
       };
     }
     if (parsed.draft) {
+      if (card.step === STEPS.DRAFT) {
+        const live = await isTerminalLive(card.terminal, deps);
+        if (!live) {
+          return {
+            card: { ...card, step: STEPS.FAILED, terminal: "", draft: null, error: "Agent terminal closed before approval — retry review", changedAt: nowIso },
+            event: { kind: "request", title: `Review failed on ${card.repo} #${card.number}`, body: "Agent terminal closed before approval" },
+          };
+        }
+        if (sameDraft(card.draft, parsed.draft)) return { card, event: null };
+        return {
+          card: {
+            ...card,
+            draft: parsed.draft,
+            verdict: parsed.draft.verdict,
+            reviewUrl: parsed.draft.reviewUrl || card.reviewUrl,
+            changedAt: nowIso,
+          },
+          event: null,
+        };
+      }
       const stageLabel = parsed.draft.stage === "publish" ? "Channel reply" : parsed.draft.verdict;
       return {
         card: {

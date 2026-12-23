@@ -135,6 +135,44 @@ test("approveDraftCard deletes result.json and sends approval, or fails when ter
   assert.match(fail.error, /closed before approval/i);
 });
 
+test("pollReviewCard in DRAFT skips unchanged draft, updates revised draft silently, and fails if terminal dies", async () => {
+  const baseDraft = {
+    stage: "submit", verdict: "approve", sha: "abc1234", reviewUrl: "", summary: "Clean", commentsCount: 1, replyPreview: "LGTM",
+  };
+  const draftCard = makeCard({ step: STEPS.DRAFT, draft: baseDraft, verdict: "approve" });
+  const liveHc = async (args) => args[0] === "get" ? { code: 0, stdout: JSON.stringify({ state: "live" }) } : { code: 0, stdout: "" };
+
+  const same = await pollReviewCard(draftCard, {
+    now: () => "2026-01-01T12:01:00Z",
+    readFile: async () => JSON.stringify({ draft: true, stage: "submit", verdict: "approve", sha: "abc1234", summary: "Clean", comments_count: 1, reply_preview: "LGTM" }),
+    hc: liveHc,
+    rm: async () => {},
+  });
+  assert.equal(same.card, draftCard);
+  assert.equal(same.event, null);
+
+  const revised = await pollReviewCard(draftCard, {
+    now: () => "2026-01-01T12:02:00Z",
+    readFile: async () => JSON.stringify({ draft: true, stage: "submit", verdict: "request_changes", sha: "abc1234", summary: "Found bug", comments_count: 2, reply_preview: "Please fix" }),
+    hc: liveHc,
+    rm: async () => {},
+  });
+  assert.equal(revised.card.step, STEPS.DRAFT);
+  assert.equal(revised.card.verdict, "request_changes");
+  assert.equal(revised.card.draft.summary, "Found bug");
+  assert.equal(revised.event, null);
+
+  const dead = await pollReviewCard(draftCard, {
+    now: () => "2026-01-01T12:03:00Z",
+    readFile: async () => JSON.stringify({ draft: true, stage: "submit", verdict: "approve", sha: "abc1234", summary: "Clean", comments_count: 1, reply_preview: "LGTM" }),
+    hc: async () => ({ code: 0, stdout: JSON.stringify({ state: "exited" }) }),
+    rm: async () => {},
+  });
+  assert.equal(dead.card.step, STEPS.FAILED);
+  assert.equal(dead.card.terminal, "");
+  assert.equal(dead.card.draft, null);
+});
+
 test("hcStatusOf reads both object and string shapes and isTrustPrompt detects trust dialog", () => {
   assert.equal(hcStatusOf({ status: { state: "working" } }), "working");
   assert.equal(hcStatusOf({ status: "idle" }), "idle");

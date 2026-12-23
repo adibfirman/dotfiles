@@ -40,7 +40,7 @@ function renderActions(t, card, onAction) {
   } else if (card.step === STEPS.DRAFT) {
     row.child(pillButton(t, "act-approve-draft", "Approve & Post", () => onAction("approve-draft", card), "primary"));
     if (card.terminal) row.child(pillButton(t, "act-tweak", "Watch / Tweak agent", () => onAction("peek", card)));
-    row.child(pillButton(t, "act-cancel", "Cancel", () => onAction("cancel-review", card)));
+    row.child(pillButton(t, "act-reject-draft", "Reject", () => onAction("cancel-review", card)));
   } else if (card.step === STEPS.ASKS) {
     if (card.terminal) row.child(pillButton(t, "act-answer", "Answer agent", () => onAction("peek", card), "primary"));
     row.child(pillButton(t, "act-retry", "Retry review", () => onAction("start-review", card)));
