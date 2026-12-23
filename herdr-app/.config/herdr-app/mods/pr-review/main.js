@@ -6,10 +6,10 @@
 //   "board":      full 4-group PR Review board (default, opens as a tab)
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Scrollbar } from "gpui-base";
-import { props, theme, exec, hc, checking, openOverlay, closeOverlay, shared, setShared, knownAgents, readTextFile, writeTextFile, window as hostWin } from "herdr";
+import { props, theme, exec, hc, appHome, checking, openOverlay, closeOverlay, shared, setShared, knownAgents, readTextFile, writeTextFile, window as hostWin } from "herdr";
 import DaemonView, { SHARED_STATE, sendCommand } from "./daemon.js";
 import { STEPS, COLUMNS, needsYou, groupCards, ago } from "./model.js";
-import { normalizeConfig, safeBriefFilename, DEFAULT_STAGE_REVIEW, DEFAULT_STAGE_SUBMIT, DEFAULT_STAGE_PUBLISH, DEFAULT_FETCH_SLACK_BRIEF } from "./config.js";
+import { normalizeConfig, safeBriefFilename, pathsOf, DEFAULT_STAGE_REVIEW, DEFAULT_STAGE_SUBMIT, DEFAULT_STAGE_PUBLISH, DEFAULT_FETCH_SLACK_BRIEF } from "./config.js";
 import Prs from "./prs/main.js";
 import { renderCardHeader, pillButton } from "./detail.js";
 import { renderAddPrForm, renderEditThreadForm, renderSettingsPanel } from "./settings-ui.js";
@@ -121,6 +121,7 @@ export default class PrReview extends View {
     this.agents = [];
     this.draft = null;
     this.setInputs = null;
+    this.localPaths = pathsOf(appHome());
     this.briefPreviews = {};
     this.editingTerminal = null;
     this.editorPolling = false;
@@ -203,21 +204,26 @@ export default class PrReview extends View {
   }
 
   loadBriefPreviews(cx) {
-    const dir = this.state().paths?.briefsDir;
+    const dir = this.localPaths?.briefsDir;
     const wf = this.draft?.workflow;
     if (!dir || !wf) return;
-    const names = new Set([
-      wf.reviewBrief,
-      wf.submitBrief,
-      wf.publishBrief,
-      ...this.draft.sources.filter((s) => s.type === "agent-fetch").map((s) => s.brief),
-    ]);
+    const fallbacks = {
+      [wf.reviewBrief]: DEFAULT_STAGE_REVIEW,
+      [wf.submitBrief]: DEFAULT_STAGE_SUBMIT,
+      [wf.publishBrief]: DEFAULT_STAGE_PUBLISH,
+    };
+    for (const s of this.draft.sources) {
+      if (s.type === "agent-fetch" && s.brief && !fallbacks[s.brief]) {
+        fallbacks[s.brief] = DEFAULT_FETCH_SLACK_BRIEF;
+      }
+    }
+    const names = Object.keys(fallbacks);
     cx.spawn(async (cx) => {
       const loaded = {};
-      await Promise.all([...names].map(async (name) => {
+      await Promise.all(names.map(async (name) => {
         if (!name) return;
         const txt = await readTextFile(`${dir}/${name}`).catch(() => null);
-        if (txt !== null) loaded[name] = txt;
+        loaded[name] = txt ?? fallbacks[name] ?? "";
       }));
       if (this.mode !== "settings" || !this.draft) return;
       this.briefPreviews = { ...this.briefPreviews, ...loaded };
@@ -249,7 +255,7 @@ export default class PrReview extends View {
 
   openBriefEditor(cx, rawName, kind) {
     const name = safeBriefFilename(rawName, "");
-    const dir = this.state().paths?.briefsDir;
+    const dir = this.localPaths?.briefsDir;
     if (!name || !name.endsWith(".md") || !dir) return;
     const filePath = `${dir}/${name}`;
     const fallback = kind === "review" ? DEFAULT_STAGE_REVIEW
@@ -267,7 +273,7 @@ export default class PrReview extends View {
       const r = await hc([
         "run", "--bg", "--json", "--no-parent",
         "--name", `edit-${slug}`, "--cwd", dir,
-        "--", "zsh", "-lc", 'exec nvim "$1"', "_", filePath,
+        "--", "/bin/zsh", "-lic", 'exec nvim "$1"', "_", filePath,
       ]).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
       if (r.code !== 0 || !r.stdout) {
         this.formError = (r.stderr || r.stdout || "Failed to launch nvim").trim().slice(0, 200);
@@ -427,7 +433,7 @@ export default class PrReview extends View {
       .child(ico("terminal", 14))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(`nvim · ${p.title || "brief.md"}`))
       .child(div().text_size(11).text_color(t.dim).child(":wq to save & close"))
-      .child(pillButton(t, "editor-close", "Close", () => closeBriefEditor(true)));
+      .child(pillButton(t, "editor-close", "Close", () => closeBriefEditor(true)).on_mouse_down((_e, cx) => cx.stop_propagation()));
   }
 
   renderSidebar(t, cx, groups, selected) {
@@ -507,26 +513,26 @@ export default class PrReview extends View {
       });
     } else if (this.mode === "settings" && this.draft && this.setInputs) {
       right = renderSettingsPanel({
-        t, tab: this.settingsTab, draft: this.draft, agents: this.agents, paths: st.paths,
+        t, tab: this.settingsTab, draft: this.draft, agents: this.agents, paths: this.localPaths,
         inputs: this.setInputs, briefPreviews: this.briefPreviews, error: this.formError,
-        onSwitchTab: (tab) => { this.settingsTab = tab; if (tab === "workflow") this.loadBriefPreviews(cx); cx.notify(); },
-        onToggleSource: (i) => { this.draft.sources[i].enabled = !this.draft.sources[i].enabled; cx.notify(); },
-        onAddAgentSource: () => {
+        onSwitchTab: (tab, clickCx) => { this.settingsTab = tab; if (tab === "workflow") this.loadBriefPreviews(clickCx); clickCx.notify(); },
+        onToggleSource: (i, clickCx) => { this.draft.sources[i].enabled = !this.draft.sources[i].enabled; clickCx.notify(); },
+        onAddAgentSource: (clickCx) => {
           const n = this.draft.sources.length + 1;
           this.draft.sources.push({ id: `chat-${n}`, type: "agent-fetch", label: `Chat ${n}`, enabled: true, channels: ["#review"], lookBackDays: 3, brief: `fetch-chat-${n}.md` });
           this.rebuildSettingsInputs();
-          cx.notify();
+          clickCx.notify();
         },
-        onRemoveSource: (i) => {
+        onRemoveSource: (i, clickCx) => {
           this.draft.sources.splice(i, 1);
           this.rebuildSettingsInputs();
-          cx.notify();
+          clickCx.notify();
         },
-        onPickAgent: (cmd) => { this.draft.agent.command = cmd; this.setInputs.agentCmd.set_value(cmd); cx.notify(); },
-        onToggleInterval: (k) => { this.draft.intervals[k] = !this.draft.intervals[k]; cx.notify(); },
-        onToggleNotify: (k) => { this.draft.notifications[k] = !this.draft.notifications[k]; cx.notify(); },
-        onSetWorkflow: (k, v) => { this.draft.workflow[k] = v; cx.notify(); },
-        onEditBrief: (name, kind) => this.openBriefEditor(cx, name, kind),
+        onPickAgent: (cmd, clickCx) => { this.draft.agent.command = cmd; this.setInputs.agentCmd.set_value(cmd); clickCx.notify(); },
+        onToggleInterval: (k, clickCx) => { this.draft.intervals[k] = !this.draft.intervals[k]; clickCx.notify(); },
+        onToggleNotify: (k, clickCx) => { this.draft.notifications[k] = !this.draft.notifications[k]; clickCx.notify(); },
+        onSetWorkflow: (k, v, clickCx) => { this.draft.workflow[k] = v; clickCx.notify(); },
+        onEditBrief: (clickCx, name, kind) => this.openBriefEditor(clickCx, name, kind),
         onSave: (_e, cx) => this.saveSettings(cx),
         onCancel: (_e, cx) => { this.mode = "board"; cx.notify(); },
       });

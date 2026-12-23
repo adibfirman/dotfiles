@@ -19,14 +19,14 @@ function previewLines(text) {
 }
 
 function promptPreviewBox(t, id, label, varsHint, text, onEdit) {
-  return v_flex().gap(5)
-    .child(h_flex().gap(8).justify_between().items_center()
-      .child(h_flex().gap(8).items_center().flex_1().min_w(0)
-        .child(div().text_size(11.5).font_semibold().text_color(t.muted).child(label))
-        .when(Boolean(varsHint), (e) => e.child(div().text_size(11).text_color(t.dim).truncate().child(varsHint))))
-      .child(pillButton(t, id, "Edit in nvim", onEdit)))
-    .child(v_flex().w_full().px(10).py(7).gap(2).border_1().border_color(t.border).bg(t.background)
-      .children(previewLines(text).map((line) => div().text_size(11.5).text_color(t.muted).truncate().child(line))));
+  return v_flex().w_full().min_w(0).gap(5)
+    .child(h_flex().w_full().min_w(0).gap(8).justify_between().items_center()
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.muted).child(label))
+      .child(pillButton(t, id, "Edit", onEdit)))
+    .when(Boolean(varsHint), (e) => e.child(div().w_full().min_w(0).truncate().text_size(11).text_color(t.dim).child(`Vars: ${varsHint}`)))
+    .child(v_flex().id(`${id}-box`).w_full().min_w(0).px(10).py(7).gap(2).border_1().border_color(t.border).bg(t.background)
+      .cursor_pointer().hover((s) => s.border_color(t.accent)).on_click(onEdit)
+      .children(previewLines(text).map((line) => div().w_full().min_w(0).text_size(11.5).text_color(t.muted).truncate().child(line))));
 }
 
 function toggleChip(t, id, label, on, onClick) {
@@ -46,7 +46,7 @@ function tabButton(t, id, label, active, onClick) {
 }
 
 function stageCard(t, id, stepNum, title, subtitle, controls, bodyNodes) {
-  return v_flex().id(id).w_full().gap(10).p(12).border_1().border_color(t.border).bg(t.surface)
+  return v_flex().id(id).w_full().min_w(0).overflow_hidden().gap(10).p(12).border_1().border_color(t.border).bg(t.surface)
     .child(h_flex().w_full().gap(8).items_center().justify_between().flex_wrap()
       .child(h_flex().gap(8).items_center()
         .child(div().px(6).py(1).bg(t.selected).text_size(11).font_semibold().text_color(t.accent).child(String(stepNum)))
@@ -92,7 +92,7 @@ function renderGeneralTab({
       .children(agents.filter((a) => a.installed).map((a) => {
         const cmd = a.run?.[0] ?? a.key;
         const active = draft.agent.command === cmd;
-        return toggleChip(t, `ag-${a.key}`, a.name, active, () => onPickAgent(cmd));
+        return toggleChip(t, `ag-${a.key}`, a.name, active, (_e, cx) => onPickAgent(cmd, cx));
       }))))
     .child(h_flex().gap(10)
       .child(div().flex_1().child(fieldBox(t, "Command", "CLI binary (claude, codex, gemini…)", inputs.agentCmd)))
@@ -101,24 +101,24 @@ function renderGeneralTab({
     .child(heading("PR sources"))
     .children(draft.sources.map((src, i) => v_flex().id(`src-row-${i}`).gap(8).p(10).border_1().border_color(t.border).bg(t.surface)
       .child(h_flex().gap(8).items_center()
-        .child(toggleChip(t, `src-on-${i}`, src.enabled ? "On" : "Off", src.enabled, () => onToggleSource(i)))
+        .child(toggleChip(t, `src-on-${i}`, src.enabled ? "On" : "Off", src.enabled, (_e, cx) => onToggleSource(i, cx)))
         .child(div().flex_1().text_size(12.5).font_semibold().text_color(t.foreground).child(`${src.label} (${src.type})`))
-        .when(draft.sources.length > 1, (e) => e.child(pillButton(t, `src-rm-${i}`, "Remove", () => onRemoveSource(i), "danger"))))
+        .when(draft.sources.length > 1, (e) => e.child(pillButton(t, `src-rm-${i}`, "Remove", (_e, cx) => onRemoveSource(i, cx), "danger"))))
       .when(src.type === "github-search" && Boolean(inputs.sources[i]?.query), (e) =>
         e.child(fieldBox(t, "GitHub search query", "gh search prs syntax", inputs.sources[i].query)))
       .when(src.type === "agent-fetch" && Boolean(inputs.sources[i]?.channels), (e) => v_flex().gap(8)
         .child(fieldBox(t, "Channels / scope", "Comma-separated (e.g. #review-pr)", inputs.sources[i].channels))
         .child(h_flex().gap(10)
-          .child(div().flex_1().child(fieldBox(t, "Brief file", "Edit in Workflow tab with nvim", inputs.sources[i].brief)))
+          .child(div().flex_1().child(fieldBox(t, "Brief file", "Edit in Workflow tab", inputs.sources[i].brief)))
           .child(div().w(120).child(fieldBox(t, "Look-back days", "1–30", inputs.sources[i].lookBackDays)))))))
     .child(h_flex().gap(8)
-      .child(pillButton(t, "src-add-agent", "+ Add chat/agent source", onAddAgentSource)))
+      .child(pillButton(t, "src-add-agent", "+ Add chat/agent source", (_e, cx) => onAddAgentSource(cx))))
 
     .child(heading("Timers & notifications"))
     .child(h_flex().gap(8).flex_wrap()
-      .child(toggleChip(t, "int-autocheck", `Auto check: ${draft.intervals.autoCheck ? "On" : "Off"}`, draft.intervals.autoCheck, () => onToggleInterval("autoCheck")))
-      .child(toggleChip(t, "not-enabled", `Toasts: ${draft.notifications.enabled ? "On" : "Off"}`, draft.notifications.enabled, () => onToggleNotify("enabled")))
-      .child(toggleChip(t, "not-sound", `Sounds: ${draft.notifications.sound ? "On" : "Off"}`, draft.notifications.sound, () => onToggleNotify("sound"))))
+      .child(toggleChip(t, "int-autocheck", `Auto check: ${draft.intervals.autoCheck ? "On" : "Off"}`, draft.intervals.autoCheck, (_e, cx) => onToggleInterval("autoCheck", cx)))
+      .child(toggleChip(t, "not-enabled", `Toasts: ${draft.notifications.enabled ? "On" : "Off"}`, draft.notifications.enabled, (_e, cx) => onToggleNotify("enabled", cx)))
+      .child(toggleChip(t, "not-sound", `Sounds: ${draft.notifications.sound ? "On" : "Off"}`, draft.notifications.sound, (_e, cx) => onToggleNotify("sound", cx))))
     .child(h_flex().gap(10)
       .child(div().flex_1().child(fieldBox(t, "Fetch interval (min)", "5–240 (toggle in Workflow)", inputs.fetchMin)))
       .child(div().flex_1().child(fieldBox(t, "Check interval (min)", "1–60", inputs.checkMin))))
@@ -139,7 +139,7 @@ function renderWorkflowTab({
       `${src.label} · ${src.brief}${src.enabled ? "" : " (disabled)"}`,
       "{{sourceLabel}} {{channels}} {{sinceIso}}",
       previews[src.brief],
-      () => onEditBrief(src.brief, "fetch"),
+      (_e, cx) => onEditBrief(cx, src.brief, "fetch"),
     ));
   });
   if (!fetchBodies.length) {
@@ -150,43 +150,43 @@ function renderWorkflowTab({
     .child(stageCard(
       t, "wf-stage-fetch", 1, "Fetch", "Get PRs from agent sources",
       h_flex().gap(6).items_center()
-        .child(toggleChip(t, "wf-fetch-man", "Manual", !draft.intervals.autoFetch, () => { if (draft.intervals.autoFetch) onToggleInterval("autoFetch"); }))
-        .child(toggleChip(t, "wf-fetch-auto", `Auto (${draft.intervals.fetchMinutes}m)`, draft.intervals.autoFetch, () => { if (!draft.intervals.autoFetch) onToggleInterval("autoFetch"); })),
+        .child(toggleChip(t, "wf-fetch-man", "Manual", !draft.intervals.autoFetch, (_e, cx) => { if (draft.intervals.autoFetch) onToggleInterval("autoFetch", cx); }))
+        .child(toggleChip(t, "wf-fetch-auto", `Auto (${draft.intervals.fetchMinutes}m)`, draft.intervals.autoFetch, (_e, cx) => { if (!draft.intervals.autoFetch) onToggleInterval("autoFetch", cx); })),
       fetchBodies,
     ))
     .child(stageArrow(t))
     .child(stageCard(
       t, "wf-stage-review", 2, "Review", wf.reviewBrief,
       h_flex().gap(6).items_center()
-        .child(toggleChip(t, "wf-rev-man", "Manual", wf.reviewMode !== "auto", () => onSetWorkflow("reviewMode", "manual")))
-        .child(toggleChip(t, "wf-rev-auto", "Auto", wf.reviewMode === "auto", () => onSetWorkflow("reviewMode", "auto"))),
+        .child(toggleChip(t, "wf-rev-man", "Manual", wf.reviewMode !== "auto", (_e, cx) => onSetWorkflow("reviewMode", "manual", cx)))
+        .child(toggleChip(t, "wf-rev-auto", "Auto", wf.reviewMode === "auto", (_e, cx) => onSetWorkflow("reviewMode", "auto", cx))),
       [
-        h_flex().gap(10).items_end()
-          .child(div().w(140).child(fieldBox(t, "Max parallel", "1–5 reviews", inputs.maxParallel)))
-          .child(div().flex_1().pb(6).text_size(11).text_color(t.dim).child("Auto runs on INBOX and PRs with new commits or dismissed reviews (skips failed, asks, draft).")),
-        promptPreviewBox(t, "wf-edit-review", wf.reviewBrief, "{{pr}} {{url}} {{headSha}} {{threadUrl}}", previews[wf.reviewBrief], () => onEditBrief(wf.reviewBrief, "review")),
+        h_flex().w_full().min_w(0).gap(10).items_end()
+          .child(div().w(140).flex_none().child(fieldBox(t, "Max parallel", "1–5 reviews", inputs.maxParallel)))
+          .child(div().flex_1().min_w(0).pb(6).text_size(11).text_color(t.dim).child("Auto runs on INBOX and re-reviews (skips failed, asks, draft).")),
+        promptPreviewBox(t, "wf-edit-review", wf.reviewBrief, "{{pr}} {{url}} {{headSha}} {{threadUrl}}", previews[wf.reviewBrief], (_e, cx) => onEditBrief(cx, wf.reviewBrief, "review")),
       ],
     ))
     .child(stageArrow(t))
     .child(stageCard(
       t, "wf-stage-submit", 3, "Submit PR", wf.submitBrief,
       h_flex().gap(6).items_center()
-        .child(toggleChip(t, "wf-sub-auto", "Auto", wf.submitMode !== "approval", () => onSetWorkflow("submitMode", "auto")))
-        .child(toggleChip(t, "wf-sub-wait", "Wait approval", wf.submitMode === "approval", () => onSetWorkflow("submitMode", "approval"))),
+        .child(toggleChip(t, "wf-sub-auto", "Auto", wf.submitMode !== "approval", (_e, cx) => onSetWorkflow("submitMode", "auto", cx)))
+        .child(toggleChip(t, "wf-sub-wait", "Wait approval", wf.submitMode === "approval", (_e, cx) => onSetWorkflow("submitMode", "approval", cx))),
       [
-        promptPreviewBox(t, "wf-edit-submit", wf.submitBrief, "{{pr}} {{url}} {{headSha}}", previews[wf.submitBrief], () => onEditBrief(wf.submitBrief, "submit")),
+        promptPreviewBox(t, "wf-edit-submit", wf.submitBrief, "{{pr}} {{url}} {{headSha}}", previews[wf.submitBrief], (_e, cx) => onEditBrief(cx, wf.submitBrief, "submit")),
       ],
     ))
     .child(stageArrow(t))
     .child(stageCard(
       t, "wf-stage-publish", 4, "Publish to Channel", wf.publishBrief,
       h_flex().gap(6).items_center()
-        .child(toggleChip(t, "wf-pub-auto", "Auto", wf.publishMode === "auto", () => onSetWorkflow("publishMode", "auto")))
-        .child(toggleChip(t, "wf-pub-wait", "Wait approval", wf.publishMode === "approval", () => onSetWorkflow("publishMode", "approval")))
-        .child(toggleChip(t, "wf-pub-off", "Off", wf.publishMode === "off", () => onSetWorkflow("publishMode", "off"))),
+        .child(toggleChip(t, "wf-pub-auto", "Auto", wf.publishMode === "auto", (_e, cx) => onSetWorkflow("publishMode", "auto", cx)))
+        .child(toggleChip(t, "wf-pub-wait", "Wait approval", wf.publishMode === "approval", (_e, cx) => onSetWorkflow("publishMode", "approval", cx)))
+        .child(toggleChip(t, "wf-pub-off", "Off", wf.publishMode === "off", (_e, cx) => onSetWorkflow("publishMode", "off", cx))),
       wf.publishMode === "off"
         ? [div().text_size(11.5).text_color(t.dim).child("Channel replies are turned off.")]
-        : [promptPreviewBox(t, "wf-edit-publish", wf.publishBrief, "{{pr}} {{url}} {{threadUrl}}", previews[wf.publishBrief], () => onEditBrief(wf.publishBrief, "publish"))],
+        : [promptPreviewBox(t, "wf-edit-publish", wf.publishBrief, "{{pr}} {{url}} {{threadUrl}}", previews[wf.publishBrief], (_e, cx) => onEditBrief(cx, wf.publishBrief, "publish"))],
     ))
     .child(v_flex().pt(6).gap(2).text_size(11).text_color(t.dim)
       .child(`Prompts live in: ${paths?.briefsDir ?? ""}`)
@@ -198,15 +198,15 @@ export function renderSettingsPanel({
   onSwitchTab, onToggleSource, onAddAgentSource, onRemoveSource, onPickAgent,
   onToggleInterval, onToggleNotify, onSetWorkflow, onEditBrief, onSave, onCancel,
 }) {
-  const content = v_flex().w_full().min_w(0).p(20).gap(14)
+  const content = v_flex().w_full().min_w(0).overflow_hidden().p(20).pr(26).gap(14)
     .child(h_flex().justify_between().items_center()
       .child(div().text_size(14).font_semibold().text_color(t.foreground).child("PR Review Settings"))
       .child(h_flex().gap(8)
         .child(pillButton(t, "set-save", "Save settings", onSave, "primary"))
         .child(pillButton(t, "set-cancel", "Close", onCancel))))
     .child(h_flex().w_full().gap(4).border_b(1).border_color(t.border)
-      .child(tabButton(t, "set-tab-general", "General", tab !== "workflow", () => onSwitchTab("general")))
-      .child(tabButton(t, "set-tab-workflow", "Workflow", tab === "workflow", () => onSwitchTab("workflow"))))
+      .child(tabButton(t, "set-tab-general", "General", tab !== "workflow", (_e, cx) => onSwitchTab("general", cx)))
+      .child(tabButton(t, "set-tab-workflow", "Workflow", tab === "workflow", (_e, cx) => onSwitchTab("workflow", cx))))
     .when(Boolean(error), (e) => e.child(div().text_size(12).text_color(t.blocked).child(error)))
     .child(tab === "workflow"
       ? renderWorkflowTab({ t, draft, paths, inputs, briefPreviews, onToggleInterval, onSetWorkflow, onEditBrief })
