@@ -13,6 +13,11 @@ import {
   applyRemoteStatus,
   diffRows,
   migrateMandorBoard,
+  recoverInterruptedCards,
+  cancelReviewCard,
+  applyReviewStarted,
+  applyPolledCard,
+  pickAutoReviewCards,
   slugOf,
 } from "../model.js";
 
@@ -166,6 +171,106 @@ test("migrateMandorBoard converts mandor reviews.json preserving needsYou and wa
   assert.equal(needsYou(migrated.cards[0]), true);
   assert.equal(cardColumn(migrated.cards[0]), "needsYou");
   assert.equal(cardColumn(migrated.cards[1]), "waiting");
+});
+
+test("recoverInterruptedCards marks cloning cards failed and leaves active reviews intact", () => {
+  const cards = [
+    { id: "a", step: STEPS.CLONING, terminal: "", runDir: "" },
+    { id: "b", step: STEPS.REVIEWING, terminal: "t1", runDir: "/tmp/b" },
+  ];
+  const res = recoverInterruptedCards(cards, "2026-12-23T04:00:00Z");
+  assert.equal(res.changed, true);
+  assert.equal(res.cards[0].step, STEPS.FAILED);
+  assert.match(res.cards[0].error, /interrupted/i);
+  assert.equal(res.cards[1].step, STEPS.REVIEWING);
+  assert.equal(res.cards[1].terminal, "t1");
+});
+
+test("cancelReviewCard restores waiting for reviewed cards and inbox for new cards", () => {
+  const reviewed = cancelReviewCard({
+    id: "a", step: STEPS.REVIEWING, verdict: "approve", dismissed: true, terminal: "t1", runDir: "/tmp/a", promptPending: true,
+  }, "2026-12-23T04:00:00Z");
+  assert.equal(reviewed.step, STEPS.WAITING);
+  assert.equal(reviewed.terminal, "");
+  assert.equal(reviewed.runDir, "");
+  assert.equal(reviewed.dismissed, true);
+
+  const fresh = cancelReviewCard({
+    id: "b", step: STEPS.CLONING, verdict: "", dismissed: false, terminal: "", runDir: "",
+  }, "2026-12-23T04:00:00Z");
+  assert.equal(fresh.step, STEPS.INBOX);
+});
+
+test("applyReviewStarted merges onto cloning card preserving edits and rejects canceled cards", () => {
+  const live = [
+    { id: "a", step: STEPS.CLONING, title: "Updated title", threadUrl: "https://slack/new", headSha: "" },
+  ];
+  const started = {
+    id: "a", step: STEPS.REVIEWING, title: "Old title", threadUrl: "", headSha: "abc1234",
+    terminal: "t9", runDir: "/tmp/a", promptPending: true, trustSent: false, changedAt: "2026-12-23T04:00:00Z",
+  };
+  const ok = applyReviewStarted(live, "a", started);
+  assert.equal(ok.applied, true);
+  assert.equal(ok.cards[0].step, STEPS.REVIEWING);
+  assert.equal(ok.cards[0].terminal, "t9");
+  assert.equal(ok.cards[0].title, "Updated title");
+  assert.equal(ok.cards[0].threadUrl, "https://slack/new");
+
+  const canceled = [{ id: "a", step: STEPS.WAITING, terminal: "" }];
+  const rejected = applyReviewStarted(canceled, "a", started);
+  assert.equal(rejected.applied, false);
+  assert.equal(rejected.cards[0].step, STEPS.WAITING);
+});
+
+test("applyPolledCard updates only the matching terminal and never clobbers sibling cards", () => {
+  const live = [
+    { id: "a", step: STEPS.REVIEWING, terminal: "t1", verdict: "" },
+    { id: "b", step: STEPS.REVIEWING, terminal: "t2", promptPending: true },
+  ];
+  const polledA = { id: "a", step: STEPS.WAITING, terminal: "", verdict: "approve" };
+  const res = applyPolledCard(live, polledA, "t1");
+  assert.equal(res.applied, true);
+  assert.equal(res.cards[0].step, STEPS.WAITING);
+  assert.equal(res.cards[1].step, STEPS.REVIEWING);
+  assert.equal(res.cards[1].terminal, "t2");
+
+  const stale = applyPolledCard(live, polledA, "t-old");
+  assert.equal(stale.applied, false);
+  assert.equal(stale.cards[0].terminal, "t1");
+});
+
+test("parseReviewResult parses draft payloads and places DRAFT cards in needsYou", () => {
+  const parsed = parseReviewResult(JSON.stringify({
+    draft: true,
+    stage: "submit",
+    verdict: "approve",
+    sha: "abc1234",
+    summary: "Looks good",
+    comments_count: 2,
+    reply_preview: "LGTM",
+  }));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.draft.stage, "submit");
+  assert.equal(parsed.draft.verdict, "approve");
+  assert.equal(parsed.draft.commentsCount, 2);
+  assert.equal(parsed.draft.replyPreview, "LGTM");
+  assert.equal(needsYou({ step: STEPS.DRAFT }), true);
+  assert.equal(cardColumn({ step: STEPS.DRAFT }), "needsYou");
+});
+
+test("pickAutoReviewCards respects maxParallel and skips failed, asks, and draft cards", () => {
+  const cards = [
+    { id: "running", step: STEPS.REVIEWING, mentionedAt: "2026-12-23T05:00:00Z" },
+    { id: "failed", step: STEPS.FAILED, mentionedAt: "2026-12-23T04:50:00Z" },
+    { id: "draft", step: STEPS.DRAFT, mentionedAt: "2026-12-23T04:40:00Z" },
+    { id: "asks", step: STEPS.ASKS, mentionedAt: "2026-12-23T04:30:00Z" },
+    { id: "clean-wait", step: STEPS.WAITING, newCommits: 0, dismissed: false, mentionedAt: "2026-12-23T04:20:00Z" },
+    { id: "rereview", step: STEPS.WAITING, newCommits: 1, dismissed: false, mentionedAt: "2026-12-23T04:10:00Z" },
+    { id: "inbox-new", step: STEPS.INBOX, mentionedAt: "2026-12-23T04:15:00Z" },
+  ];
+  assert.deepEqual(pickAutoReviewCards(cards, 2).map((c) => c.id), ["inbox-new"]);
+  assert.deepEqual(pickAutoReviewCards(cards, 3).map((c) => c.id), ["inbox-new", "rereview"]);
+  assert.deepEqual(pickAutoReviewCards(cards, 1).map((c) => c.id), []);
 });
 
 test("slugOf preserves PR number even for long repository names", () => {

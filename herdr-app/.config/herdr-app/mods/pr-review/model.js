@@ -4,6 +4,7 @@ export const STEPS = Object.freeze({
   INBOX: "inbox",
   CLONING: "cloning",
   REVIEWING: "reviewing",
+  DRAFT: "draft",
   ASKS: "asks",
   FAILED: "failed",
   WAITING: "waiting",
@@ -45,7 +46,7 @@ export function extractPrUrls(text) {
 
 export function needsYou(card) {
   if (!card) return false;
-  if (card.step === STEPS.ASKS || card.step === STEPS.FAILED) return true;
+  if (card.step === STEPS.ASKS || card.step === STEPS.FAILED || card.step === STEPS.DRAFT) return true;
   if (card.step === STEPS.WAITING) {
     return (card.newCommits ?? 0) > 0 || Boolean(card.dismissed);
   }
@@ -167,6 +168,22 @@ export function parseReviewResult(rawText) {
   if (!SHA_RE.test(sha)) return { ok: false, error: `result.json: bad sha "${sha}"` };
   const reviewUrl = unescapeHtml(obj.review_url ?? obj.reviewUrl ?? "").trim();
   const replyUrl = unescapeHtml(obj.reply_url ?? obj.replyUrl ?? obj.slack_url ?? obj.slackUrl ?? "").trim();
+  if (obj.draft === true) {
+    const stage = obj.stage === "publish" ? "publish" : "submit";
+    const commentsCount = Math.max(0, Math.round(Number(obj.comments_count ?? obj.commentsCount) || 0));
+    return {
+      ok: true,
+      draft: {
+        stage,
+        verdict,
+        sha,
+        reviewUrl,
+        summary: capText(obj.summary ?? "", 400),
+        commentsCount,
+        replyPreview: capText(obj.reply_preview ?? obj.replyPreview ?? "", 300),
+      },
+    };
+  }
   return { ok: true, verdict, sha, reviewUrl, replyUrl };
 }
 
@@ -394,6 +411,89 @@ export function ago(iso, nowMs = Date.now()) {
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h`;
   return `${Math.floor(h / 24)}d`;
+}
+
+export function recoverInterruptedCards(cards, nowIso) {
+  let changed = false;
+  const next = (cards ?? []).map((c) => {
+    if (c.step !== STEPS.CLONING) return c;
+    changed = true;
+    return {
+      ...c,
+      step: STEPS.FAILED,
+      terminal: "",
+      runDir: "",
+      promptPending: false,
+      trustSent: false,
+      error: "Cloning was interrupted before agent started",
+      changedAt: nowIso,
+    };
+  });
+  return { cards: next, changed };
+}
+
+export function cancelReviewCard(card, nowIso) {
+  const hasReview = Boolean(card.verdict || card.reviewedAt || card.reviewedSha || card.dismissed);
+  return {
+    ...card,
+    step: hasReview ? STEPS.WAITING : STEPS.INBOX,
+    terminal: "",
+    runDir: "",
+    promptPending: false,
+    trustSent: false,
+    question: "",
+    error: "",
+    draft: null,
+    changedAt: nowIso,
+  };
+}
+
+export function applyReviewStarted(cards, id, started) {
+  let applied = false;
+  const next = (cards ?? []).map((c) => {
+    if (c.id !== id || c.step !== STEPS.CLONING) return c;
+    applied = true;
+    return {
+      ...c,
+      headSha: started.headSha || c.headSha,
+      step: started.step,
+      terminal: started.terminal,
+      runDir: started.runDir,
+      promptPending: Boolean(started.promptPending),
+      trustSent: Boolean(started.trustSent),
+      question: started.question ?? "",
+      error: started.error ?? "",
+      changedAt: started.changedAt,
+    };
+  });
+  return { cards: next, applied };
+}
+
+export function applyPolledCard(cards, polledCard, expectedTerminal) {
+  let applied = false;
+  const next = (cards ?? []).map((c) => {
+    if (c.id !== polledCard.id || c.terminal !== expectedTerminal) return c;
+    applied = true;
+    return polledCard;
+  });
+  return { cards: next, applied };
+}
+
+export function pickAutoReviewCards(cards, maxParallel = 2) {
+  const list = cards ?? [];
+  const active = list.filter((c) => c.step === STEPS.CLONING || c.step === STEPS.REVIEWING).length;
+  const slots = Math.max(0, Math.round(Number(maxParallel) || 0) - active);
+  if (slots <= 0) return [];
+  const eligible = list.filter((c) => (
+    c.step === STEPS.INBOX ||
+    (c.step === STEPS.WAITING && ((c.newCommits ?? 0) > 0 || Boolean(c.dismissed)))
+  ));
+  eligible.sort((a, b) => {
+    const ta = Date.parse(a.reviewedAt || a.mentionedAt || a.changedAt || 0) || 0;
+    const tb = Date.parse(b.reviewedAt || b.mentionedAt || b.changedAt || 0) || 0;
+    return tb - ta;
+  });
+  return eligible.slice(0, slots);
 }
 
 export function slugOf(card) {

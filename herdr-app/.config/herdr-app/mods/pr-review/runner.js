@@ -1,6 +1,14 @@
 // Agent runner and source executor. All IO passed via `deps` so unit tests swap dependencies cleanly.
 import { STEPS, parseReviewResult, parseFetchResult, slugOf } from "./model.js";
-import { DEFAULT_REVIEW_BRIEF, DEFAULT_FETCH_SLACK_BRIEF, renderBrief } from "./config.js";
+import {
+  DEFAULT_STAGE_REVIEW,
+  DEFAULT_STAGE_SUBMIT,
+  DEFAULT_STAGE_PUBLISH,
+  DEFAULT_FETCH_SLACK_BRIEF,
+  renderBrief,
+  composeReviewBrief,
+  approvalMessageFor,
+} from "./config.js";
 
 const REVIEW_PROMPT = "Read ./brief.md and follow it.";
 const TRUST_PATTERNS = [
@@ -72,12 +80,23 @@ export async function startReview(card, config, host, paths, deps) {
     headSha = rev.stdout.trim();
   }
 
-  const customBrief = await deps.readFile(`${paths.briefsDir}/${config.reviewBrief}`);
-  const briefText = renderBrief(customBrief || DEFAULT_REVIEW_BRIEF, {
-    pr: `${card.repoFull}#${card.number}`,
-    url: card.url,
-    headSha,
-    threadUrl: card.threadUrl || "",
+  const wf = config.workflow ?? {};
+  const [reviewPrompt, submitPrompt, publishPrompt] = await Promise.all([
+    deps.readFile(`${paths.briefsDir}/${wf.reviewBrief || "stage-review.md"}`),
+    deps.readFile(`${paths.briefsDir}/${wf.submitBrief || "stage-submit.md"}`),
+    deps.readFile(`${paths.briefsDir}/${wf.publishBrief || "stage-publish.md"}`),
+  ]);
+  const briefText = composeReviewBrief({
+    reviewPrompt: reviewPrompt || DEFAULT_STAGE_REVIEW,
+    submitPrompt: submitPrompt || DEFAULT_STAGE_SUBMIT,
+    publishPrompt: publishPrompt || DEFAULT_STAGE_PUBLISH,
+    workflow: wf,
+    vars: {
+      pr: `${card.repoFull}#${card.number}`,
+      url: card.url,
+      headSha,
+      threadUrl: card.threadUrl || "",
+    },
   });
   await deps.writeFile(`${runDir}/brief.md`, briefText);
 
@@ -85,7 +104,6 @@ export async function startReview(card, config, host, paths, deps) {
     name: uniqueName("pr", slug),
     cwd: runDir,
     agent: config.agent,
-    prompt: REVIEW_PROMPT,
   });
 
   return {
@@ -96,6 +114,7 @@ export async function startReview(card, config, host, paths, deps) {
     runDir,
     promptPending,
     trustSent: false,
+    draft: null,
     question: "",
     error: "",
     changedAt: nowIso,
@@ -109,6 +128,27 @@ export async function cleanupCardAgent(card, deps) {
   if (card.runDir) {
     await deps.rm(card.runDir).catch(() => {});
   }
+}
+
+export async function approveDraftCard(card, config, deps) {
+  if (!card?.terminal || !card?.runDir) {
+    return { ok: false, error: "Agent terminal closed before approval — retry review" };
+  }
+  const res = await deps.hc(["get", "--json", card.terminal]).catch(() => ({ code: 1, stdout: "" }));
+  let info = null;
+  if (res.code === 0 && res.stdout) {
+    try { info = JSON.parse(res.stdout); } catch { info = null; }
+  }
+  if (!info || info.state !== "live") {
+    return { ok: false, error: "Agent terminal closed before approval — retry review" };
+  }
+  await deps.rm(`${card.runDir}/result.json`);
+  const msg = approvalMessageFor(card.draft?.stage, config?.workflow, Boolean(card.threadUrl));
+  const sent = await deps.hc(["send", card.terminal, msg]).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+  if (sent.code !== 0) {
+    return { ok: false, error: (sent.stderr || sent.stdout || "Failed to send approval to agent").trim().slice(0, 240) };
+  }
+  return { ok: true };
 }
 
 export async function pollReviewCard(card, deps) {
@@ -132,8 +172,24 @@ export async function pollReviewCard(card, deps) {
     }
     if (parsed.error) {
       return {
-        card: { ...card, step: STEPS.FAILED, error: parsed.error, question: "", changedAt: nowIso },
+        card: { ...card, step: STEPS.FAILED, draft: null, error: parsed.error, question: "", changedAt: nowIso },
         event: { kind: "request", title: `Review failed on ${card.repo} #${card.number}`, body: parsed.error },
+      };
+    }
+    if (parsed.draft) {
+      const stageLabel = parsed.draft.stage === "publish" ? "Channel reply" : parsed.draft.verdict;
+      return {
+        card: {
+          ...card,
+          step: STEPS.DRAFT,
+          draft: parsed.draft,
+          verdict: parsed.draft.verdict,
+          reviewUrl: parsed.draft.reviewUrl || card.reviewUrl,
+          question: "",
+          error: "",
+          changedAt: nowIso,
+        },
+        event: { kind: "request", title: `Draft ready on ${card.repo} #${card.number}`, body: `${stageLabel} — open PR Review to approve.` },
       };
     }
     await cleanupCardAgent(card, deps);
@@ -150,6 +206,7 @@ export async function pollReviewCard(card, deps) {
         newComments: 0,
         terminal: "",
         runDir: "",
+        draft: null,
         question: "",
         error: "",
         promptPending: false,

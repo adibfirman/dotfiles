@@ -3,10 +3,16 @@
 import { View, div } from "gpui-kit";
 import * as fs from "fs/promises";
 import { exec, hc, home, appHome, checking, notify, playSound, shared, setShared, readTextFile, writeTextFile } from "herdr";
-import { STEPS, parsePrUrl, countsOf, mergeSourceItems, applyRemoteStatus, migrateMandorBoard } from "./model.js";
-import { DEFAULT_REVIEW_BRIEF, DEFAULT_FETCH_SLACK_BRIEF, normalizeConfig, pathsOf } from "./config.js";
+import {
+  STEPS, parsePrUrl, countsOf, mergeSourceItems, applyRemoteStatus, migrateMandorBoard,
+  recoverInterruptedCards, cancelReviewCard, applyReviewStarted, applyPolledCard, pickAutoReviewCards,
+} from "./model.js";
+import {
+  DEFAULT_STAGE_REVIEW, DEFAULT_STAGE_SUBMIT, DEFAULT_STAGE_PUBLISH, DEFAULT_FETCH_SLACK_BRIEF,
+  normalizeConfig, safeBriefFilename, pathsOf,
+} from "./config.js";
 import { createGitHubHost } from "./hosts/github.js";
-import { startReview, pollReviewCard, runSources, pollFetchJob, cleanupCardAgent } from "./runner.js";
+import { startReview, pollReviewCard, approveDraftCard, runSources, pollFetchJob, cleanupCardAgent } from "./runner.js";
 
 export const SHARED_STATE = "pr-review.state";
 export const SHARED_COUNTS = "pr-review.counts";
@@ -74,7 +80,9 @@ export default class DaemonView extends View {
     this.agentTickAt = 0;
     this.checkTickAt = 0;
     this.fetchTickAt = 0;
+    this.autoReviewTickAt = 0;
     this.inFlight = false;
+    this.saveChain = Promise.resolve();
 
     cx.spawn(async () => {
       await this.bootstrap();
@@ -86,11 +94,16 @@ export default class DaemonView extends View {
 
   async bootstrap() {
     await fs.mkdir(this.paths.briefsDir, { recursive: true });
-    if ((await readText(`${this.paths.briefsDir}/review-brief.md`)) === null) {
-      await writeAtomic(`${this.paths.briefsDir}/review-brief.md`, DEFAULT_REVIEW_BRIEF);
-    }
-    if ((await readText(`${this.paths.briefsDir}/fetch-slack.md`)) === null) {
-      await writeAtomic(`${this.paths.briefsDir}/fetch-slack.md`, DEFAULT_FETCH_SLACK_BRIEF);
+    const defaultBriefs = [
+      ["fetch-slack.md", DEFAULT_FETCH_SLACK_BRIEF],
+      ["stage-review.md", DEFAULT_STAGE_REVIEW],
+      ["stage-submit.md", DEFAULT_STAGE_SUBMIT],
+      ["stage-publish.md", DEFAULT_STAGE_PUBLISH],
+    ];
+    for (const [name, content] of defaultBriefs) {
+      if ((await readText(`${this.paths.briefsDir}/${name}`)) === null) {
+        await writeAtomic(`${this.paths.briefsDir}/${name}`, content);
+      }
     }
     const rawCfg = await readText(this.paths.configFile);
     if (rawCfg === null) {
@@ -109,6 +122,11 @@ export default class DaemonView extends View {
       } catch {
         // corrupt board file starts empty
       }
+      const recovered = recoverInterruptedCards(this.cards, this.deps.now());
+      if (recovered.changed) {
+        this.cards = recovered.cards;
+        await this.saveBoard();
+      }
     } else {
       const mandorRaw = await readText(`${home()}/.local/state/mandor/boards/this-pc/reviews.json`);
       const migrated = mandorRaw ? migrateMandorBoard(mandorRaw, this.deps.now()) : null;
@@ -122,12 +140,15 @@ export default class DaemonView extends View {
     this.me = await this.host.me().catch(() => null);
   }
 
-  async saveBoard() {
-    await writeAtomic(this.paths.boardFile, JSON.stringify({
-      cards: this.cards,
-      lastFetchAt: this.lastFetchAt,
-      lastCheckAt: this.lastCheckAt,
-    }, null, 2));
+  saveBoard() {
+    this.saveChain = this.saveChain
+      .catch(() => {})
+      .then(() => writeAtomic(this.paths.boardFile, JSON.stringify({
+        cards: this.cards,
+        lastFetchAt: this.lastFetchAt,
+        lastCheckAt: this.lastCheckAt,
+      }, null, 2)));
+    return this.saveChain;
   }
 
   publish() {
@@ -184,7 +205,21 @@ export default class DaemonView extends View {
       if (now - this.fetchTickAt >= fetchMs) {
         this.fetchTickAt = now;
         cx.spawn(async () => { await this.fetchNow(); });
+        return;
       }
+    }
+    if (this.config.workflow?.reviewMode === "auto" && now - this.autoReviewTickAt >= 5000) {
+      this.autoReviewTickAt = now;
+      this.maybeAutoReview(cx);
+    }
+  }
+
+  maybeAutoReview(cx) {
+    if (this.config.workflow?.reviewMode !== "auto") return;
+    const picks = pickAutoReviewCards(this.cards, this.config.workflow.maxParallel);
+    for (const c of picks) {
+      if (cx) cx.spawn(async () => { await this.beginReview(c.id); });
+      else void this.beginReview(c.id);
     }
   }
 
@@ -198,8 +233,10 @@ export default class DaemonView extends View {
       else if (type === "mark-seen") await this.markSeen(p.id);
       else if (type === "drop") await this.dropCard(p.id);
       else if (type === "start-review") await this.beginReview(p.id);
+      else if (type === "cancel-review") await this.cancelReview(p.id);
+      else if (type === "approve-draft") await this.approveDraft(p.id);
       else if (type === "answered") await this.markAnswered(p.id);
-      else if (type === "save-config") await this.saveConfig(p.config);
+      else if (type === "save-config") await this.saveConfig(p.config, p.briefs);
       else if (type === "toggle-interval") await this.toggleInterval(p.key);
     } catch (e) {
       this.error = String(e?.message ?? e);
@@ -208,10 +245,19 @@ export default class DaemonView extends View {
     }
   }
 
-  async saveConfig(nextRaw) {
+  async saveConfig(nextRaw, briefsMap = null) {
     this.config = normalizeConfig(nextRaw);
     await writeAtomic(this.paths.configFile, JSON.stringify(this.config, null, 2));
+    if (briefsMap && typeof briefsMap === "object") {
+      await fs.mkdir(this.paths.briefsDir, { recursive: true }).catch(() => {});
+      for (const [rawName, text] of Object.entries(briefsMap)) {
+        const name = safeBriefFilename(rawName, "");
+        if (!name || !name.endsWith(".md") || typeof text !== "string") continue;
+        await writeAtomic(`${this.paths.briefsDir}/${name}`, text);
+      }
+    }
     this.publish();
+    this.maybeAutoReview(null);
   }
 
   async toggleInterval(key) {
@@ -324,16 +370,57 @@ export default class DaemonView extends View {
   }
 
   async beginReview(id) {
-    const idx = this.cards.findIndex((c) => c.id === id);
-    if (idx < 0) return;
-    const card = this.cards[idx];
-    this.cards[idx] = { ...card, step: STEPS.CLONING, error: "", question: "", changedAt: this.deps.now() };
+    const card = this.cards.find((c) => c.id === id);
+    if (!card || card.step === STEPS.CLONING || card.step === STEPS.REVIEWING) return;
+    this.cards = this.cards.map((c) => (
+      c.id === id ? { ...c, step: STEPS.CLONING, error: "", question: "", changedAt: this.deps.now() } : c
+    ));
     this.publish();
     try {
       const started = await startReview(card, this.config, this.host, this.paths, this.deps);
-      this.cards = this.cards.map((c) => (c.id === id ? started : c));
+      const res = applyReviewStarted(this.cards, id, started);
+      if (!res.applied) {
+        await cleanupCardAgent(started, this.deps);
+        return;
+      }
+      this.cards = res.cards;
     } catch (e) {
-      this.cards = this.cards.map((c) => (c.id === id ? { ...c, step: STEPS.FAILED, error: String(e?.message ?? e), changedAt: this.deps.now() } : c));
+      this.cards = this.cards.map((c) => (
+        c.id === id && c.step === STEPS.CLONING
+          ? { ...c, step: STEPS.FAILED, error: String(e?.message ?? e), changedAt: this.deps.now() }
+          : c
+      ));
+    }
+    await this.saveBoard();
+    this.publish();
+  }
+
+  async cancelReview(id) {
+    const card = this.cards.find((c) => c.id === id);
+    if (!card || (card.step !== STEPS.CLONING && card.step !== STEPS.REVIEWING && card.step !== STEPS.ASKS && card.step !== STEPS.DRAFT)) return;
+    const next = cancelReviewCard(card, this.deps.now());
+    this.cards = this.cards.map((c) => (c.id === id ? next : c));
+    this.publish();
+    await cleanupCardAgent(card, this.deps);
+    await this.saveBoard();
+    this.publish();
+  }
+
+  async approveDraft(id) {
+    const card = this.cards.find((c) => c.id === id);
+    if (!card || card.step !== STEPS.DRAFT) return;
+    const nowIso = this.deps.now();
+    this.cards = this.cards.map((c) => (
+      c.id === id ? { ...c, step: STEPS.REVIEWING, draft: null, error: "", changedAt: nowIso } : c
+    ));
+    this.publish();
+    const res = await approveDraftCard(card, this.config, this.deps);
+    if (!res.ok) {
+      this.cards = this.cards.map((c) => (
+        c.id === id && c.step === STEPS.REVIEWING
+          ? { ...c, step: STEPS.FAILED, terminal: "", draft: null, error: res.error, changedAt: this.deps.now() }
+          : c
+      ));
     }
     await this.saveBoard();
     this.publish();
@@ -353,14 +440,15 @@ export default class DaemonView extends View {
     this.inFlight = true;
     let changed = false;
     try {
-      const stillPending = [];
+      const fetchJobs = [...this.pendingFetches];
       let addedCount = 0;
-      for (const job of this.pendingFetches) {
+      for (const job of fetchJobs) {
         const res = await pollFetchJob(job, this.deps);
         if (!res.done) {
-          stillPending.push(res.job);
+          this.pendingFetches = this.pendingFetches.map((j) => (j.terminal === job.terminal ? res.job : j));
           continue;
         }
+        this.pendingFetches = this.pendingFetches.filter((j) => j.terminal !== job.terminal);
         changed = true;
         if (res.error) this.error = res.error;
         if (res.items.length) {
@@ -369,21 +457,18 @@ export default class DaemonView extends View {
           addedCount += merged.added.length;
         }
       }
-      this.pendingFetches = stillPending;
       if (addedCount > 0) this.alert("request", `${addedCount} new PR${addedCount > 1 ? "s" : ""} fetched`, "Open PR Review to inspect.");
 
-      const nextCards = [];
-      for (const c of this.cards) {
-        if (c.step !== STEPS.REVIEWING || !c.terminal) {
-          nextCards.push(c);
-          continue;
-        }
+      const reviewTargets = this.cards.filter((c) => c.step === STEPS.REVIEWING && c.terminal);
+      for (const c of reviewTargets) {
         const { card, event } = await pollReviewCard(c, this.deps);
-        if (card !== c) changed = true;
+        if (card === c) continue;
+        const res = applyPolledCard(this.cards, card, c.terminal);
+        if (!res.applied) continue;
+        this.cards = res.cards;
+        changed = true;
         if (event) this.alert(event.kind, event.title, event.body);
-        nextCards.push(card);
       }
-      this.cards = nextCards;
       if (changed) {
         await this.saveBoard();
         this.publish();

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pollReviewCard, pollFetchJob, hcStatusOf, isTrustPrompt, trustKeys } from "../runner.js";
+import { pollReviewCard, pollFetchJob, approveDraftCard, hcStatusOf, isTrustPrompt, trustKeys } from "../runner.js";
 import { STEPS } from "../model.js";
 
 function makeCard(overrides = {}) {
@@ -86,6 +86,53 @@ test("pollFetchJob parses result.json and cleans up terminal and folder", async 
   assert.equal(res.items.length, 1);
   assert.deepEqual(killed, ["t55"]);
   assert.deepEqual(removed, ["/tmp/fetch/s1"]);
+});
+
+test("pollReviewCard moves to draft and keeps terminal alive on draft result", async () => {
+  let killed = false;
+  let removed = false;
+  const deps = {
+    now: () => "2026-01-01T12:00:00Z",
+    readFile: async () => JSON.stringify({
+      draft: true, stage: "submit", verdict: "approve", sha: "abc1234", summary: "Clean change", comments_count: 1, reply_preview: "LGTM",
+    }),
+    hc: async (args) => { if (args[0] === "kill") killed = true; return { code: 0, stdout: "" }; },
+    rm: async () => { removed = true; },
+  };
+  const { card, event } = await pollReviewCard(makeCard(), deps);
+  assert.equal(card.step, STEPS.DRAFT);
+  assert.equal(card.terminal, "t99");
+  assert.equal(card.draft.summary, "Clean change");
+  assert.equal(killed, false);
+  assert.equal(removed, false);
+  assert.equal(event.kind, "request");
+});
+
+test("approveDraftCard deletes result.json and sends approval, or fails when terminal is dead", async () => {
+  const sent = [];
+  const removed = [];
+  const liveDeps = {
+    hc: async (args) => {
+      if (args[0] === "get") return { code: 0, stdout: JSON.stringify({ state: "live" }) };
+      if (args[0] === "send") sent.push(args);
+      return { code: 0, stdout: "" };
+    },
+    rm: async (p) => { removed.push(p); },
+  };
+  const card = makeCard({ step: STEPS.DRAFT, threadUrl: "https://slack/t/1", draft: { stage: "submit", verdict: "approve" } });
+  const ok = await approveDraftCard(card, { workflow: { publishMode: "auto" } }, liveDeps);
+  assert.equal(ok.ok, true);
+  assert.deepEqual(removed, ["/tmp/pr-review/acme-api-1/result.json"]);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0][2], /post the thread reply now/i);
+
+  const deadDeps = {
+    hc: async () => ({ code: 0, stdout: JSON.stringify({ state: "exited" }) }),
+    rm: async () => {},
+  };
+  const fail = await approveDraftCard(card, { workflow: { publishMode: "auto" } }, deadDeps);
+  assert.equal(fail.ok, false);
+  assert.match(fail.error, /closed before approval/i);
 });
 
 test("hcStatusOf reads both object and string shapes and isTrustPrompt detects trust dialog", () => {

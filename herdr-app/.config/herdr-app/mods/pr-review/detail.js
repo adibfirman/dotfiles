@@ -33,8 +33,14 @@ function renderActions(t, card, onAction) {
     row.child(pillButton(t, "act-review", "Start review", () => onAction("start-review", card), "primary"));
   } else if (card.step === STEPS.CLONING) {
     row.child(pillButton(t, "act-cloning", "Cloning…", () => {}, "secondary", false));
+    row.child(pillButton(t, "act-cancel", "Cancel", () => onAction("cancel-review", card)));
   } else if (card.step === STEPS.REVIEWING) {
     if (card.terminal) row.child(pillButton(t, "act-watch", "Watch agent", () => onAction("peek", card), "primary"));
+    row.child(pillButton(t, "act-cancel", "Cancel", () => onAction("cancel-review", card)));
+  } else if (card.step === STEPS.DRAFT) {
+    row.child(pillButton(t, "act-approve-draft", "Approve & Post", () => onAction("approve-draft", card), "primary"));
+    if (card.terminal) row.child(pillButton(t, "act-tweak", "Watch / Tweak agent", () => onAction("peek", card)));
+    row.child(pillButton(t, "act-cancel", "Cancel", () => onAction("cancel-review", card)));
   } else if (card.step === STEPS.ASKS) {
     if (card.terminal) row.child(pillButton(t, "act-answer", "Answer agent", () => onAction("peek", card), "primary"));
     row.child(pillButton(t, "act-retry", "Retry review", () => onAction("start-review", card)));
@@ -61,6 +67,17 @@ export function renderCardHeader({ t, card, onAction, onOpenUrl }) {
     .child(h_flex().w_full().gap(8).items_center().justify_between().flex_wrap()
       .child(renderActions(t, card, onAction))
       .when(Boolean(vb), (e) => e.child(vb)))
+    .when(card.step === STEPS.DRAFT && Boolean(card.draft), (e) => {
+      const d = card.draft;
+      const stageText = d.stage === "publish" ? "Publish to Channel" : `Submit PR · ${String(d.verdict || "").replace("_", " ")}`;
+      const meta = [];
+      if (d.commentsCount > 0) meta.push(`Inline comments: ${d.commentsCount}`);
+      if (d.replyPreview) meta.push(`Channel reply: ${d.replyPreview}`);
+      return e.child(v_flex().p(8).gap(4).border_1().border_color(t.accent).bg(alpha(t.accent, 0.1))
+        .child(div().text_size(11).font_semibold().text_color(t.accent).child(`Draft ready · ${stageText}`))
+        .when(Boolean(d.summary), (x) => x.child(div().text_size(12).text_color(t.foreground).child(d.summary)))
+        .when(meta.length > 0, (x) => x.child(div().text_size(11.5).text_color(t.muted).child(meta.join("   ·   ")))));
+    })
     .when(card.step === STEPS.ASKS && Boolean(card.question), (e) => e.child(v_flex().p(8).gap(2).border_1().border_color(t.working).bg(alpha(t.working, 0.1))
       .child(div().text_size(11).font_semibold().text_color(t.working).child("Agent asks"))
       .child(div().text_size(12).text_color(t.foreground).child(card.question))))

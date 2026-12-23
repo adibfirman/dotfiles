@@ -4,10 +4,11 @@
 //   "peek-bar": header bar of the live agent terminal modal
 //   "board":    full 4-group PR Review board (default, opens as a tab)
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Scrollbar } from "gpui-base";
-import { props, theme, exec, checking, openOverlay, closeOverlay, shared, setShared, knownAgents, window as hostWin } from "herdr";
+import { v_flex, h_flex, InputState, TextareaState, Scrollbar } from "gpui-base";
+import { props, theme, exec, checking, openOverlay, closeOverlay, shared, setShared, knownAgents, readTextFile, window as hostWin } from "herdr";
 import DaemonView, { SHARED_STATE, sendCommand } from "./daemon.js";
 import { STEPS, COLUMNS, needsYou, groupCards, ago } from "./model.js";
+import { normalizeConfig, DEFAULT_STAGE_REVIEW, DEFAULT_STAGE_SUBMIT, DEFAULT_STAGE_PUBLISH, DEFAULT_FETCH_SLACK_BRIEF } from "./config.js";
 import Prs from "./prs/main.js";
 import { renderCardHeader, pillButton } from "./detail.js";
 import { renderAddPrForm, renderEditThreadForm, renderSettingsPanel } from "./settings-ui.js";
@@ -61,6 +62,14 @@ function closeAgentPeek() {
 function cardSubLine(t, c) {
   if (c.step === STEPS.CLONING) return { icon: "spinner", color: t.working, text: "cloning…", spin: true };
   if (c.step === STEPS.REVIEWING) return { icon: "spinner", color: t.working, text: "reviewing…", spin: true };
+  if (c.step === STEPS.DRAFT) {
+    const label = c.draft?.stage === "publish"
+      ? "draft · channel reply"
+      : c.draft?.verdict
+        ? `draft · ${c.draft.verdict.replace("_", " ")}`
+        : "draft ready";
+    return { icon: "circle-alert", color: t.accent, text: label, textColor: t.foreground };
+  }
   if (c.step === STEPS.ASKS) return { icon: "circle-alert", color: t.working, text: c.question || "needs input" };
   if (c.step === STEPS.FAILED) return { icon: "circle-x", color: t.blocked, text: "failed" };
   if (c.step === STEPS.WAITING) {
@@ -95,10 +104,12 @@ export default class PrReview extends View {
     if (!checking()) this.handle.focus();
     this.selectedId = null;
     this.mode = "board";
+    this.settingsTab = "general";
     this.formError = null;
     this.agents = [];
     this.draft = null;
     this.setInputs = null;
+    this.briefInputs = null;
     this.prEntity = null;
     this.prEntityFor = null;
     this.mountingFor = null;
@@ -165,13 +176,72 @@ export default class PrReview extends View {
   }
 
   openSettings(cx) {
-    const cfg = this.state().config;
+    const st = this.state();
+    const cfg = st.config;
     if (!cfg) return;
-    this.draft = JSON.parse(JSON.stringify(cfg));
+    this.draft = normalizeConfig(cfg);
     this.formError = null;
     this.rebuildSettingsInputs();
+    this.rebuildBriefInputs({});
     this.mode = "settings";
     cx.notify();
+
+    const dir = st.paths?.briefsDir;
+    if (!dir) return;
+    cx.spawn(async (cx) => {
+      const wf = this.draft?.workflow;
+      if (!wf) return;
+      const names = new Set([
+        wf.reviewBrief,
+        wf.submitBrief,
+        wf.publishBrief,
+        ...this.draft.sources.filter((s) => s.type === "agent-fetch").map((s) => s.brief),
+      ]);
+      const loaded = {};
+      await Promise.all([...names].map(async (name) => {
+        if (!name) return;
+        loaded[name] = await readTextFile(`${dir}/${name}`).catch(() => null);
+      }));
+      if (this.mode !== "settings" || !this.draft) return;
+      this.rebuildBriefInputs(loaded);
+      cx.notify();
+    });
+  }
+
+  currentBriefMap() {
+    const out = {};
+    if (!this.draft || !this.briefInputs) return out;
+    const wf = this.draft.workflow;
+    if (this.briefInputs.review) out[wf.reviewBrief] = this.briefInputs.review.value();
+    if (this.briefInputs.submit) out[wf.submitBrief] = this.briefInputs.submit.value();
+    if (this.briefInputs.publish) out[wf.publishBrief] = this.briefInputs.publish.value();
+    this.draft.sources.forEach((s, i) => {
+      if (s.type === "agent-fetch" && this.briefInputs.sources?.[i]) {
+        out[s.brief] = this.briefInputs.sources[i].value();
+      }
+    });
+    return out;
+  }
+
+  rebuildBriefInputs(loaded = {}) {
+    const d = this.draft;
+    const wf = d.workflow;
+    const mkArea = (val, placeholder = "") => {
+      const st = TextareaState.new({ placeholder, rows: 5 });
+      st.set_auto_grow(4, 14);
+      st.set_value(String(val ?? ""));
+      return st;
+    };
+    this.briefInputs = {
+      review: mkArea(loaded[wf.reviewBrief] ?? DEFAULT_STAGE_REVIEW, "Review instructions…"),
+      submit: mkArea(loaded[wf.submitBrief] ?? DEFAULT_STAGE_SUBMIT, "Submit PR instructions…"),
+      publish: mkArea(loaded[wf.publishBrief] ?? DEFAULT_STAGE_PUBLISH, "Channel recap instructions…"),
+      sources: d.sources.map((s) => (
+        s.type === "agent-fetch"
+          ? mkArea(loaded[s.brief] ?? DEFAULT_FETCH_SLACK_BRIEF, "Fetch source prompt…")
+          : null
+      )),
+    };
   }
 
   rebuildSettingsInputs() {
@@ -184,7 +254,7 @@ export default class PrReview extends View {
     this.setInputs = {
       agentCmd: mk(d.agent.command, "claude"),
       agentArgs: mk((d.agent.args ?? []).join(" "), "--setting-sources user"),
-      reviewBrief: mk(d.reviewBrief, "review-brief.md"),
+      maxParallel: mk(d.workflow?.maxParallel ?? 2, "2"),
       fetchMin: mk(d.intervals.fetchMinutes, "30"),
       checkMin: mk(d.intervals.checkMinutes, "3"),
       sources: d.sources.map((s) => (
@@ -202,30 +272,47 @@ export default class PrReview extends View {
   saveSettings(cx) {
     const d = this.draft;
     const inp = this.setInputs;
+    const bi = this.briefInputs;
+    const sources = d.sources.map((s, i) => (
+      s.type === "github-search"
+        ? { ...s, query: inp.sources[i].query.value().trim() }
+        : {
+            ...s,
+            channels: inp.sources[i].channels.value().split(",").map((x) => x.trim()).filter(Boolean),
+            brief: inp.sources[i].brief.value().trim() || "fetch-slack.md",
+            lookBackDays: Number(inp.sources[i].lookBackDays.value()) || 3,
+          }
+    ));
+    const workflow = {
+      ...d.workflow,
+      maxParallel: Number(inp.maxParallel.value()) || 2,
+    };
     const next = {
       ...d,
       agent: {
         command: inp.agentCmd.value().trim() || "claude",
         args: inp.agentArgs.value().trim().split(/\s+/).filter(Boolean),
       },
-      reviewBrief: inp.reviewBrief.value().trim() || "review-brief.md",
+      workflow,
       intervals: {
         ...d.intervals,
         fetchMinutes: Number(inp.fetchMin.value()) || 30,
         checkMinutes: Number(inp.checkMin.value()) || 3,
       },
-      sources: d.sources.map((s, i) => (
-        s.type === "github-search"
-          ? { ...s, query: inp.sources[i].query.value().trim() }
-          : {
-              ...s,
-              channels: inp.sources[i].channels.value().split(",").map((x) => x.trim()).filter(Boolean),
-              brief: inp.sources[i].brief.value().trim() || "fetch-slack.md",
-              lookBackDays: Number(inp.sources[i].lookBackDays.value()) || 3,
-            }
-      )),
+      sources,
     };
-    sendCommand("save-config", { config: next });
+    const briefs = {};
+    if (bi) {
+      if (bi.review) briefs[workflow.reviewBrief] = bi.review.value();
+      if (bi.submit) briefs[workflow.submitBrief] = bi.submit.value();
+      if (bi.publish) briefs[workflow.publishBrief] = bi.publish.value();
+      sources.forEach((s, i) => {
+        if (s.type === "agent-fetch" && bi.sources?.[i]) {
+          briefs[s.brief] = bi.sources[i].value();
+        }
+      });
+    }
+    sendCommand("save-config", { config: next, briefs });
     this.mode = "board";
     cx.notify();
   }
@@ -234,8 +321,17 @@ export default class PrReview extends View {
     if (action === "open-url") return openExternalUrl(target);
     if (action === "peek") return openAgentPeek(target);
     if (action === "start-review") return sendCommand("start-review", { id: target.id });
+    if (action === "approve-draft") {
+      if (shared("pr-review.peek")?.cardId === target.id) closeAgentPeek();
+      return sendCommand("approve-draft", { id: target.id });
+    }
+    if (action === "cancel-review") {
+      if (shared("pr-review.peek")?.cardId === target.id) closeAgentPeek();
+      return sendCommand("cancel-review", { id: target.id });
+    }
     if (action === "mark-seen") return sendCommand("mark-seen", { id: target.id });
     if (action === "drop") {
+      if (shared("pr-review.peek")?.cardId === target.id) closeAgentPeek();
       sendCommand("drop", { id: target.id });
       if (this.selectedId === target.id) {
         this.selectedId = null;
@@ -265,6 +361,10 @@ export default class PrReview extends View {
     return h_flex().id("pr-peek-bar").size_full().px(12).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(ico("terminal", 14))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(p.title || "Agent"))
+      .when(p.step === STEPS.DRAFT, (e) => e.child(pillButton(t, "peek-approve-draft", "Approve & Post", () => {
+        sendCommand("approve-draft", { id: p.cardId });
+        closeAgentPeek();
+      }, "primary")))
       .when(p.step === STEPS.ASKS, (e) => e.child(pillButton(t, "peek-answered", "Mark answered", () => {
         sendCommand("answered", { id: p.cardId });
         closeAgentPeek();
@@ -346,20 +446,31 @@ export default class PrReview extends View {
         onSubmit: (_e, cx) => { sendCommand("edit-thread", { id: selected.id, threadUrl: this.threadIn.value().trim() }); this.mode = "board"; cx.notify(); },
         onCancel: (_e, cx) => { this.mode = "board"; cx.notify(); },
       });
-    } else if (this.mode === "settings" && this.draft && this.setInputs) {
+    } else if (this.mode === "settings" && this.draft && this.setInputs && this.briefInputs) {
       right = renderSettingsPanel({
-        t, draft: this.draft, agents: this.agents, paths: st.paths, inputs: this.setInputs, error: this.formError,
+        t, tab: this.settingsTab, draft: this.draft, agents: this.agents, paths: st.paths,
+        inputs: this.setInputs, briefInputs: this.briefInputs, error: this.formError,
+        onSwitchTab: (tab) => { this.settingsTab = tab; cx.notify(); },
         onToggleSource: (i) => { this.draft.sources[i].enabled = !this.draft.sources[i].enabled; cx.notify(); },
         onAddAgentSource: () => {
+          const cur = this.currentBriefMap();
           const n = this.draft.sources.length + 1;
-          this.draft.sources.push({ id: `chat-${n}`, type: "agent-fetch", label: `Chat ${n}`, enabled: true, channels: ["#review"], lookBackDays: 3, brief: "fetch-slack.md" });
+          this.draft.sources.push({ id: `chat-${n}`, type: "agent-fetch", label: `Chat ${n}`, enabled: true, channels: ["#review"], lookBackDays: 3, brief: `fetch-chat-${n}.md` });
           this.rebuildSettingsInputs();
+          this.rebuildBriefInputs(cur);
           cx.notify();
         },
-        onRemoveSource: (i) => { this.draft.sources.splice(i, 1); this.rebuildSettingsInputs(); cx.notify(); },
+        onRemoveSource: (i) => {
+          const cur = this.currentBriefMap();
+          this.draft.sources.splice(i, 1);
+          this.rebuildSettingsInputs();
+          this.rebuildBriefInputs(cur);
+          cx.notify();
+        },
         onPickAgent: (cmd) => { this.draft.agent.command = cmd; this.setInputs.agentCmd.set_value(cmd); cx.notify(); },
         onToggleInterval: (k) => { this.draft.intervals[k] = !this.draft.intervals[k]; cx.notify(); },
         onToggleNotify: (k) => { this.draft.notifications[k] = !this.draft.notifications[k]; cx.notify(); },
+        onSetWorkflow: (k, v) => { this.draft.workflow[k] = v; cx.notify(); },
         onSave: (_e, cx) => this.saveSettings(cx),
         onCancel: (_e, cx) => { this.mode = "board"; cx.notify(); },
       });
