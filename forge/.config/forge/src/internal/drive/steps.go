@@ -2313,11 +2313,11 @@ func buildProof(run store.Run, node store.Node, minutes, pbtMinRuns int) (string
 		LawDir:    lawDir,
 		ModelPath: filepath.Join(run.LawsDir(), "MODEL.bend"),
 		Files: []string{
-			filepath.Join(lawDir, "pbt.mjs"),
 			filepath.Join(lawDir, "PROOF.bend"),
 			filepath.Join(lawDir, "mutant"),
 			filepath.Join(lawDir, "cex"),
 			filepath.Join(lawDir, "result.md"),
+			filepath.Join(lawDir, "pbt.mjs") + " (optional: only for List<Ev>/Nat/U32/multi-step laws, or before UNVERIFIED)",
 		},
 		CheckCommand:     "bend PROOF.bend --verdict",
 		TimeLimitMinutes: minutes,

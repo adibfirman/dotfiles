@@ -68,20 +68,26 @@ writeFileSync("./pbt-result.json", JSON.stringify({ runs, error }, (_, v) => (ty
 `
 
 var (
-	modelImportRe   = regexp.MustCompile(`import\s+(?:\*\s+as\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+["']\.\/model\.mjs["']`)
-	noGlobalPlugRe  = regexp.MustCompile(`\bnoGlobalPlugins\b`)
-	lineCommentRe   = regexp.MustCompile(`(?m)//.*$`)
-	blockCommentRe  = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	modelImportRe    = regexp.MustCompile(`import\s+(?:\*\s+as\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+["']\.\/model\.mjs["']`)
+	noGlobalPlugRe   = regexp.MustCompile(`\bnoGlobalPlugins\b`)
+	taggedBoolCtorRe = regexp.MustCompile(`\{\s*["']?\$["']?\s*:\s*["'](?:True|False)["']\s*\}`)
+	taggedBoolCmpRe  = regexp.MustCompile(`\.\$\s*[!=]==?\s*["'](?:True|False)["']|["'](?:True|False)["']\s*[!=]==?\s*[A-Za-z0-9_$.?)[\]]+\.\$`)
+	lineCommentRe    = regexp.MustCompile(`(?m)//.*$`)
+	blockCommentRe   = regexp.MustCompile(`(?s)/\*.*?\*/`)
 )
 
 // PBTScriptProblems checks a pbt.mjs script before running it: it must import ./model.mjs, call a def of that
-// imported model, and never disable global plugins (which record the real fast-check run count).
+// imported model, never disable global plugins (which record the real fast-check run count), and never treat
+// Bend Bool values as tagged objects ({$: "True"} / .$ === "True").
 func PBTScriptProblems(script string) []string {
 	clean := blockCommentRe.ReplaceAllString(script, "")
 	clean = lineCommentRe.ReplaceAllString(clean, "")
 	var problems []string
 	if noGlobalPlugRe.MatchString(clean) {
 		problems = append(problems, "pbt.mjs must not set noGlobalPlugins")
+	}
+	if taggedBoolCtorRe.MatchString(clean) || taggedBoolCmpRe.MatchString(clean) {
+		problems = append(problems, `pbt.mjs treats Bool as a tagged object ({$: "True"} or .$ === "True"): Bend compiles Bool to JS true/false`)
 	}
 	m := modelImportRe.FindStringSubmatch(clean)
 	if m == nil {

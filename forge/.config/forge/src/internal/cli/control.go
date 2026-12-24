@@ -568,8 +568,25 @@ func cmdPBT(e Env, args []string, out io.Writer) error {
 	if err != nil {
 		return refusef("pbt: %v", err)
 	}
+	return writePBTResult(out, res, pbtMinRunsOf(e.Home))
+}
+
+// pbtMinRunsOf returns proof.pbtMinRuns from loops.json of home, or bendx.MinPBTRuns on error.
+func pbtMinRunsOf(home string) int {
+	if file, err := rules.ReadLoops(home); err == nil && file.Proof.PBTMinRuns > 0 {
+		return file.Proof.PBTMinRuns
+	}
+	return bendx.MinPBTRuns
+}
+
+// writePBTResult prints the verdict of a `forge pbt` run. Passing below minRuns keeps exit 0 and prints a note
+// so an agent knows more runs are needed before VERDICT: UNVERIFIED.
+func writePBTResult(out io.Writer, res bendx.PBTResult, minRuns int) error {
 	if res.Passed {
 		fmt.Fprintf(out, "verdict: PASS (%d runs)\n", res.NumRuns)
+		if minRuns > 0 && res.NumRuns < minRuns {
+			fmt.Fprintf(out, "note: below proof.pbtMinRuns (%d), not enough for UNVERIFIED\n", minRuns)
+		}
 		return nil
 	}
 	for _, r := range res.Runs {

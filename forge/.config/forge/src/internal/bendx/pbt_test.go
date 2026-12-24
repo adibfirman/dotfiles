@@ -33,6 +33,25 @@ func TestPBTScriptProblems(t *testing.T) {
 			script:      "import * as fc from \"fast-check\";\nimport M from \"./model.mjs\";\nawait fc.assert(fc.property(fc.boolean(), (b) => M.toggle(b) !== b), { numRuns: 1000, noGlobalPlugins: true });\n",
 			wantProblem: "must not set noGlobalPlugins",
 		},
+		{
+			name:        "constructs Bool as tagged object",
+			script:      "import * as fc from \"fast-check\";\nimport M from \"./model.mjs\";\nawait fc.assert(fc.property(fc.constant({ $: \"True\" }), (b) => M.toggle(b) === false), { numRuns: 1000 });\n",
+			wantProblem: "Bend compiles Bool to JS true/false",
+		},
+		{
+			name:        "compares Bool via dollar tag",
+			script:      "import * as fc from \"fast-check\";\nimport M from \"./model.mjs\";\nawait fc.assert(fc.property(fc.boolean(), (b) => M.toggle(b).$ === \"True\"), { numRuns: 1000 });\n",
+			wantProblem: "Bend compiles Bool to JS true/false",
+		},
+		{
+			name:        "compares Bool via optional chaining dollar tag",
+			script:      "import * as fc from \"fast-check\";\nimport M from \"./model.mjs\";\nawait fc.assert(fc.property(fc.boolean(), (b) => M.toggle(b)?.$ !== 'False'), { numRuns: 1000 });\n",
+			wantProblem: "Bend compiles Bool to JS true/false",
+		},
+		{
+			name:   "allows non-Bool tagged constructors and comments",
+			script: "import * as fc from \"fast-check\";\nimport M from \"./model.mjs\";\n// never use {$: \"True\"}\nawait fc.assert(fc.property(fc.constant({ $: \"Ok\" }), (x) => M.check(x).$ === \"Ok\"), { numRuns: 1000 });\n",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

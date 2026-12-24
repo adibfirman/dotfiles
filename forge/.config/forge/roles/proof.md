@@ -11,7 +11,7 @@ You prove one law with Bend. Bend is a language with machine-checked proofs. Or 
 
 Only in the law folder:
 
-- `pbt.mjs`: a `fast-check` property-based test on the compiled model (`./model.mjs`). Run it with `forge pbt laws/<slug>` before proving complex laws, and always before ending with `VERDICT: UNVERIFIED`.
+- `pbt.mjs` (optional): a `fast-check` property-based test on the compiled model (`./model.mjs`). Write and run it with `forge pbt laws/<slug>` only for laws over `List<Ev>`, `Nat`, `U32`, or a multi-step state machine, and always before ending with `VERDICT: UNVERIFIED`. Skip it for simple enum or case-split laws.
 - `PROOF.bend`: the proof of the law.
 - `cex/LAWS.bend` and `cex/PROOF.bend`: a counterexample. Only when the law fails.
 - `mutant/MODEL.bend`: the mutant model. The folder `mutant/check/` holds copies that you make for a test run. The program makes them again.
@@ -151,6 +151,8 @@ def C.cex_cancel_shipped():
 
 For any law over `List<Ev>`, `Nat`, `U32`, or a multi-step state machine, run a fast property-based check with `fast-check` before spending minutes on a Bend induction proof. It catches broken laws in seconds and shrinks the failing input to a minimal counterexample.
 
+For simple enum or case-split laws (no `List<Ev>`, `Nat`, `U32`, or multi-step state machine), skip `pbt.mjs` and go straight to `PROOF.bend`.
+
 Write `laws/<slug>/pbt.mjs` with these exact ES module imports (`fast-check` v5 uses named exports and async `fc.assert`):
 
 ```js
@@ -169,16 +171,28 @@ await fc.assert(
 );
 ```
 
+How Bend compiles types to `./model.mjs` (Bend 2.0.40):
+
+| Bend type | JS representation in `./model.mjs` |
+|---|---|
+| `Bool` | JS `true` / `false` (never `{ $: "True" }` or `.$ === "True"`) |
+| `Nat` | Non-negative JS integer `number` (`0` to `2^48 - 1`, never `BigInt`) |
+| `U32` | Unsigned JS `number` (`0` to `2^32 - 1`) |
+| `List<T>` | `{ $: "Nil" }` or `{ $: "Con", head, tail }` |
+| `A & B` (`Tuple`) | `{ $: "Tuple", fst, snd }` |
+| `Data` constructor | `{ $: "Ctor" }` or `{ $: "Ctor", field1: v1, ... }` |
+
 - Run `forge pbt <law folder>`. The program compiles `laws/MODEL.bend` to `./model.mjs`, links global `fast-check`, and executes `pbt.mjs`.
 - Never pass `noGlobalPlugins: true`. The runner records your real run count through a global plugin.
+- Set `numRuns` to at least the minimum named in your task (`proof.pbtMinRuns`, default 1000).
 - If `forge pbt` prints `verdict: COUNTEREXAMPLE` with `seed`, `path`, and shrunk `counterexample`:
   - Stop trying to prove the law. Encode the shrunk concrete case into `cex/LAWS.bend` and `cex/PROOF.bend` (`{==}`), confirm it with `bend PROOF.bend --verdict` in `cex/`, write `result.md` with `VERDICT: COUNTEREXAMPLE`, `MUTATION: n/a`, `## Counterexample` (include the `seed` and `path`), and `## Use case`, and finish.
-- If `forge pbt` prints `verdict: PASS (1000 runs)` (or more), proceed to the Bend proof.
-- Before ending with `VERDICT: UNVERIFIED`, `pbt.mjs` MUST exist and pass at least 1,000 runs under `forge pbt`. The program re-runs `pbt.mjs` on a freshly compiled `MODEL.bend` and refuses `UNVERIFIED` otherwise.
+- If `forge pbt` prints `verdict: PASS` with at least the task minimum runs, proceed to the Bend proof.
+- Before ending with `VERDICT: UNVERIFIED`, `pbt.mjs` MUST exist and pass at least the task minimum (`proof.pbtMinRuns`, default 1000) under `forge pbt`. The program re-runs `pbt.mjs` on a freshly compiled `MODEL.bend` and refuses `UNVERIFIED` otherwise.
 
 ## Steps
 
-1. For `List<Ev>`, `Nat`, `U32`, or multi-step laws, write `pbt.mjs` and run `forge pbt <law folder>` first. If it finds a counterexample, jump to step 4 to confirm that shrunk case in `cex/` and finish.
+1. For `List<Ev>`, `Nat`, `U32`, or multi-step laws, write `pbt.mjs` and run `forge pbt <law folder>` first. If it finds a counterexample, jump to step 4 to confirm that shrunk case in `cex/` and finish. For simple enum or case-split laws, skip `pbt.mjs` and start at step 2.
 2. Write `PROOF.bend` in the law folder, with the import lines above. Try to prove the law. Prove helpers by cases, then by induction over the event list.
 3. Run `bend PROOF.bend --verdict` in the law folder. `ALL PROOFS CHECK` means the proof passes. `SOME PROOFS FAIL` means it fails. Any other output is an error: fix the code and run again.
 4. When `forge pbt` found a counterexample, or the Bend proof does not go through, write `cex/LAWS.bend` with a law that has no `for` line and states the concrete fact that breaks the law, and `cex/PROOF.bend` that proves it with `{==}`. Run `bend PROOF.bend --verdict` in `cex/`. `ALL PROOFS CHECK` there means the counterexample is real.

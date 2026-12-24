@@ -1096,6 +1096,11 @@ func TestProofTaskEndsWithOutputNote(t *testing.T) {
 	if want := "fast-check minimum before UNVERIFIED: 1000 runs"; !strings.Contains(text, want) {
 		t.Fatalf("proof task lacks %q:\n%s", want, text)
 	}
+	proofIdx := strings.Index(text, "/PROOF.bend")
+	pbtIdx := strings.Index(text, "/pbt.mjs (optional:")
+	if proofIdx < 0 || pbtIdx < 0 || proofIdx > pbtIdx {
+		t.Fatalf("proof task should list PROOF.bend before optional pbt.mjs:\n%s", text)
+	}
 }
 
 func TestReportStepsForYouSection(t *testing.T) {
