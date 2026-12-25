@@ -4,9 +4,7 @@
   "model": "Gemini Neon (Medium)",
   "showTips": false,
   "toolPermission": "always-proceed",
-  "trustedWorkspaces": [
-    "/Users/cataengineer/dotfiles"
-  ],
+  "trustedWorkspaces": [],
   "usageIndicators": [
     "context",
     "quota",
