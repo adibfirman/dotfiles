@@ -204,6 +204,9 @@ func TestStartArgvAndAgentProfiles(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Start: %v", err)
 			}
+			if f.client.runs[0].Detached {
+				t.Fatal("Detached = true, want false")
+			}
 			argv := f.client.runs[0].Argv
 			wantPrefix := []string{
 				"env",
