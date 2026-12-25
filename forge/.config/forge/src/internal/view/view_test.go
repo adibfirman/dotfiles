@@ -392,3 +392,36 @@ func TestIsOldRunAndOldSpecPath(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildPartialUntilRoundLeavesLaterStepsWaiting(t *testing.T) {
+	round := store.Round{
+		N:      1,
+		Start:  store.StepExplore,
+		Until:  store.StepPlan,
+		Step:   store.StepDone,
+		Status: store.RoundDone,
+		Nodes: []store.Node{
+			mkNode("spec", store.StepExplore, store.KindSpec, store.NodeDone, 1),
+			mkNode("model", store.StepProve, store.KindModel, store.NodeDone, 1),
+			mkNode("laws", store.StepProve, store.KindLaws, store.NodeDone, 1),
+			mkNode("plan", store.StepPlan, store.KindPlan, store.NodeDone, 1),
+			mkNode("report", store.StepPlan, store.KindReport, store.NodeDone, 1),
+		},
+	}
+
+	st := Build(store.Run{ID: "run-1"}, []store.Round{round}, 0, "")
+
+	if len(st.Rounds) != 1 || st.Rounds[0].Until != "plan" {
+		t.Fatalf("rounds = %+v, want Until=plan", st.Rounds)
+	}
+	wantSteps := map[string]string{"explore": "done", "prove": "done", "plan": "done", "execute": "waiting"}
+	for name, want := range wantSteps {
+		if got := statusOfStep(t, st, name); got != want {
+			t.Errorf("step %s = %q, want %q", name, got, want)
+		}
+	}
+	wantEdges := [][2]string{{"spec", "model"}, {"model", "laws"}, {"laws", "plan"}, {"plan", "report"}}
+	if !reflect.DeepEqual(st.Edges, wantEdges) {
+		t.Errorf("edges = %v, want %v", st.Edges, wantEdges)
+	}
+}

@@ -5,7 +5,7 @@ import "strings"
 // validRef reports whether name is a branch or base name that the commands may pass to git.
 // It refuses a leading "-", spaces and control characters, "..", "//", "@{", a "/" or "." at the end,
 // a ".lock" at the end, a part that starts with ".", and the characters that git refuses in a ref name.
-// It runs no git call, so a bad name is refused before any repo or herdr call.
+// It runs no git call, so a bad name is refused before any repo call.
 func validRef(name string) bool {
 	if name == "" || name == "@" || strings.HasPrefix(name, "-") || strings.HasPrefix(name, "/") {
 		return false
@@ -42,7 +42,7 @@ func validRepoName(name string) bool {
 	return true
 }
 
-// checkNames refuses a branch, a base, or a repo spec that the start cannot use. It runs before any git or herdr call.
+// checkNames refuses a branch, a base, or a repo spec that the start cannot use. It runs before any git call.
 // The repo specs are "name" or "name@base".
 func checkNames(branch, base string, repoSpecs []string) error {
 	if branch != "" && !validRef(branch) {

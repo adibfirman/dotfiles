@@ -535,3 +535,44 @@ func TestRepoFolderIsTheFolderOfTheMainCheckout(t *testing.T) {
 		t.Errorf("Folder() of an entry with no path = %q, want app", got)
 	}
 }
+
+func TestStepHelpersAndUntilJSON(t *testing.T) {
+	for _, s := range []string{"explore", "prove", "plan", "execute"} {
+		if got, ok := ValidStep(s); !ok || string(got) != s {
+			t.Errorf("ValidStep(%q) = (%q, %v), want (%q, true)", s, got, ok, s)
+		}
+	}
+	if _, ok := ValidStep("done"); ok {
+		t.Errorf("ValidStep(done) = true, want false")
+	}
+	if StepRank(StepExplore) != 0 || StepRank(StepPlan) != 2 || StepRank(StepDone) != 4 || StepRank(Step("bad")) != -1 {
+		t.Errorf("StepRank unexpected values")
+	}
+	if next, ok := NextStep(StepPlan); !ok || next != StepExecute {
+		t.Errorf("NextStep(plan) = (%q, %v), want (execute, true)", next, ok)
+	}
+	if _, ok := NextStep(StepExecute); ok {
+		t.Errorf("NextStep(execute) = true, want false")
+	}
+
+	main := t.TempDir()
+	made, err := CreateRun(Run{ID: "until-test", Main: main, Explore: "skip", Until: StepPlan}, "req")
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	loaded, err := LoadRun(made.Dir)
+	if err != nil || loaded.Until != StepPlan || loaded.Explore != "skip" {
+		t.Fatalf("LoadRun = %+v, %v", loaded, err)
+	}
+	fu, err := AppendFollowup(made, Followup{Text: "more", Start: "explore", Explore: "skip", Until: StepProve})
+	if err != nil || fu.Until != StepProve {
+		t.Fatalf("AppendFollowup = %+v, %v", fu, err)
+	}
+	if err := SaveRound(made, Round{N: 1, Start: StepExplore, Until: StepPlan, Step: StepExplore, Status: RoundRunning, Nodes: []Node{{ID: "spec", Step: StepExplore, Kind: KindSpec, Status: NodeWaiting}}}); err != nil {
+		t.Fatalf("SaveRound: %v", err)
+	}
+	r, err := LoadRound(made, 1)
+	if err != nil || r.Until != StepPlan || len(r.Nodes) != 1 || r.Nodes[0].Kind != KindSpec {
+		t.Fatalf("LoadRound = %+v, %v", r, err)
+	}
+}

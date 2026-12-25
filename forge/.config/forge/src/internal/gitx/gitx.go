@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"forge/internal/slot"
 )
@@ -190,30 +192,74 @@ func AddRepoWorktree(repo, path, branch, base string, fetch bool) error {
 	return nil
 }
 
-// CreateRunWorktree returns the worktree of branch in the main checkout, and asks herdr to make it when missing.
-// A nil run runs the real herdr binary, which is FORGE_HERDR or "herdr".
-func CreateRunWorktree(main, branch, base string, run func(name string, args ...string) (string, error)) (string, error) {
+// WorktreesDir returns the root folder where repo worktrees are created.
+// It reads worktrees.directory from herdr-app's settings.json ($HERDR_APP_HOME or ~/.config/herdr-app),
+// falling back to ~/.herdr/worktrees.
+func WorktreesDir() string {
+	home, _ := os.UserHomeDir()
+	appHome := os.Getenv("HERDR_APP_HOME")
+	if appHome == "" && home != "" {
+		appHome = filepath.Join(home, ".config", "herdr-app")
+	}
+	dir := "~/.herdr/worktrees"
+	if appHome != "" {
+		if data, err := os.ReadFile(filepath.Join(appHome, "settings.json")); err == nil {
+			var cfg struct {
+				Worktrees struct {
+					Directory string `json:"directory"`
+				} `json:"worktrees"`
+			}
+			if json.Unmarshal(data, &cfg) == nil && strings.TrimSpace(cfg.Worktrees.Directory) != "" {
+				dir = strings.TrimSpace(cfg.Worktrees.Directory)
+			}
+		}
+	}
+	if dir == "~" && home != "" {
+		return home
+	}
+	if strings.HasPrefix(dir, "~/") && home != "" {
+		return filepath.Join(home, dir[2:])
+	}
+	return filepath.Clean(dir)
+}
+
+// BranchSlug turns a git branch name into a safe single folder name, matching herdr-app's omarchy-worktree.
+func BranchSlug(branch string) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range branch {
+		if unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsNumber(r) || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+			prevDash = false
+		} else if !prevDash {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	name := strings.Trim(b.String(), "-")
+	if name != "" {
+		return name
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(branch))
+	return fmt.Sprintf("branch-%08x", h.Sum32())
+}
+
+// CreateRunWorktree returns the worktree of branch in the main checkout, creating it with git worktree
+// under <WorktreesDir>/<repo>/<BranchSlug(branch)> when missing.
+func CreateRunWorktree(main, branch, base string) (string, error) {
 	if path, ok := WorktreeOf(main, branch); ok {
 		return path, nil
 	}
-	if run == nil {
-		run = execRun
+	path := filepath.Join(WorktreesDir(), filepath.Base(main), BranchSlug(branch))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", fmt.Errorf("create worktree folder for %s: %w", branch, err)
 	}
-	name := os.Getenv("FORGE_HERDR")
-	if name == "" {
-		name = "herdr"
-	}
-	args := []string{"worktree", "create", "--cwd", main, "--branch", branch}
-	if base != "" {
-		args = append(args, "--base", base)
-	}
-	args = append(args, "--no-focus", "--json")
-	if _, err := run(name, args...); err != nil {
+	if err := AddRepoWorktree(main, path, branch, base, true); err != nil {
 		return "", fmt.Errorf("create the worktree of %s: %w", branch, err)
 	}
-	path, ok := WorktreeOf(main, branch)
-	if !ok {
-		return "", fmt.Errorf("herdr made no worktree of branch %s", branch)
+	if resolved, ok := WorktreeOf(main, branch); ok {
+		return resolved, nil
 	}
 	return path, nil
 }
@@ -232,59 +278,17 @@ func IsLinkedWorktree(path string) bool {
 	return dir != common
 }
 
-// RemoveWorktree removes the worktree at path of repo, like the worktree-delete mod.
-// When herdr lists an open workspace for the path, herdr removes it. Otherwise git removes it.
-// A nil herdr runs the real herdr binary, which is FORGE_HERDR or "herdr". The branch stays.
-func RemoveWorktree(repo, path string, force bool, herdr func(name string, args ...string) (string, error)) error {
-	if herdr == nil {
-		herdr = execRun
-	}
-	name := os.Getenv("FORGE_HERDR")
-	if name == "" {
-		name = "herdr"
-	}
-	flag := []string{}
+// RemoveWorktree removes the worktree at path of repo using git worktree remove. The branch stays.
+func RemoveWorktree(repo, path string, force bool) error {
+	args := []string{"worktree", "remove"}
 	if force {
-		flag = append(flag, "--force")
+		args = append(args, "--force")
 	}
-	ws := ""
-	if out, err := herdr(name, "worktree", "list", "--cwd", repo, "--json"); err == nil {
-		ws = openWorkspaceID(out, path)
-	}
-	if ws != "" {
-		args := append([]string{"worktree", "remove", "--workspace", ws}, flag...)
-		if _, err := herdr(name, args...); err != nil {
-			return fmt.Errorf("remove the worktree %s: %w", path, err)
-		}
-		return nil
-	}
-	args := append(append([]string{"worktree", "remove"}, flag...), path)
+	args = append(args, path)
 	if _, err := Git(repo, args...); err != nil {
 		return fmt.Errorf("remove the worktree %s: %w", path, err)
 	}
 	return nil
-}
-
-// openWorkspaceID reads the open_workspace_id of the entry with path from the JSON of herdr worktree list.
-// It returns an empty string when the entry or the id is missing.
-func openWorkspaceID(listJSON, path string) string {
-	var doc struct {
-		Result struct {
-			Worktrees []struct {
-				Path            string `json:"path"`
-				OpenWorkspaceID string `json:"open_workspace_id"`
-			} `json:"worktrees"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(listJSON), &doc); err != nil {
-		return ""
-	}
-	for _, w := range doc.Result.Worktrees {
-		if w.Path == path {
-			return w.OpenWorkspaceID
-		}
-	}
-	return ""
 }
 
 // PruneWorktrees drops the git records of worktrees whose folder is already gone.
@@ -293,12 +297,6 @@ func PruneWorktrees(repo string) error {
 		return fmt.Errorf("prune worktrees: %w", err)
 	}
 	return nil
-}
-
-// execRun runs a program and returns its trimmed stdout.
-func execRun(name string, args ...string) (string, error) {
-	out, err := runCmd(exec.Command(name, args...))
-	return strings.TrimSpace(out), err
 }
 
 // Dirty returns the paths that have changes in the worktree, untracked files included.

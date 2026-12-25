@@ -321,48 +321,51 @@ func TestAddRepoWorktree(t *testing.T) {
 	})
 }
 
-func TestCreateRunWorktree(t *testing.T) {
-	t.Setenv("FORGE_HERDR", "")
-	repo := repoWith(t, nil)
-	path := filepath.Join(t.TempDir(), "run-wt")
-
-	var calls []string
-	fakeHerdr := func(name string, args ...string) (string, error) {
-		calls = append(calls, name+" "+strings.Join(args, " "))
-		branch := argAfter(args, "--branch")
-		runGit(t, repo, "worktree", "add", "-b", branch, path)
-		return "", nil
+func TestBranchSlug(t *testing.T) {
+	for in, want := range map[string]string{
+		"fix/run":    "fix-run",
+		"feat/INT-1": "feat-INT-1",
+		"a//b c":     "a-b-c",
+		"a-b":        "a-b",
+	} {
+		if got := BranchSlug(in); got != want {
+			t.Errorf("BranchSlug(%q) = %q, want %q", in, got, want)
+		}
 	}
-
-	got, err := CreateRunWorktree(repo, "fix/run", "main", fakeHerdr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !samePath(got, path) {
-		t.Fatalf("CreateRunWorktree() = %q, want %q", got, path)
-	}
-	want := "herdr worktree create --cwd " + repo + " --branch fix/run --base main --no-focus --json"
-	if len(calls) != 1 || calls[0] != want {
-		t.Fatalf("herdr calls = %q, want [%q]", calls, want)
-	}
-
-	again, err := CreateRunWorktree(repo, "fix/run", "main", fakeHerdr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !samePath(again, path) || len(calls) != 1 {
-		t.Fatalf("second call = %q with %d herdr calls, want the same path and no new call", again, len(calls))
+	for _, sym := range []string{"///", "---"} {
+		if got := BranchSlug(sym); !strings.HasPrefix(got, "branch-") {
+			t.Errorf("BranchSlug(%q) = %q, want branch-<hex>", sym, got)
+		}
 	}
 }
 
-// argAfter returns the argument that follows flag, or "" when flag is missing.
-func argAfter(args []string, flag string) string {
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == flag {
-			return args[i+1]
-		}
+func TestCreateRunWorktree(t *testing.T) {
+	appHome := t.TempDir()
+	wtRoot := filepath.Join(t.TempDir(), "wts")
+	writeFile(t, appHome, "settings.json", `{"worktrees":{"directory":"`+wtRoot+`"}}`)
+	t.Setenv("HERDR_APP_HOME", appHome)
+
+	repo := repoWith(t, nil)
+	wantPath := filepath.Join(wtRoot, filepath.Base(repo), "fix-run")
+
+	got, err := CreateRunWorktree(repo, "fix/run", "main")
+	if err != nil {
+		t.Fatal(err)
 	}
-	return ""
+	if !samePath(got, wantPath) {
+		t.Fatalf("CreateRunWorktree() = %q, want %q", got, wantPath)
+	}
+	if !IsLinkedWorktree(got) {
+		t.Fatalf("CreateRunWorktree() returned %q which is not a linked worktree", got)
+	}
+
+	again, err := CreateRunWorktree(repo, "fix/run", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !samePath(again, got) {
+		t.Fatalf("second CreateRunWorktree() = %q, want %q", again, got)
+	}
 }
 
 func TestWorkspaceRepos(t *testing.T) {

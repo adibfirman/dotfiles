@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,12 +11,11 @@ import (
 	"forge/internal/store"
 )
 
-// removeEnv returns an Env whose herdr call always fails, so a worktree delete goes through git.
+// removeEnv returns an Env on a new git repo for remove tests.
 func removeEnv(t *testing.T) (Env, *recHC, string) {
 	t.Helper()
 	repo := newRepo(t)
 	e, h := testEnv(t, repo, nil)
-	e.Herdr = func(string, ...string) (string, error) { return "", errors.New("no herdr in tests") }
 	return e, h, repo
 }
 

@@ -86,8 +86,6 @@ type Deps struct {
 	MaxParallel int
 	// Fetch makes the driver run git fetch when it adds a repo worktree.
 	Fetch bool
-	// RunCommand runs a program such as herdr. The driver does not call it in this brief.
-	RunCommand func(name string, args ...string) (string, error)
 	// Gh runs gh in a folder for the publish node. Nil runs the real binary.
 	Gh func(dir string, args ...string) (string, error)
 	// Live receives the live log of the driver: a header, then one line per event of the log file.
@@ -225,15 +223,35 @@ func Tick(run store.Run, d *Deps) (TickResult, error) {
 		if err != nil {
 			return TickResult{}, fmt.Errorf("list pending follow-ups: %w", err)
 		}
+		until := run.Until
+		if until == "" {
+			until = store.StepExecute
+		}
 		// A follow-up that waits before round 1 starts round 1, at explore. The request stays the context.
 		if len(pending) > 0 {
 			first := pending[0]
-			if err := openRound(&run, d, 1, store.StepExplore, &first, "the run had no round, so the follow-up starts it"); err != nil {
+			u := first.Until
+			if u == "" {
+				u = until
+			}
+			if err := openRound(&run, d, 1, store.StepExplore, u, &first, "the run had no round, so the follow-up starts it"); err != nil {
 				return TickResult{}, err
 			}
 			return TickResult{Changed: true}, nil
 		}
-		if err := openRound(&run, d, 1, store.StepExplore, nil, "the request starts round 1"); err != nil {
+		if run.Explore == "skip" && exists(run.SpecPath()) {
+			if until == store.StepExplore {
+				if err := openRound(&run, d, 1, store.StepExplore, until, nil, "SPEC.md was supplied directly"); err != nil {
+					return TickResult{}, err
+				}
+				return TickResult{Changed: true}, nil
+			}
+			if err := openRound(&run, d, 1, store.StepProve, until, nil, "SPEC.md was supplied directly, skipping explore"); err != nil {
+				return TickResult{}, err
+			}
+			return TickResult{Changed: true}, nil
+		}
+		if err := openRound(&run, d, 1, store.StepExplore, until, nil, "the request starts round 1"); err != nil {
 			return TickResult{}, err
 		}
 		return TickResult{Changed: true}, nil
@@ -429,22 +447,78 @@ func logTickError(run store.Run, d *Deps, msg string) {
 	_ = logLine(&run, d, r.N, "", "notice", "tick error: "+msg)
 }
 
-// Resume continues a stopped round. Each stopped node waits again, with its hint and its tries kept.
-// A round that stopped on a result has no stopped node: then runAgainAfterStop puts one node back in the queue.
+// Resume continues a stopped round or opens the next round of a partial done round.
 // It does not start a driver.
 func Resume(run store.Run) error {
+	_, err := ResumeUntil(run, "")
+	return err
+}
+
+// ResumeUntil continues a stopped round, or when the latest round finished early at a target step (r.Until < execute),
+// opens the next round starting at the step that follows r.Until. It returns true when a new round was opened.
+// It does not start a driver.
+func ResumeUntil(run store.Run, until store.Step) (bool, error) {
 	r, ok, err := store.LatestRound(run)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !ok || r.Status != store.RoundStopped {
-		return fmt.Errorf("the run has no stopped round to resume")
+	if !ok {
+		return false, fmt.Errorf("the run has no stopped round to resume")
+	}
+	if r.Status == store.RoundDone {
+		if r.Until == "" || r.Until == store.StepExecute {
+			return false, fmt.Errorf("the run has no stopped round to resume")
+		}
+		nextStart, hasNext := store.NextStep(r.Until)
+		if !hasNext {
+			return false, fmt.Errorf("the run already finished step %s", r.Until)
+		}
+		target := until
+		if target == "" {
+			target = store.StepExecute
+		}
+		if store.StepRank(target) < store.StepRank(nextStart) {
+			return false, fmt.Errorf("--until %s is earlier than the next step %s", target, nextStart)
+		}
+		switch nextStart {
+		case store.StepProve:
+			if !exists(run.SpecPath()) {
+				return false, fmt.Errorf("cannot continue to prove: SPEC.md is missing")
+			}
+		case store.StepPlan:
+			why, err := planStartProblem(run, nil)
+			if err != nil {
+				return false, err
+			}
+			if why != "" {
+				return false, fmt.Errorf("cannot continue to plan: %s", why)
+			}
+		case store.StepExecute:
+			if newestPlan(run, r.N) == "" {
+				return false, fmt.Errorf("cannot continue to execute: no plan file exists")
+			}
+		}
+		var d Deps
+		reason := fmt.Sprintf("continuing after round %d finished at %s", r.N, r.Until)
+		if err := openRound(&run, &d, r.N+1, nextStart, target, nil, reason); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if r.Status != store.RoundStopped {
+		return false, fmt.Errorf("the run has no stopped round to resume")
 	}
 	if r.Closed {
-		return fmt.Errorf("a closed round cannot resume: send a follow-up")
+		return false, fmt.Errorf("a closed round cannot resume: send a follow-up")
 	}
 	if WaitsForAnswers(r) {
-		return fmt.Errorf("the round waits for answers: write them to %s, then run forge answer", run.AnswersPath())
+		return false, fmt.Errorf("the round waits for answers: write them to %s, then run forge answer", run.AnswersPath())
+	}
+	if until != "" {
+		if store.StepRank(until) < store.StepRank(r.Step) {
+			return false, fmt.Errorf("--until %s is earlier than the current step %s", until, r.Step)
+		}
+		r.Until = until
 	}
 	reason := r.StopReason
 	r.Status = store.RoundRunning
@@ -460,13 +534,13 @@ func Resume(run store.Run) error {
 		// Resume has no driver Deps. The zero Deps uses the real clock, which is what a log line needs.
 		var d Deps
 		if err := runAgainAfterStop(&run, &d, &r, reason); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := store.AppendLog(run, r.N, store.LogLine{Kind: "notice", Text: "the round resumes"}); err != nil {
-		return err
+		return false, err
 	}
-	return store.SaveRound(run, r)
+	return false, store.SaveRound(run, r)
 }
 
 // Stop closes the terminal of every running node, and sets those nodes and the round to stopped.
@@ -636,11 +710,15 @@ func earlierCoord(decisions []store.Decision, errs map[int]string) []coord.Try {
 	return out
 }
 
-// openRound starts round n at a step. It records the base commit of every repo and the first nodes.
-func openRound(run *store.Run, d *Deps, n int, start store.Step, f *store.Followup, reason string) error {
+// openRound starts round n at a step with target end step until. It records the base commit of every repo and the first nodes.
+func openRound(run *store.Run, d *Deps, n int, start, until store.Step, f *store.Followup, reason string) error {
+	if until == "" {
+		until = store.StepExecute
+	}
 	r := store.Round{
 		N:           n,
 		Start:       start,
+		Until:       until,
 		Step:        start,
 		Status:      store.RoundRunning,
 		Followup:    f,
@@ -653,18 +731,28 @@ func openRound(run *store.Run, d *Deps, n int, start store.Step, f *store.Follow
 		}
 		r.BaseCommits[repo.Name] = head
 	}
-	r.Nodes = firstNodes(start)
+	r.Nodes = firstNodes(*run, start, exploreMode(*run, r), until, f != nil)
 	if err := store.SaveRound(*run, r); err != nil {
 		return err
 	}
 	return logLine(run, d, n, "", "round", fmt.Sprintf("round %d starts at %s: %s", n, start, reason))
 }
 
-// firstNodes returns the nodes that a round starts with. A round that starts at PLAN has the plan node. Every other
-// round starts at EXPLORE, with the questions node.
-func firstNodes(start store.Step) []store.Node {
-	if start == store.StepPlan {
+// firstNodes returns the nodes that a round starts with.
+func firstNodes(run store.Run, start store.Step, mode string, until store.Step, isFollowup bool) []store.Node {
+	switch start {
+	case store.StepProve:
+		return []store.Node{newNode("model", store.StepProve, store.KindModel, nil)}
+	case store.StepPlan:
 		return []store.Node{newNode("plan", store.StepPlan, store.KindPlan, nil)}
+	case store.StepExecute:
+		return []store.Node{newNode("setup", store.StepExecute, store.KindSetup, nil)}
+	}
+	if mode == "skip" {
+		if !isFollowup && exists(run.SpecPath()) && until == store.StepExplore {
+			return []store.Node{newNode("report", store.StepExplore, store.KindReport, nil)}
+		}
+		return []store.Node{newNode("spec", store.StepExplore, store.KindSpec, nil)}
 	}
 	return []store.Node{newNode("questions", store.StepExplore, store.KindQuestions, nil)}
 }
@@ -678,7 +766,7 @@ func openFollowup(run *store.Run, d *Deps, n int, f store.Followup) error {
 		return err
 	}
 	followup := f
-	return openRound(run, d, n, start, &followup, reason)
+	return openRound(run, d, n, start, f.Until, &followup, reason)
 }
 
 // openClosedFollowup opens round n for a follow-up that closed the stopped round closed. It starts at explore,
@@ -691,7 +779,7 @@ func openClosedFollowup(run *store.Run, d *Deps, n int, f store.Followup, closed
 		return err
 	}
 	followup := f
-	return openRound(run, d, n, start, &followup, reason)
+	return openRound(run, d, n, start, f.Until, &followup, reason)
 }
 
 // addFollowupNote adds the note of a follow-up to SPEC.md, when the run has a spec.

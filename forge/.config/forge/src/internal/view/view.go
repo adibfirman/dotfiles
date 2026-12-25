@@ -45,6 +45,7 @@ type RunInfo struct {
 type RoundInfo struct {
 	N        int             `json:"n"`
 	Start    string          `json:"start"`
+	Until    string          `json:"until,omitempty"`
 	Status   string          `json:"status"`
 	Followup *store.Followup `json:"followup"`
 	// StopReason is set only for a closed round, so the list says why a stopped round was closed.
@@ -74,7 +75,7 @@ type NodeInfo struct {
 
 // kindOrder is the order of the node kinds in the picture. Kinds not listed go last.
 var kindOrder = map[string]int{
-	"questions": 0, "fact": 1, "explore": 2, "model": 3, "audit": 4, "laws": 5, "proof": 6, "plan": 7, "setup": 8, "code": 9,
+	"questions": 0, "fact": 1, "explore": 2, "spec": 2, "model": 3, "audit": 4, "laws": 5, "proof": 6, "plan": 7, "setup": 8, "code": 9,
 	"tests": 10, "review": 11, "commit": 12, "report": 13,
 }
 
@@ -114,7 +115,7 @@ func Build(run store.Run, rounds []store.Round, pick int, notice string) Status 
 	st.Nodes = foldFixes(cur.Nodes)
 	fillOutputs(st.Nodes, cur.Nodes, run, cur.N)
 	sortNodes(st.Nodes)
-	st.Steps = stepStatuses(st.Nodes, roundState{start: string(cur.Start), step: string(cur.Step), status: string(cur.Status)})
+	st.Steps = stepStatuses(st.Nodes, roundState{start: string(cur.Start), until: string(cur.Until), step: string(cur.Step), status: string(cur.Status)})
 	st.Edges = newEdges(st.Nodes, depsOf(cur.Nodes))
 	st.Loops = loopsOf(cur)
 	return st
@@ -159,7 +160,7 @@ func outputOf(run store.Run, round int, n store.Node, status string) string {
 			return ""
 		}
 		path = run.FactPath(k, q)
-	case store.KindExplore:
+	case store.KindExplore, store.KindSpec:
 		path = run.OutPath(round, n.ID)
 		if status == string(store.NodeDone) && isFile(run.SpecPath()) {
 			path = run.SpecPath()
@@ -276,7 +277,7 @@ func pickIndex(numbers []int, pick int) int {
 func roundInfos(sorted []store.Round) []RoundInfo {
 	out := make([]RoundInfo, 0, len(sorted))
 	for _, r := range sorted {
-		info := RoundInfo{N: r.N, Start: string(r.Start), Status: string(r.Status), Followup: r.Followup}
+		info := RoundInfo{N: r.N, Start: string(r.Start), Until: string(r.Until), Status: string(r.Status), Followup: r.Followup}
 		if r.Closed {
 			info.StopReason = r.StopReason
 		}
@@ -468,6 +469,7 @@ func rankOf(kind string) int {
 // Start is the step the round began at, step is the step it is on, and status is its status.
 type roundState struct {
 	start  string
+	until  string
 	step   string
 	status string
 }
@@ -518,6 +520,9 @@ func stepStatus(step string, nodes []NodeInfo, rs roundState) string {
 	case allDone:
 		return "done"
 	case len(inStep) == 0 && rs.status == string(store.RoundDone):
+		if rs.until != "" && stepRank(step) > stepRank(rs.until) {
+			return "waiting"
+		}
 		return "done"
 	case len(inStep) == 0 && stepRank(step) < stepRank(rs.step):
 		return "done"
@@ -557,7 +562,7 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 		return out
 	}
 	questions, facts := group("questions"), group("fact")
-	explore, models, laws, proofs := group("explore"), group("model"), group("laws"), group("proof")
+	explore, models, laws, proofs := append(group("explore"), group("spec")...), group("model"), group("laws"), group("proof")
 	audits := group("audit")
 	plan, setup, code, tests := group("plan"), group("setup"), group("code"), group("tests")
 	reviews, commits, report := group("review"), group("commit"), group("report")
@@ -639,10 +644,21 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 		beforePublish = reviews
 	}
 	pairs(beforePublish, publishes)
-	if len(publishes) > 0 {
+	switch {
+	case len(publishes) > 0:
 		pairs(publishes, report)
-	} else {
+	case len(commits) > 0:
 		pairs(commits, report)
+	case len(reviews) > 0:
+		pairs(reviews, report)
+	case len(plan) > 0 && len(code) == 0 && len(setup) == 0:
+		pairs(plan, report)
+	case len(proofs) > 0 && len(plan) == 0:
+		pairs(proofs, report)
+	case len(laws) > 0 && len(plan) == 0:
+		pairs(laws, report)
+	case len(explore) > 0 && len(models) == 0 && len(laws) == 0:
+		pairs(explore, report)
 	}
 	if edges == nil {
 		edges = [][2]string{}

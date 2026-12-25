@@ -218,27 +218,22 @@ func TestStartHidesForgeFolder(t *testing.T) {
 	}
 }
 
-// fakeHerdr makes the worktree of a branch with git, as herdr would, and records the call.
-func fakeHerdr(t *testing.T, repo string) func(string, ...string) (string, error) {
-	return func(_ string, args ...string) (string, error) {
-		branch := ""
-		for i, a := range args {
-			if a == "--branch" && i+1 < len(args) {
-				branch = args[i+1]
-			}
-		}
-		wt := filepath.Join(t.TempDir(), "wt")
-		gitIn(t, repo, "worktree", "add", "-b", branch, wt, "main")
-		return "", nil
-	}
+// isolateWorktrees points HERDR_APP_HOME to a temp settings.json so repo worktree tests never write into ~/.herdr/worktrees.
+func isolateWorktrees(t *testing.T) string {
+	t.Helper()
+	appHome := t.TempDir()
+	wtRoot := filepath.Join(t.TempDir(), "wts")
+	writeFile(t, filepath.Join(appHome, "settings.json"), `{"worktrees":{"directory":"`+wtRoot+`"}}`)
+	t.Setenv("HERDR_APP_HOME", appHome)
+	return wtRoot
 }
 
-// TestStartFrontMatterSetsBranchTitleAndExplore checks that front matter fills the branch, title, and explore mode, and that the driver starts.
+// TestStartFrontMatterSetsBranchTitleAndExplore checks that front matter fills the branch, title, explore, and until, and that the driver starts.
 func TestStartFrontMatterSetsBranchTitleAndExplore(t *testing.T) {
+	isolateWorktrees(t)
 	repo := newRepo(t)
 	e, _ := testEnv(t, repo, nil)
-	e.Herdr = fakeHerdr(t, repo)
-	req := "---\nbranch: fix/INT-9\ntitle: Show it once\nexplore: me\n---\nSome body\n"
+	req := "---\nbranch: fix/INT-9\ntitle: Show it once\nexplore: me\nuntil: plan\n---\nSome body\n"
 	file := filepath.Join(t.TempDir(), "req.md")
 	writeFile(t, file, req)
 	code, out, errOut := runCmd(e, "start", file)
@@ -247,8 +242,59 @@ func TestStartFrontMatterSetsBranchTitleAndExplore(t *testing.T) {
 	}
 	dir := lastLine(out)
 	run := loadRunFile(t, dir)
-	if run.ID != "fix-int-9" || run.Branch != "fix/INT-9" || run.Title != "Show it once" || run.Explore != "me" {
+	if run.ID != "fix-int-9" || run.Branch != "fix/INT-9" || run.Title != "Show it once" || run.Explore != "me" || run.Until != store.StepPlan {
 		t.Fatalf("run = %+v", run)
+	}
+}
+
+func TestStartExploreSkipCopiesPreformattedSpecAndSavesUntil(t *testing.T) {
+	repo := newRepo(t)
+	e, _ := testEnv(t, repo, nil)
+	req := filepath.Join(t.TempDir(), "SPEC.md")
+	writeFile(t, req, "# Direct spec\n## Rules\nR1: return 200.\n")
+	code, out, errOut := runCmd(e, "start", req, "--here", "--explore", "skip", "--until", "plan", "--no-drive")
+	if code != 0 {
+		t.Fatalf("start exit %d: %s", code, errOut)
+	}
+	dir := lastLine(out)
+	run := loadRunFile(t, dir)
+	if run.Explore != "skip" || run.Until != store.StepPlan {
+		t.Fatalf("run = %+v, want explore=skip until=plan", run)
+	}
+	specData, err := os.ReadFile(filepath.Join(dir, "SPEC.md"))
+	if err != nil || !strings.Contains(string(specData), "R1: return 200.") {
+		t.Fatalf("SPEC.md = %q, %v", specData, err)
+	}
+}
+
+func TestFollowupAndResumeAcceptSkipAndUntil(t *testing.T) {
+	repo := newRepo(t)
+	e, _ := testEnv(t, repo, nil)
+	dir := startNoDrive(t, e, "# Base\n")
+	code, out, errOut := runCmd(e, "followup", dir, "adjust plan", "--explore", "skip", "--until", "plan")
+	if code != 0 {
+		t.Fatalf("followup exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "follow-up 1 saved") {
+		t.Fatalf("followup out = %q", out)
+	}
+	run := loadRunFile(t, dir)
+	fus, err := store.ReadFollowups(run)
+	if err != nil || len(fus) != 1 || fus[0].Explore != "skip" || fus[0].Until != store.StepPlan {
+		t.Fatalf("followups = %+v, %v", fus, err)
+	}
+	// Mark round 1 done at StepPlan with a plan file, then resume to StepExecute.
+	writeFile(t, run.PlanPath(1), "## Tasks\n### T1: Do\nRepo: "+filepath.Base(repo)+"\nFiles: a.txt\n")
+	if err := store.SaveRound(run, store.Round{N: 1, Start: store.StepExplore, Until: store.StepPlan, Step: store.StepDone, Status: store.RoundDone}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCmd(e, "resume", "--run", dir, "--until", "execute")
+	if code != 0 || !strings.Contains(out, "round continued") {
+		t.Fatalf("resume exit %d, out %q, err %q", code, out, errOut)
+	}
+	r2, err := store.LoadRound(run, 2)
+	if err != nil || r2.Start != store.StepExecute || r2.Until != store.StepExecute {
+		t.Fatalf("round 2 = %+v, %v", r2, err)
 	}
 }
 

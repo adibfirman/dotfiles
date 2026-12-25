@@ -38,7 +38,6 @@ func prSetup(t *testing.T, head string) (Env, *recHC, string, string, string, st
 	gitIn(t, app, "update-ref", "-d", "refs/remotes/origin/feat/x")
 
 	e, h := testEnv(t, ws, nil)
-	e.Herdr = func(string, ...string) (string, error) { return "", errors.New("no herdr in tests") }
 	e.Gh = func(_ string, args ...string) (string, error) {
 		if len(args) > 2 && args[0] == "pr" && args[1] == "view" && args[2] == prURL {
 			return `{"state":"OPEN","headRefName":"` + head + `","baseRefName":"main","isCrossRepository":false}`, nil

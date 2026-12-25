@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// TestStartRecordsWhoMadeTheWorktree checks the ownWorktree field of a repo run: true when herdr makes a new
+// TestStartRecordsWhoMadeTheWorktree checks the ownWorktree field of a repo run: true when git makes a new
 // worktree for the branch, and false when the branch already has a worktree, such as the user's own.
 func TestStartRecordsWhoMadeTheWorktree(t *testing.T) {
 	for _, tc := range []struct {
@@ -19,7 +19,7 @@ func TestStartRecordsWhoMadeTheWorktree(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := newRepo(t)
 			e, _ := testEnv(t, repo, nil)
-			e.Herdr = fakeHerdr(t, repo)
+			isolateWorktrees(t)
 			if tc.existing {
 				gitIn(t, repo, "worktree", "add", "-b", "fix/own", filepath.Join(t.TempDir(), "mine"), "main")
 			}

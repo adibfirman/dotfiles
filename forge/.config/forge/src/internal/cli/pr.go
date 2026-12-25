@@ -315,7 +315,7 @@ func (e Env) removePRWorktree(run store.Run, rp store.Repo, force bool, out io.W
 	if err := drive.RemoveConformTests(run); err != nil {
 		fmt.Fprintf(out, "could not delete the conformance tests from the worktrees: %v\n", err)
 	}
-	if err := gitx.RemoveWorktree(rp.Path, rp.Worktree, force && len(dirty) > 0, e.Herdr); err != nil {
+	if err := gitx.RemoveWorktree(rp.Path, rp.Worktree, force && len(dirty) > 0); err != nil {
 		return refusef("%v", err)
 	}
 	fmt.Fprintf(out, "deleted worktree %s\n", rp.Worktree)

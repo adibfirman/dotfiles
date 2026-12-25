@@ -14,6 +14,7 @@ import (
 
 	"forge/internal/gitx"
 	"forge/internal/hc"
+	"forge/internal/judge"
 	"forge/internal/refs"
 	"forge/internal/store"
 )
@@ -24,10 +25,8 @@ var frontMatterRe = regexp.MustCompile(`(?s)\A---\n(.*?)\n---\n?`)
 // frontKeyRe matches one key: value line of the front matter.
 var frontKeyRe = regexp.MustCompile(`^([a-z_]+):\s*(.*?)\s*(#.*)?$`)
 
-// madeWT is a worktree that a start made. herdr makes the worktree of a repo run, and only herdr removes it,
-// so a herdr worktree is never removed here. A workspace worktree is removed by git when the start fails.
+// madeWT is a worktree that a start made. Both repo and workspace worktrees are created with git and removed on rollback.
 type madeWT struct {
-	herdr     bool
 	repo      string
 	path      string
 	branch    string
@@ -45,7 +44,7 @@ type staged struct {
 // Every check and the references fetch run before a worktree, a branch, or the run folder is made.
 func cmdStart(e Env, args []string, out io.Writer) error {
 	f, err := parseArgs(args,
-		[]string{"branch", "base", "repo", "explore", "space", "title", "ref"},
+		[]string{"branch", "base", "repo", "explore", "until", "space", "title", "ref"},
 		[]string{"here", "no-drive", "json"})
 	if err != nil {
 		return err
@@ -85,6 +84,10 @@ func cmdStart(e Env, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	until, err := pickUntil(f.get("until"), fm["until"])
+	if err != nil {
+		return err
+	}
 	id := store.RunID(branch, title)
 	if branch == "" && store.Slug(title, 0) == "" {
 		return refusef("the title has no letters or digits, so it makes no run id: use --title or --branch")
@@ -105,7 +108,7 @@ func cmdStart(e Env, args []string, out io.Writer) error {
 	defer os.RemoveAll(st.dir)
 	run := store.Run{
 		ID: id, Title: title, Branch: branch, Main: place.main,
-		Mode: place.mode, Explore: explore, Space: f.get("space"),
+		Mode: place.mode, Explore: explore, Until: until, Space: f.get("space"),
 	}
 	var wts []madeWT
 	switch place.mode {
@@ -117,8 +120,12 @@ func cmdStart(e Env, args []string, out io.Writer) error {
 	if err != nil {
 		return e.rollbackWorktrees(err, wts)
 	}
+	var files map[string][]byte
+	if explore == "skip" && len(judge.CheckSpec("", body)) == 0 {
+		files = map[string][]byte{"SPEC.md": []byte(body)}
+	}
 	noDrive := f.flag("no-drive")
-	made, started, err := e.launch(run, text, nil, noDrive, st, false, wts)
+	made, started, err := e.launch(run, text, files, noDrive, st, false, wts)
 	if err != nil {
 		return err
 	}
@@ -185,10 +192,23 @@ func (e Env) pickExplore(flagValue, fmValue, main string) (string, error) {
 	if value == "" {
 		value = "auto"
 	}
-	if value != "auto" && value != "me" {
-		return "", refusef("explore must be auto or me, not %q", value)
+	if value != "auto" && value != "me" && value != "skip" {
+		return "", refusef("explore must be auto, me, or skip, not %q", value)
 	}
 	return value, nil
+}
+
+// pickUntil returns the target end step: the flag, then the front matter, then execute.
+func pickUntil(flagValue, fmValue string) (store.Step, error) {
+	value := firstOf(flagValue, fmValue)
+	if value == "" {
+		return store.StepExecute, nil
+	}
+	step, ok := store.ValidStep(value)
+	if !ok {
+		return "", refusef("--until must be explore, prove, plan, or execute, not %q", value)
+	}
+	return step, nil
 }
 
 // pickTitle returns the run title: the flag, then the front matter, then the first heading,
@@ -240,7 +260,7 @@ func splitRepoSpec(spec string) (string, string) {
 
 // setupRepoRun sets the worktree and the one repo entry of a repo run.
 // With --here, or with no branch, the run uses the current checkout. Otherwise it makes a worktree of the branch
-// with herdr, and records that worktree in wts.
+// with git, and records that worktree in wts.
 func (e Env) setupRepoRun(run *store.Run, base string, here bool, wts *[]madeWT) error {
 	top, err := gitx.Git(e.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -262,13 +282,17 @@ func (e Env) setupRepoRun(run *store.Run, base string, here bool, wts *[]madeWT)
 		base = firstOf(base, gitx.DefaultBase(run.Main), "main")
 		// CreateRunWorktree gives back the worktree that the branch already has. forge made only a new one.
 		_, already := gitx.WorktreeOf(run.Main, run.Branch)
-		wt, err := gitx.CreateRunWorktree(run.Main, run.Branch, base, e.Herdr)
+		_, branchErr := gitx.Git(run.Main, "show-ref", "--verify", "--quiet", "refs/heads/"+run.Branch)
+		newBranch := branchErr != nil
+		wt, err := gitx.CreateRunWorktree(run.Main, run.Branch, base)
 		if err != nil {
 			return err
 		}
 		run.Worktree = wt
 		owned = !already
-		*wts = append(*wts, madeWT{herdr: true, path: wt})
+		if !already {
+			*wts = append(*wts, madeWT{repo: run.Main, path: wt, branch: run.Branch, newBranch: newBranch})
+		}
 	}
 	head, err := gitx.Head(run.Worktree)
 	if err != nil {
@@ -454,17 +478,12 @@ func (e Env) rollbackWorktrees(cause error, wts []madeWT) error {
 	return e.finishRollback(cause, "", wts, nil)
 }
 
-// finishRollback removes the workspace worktrees of wts, last made first, and builds the message.
-// A herdr worktree stays, because only herdr removes it, and the message names it.
+// finishRollback removes the worktrees of wts, last made first, and builds the message.
 func (e Env) finishRollback(cause error, folderNote string, wts []madeWT, errs []error) error {
 	var stays []string
 	removed := 0
 	for i := len(wts) - 1; i >= 0; i-- {
 		w := wts[i]
-		if w.herdr {
-			stays = append(stays, w.path)
-			continue
-		}
 		if err := removeMade(w); err != nil {
 			errs = append(errs, err)
 			stays = append(stays, w.path)

@@ -188,7 +188,7 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 		return checkQuestions(*run)
 	case store.KindFact:
 		return checkFact(*run, node.ID)
-	case store.KindExplore:
+	case store.KindExplore, store.KindSpec:
 		return checkExplore(*run, *r)
 	case store.KindModel:
 		return checkModel(*run, d, *r)
@@ -1541,6 +1541,14 @@ func commitTitleRepo(run store.Run, name string) string {
 	return ""
 }
 
+// effectiveUntil returns the target end step of a round, defaulting to StepExecute.
+func effectiveUntil(r store.Round) store.Step {
+	if r.Until == "" {
+		return store.StepExecute
+	}
+	return r.Until
+}
+
 // advance adds the nodes that follow from the nodes that finished. Every addition is idempotent.
 func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	changed := false
@@ -1551,8 +1559,18 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		changed = true
 	}
 	// A round from before the model node has a laws node and no model node: it gets no model node here.
-	if e := r.Node("explore"); e != nil && e.Status == store.NodeDone && r.Node("model") == nil && r.Node("laws") == nil {
-		r.Upsert(newNode("model", store.StepProve, store.KindModel, []string{"explore"}))
+	var specDoneID string
+	if e := r.Node("explore"); e != nil && e.Status == store.NodeDone {
+		specDoneID = "explore"
+	} else if s := r.Node("spec"); s != nil && s.Status == store.NodeDone {
+		specDoneID = "spec"
+	}
+	if specDoneID != "" && r.Node("model") == nil && r.Node("laws") == nil && r.Node("report") == nil {
+		if effectiveUntil(*r) == store.StepExplore {
+			r.Upsert(newNode("report", store.StepExplore, store.KindReport, []string{specDoneID}))
+		} else {
+			r.Upsert(newNode("model", store.StepProve, store.KindModel, []string{specDoneID}))
+		}
 		changed = true
 	}
 	// The audit node follows the model node, and the laws node follows the audit node. A round from before the audit
@@ -1595,9 +1613,20 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		}
 		changed = changed || c
 	}
-	if p := r.Node("plan"); p != nil && p.Status == store.NodeDone && !hasKind(*r, store.KindCode) {
-		// The setup node comes with the code nodes, so a round that already has code nodes never gets one.
-		r.Upsert(newNode("setup", store.StepExecute, store.KindSetup, []string{"plan"}))
+	if p := r.Node("plan"); p != nil && p.Status == store.NodeDone && !hasKind(*r, store.KindCode) && r.Node("report") == nil {
+		if effectiveUntil(*r) == store.StepPlan {
+			r.Upsert(newNode("report", store.StepPlan, store.KindReport, []string{"plan"}))
+		} else {
+			// The setup node comes with the code nodes, so a round that already has code nodes never gets one.
+			r.Upsert(newNode("setup", store.StepExecute, store.KindSetup, []string{"plan"}))
+			if err := addCodeNodes(run, d, r); err != nil {
+				return false, err
+			}
+		}
+		changed = true
+	}
+	// A round that started directly at StepExecute (via forge resume after --until plan) has setup with no plan node.
+	if r.Start == store.StepExecute && r.Node("setup") != nil && !hasKind(*r, store.KindCode) {
 		if err := addCodeNodes(run, d, r); err != nil {
 			return false, err
 		}
@@ -1692,12 +1721,16 @@ func advanceProofs(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		r.Upsert(n)
 		changed = true
 	}
-	if !anyOpenProof(*r) && r.Node("plan") == nil {
+	if !anyOpenProof(*r) && r.Node("plan") == nil && r.Node("report") == nil {
 		deps := proofIDs(*r)
 		if len(deps) == 0 {
 			deps = []string{"laws"}
 		}
-		r.Upsert(newNode("plan", store.StepPlan, store.KindPlan, deps))
+		if effectiveUntil(*r) == store.StepProve {
+			r.Upsert(newNode("report", store.StepProve, store.KindReport, deps))
+		} else {
+			r.Upsert(newNode("plan", store.StepPlan, store.KindPlan, deps))
+		}
 		changed = true
 	}
 	return changed, nil
@@ -1741,7 +1774,11 @@ func oldProofHolds(run *store.Run, d *Deps, r *store.Round, slug string, proved 
 // judge.CodeDeps names for its task. A task with no such dep waits for the setup node. A task that an earlier round
 // already did, with the same text, gets a done node and no agent.
 func addCodeNodes(run *store.Run, d *Deps, r *store.Round) error {
-	text, err := readOptional(run.PlanPath(r.N))
+	planPath := newestPlan(*run, r.N)
+	if planPath == "" {
+		return fmt.Errorf("no plan file found up to round %d", r.N)
+	}
+	text, err := readOptional(planPath)
 	if err != nil {
 		return err
 	}
@@ -2045,7 +2082,7 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 // snapshotStart saves what a node must not break, at the first try of the node.
 func snapshotStart(run store.Run, n int, node store.Node) error {
 	switch node.Kind {
-	case store.KindExplore:
+	case store.KindExplore, store.KindSpec:
 		spec, err := readOptional(run.SpecPath())
 		if err != nil {
 			return err
@@ -2119,6 +2156,8 @@ func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string,
 		return buildFact(*run, r, node)
 	case store.KindExplore:
 		return buildExplore(*run, r, node, d.loops().Explore.FactRounds)
+	case store.KindSpec:
+		return buildSpec(*run, r, node)
 	case store.KindModel:
 		return buildModel(*run, r, node)
 	case store.KindAudit:
@@ -2652,7 +2691,7 @@ func folderFor(run store.Run, r store.Round, node store.Node) (string, []string,
 	var names []string
 	var err error
 	switch {
-	case node.Kind == store.KindQuestions, node.Kind == store.KindFact, node.Kind == store.KindExplore,
+	case node.Kind == store.KindQuestions, node.Kind == store.KindFact, node.Kind == store.KindExplore, node.Kind == store.KindSpec,
 		node.Kind == store.KindPlan, node.Kind == store.KindModel, node.Kind == store.KindAudit, node.Kind == store.KindLaws, node.Kind == store.KindProof:
 		return run.Worktree, nil, nil
 	case node.Kind == store.KindCommit, node.Kind == store.KindCode && node.ID != "code-followup":
@@ -2703,6 +2742,8 @@ func roleOf(node store.Node) string {
 		return "fact"
 	case store.KindExplore:
 		return "explore"
+	case store.KindSpec:
+		return "spec"
 	case store.KindModel:
 		return "model"
 	case store.KindAudit:
@@ -2902,8 +2943,8 @@ func runProgram(run *store.Run, d *Deps, r *store.Round, id string) error {
 // for me. Round 1 has the mode of the run.
 func exploreMode(run store.Run, r store.Round) string {
 	if r.Followup != nil {
-		if r.Followup.Explore == "me" {
-			return "me"
+		if r.Followup.Explore == "me" || r.Followup.Explore == "skip" {
+			return r.Followup.Explore
 		}
 		return "auto"
 	}

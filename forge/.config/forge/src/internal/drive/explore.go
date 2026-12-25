@@ -8,6 +8,7 @@ import (
 
 	"forge/internal/gitx"
 	"forge/internal/judge"
+	"forge/internal/refs"
 	"forge/internal/store"
 	"forge/internal/tasks"
 )
@@ -371,4 +372,31 @@ func buildExplore(run store.Run, r store.Round, node store.Node, factRounds int)
 		}
 	}
 	return tasks.Explore(in), nil
+}
+
+// buildSpec builds the direct spec-writer task for --explore skip.
+func buildSpec(run store.Run, r store.Round, node store.Node) (string, error) {
+	var folders []string
+	if run.Mode == "workspace" {
+		folders = gitx.WorkspaceRepos(run.Main)
+	}
+	closed, err := afterClosed(run, r)
+	if err != nil {
+		return "", err
+	}
+	refsIndex, _ := refs.IndexPath(run.Dir)
+	return tasks.Spec(tasks.SpecInput{
+		RequestPath:   run.RequestPath(),
+		SpecPath:      run.SpecPath(),
+		OutputPath:    run.OutPath(r.N, node.ID),
+		Worktree:      run.Worktree,
+		Repos:         repoRefs(run),
+		RefsIndexPath: refsIndex,
+		OldSpecPath:   oldSpecPath(run),
+		Followup:      followupText(r),
+		AfterClosed:   closed,
+		Workspace:     run.Mode == "workspace",
+		Root:          run.Main,
+		RepoFolders:   folders,
+	}), nil
 }

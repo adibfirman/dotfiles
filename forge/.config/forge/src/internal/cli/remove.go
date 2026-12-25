@@ -290,7 +290,7 @@ func (e Env) executeRemove(run store.Run, plan removePlan, force bool, out io.Wr
 				continue
 			}
 		}
-		if err := gitx.RemoveWorktree(d.repo, d.Path, force && d.Changes > 0, e.Herdr); err != nil {
+		if err := gitx.RemoveWorktree(d.repo, d.Path, force && d.Changes > 0); err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", d.Path, err))
 			continue
 		}

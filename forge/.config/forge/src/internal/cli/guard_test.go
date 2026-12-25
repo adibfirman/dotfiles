@@ -86,7 +86,7 @@ func TestLaunchKeepsExistingRunFolder(t *testing.T) {
 	}
 }
 
-// TestBadNamesRefusedBeforeGit checks that a bad branch, base, or repo name is refused before any git or herdr call.
+// TestBadNamesRefusedBeforeGit checks that a bad branch, base, or repo name is refused before any git call.
 func TestBadNamesRefusedBeforeGit(t *testing.T) {
 	cases := []struct {
 		name string
@@ -105,10 +105,6 @@ func TestBadNamesRefusedBeforeGit(t *testing.T) {
 			dir := t.TempDir() // not a repo and not a workspace: only the name check can answer
 			e, h := testEnv(t, dir, nil)
 			e.Refs = noNetRefs()
-			e.Herdr = func(string, ...string) (string, error) {
-				t.Error("herdr was called")
-				return "", nil
-			}
 			req := filepath.Join(t.TempDir(), "req.md")
 			writeFile(t, req, "# Name check\n")
 			code, _, errOut := runCmd(e, append([]string{"start", req, "--no-drive"}, tc.args...)...)
@@ -127,7 +123,7 @@ func TestFollowupRefusesBadOldBranch(t *testing.T) {
 	e, _ := testEnv(t, t.TempDir(), nil)
 	oldDir := t.TempDir()
 	writeFile(t, filepath.Join(oldDir, "run.json"), `{"branch":"-x","main":"`+t.TempDir()+`"}`)
-	err := e.followupOld(oldDir, "more work", "explore", "", nil, nil, io.Discard)
+	err := e.followupOld(oldDir, "more work", "explore", "", "", nil, nil, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "not a valid git branch name") {
 		t.Fatalf("followupOld error = %v, want the branch name refusal", err)
 	}

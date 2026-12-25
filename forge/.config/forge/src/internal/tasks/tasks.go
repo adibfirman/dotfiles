@@ -706,6 +706,8 @@ func Title(kind string, law string, lawTitle string, taskID string, taskTitle st
 		return "Find: " + judge.ShortTitle(taskTitle, 10)
 	case "explore":
 		return "Write the spec"
+	case "spec":
+		return "Write the spec"
 	case "model":
 		return "Write the model"
 	case "audit":

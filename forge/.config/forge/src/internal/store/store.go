@@ -38,6 +38,39 @@ const (
 // StepOrder lists the four working steps in flow order. It leaves out StepDone.
 var StepOrder = []Step{StepExplore, StepProve, StepPlan, StepExecute}
 
+// ValidStep reports whether name is one of the four working steps (explore, prove, plan, execute).
+func ValidStep(name string) (Step, bool) {
+	for _, s := range StepOrder {
+		if string(s) == name {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+// StepRank returns the order index of step in StepOrder, 4 for StepDone, or -1 for any other value.
+func StepRank(s Step) int {
+	for i, step := range StepOrder {
+		if step == s {
+			return i
+		}
+	}
+	if s == StepDone {
+		return len(StepOrder)
+	}
+	return -1
+}
+
+// NextStep returns the working step that follows s in StepOrder, or ("", false) when s is StepExecute or unknown.
+func NextStep(s Step) (Step, bool) {
+	for i, step := range StepOrder {
+		if step == s && i+1 < len(StepOrder) {
+			return StepOrder[i+1], true
+		}
+	}
+	return "", false
+}
+
 // NodeKind names what a node does.
 type NodeKind string
 
@@ -48,6 +81,8 @@ const (
 	KindFact NodeKind = "fact"
 	// KindExplore is the explore node of the EXPLORE step.
 	KindExplore NodeKind = "explore"
+	// KindSpec writes SPEC.md directly from the request without questions or fact nodes.
+	KindSpec NodeKind = "spec"
 	// KindModel writes the shared model and its map.
 	KindModel NodeKind = "model"
 	// KindAudit reads the code and names the parts that the model lacks.
@@ -177,8 +212,10 @@ type Run struct {
 	Worktree string `json:"worktree"`
 	// Repos lists the repos that the run changes.
 	Repos []Repo `json:"repos"`
-	// Explore is "auto" or "me".
+	// Explore is "auto", "me", or "skip".
 	Explore string `json:"explore"`
+	// Until is the target step where round 1 ends as RoundDone. Empty means StepExecute.
+	Until Step `json:"until,omitempty"`
 	// Space is the herdr-app space of the run.
 	Space string `json:"space"`
 	// From is the folder of an old run, when this run started from one.
@@ -200,8 +237,10 @@ type Followup struct {
 	Start string `json:"start"`
 	// Source is the label of the old format (qa, pr, or user). No new follow-up sets it.
 	Source string `json:"source,omitempty"`
-	// Explore is "" or "me". It sets the explore mode of the new round.
+	// Explore is "", "me", or "skip". It sets the explore mode of the new round.
 	Explore string `json:"explore,omitempty"`
+	// Until is the target step where the follow-up round ends as RoundDone. Empty means StepExecute.
+	Until Step `json:"until,omitempty"`
 	// Targets names the repo entries that the follow-up may change. Empty means no limit: a run with one repo
 	// entry, and a follow-up from before this field.
 	Targets []string `json:"targets,omitempty"`
@@ -287,6 +326,8 @@ type Round struct {
 	N int `json:"n"`
 	// Start is the step where the round began.
 	Start Step `json:"start"`
+	// Until is the target step where the round ends as RoundDone. Empty means StepExecute.
+	Until Step `json:"until,omitempty"`
 	// Followup is the follow-up that started the round, or nil for round 1.
 	Followup *Followup `json:"followup"`
 	// Step is the step that runs now.

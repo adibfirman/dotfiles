@@ -50,8 +50,8 @@ type Env struct {
 	Home string
 	// Hc starts and reads the herdr-app terminals.
 	Hc hc.Client
-	// Herdr runs herdr to make a worktree. Nil uses the real binary.
-	Herdr func(name string, args ...string) (string, error)
+	// SpecRunner generates SPEC.md for `forge spec`. Nil runs the configured spec agent through hc.
+	SpecRunner func(cwd, requestPath, specPath, refsIndexPath string) error
 	// NewDeps builds the outside parts of the driver. Nil uses drive.Defaults.
 	NewDeps func(home string) drive.Deps
 	// Coord answers `forge ask`. Nil uses the claude coordinator.
@@ -96,6 +96,7 @@ var commands map[string]handler
 func init() {
 	commands = map[string]handler{
 		"start":        cmdStart,
+		"spec":         cmdSpec,
 		"drive":        cmdDrive,
 		"status":       cmdStatus,
 		"runs":         cmdRuns,
@@ -126,15 +127,16 @@ func init() {
 
 // agentDenied lists the commands that only the user may run. An agent gets a refusal for them.
 var agentDenied = map[string]bool{
-	"start": true, "followup": true, "chat": true, "chat-session": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true,
+	"start": true, "spec": true, "followup": true, "chat": true, "chat-session": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true,
 }
 
 // usage is the command list. It is the command list of SPEC.md.
-const usage = `forge start <file | text> [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me] [--space <id>] [--title <text>] [--ref <reference>]...
+const usage = `forge start <file | text> [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me|skip] [--until explore|prove|plan|execute] [--space <id>] [--title <text>] [--ref <reference>]...
+forge spec <file | text> [--out <path>] [--ref <reference>]... [--force]   generate SPEC.md directly from a request without creating a run or worktree
 forge drive --run <dir>            the driver loop (started by forge, in its own terminal)
 forge status [--run <dir>] [--round <n>] [--json]
 forge runs [--json]
-forge followup <run> "<text>" [--start plan] [--target <repo>]... [--explore me] [--ref <reference>]...   a follow-up starts a new round at explore. --start plan is for a change of the plan only: the round starts at plan when the spec and the laws are whole. A run with two entries of one repo needs --target: the repo entries that the follow-up changes
+forge followup <run> "<text>" [--start plan] [--target <repo>]... [--explore me|skip] [--until explore|prove|plan|execute] [--ref <reference>]...   a follow-up starts a new round at explore. --start plan is for a change of the plan only: the round starts at plan when the spec and the laws are whole. A run with two entries of one repo needs --target: the repo entries that the follow-up changes
 forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images, or a plain text note)
 forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]          fetch one reference again; the new copy gets a new number
@@ -142,7 +144,7 @@ forge ask [--run <dir>] "<question>"      the coordinator answers from the state
 forge chat [--run <dir>] [--open] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
 forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
-forge resume [--run <dir>] [--note "<text>"]   start the driver again. A stopped round continues. With --note, the model node and the laws node run again with the note.
+forge resume [--run <dir>] [--note "<text>"] [--until explore|prove|plan|execute]   start the driver again. A stopped round continues, or a round finished early at --until continues to the next step. With --note, the model node and the laws node run again with the note.
 forge pr add <pull request url>... [--run <dir>]   add a pull request that exists already to a workspace run. The run gets the worktree of its branch, so a later round can commit there and push to that pull request
 forge pr remove <pull request url> [--run <dir>] [--force]   take the pull request out of the run and delete its worktree. The pull request and the branch stay
 forge pr clean [--run <dir>] [--plan] [--yes] [--force]   delete the worktrees of the merged pull requests of the run and take their entries out of it. The run stays, and each one gets a note in the references. --plan prints the plan as JSON; without --yes nothing is deleted; --force also deletes worktrees with uncommitted changes
@@ -152,7 +154,7 @@ forge conform [--run <dir>]        run the conformance tests of the run on the c
 forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
 forge pbt <law-dir>                run laws/<slug>/pbt.mjs with fast-check on compiled MODEL.bend
-forge doctor                       check hc, configured agents, bend, fast-check, git, herdr
+forge doctor                       check hc, configured agents, bend, fast-check, git
 forge models                       the model and the effort of each role, from models.json in the forge home
 forge models set <role | default> [--agent <name | default>] [--model <name | default>] [--effort <level | default>]   change one row of agents.json or models.json. It holds for every run, from the next agent
 forge loops                        the limit of each loop, from loops.json in the forge home

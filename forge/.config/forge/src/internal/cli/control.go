@@ -29,7 +29,7 @@ const askLogLines = 80
 
 // cmdFollowup saves a follow-up in a run and starts its driver. An old run gets a new run instead.
 func cmdFollowup(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"source", "start", "explore", "ref", "target"}, nil)
+	f, err := parseArgs(args, []string{"source", "start", "explore", "until", "ref", "target"}, nil)
 	if err != nil {
 		return err
 	}
@@ -50,8 +50,12 @@ func cmdFollowup(e Env, args []string, out io.Writer) error {
 		return refusef("--start must be explore or plan, not %q", start)
 	}
 	explore := f.get("explore")
-	if explore != "" && explore != "me" {
-		return refusef("--explore must be me, not %q", explore)
+	if explore != "" && explore != "me" && explore != "skip" {
+		return refusef("--explore must be me or skip, not %q", explore)
+	}
+	until, err := pickUntil(f.get("until"), "")
+	if err != nil {
+		return err
 	}
 	run, old, err := e.findRun(f.pos[0])
 	if err != nil {
@@ -60,7 +64,7 @@ func cmdFollowup(e Env, args []string, out io.Writer) error {
 	// The references are fetched first. A source that fails is stored as a note and the follow-up still goes.
 	refList := f.all("ref")
 	if old {
-		return e.followupOld(run.Dir, text, start, explore, refList, f.all("target"), out)
+		return e.followupOld(run.Dir, text, start, explore, until, refList, f.all("target"), out)
 	}
 	// The targets are checked before a reference is fetched, so a refused follow-up leaves nothing in the run.
 	targets, err := followupTargets(run, f.all("target"))
@@ -71,7 +75,7 @@ func cmdFollowup(e Env, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return e.addFollowup(run, text, start, explore, targets, out)
+	return e.addFollowup(run, text, start, explore, until, targets, out)
 }
 
 // followupTargets checks the --target values of a follow-up and returns them, each one time. A target is a repo
@@ -127,8 +131,8 @@ func repoList(run store.Run) string {
 }
 
 // addFollowup saves a follow-up in a new-format run and starts the driver of that run.
-func (e Env) addFollowup(run store.Run, text, start, explore string, targets []string, out io.Writer) error {
-	saved, err := store.AppendFollowup(run, store.Followup{Text: text, Start: start, Explore: explore, Targets: targets})
+func (e Env) addFollowup(run store.Run, text, start, explore string, until store.Step, targets []string, out io.Writer) error {
+	saved, err := store.AppendFollowup(run, store.Followup{Text: text, Start: start, Explore: explore, Until: until, Targets: targets})
 	if err != nil {
 		return err
 	}
@@ -151,7 +155,7 @@ func (e Env) addFollowup(run store.Run, text, start, explore string, targets []s
 
 // followupOld makes a new run from an old run folder, with the follow-up as its request.
 // When a new-format run with the same id exists, the follow-up goes to that run instead.
-func (e Env) followupOld(oldDir, text, start, explore string, refList, targets []string, out io.Writer) error {
+func (e Env) followupOld(oldDir, text, start, explore string, until store.Step, refList, targets []string, out io.Writer) error {
 	old, err := readOldRun(oldDir)
 	if err != nil {
 		return err
@@ -178,7 +182,7 @@ func (e Env) followupOld(oldDir, text, start, explore string, refList, targets [
 		if err != nil {
 			return err
 		}
-		return e.addFollowup(existing, text, start, explore, targets, out)
+		return e.addFollowup(existing, text, start, explore, until, targets, out)
 	}
 	// The follow-up of an old run is the request of a new run. A request has no targets: the first round of a run
 	// can change each of its repos.
@@ -190,12 +194,12 @@ func (e Env) followupOld(oldDir, text, start, explore string, refList, targets [
 		mode = "repo"
 	}
 	runExplore := "auto"
-	if explore == "me" {
-		runExplore = "me"
+	if explore == "me" || explore == "skip" {
+		runExplore = explore
 	}
 	run := store.Run{
 		ID: id, Title: title, Branch: old.Branch, Main: old.Main, Mode: mode,
-		Worktree: old.Worktree, Repos: oldRepos(old), Explore: runExplore,
+		Worktree: old.Worktree, Repos: oldRepos(old), Explore: runExplore, Until: until,
 		Space: old.Space, From: oldDir,
 	}
 	if mode == "workspace" {
@@ -345,9 +349,9 @@ func cmdStop(e Env, args []string, out io.Writer) error {
 	return nil
 }
 
-// cmdResume continues a stopped round and starts its driver.
+// cmdResume continues a stopped round, or opens the next round of a partial done round, and starts its driver.
 func cmdResume(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"run", "note"}, nil)
+	f, err := parseArgs(args, []string{"run", "note", "until"}, nil)
 	if err != nil {
 		return err
 	}
@@ -362,10 +366,21 @@ func cmdResume(e Env, args []string, out io.Writer) error {
 	if len(f.all("note")) > 0 && note == "" {
 		return refusef("the note is empty")
 	}
+	var until store.Step
+	if u := f.get("until"); u != "" {
+		until, err = pickUntil(u, "")
+		if err != nil {
+			return err
+		}
+	}
+	if note != "" && until != "" {
+		return refusef("--note cannot be combined with --until")
+	}
+	continued := false
 	if note != "" {
 		err = drive.ResumeWithNote(run, note)
 	} else {
-		err = drive.Resume(run)
+		continued, err = drive.ResumeUntil(run, until)
 	}
 	if err != nil {
 		return err
@@ -374,7 +389,11 @@ func cmdResume(e Env, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "round resumed")
+	if continued {
+		fmt.Fprintln(out, "round continued")
+	} else {
+		fmt.Fprintln(out, "round resumed")
+	}
 	writeDriverLine(out, started)
 	return nil
 }
@@ -636,7 +655,6 @@ func cmdDoctor(e Env, args []string, out io.Writer) error {
 	}
 	tools = append(tools,
 		tool{"git", "git", true},
-		tool{"herdr", e.overrideOr("FORGE_HERDR", "herdr"), false},
 		tool{"bend", e.overrideOr("FORGE_BEND", "bend"), false},
 	)
 	var missing []string
