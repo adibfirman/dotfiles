@@ -38,7 +38,7 @@ func TestRunArgv(t *testing.T) {
 		{
 			name:     "detached",
 			detached: true,
-			want:     []string{"run", "--bg", "--json", "--name", "f-x", "--cwd", "/w", "--label", "forge=r/1/n", "--outlive-parent", "--no-notify", "claude", "--model", "opus", "task"},
+			want:     []string{"run", "--bg", "--json", "--name", "f-x", "--cwd", "/w", "--label", "forge=r/1/n", "--no-parent", "--outlive-parent", "--no-notify", "claude", "--model", "opus", "task"},
 		},
 	}
 	for _, tt := range tests {

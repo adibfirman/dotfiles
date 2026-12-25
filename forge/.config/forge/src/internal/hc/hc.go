@@ -26,7 +26,7 @@ type RunOptions struct {
 	Name     string   // terminal name, at most 32 characters
 	Cwd      string   // folder the terminal starts in
 	Label    string   // value of the forge= label
-	Detached bool     // true keeps the terminal alive after the process that started it ends
+	Detached bool     // true starts the terminal without a parent terminal and keeps it alive after the starter ends
 	Argv     []string // the command the terminal runs, with its arguments
 }
 
@@ -120,7 +120,7 @@ func (c *CLI) call(args ...string) (string, error) {
 func (c *CLI) Run(opts RunOptions) (string, map[string]any, error) {
 	args := []string{"run", "--bg", "--json", "--name", opts.Name, "--cwd", opts.Cwd, "--label", "forge=" + opts.Label}
 	if opts.Detached {
-		args = append(args, "--outlive-parent", "--no-notify")
+		args = append(args, "--no-parent", "--outlive-parent", "--no-notify")
 	}
 	args = append(args, opts.Argv...)
 	out, err := c.call(args...)

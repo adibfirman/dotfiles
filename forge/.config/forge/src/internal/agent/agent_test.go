@@ -149,6 +149,9 @@ func TestClaudeArgsOrder(t *testing.T) {
 			if _, err := f.starter.Start(spec); err != nil {
 				t.Fatalf("Start: %v", err)
 			}
+			if f.client.runs[0].Detached {
+				t.Fatal("Detached = true, want false")
+			}
 			argv := f.client.runs[0].Argv
 			if argv[0] != "claude" {
 				t.Fatalf("argv[0] = %q, want claude", argv[0])
