@@ -666,7 +666,7 @@
                 "mod": "omarchy-agents"
               },
               "size": {
-                "px": 50
+                "weight": 2
               },
               "min": 40,
               "background": "chrome",
@@ -802,11 +802,10 @@
                     }
                   ],
                   "size": {
-                    "px": 378
+                    "px": 430
                   },
                   "min": 280,
                   "max": 900,
-                  "hidden": true,
                   "background": "chrome",
                   "border": {
                     "width": 2,
@@ -850,7 +849,7 @@
     }
   ],
   "background": {
-    "image": "backgrounds/omarchy/nord/0-black-moon.webp",
+    "image": "backgrounds/omarchy/nord/2-night-hawks.webp",
     "fit": "cover"
   },
   "theme": {
