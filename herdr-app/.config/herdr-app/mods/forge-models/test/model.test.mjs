@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MODEL_CHOICES, rowsOf, optionsOf, nextOption, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, PBT_RUNS_MAX, loopRowsOf, stepLoop, tabLabel, changedLoops, loopArgs } from "../model.js";
+import { MODEL_CHOICES, rowsOf, groupRows, optionsOf, nextOption, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, PBT_RUNS_MAX, loopRowsOf, stepLoop, tabLabel, changedLoops, loopArgs } from "../model.js";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const settings = () => ({
@@ -19,6 +19,41 @@ test("rowsOf: the default row first, then each role with the values of its own",
   ]);
   assert.deepEqual(rowsOf({}), [{ role: "default", model: "", effort: "" }]);
   assert.deepEqual(rowsOf(null), [{ role: "default", model: "", effort: "" }]);
+});
+
+test("groupRows: pins default and groups all forge roles by step, putting unknown roles in OTHER", () => {
+  const allRoles = [
+    "questions", "fact", "explore",
+    "model", "audit", "laws", "proof",
+    "plan",
+    "code", "fix", "review", "commit",
+    "coordinator", "chat", "custom",
+  ];
+  const rows = rowsOf({ modelsFile: { default: { model: "haiku" } }, modelRoles: allRoles });
+  const { defaultRow, groups } = groupRows(rows);
+  assert.equal(defaultRow, rows[0]);
+  assert.deepEqual(
+    groups.map((g) => [g.id, g.title, g.rows.map((r) => r.role)]),
+    [
+      ["explore", "EXPLORE", ["questions", "fact", "explore"]],
+      ["prove", "PROVE", ["model", "audit", "laws", "proof"]],
+      ["plan", "PLAN", ["plan"]],
+      ["execute", "EXECUTE", ["code", "fix", "review", "commit"]],
+      ["other", "OTHER", ["coordinator", "chat", "custom"]],
+    ],
+  );
+});
+
+test("groupRows: omits empty groups and handles missing default or null input", () => {
+  const subset = rowsOf({ modelsFile: { default: { model: "sonnet" } }, modelRoles: ["plan", "future"] });
+  const { defaultRow, groups } = groupRows(subset);
+  assert.equal(defaultRow?.role, "default");
+  assert.deepEqual(
+    groups.map((g) => [g.id, g.rows.map((r) => r.role)]),
+    [["plan", ["plan"]], ["other", ["future"]]],
+  );
+  assert.deepEqual(groupRows(rowsOf({})), { defaultRow: { role: "default", model: "", effort: "" }, groups: [] });
+  assert.deepEqual(groupRows(null), { defaultRow: null, groups: [] });
 });
 
 test("optionsOf: a role cell can be empty, and the model of the default row cannot", () => {

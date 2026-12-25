@@ -20,6 +20,42 @@ export function rowsOf(settings) {
   return [row(DEFAULT_ROW, file.default), ...(settings?.modelRoles ?? []).map((role) => row(role, own[role]))];
 }
 
+/** The step groups of the Models tab, in flow order, with cross-step roles last. */
+export const ROLE_GROUPS = [
+  { id: "explore", title: "EXPLORE", roles: ["questions", "fact", "explore"] },
+  { id: "prove", title: "PROVE", roles: ["model", "audit", "laws", "proof"] },
+  { id: "plan", title: "PLAN", roles: ["plan"] },
+  { id: "execute", title: "EXECUTE", roles: ["code", "fix", "review", "commit"] },
+  { id: "other", title: "OTHER", roles: ["coordinator", "chat"] },
+];
+
+/**
+ * Splits rows into the pinned default row and the non-empty step groups in ROLE_GROUPS order.
+ * Any role not listed in ROLE_GROUPS goes into the OTHER group, keeping its input order.
+ */
+export function groupRows(rows) {
+  let defaultRow = null;
+  const byRole = new Map();
+  const known = new Set(ROLE_GROUPS.flatMap((g) => g.roles));
+  const extra = [];
+  for (const row of rows ?? []) {
+    if (row.role === DEFAULT_ROW) {
+      defaultRow = row;
+    } else if (known.has(row.role)) {
+      byRole.set(row.role, row);
+    } else {
+      extra.push(row);
+    }
+  }
+  const groups = [];
+  for (const g of ROLE_GROUPS) {
+    const items = g.roles.map((r) => byRole.get(r)).filter(Boolean);
+    if (g.id === "other") items.push(...extra);
+    if (items.length) groups.push({ id: g.id, title: g.title, rows: items });
+  }
+  return { defaultRow, groups };
+}
+
 /** The values a cell can have, in the order that a click steps through them. "" is "no value of its own". */
 export function optionsOf(row, field, efforts, current) {
   const list = field === "model" ? [...MODEL_CHOICES] : [...(efforts ?? [])];

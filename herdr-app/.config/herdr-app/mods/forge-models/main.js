@@ -6,8 +6,9 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, theme, exec, home, notify } from "herdr";
-import { rowsOf, optionsOf, nextOption, cellText, changedRows, setArgs, loopRowsOf, stepLoop, changedLoops, loopArgs, tabLabel } from "./model.js";
+import { rowsOf, groupRows, optionsOf, nextOption, cellText, changedRows, setArgs, loopRowsOf, stepLoop, changedLoops, loopArgs, tabLabel } from "./model.js";
 
+const COL = { role: 112, model: 184, effort: 164 };
 const alpha = (hex, a) => (/^#[0-9a-f]{6}$/i.test(hex) ? hex + Math.round(a * 255).toString(16).padStart(2, "0") : hex);
 const forgeBin = () => `${home()}/.local/bin/forge`;
 
@@ -127,6 +128,15 @@ export default class ForgeModels extends View {
       .child(div().truncate().child(cellText(row, field, this.rows)));
   }
 
+  // One role row: its name, model cell, and effort cell. The default row is brighter.
+  roleRow(t, row) {
+    return h_flex().id(`fm-row-${row.role}`).gap(8).items_center()
+      .child(div().w(COL.role).flex_none().truncate().text_size(12).text_color(row.role === "default" ? t.foreground : t.muted)
+        .when(row.role === "default", (x) => x.font_semibold()).child(row.role))
+      .child(this.cell(t, row, "model", COL.model))
+      .child(this.cell(t, row, "effort", COL.effort));
+  }
+
   // One loop limit: its key, minus, the number, plus. A changed number is brighter.
   limitRow(t, row) {
     const was = this.loopsLoaded.find((r) => r.key === row.key)?.value;
@@ -193,15 +203,18 @@ export default class ForgeModels extends View {
         .child(tabBtn("loops", tabLabel("Loop limits", limitsChanged.length))))
       .child(div().text_color(t.muted).child(subtitle))
       .when(this.loaded === null && !this.error, (e) => e.child(div().text_color(t.dim).child("Loading…")))
-      .when(this.loaded !== null && this.tab === "models", (e) => e
-        .child(h_flex().gap(8).px(6).child(head("Role", 120)).child(head("Model", 190)).child(head("Effort", 170)))
-        .child(v_flex().id("fm-rows").flex_1().min_h(0).overflow_y_scrollbar().gap(4).p(6).rounded(6).bg(t.surface)
-          .children(this.rows.map((row) => h_flex().id(`fm-row-${row.role}`).gap(8).items_center()
-            .child(div().w(120).flex_none().truncate().text_size(12).text_color(row.role === "default" ? t.foreground : t.muted)
-              .when(row.role === "default", (x) => x.font_semibold()).child(row.role))
-            .child(this.cell(t, row, "model", 190))
-            .child(this.cell(t, row, "effort", 170)))))
-        .when(Boolean(this.file), (x) => x.child(div().text_size(11).text_color(t.dim).truncate().child(`File: ${this.file}`))))
+      .when(this.loaded !== null && this.tab === "models", (e) => {
+        const { defaultRow, groups } = groupRows(this.rows);
+        return e
+          .child(h_flex().gap(8).px(9).child(head("Role", COL.role)).child(head("Model", COL.model)).child(head("Effort", COL.effort)))
+          .when(Boolean(defaultRow), (x) => x.child(v_flex().id("fm-default-card").p(8).rounded(8).border_1().border_color(t.border).bg(t.surface)
+            .child(this.roleRow(t, defaultRow))))
+          .child(v_flex().id("fm-rows").flex_1().min_h(0).overflow_y_scrollbar().gap(8)
+            .children(groups.map((group) => v_flex().id(`fm-group-${group.id}`).gap(6).p(8).rounded(8).border_1().border_color(t.border).bg(t.surface)
+              .child(div().text_size(11).font_semibold().text_color(t.muted).child(group.title))
+              .child(v_flex().gap(4).children(group.rows.map((row) => this.roleRow(t, row)))))))
+          .when(Boolean(this.file), (x) => x.child(div().text_size(11).text_color(t.dim).truncate().child(`File: ${this.file}`)));
+      })
       .when(this.loaded !== null && this.tab === "loops", (e) => e
         .child(v_flex().id("fm-loops").flex_1().min_h(0).overflow_y_scrollbar().gap(6).p(8).rounded(6).bg(t.surface)
           .children(this.loops.map((row) => this.limitRow(t, row))))
