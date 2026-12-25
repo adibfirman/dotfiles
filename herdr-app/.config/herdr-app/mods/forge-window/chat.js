@@ -20,16 +20,18 @@ export function chatWords(text) {
  * The arguments of `forge chat` for the "Start a chat" button. No --open: it runs agent.focus, and for a chat with no
  * pane Herdr then opens its own peek on top of the run window, which shows the chat already. A new run passes the
  * words of the box after "--":
- * forge gives them to claude and keeps them, and an empty box makes the chat forget the parameters that it kept.
+ * forge gives them to the agent and keeps them, and an empty box makes the chat forget the parameters that it kept.
  * An old run passes none: its chat.json is not in the run folder, so the box cannot show what its chat keeps.
  */
-export function chatArgs(run, text, old) {
+export function chatArgs(run, text, old, agent = "") {
   const args = ["chat", "--run", run];
+  const a = String(agent ?? "").trim();
+  if (a) args.push("--agent", a);
   return old ? args : [...args, "--", ...chatWords(text)];
 }
 
 /**
- * The text of the parameter box from the chat.json of a run: the claude parameters that the chat keeps, with a
+ * The text of the parameter box from the chat.json of a run: the agent parameters that the chat keeps, with a
  * space between them. A file that is missing, that is no JSON, or that has no parameters gives "".
  */
 export function keptParams(chatJson) {
@@ -39,4 +41,29 @@ export function keptParams(chatJson) {
   } catch {
     return "";
   }
+}
+
+export function keptAgent(chatJson) {
+  try {
+    const agent = JSON.parse(chatJson)?.agent;
+    return typeof agent === "string" ? agent.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Deduplicated agent pills: the default agent carries "(default)" with value "" so it never appears twice. */
+export function chatAgentOptions(agents, defaultAgent, selected = "") {
+  const list = Array.isArray(agents) ? agents.filter((a) => typeof a === "string" && a) : [];
+  const def = String(defaultAgent ?? "").trim();
+  const sel = String(selected ?? "").trim();
+  const out = [{ value: "", label: def ? `${def} (default)` : "default" }];
+  for (const a of list) {
+    if (a === def) continue;
+    out.push({ value: a, label: a });
+  }
+  if (sel && sel !== def && !list.includes(sel)) {
+    out.push({ value: sel, label: sel });
+  }
+  return out;
 }

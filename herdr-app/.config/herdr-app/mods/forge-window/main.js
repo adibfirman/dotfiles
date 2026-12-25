@@ -26,7 +26,7 @@ import Prs from "./prs/main.js";
 import { busyLive } from "./prs/model.js";
 import Refs from "./forge-refs/main.js";
 import { tabClick, tabName, rightChange } from "./tabs.js";
-import { chatLabel, chatArgs, keptParams } from "./chat.js";
+import { chatLabel, chatArgs, keptParams, keptAgent, chatAgentOptions } from "./chat.js";
 import { keptStatus, statusSlot } from "./status.js";
 
 // A forge terminal opens in the forge-peek dialog: the run title on top (mod forge-peek), the terminal below. A modal
@@ -135,11 +135,16 @@ export default class ForgeWindow extends View {
       return;
     }
     if (p.part === "agent") {
+      this.chatAgent = "";
+      this.chatAgents = [];
+      this.chatDefaultAgent = "";
+      this.chatAgentTouched = false;
       // The parameter box of the chat. An old run has none: its chat.json is not in the run folder.
-      this.chatForm = TextareaState.new({ placeholder: "--model fable --effort high", rows: 1 });
+      this.chatForm = TextareaState.new({ placeholder: "--model <name> --effort <level>", rows: 1 });
       this.chatForm.set_auto_grow(1, 3);
       // Enter in the box starts the chat, the same as a click on the button.
       this.chatForm.on("submit", (_e, cx) => this.openChat(cx));
+      this.loadChatAgentConfig(cx);
       if (p.run && !p.old) this.loadChatParams(cx, p.run);
       return;
     }
@@ -154,9 +159,33 @@ export default class ForgeWindow extends View {
     cx.spawn(async (cx) => {
       const text = await readTextFile(`${run}/chat.json`).catch(() => null);
       const kept = keptParams(text);
+      const agent = keptAgent(text);
+      let changed = false;
       if (kept && !this.chatForm.value()) {
         this.chatForm.set_value(kept);
+        changed = true;
+      }
+      if (agent && !this.chatAgentTouched && !this.chatAgent) {
+        this.chatAgent = agent;
+        changed = true;
+      }
+      if (changed) {
         try { cx.notify(); } catch {}
+      }
+    });
+  }
+
+  loadChatAgentConfig(cx) {
+    cx.spawn(async (cx) => {
+      const r = await exec(forgeBin(), ["settings", "--json"], { cwd: home(), timeout: 15_000 }).catch(() => null);
+      if (!r || r.code !== 0) return;
+      try {
+        const s = JSON.parse(r.stdout);
+        if (Array.isArray(s?.agents)) this.chatAgents = s.agents.filter((a) => typeof a === "string" && a);
+        this.chatDefaultAgent = String(s?.agentsFile?.roles?.chat || s?.agentsFile?.default || "").trim();
+        try { cx.notify(); } catch {}
+      } catch {
+        // leave defaults empty so Start a chat still works
       }
     });
   }
@@ -307,7 +336,7 @@ export default class ForgeWindow extends View {
     setShared("forge.chat", { run: p.run, state: "opening", at });
     cx.notify();
     cx.spawn(async (cx) => {
-      const r = await exec(forgeBin(), chatArgs(p.run, this.chatForm?.value() ?? "", p.old === true), { timeout: 60_000 }).catch((e) => ({ code: 1, stderr: String(e) }));
+      const r = await exec(forgeBin(), chatArgs(p.run, this.chatForm?.value() ?? "", p.old === true, this.chatAgent), { timeout: 60_000 }).catch((e) => ({ code: 1, stderr: String(e) }));
       const cur = shared("forge.chat");
       if (cur?.run === p.run && cur.at === at) {
         setShared("forge.chat", { run: p.run, state: r.code === 0 ? null : `error: ${(r.stderr || r.stdout || "").trim().slice(0, 200)}`, at });
@@ -383,6 +412,26 @@ export default class ForgeWindow extends View {
     const opening = c.opening;
     const failed = Boolean(c.error);
     const withBox = !p.old && Boolean(this.chatForm);
+    const agents = this.chatAgents ?? [];
+    const opts = agents.length > 0
+      ? chatAgentOptions(agents, this.chatDefaultAgent, this.chatAgent)
+      : [];
+    const agentRow = opts.length > 0
+      ? h_flex().id("fw-chat-agents").gap(6).items_center().justify_center()
+          .child(div().text_size(11).text_color(t.dim).child("Agent"))
+          .children(opts.map((opt) => {
+            const active = opt.value === this.chatAgent || (opt.value === "" && this.chatAgent === this.chatDefaultAgent);
+            return div().id("fw-chat-agent-" + (opt.value || "default")).h(24).px(10).flex().flex_none().items_center().rounded(12).border_1().text_size(11.5).cursor_pointer()
+              .when(active, (e) => e.border_color(t.accent).bg(t.raised).text_color(t.foreground).font_semibold())
+              .when(!active, (e) => e.border_color(t.border).bg(t.background).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+              .on_click((_e, cx) => {
+                this.chatAgentTouched = true;
+                this.chatAgent = opt.value;
+                cx.notify();
+              })
+              .child(opt.label);
+          }))
+      : null;
     const start = div().id("fw-chat").h(32).px(16).flex().flex_none().items_center().rounded(6).text_size(12.5)
       .bg(t.solid).text_color(t.solid_foreground).when(!opening, (x) => x.cursor_pointer().hover((s) => s.opacity(0.9)).on_click((_e, cx) => this.openChat(cx)))
       .child(opening ? "Starting…" : "Start a chat");
@@ -390,7 +439,8 @@ export default class ForgeWindow extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(v_flex().items_center().gap(4)
         .child(div().text_size(14).font_semibold().child("Chat with this run"))
-        .child(div().text_size(11.5).text_color(t.dim).text_center().child("Your own Claude, with this run as context.")))
+        .child(div().text_size(11.5).text_color(t.dim).text_center().child("Your configured agent, with this run as context.")))
+      .when(Boolean(agentRow), (e) => e.child(agentRow))
       .child(withBox
         ? h_flex().id("fw-chat-row").w_full().max_w(460).gap(8).items_center()
           .child(div().id("fw-chat-params").flex_1().min_w(0).px(10).py(6).rounded(6).border_1().border_color(t.input).bg(t.background)
@@ -398,7 +448,7 @@ export default class ForgeWindow extends View {
           .child(start)
         : start)
       .when(failed || withBox, (e) => e.child(div().w_full().max_w(460).text_size(11).text_color(failed ? t.blocked : t.dim).text_center()
-        .child(failed ? c.error : "claude parameters · kept for the next start")));
+        .child(failed ? c.error : "agent parameters · kept for the next start")));
   }
 
   // The bar: the run title, the branch, the status in words, the stop reason or the notice (one line each, the full text

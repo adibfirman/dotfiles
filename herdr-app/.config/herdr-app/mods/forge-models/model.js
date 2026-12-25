@@ -84,6 +84,12 @@ export function optionsOf(row, field, efforts, current, ctx = {}) {
     list = [...(efforts ?? [])];
   }
   if (current && !list.includes(current)) list.push(current);
+  if (row.role !== DEFAULT_ROW && !(row.role === CHAT_ROW && field !== "agent") && ctx?.rows) {
+    const base = ctx.rows.find((r) => r.role === DEFAULT_ROW)?.[field];
+    if (base && row[field] !== base) {
+      list = list.filter((v) => v !== base);
+    }
+  }
   // The default row always has a model (and agent). Every other cell can be empty.
   return row.role === DEFAULT_ROW && (field === "model" || field === "agent") ? list : ["", ...list];
 }
@@ -129,12 +135,12 @@ export function cellText(row, field, rows) {
   if (field === "agent") {
     if (row.role === DEFAULT_ROW) return "claude";
     const base = rows.find((r) => r.role === DEFAULT_ROW)?.agent;
-    return base ? `default (${base})` : "default";
+    return base ? `${base} (default)` : "default";
   }
   if (row.role === DEFAULT_ROW) return "none";
   if (row.role === CHAT_ROW) return "your default";
   const base = rows.find((r) => r.role === DEFAULT_ROW)?.[field];
-  return base ? `default (${base})` : "default (none)";
+  return base ? `${base} (default)` : "none (default)";
 }
 
 /** The rows whose agent, model, or effort differ from the loaded ones. */

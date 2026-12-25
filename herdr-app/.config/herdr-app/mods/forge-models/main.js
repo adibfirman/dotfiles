@@ -186,7 +186,7 @@ export default class ForgeModels extends View {
     const head = (text, width) => (width ? div().w(width).flex_none() : div().flex_1().min_w(0)).text_size(11).text_color(t.dim).child(text);
     const subtitle = this.tab === "loops"
       ? "The repeat, timeout, and PBT limits of each forge round. A change applies from the next check of the driver."
-      : "The model and the effort of each forge role. They hold for every run, and a change applies from the next agent.";
+      : "The agent, model, and effort of each forge role. They hold for every run, and a change applies from the next agent.";
     return v_flex()
       .id("forge-models")
       .track_focus(this.handle)

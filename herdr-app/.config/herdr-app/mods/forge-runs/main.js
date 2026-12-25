@@ -598,7 +598,7 @@ export default class ForgeRuns extends View {
     const gear = div().id("runs-models").size(22).flex_none().flex().items_center().justify_center().rounded(0).border(1).border_color(t.foreground + "00")
       .hover((s) => s.bg(t.foreground + "14").border_color(t.foreground + "40").text_color(t.foreground))
       .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "forge-models", kind: "dialog", width: 680, height: 640, props: {} }); })
-      .tooltip("Forge: the model and the effort of each role, for every run")
+      .tooltip("Forge: the agent, model, and effort of each role, for every run")
       .child(svg("mods/omarchy-chrome/settings.svg").size(13));
     const st = shared("sidebar.folded") ?? {};
     const folded = !collapsed && st.runs === true;
