@@ -98,8 +98,11 @@ func TestSettingsGivesTheModelsFileToTheDialogs(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &v); err != nil {
 		t.Fatalf("settings is not JSON: %v\n%s", err, out)
 	}
-	if got := v.Models["plan"]; got != (rules.ModelChoice{Model: "opus", Effort: "medium"}) {
-		t.Fatalf("models.plan = %+v, want opus with the effort of the default", got)
+	if got := v.Models["plan"]; got != (roleSetting{Agent: "claude", Model: "opus", Effort: "medium"}) {
+		t.Fatalf("models.plan = %+v, want claude opus with the effort of the default", got)
+	}
+	if len(v.Agents) < 2 || v.Files.Agents != filepath.Join(e.Home, "agents.json") || len(v.AgentModels["agy"]) == 0 {
+		t.Fatalf("agents settings = %v, %q, %v", v.Agents, v.Files.Agents, v.AgentModels)
 	}
 	if got := v.ModelsFile.Roles["plan"]; got != (rules.ModelChoice{Model: "opus"}) || v.ModelsFile.Default.Effort != "medium" {
 		t.Fatalf("modelsFile = %+v, want the file as it is written", v.ModelsFile)
@@ -125,5 +128,59 @@ func TestTheCoordinatorOfForgeAskTakesItsModelAndEffortFromTheModelsFile(t *test
 	}
 	if c := newCoordinator(e.Home); c.Model != "haiku" || c.Effort != "low" {
 		t.Fatalf("coordinator = %+v, want the model haiku and the effort low", c)
+	}
+}
+
+// TestModelsSetAgentAndSettingsJSON checks setting and clearing a role's agent via forge models set --agent.
+func TestModelsSetAgentAndSettingsJSON(t *testing.T) {
+	e := modelsEnv(t)
+	code, out, errOut := runCmd(e, "models", "set", "code", "--agent", "agy", "--model", "gemini-4-neon-medium")
+	if code != 0 || !strings.Contains(out, "agy") || !strings.Contains(out, "gemini-4-neon-medium") {
+		t.Fatalf("models set --agent: exit %d, %q, %q", code, out, errOut)
+	}
+	if name, _, err := rules.AgentFor(e.Home, "code"); err != nil || name != "agy" {
+		t.Fatalf("AgentFor(code) = %q, %v, want agy", name, err)
+	}
+	code, _, errOut = runCmd(e, "models", "set", "code", "--agent", "default")
+	if code != 0 {
+		t.Fatalf("models set --agent default: exit %d, %q", code, errOut)
+	}
+	if name, _, err := rules.AgentFor(e.Home, "code"); err != nil || name != "claude" {
+		t.Fatalf("AgentFor(code) after reset = %q, %v, want claude", name, err)
+	}
+}
+
+// TestModelsSetInvalidEffortLeavesAgentsUntouched verifies that a bad --effort leaves agents.json untouched when --agent is also given.
+func TestModelsSetInvalidEffortLeavesAgentsUntouched(t *testing.T) {
+	e := modelsEnv(t)
+	code, _, errOut := runCmd(e, "models", "set", "plan", "--agent", "agy", "--effort", "huge")
+	if code != 1 || !strings.Contains(errOut, `the effort "huge" of plan`) {
+		t.Fatalf("models set with bad effort: exit %d, stderr %q, want exit 1", code, errOut)
+	}
+	if _, err := os.Stat(rules.AgentsPath(e.Home)); !os.IsNotExist(err) {
+		t.Fatalf("agents.json was created on failed models set: stat err = %v", err)
+	}
+
+	// Also verify when agents.json already exists on disk.
+	if code, _, errOut := runCmd(e, "models", "set", "code", "--agent", "agy"); code != 0 {
+		t.Fatalf("create agents.json: exit %d, %s", code, errOut)
+	}
+	beforeAgents, err := os.ReadFile(rules.AgentsPath(e.Home))
+	if err != nil {
+		t.Fatalf("read agents.json: %v", err)
+	}
+	beforeModels, err := os.ReadFile(rules.ModelsPath(e.Home))
+	if err != nil {
+		t.Fatalf("read models.json: %v", err)
+	}
+	code, _, errOut = runCmd(e, "models", "set", "plan", "--agent", "agy", "--effort", "huge")
+	if code != 1 || !strings.Contains(errOut, `the effort "huge" of plan`) {
+		t.Fatalf("models set with bad effort (existing agents.json): exit %d, stderr %q, want exit 1", code, errOut)
+	}
+	if afterAgents, _ := os.ReadFile(rules.AgentsPath(e.Home)); string(afterAgents) != string(beforeAgents) {
+		t.Fatalf("failed models set changed agents.json:\n%s", afterAgents)
+	}
+	if afterModels, _ := os.ReadFile(rules.ModelsPath(e.Home)); string(afterModels) != string(beforeModels) {
+		t.Fatalf("failed models set changed models.json:\n%s", afterModels)
 	}
 }

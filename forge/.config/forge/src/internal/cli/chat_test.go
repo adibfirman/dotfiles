@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -27,15 +26,19 @@ func (c *chatHC) Run(opts hc.RunOptions) (string, map[string]any, error) {
 }
 
 // chatSetup makes a repo run without a driver, and an Env whose hc calls go to a chatHC.
-// It writes the chat role file into the forge home and turns the trust wait off.
+// It writes the chat role file into the forge home and seeds a ready screen for fast trust waits.
 func chatSetup(t *testing.T) (Env, *chatHC, store.Run) {
 	t.Helper()
-	t.Setenv("FORGE_TRUST_WAIT_MS", "0")
+	t.Setenv("FORGE_TRUST_WAIT_MS", "1")
 	e, _ := testEnv(t, newRepo(t), nil)
 	writeFile(t, filepath.Join(e.Home, "roles", "chat.md"), "CHAT ROLE TEXT\n")
-	h := &chatHC{Fake: &hc.Fake{Infos: map[string]hc.Info{}}}
+	h := &chatHC{Fake: &hc.Fake{
+		Infos:   map[string]hc.Info{},
+		Screens: map[string][]string{},
+	}}
 	e.Hc = h
 	run := loadRunFile(t, startNoDrive(t, e, "Show the pre-order notice once\n"))
+	h.Screens[chatName(run)] = []string{"❯ \n"}
 	return e, h, run
 }
 
@@ -75,13 +78,8 @@ func argAfter(argv []string, flag string) string {
 }
 
 // TestChatStartsTerminalInWorktree checks the first chat: one terminal in the worktree, the prompt file,
-// the settings file, the argv, and chat.json.
+// the agnostic env argv, the hc.Send prompt delivery, and chat.json.
 func TestChatStartsTerminalInWorktree(t *testing.T) {
-	registry := filepath.Join(t.TempDir(), "mcp-servers.json")
-	if err := os.WriteFile(registry, []byte(`{"mcpServers":{}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("FORGE_MCP_REGISTRY", registry)
 	e, h, run := chatSetup(t)
 	code, out, errOut := runCmd(e, "chat")
 	if code != 0 {
@@ -94,33 +92,23 @@ func TestChatStartsTerminalInWorktree(t *testing.T) {
 	if opts.Name != chatName(run) || opts.Cwd != run.Worktree || opts.Label != run.ID+"/chat" || !opts.Detached {
 		t.Fatalf("run options = %+v, want name %q, cwd %q, label %q, detached", opts, chatName(run), run.Worktree, run.ID+"/chat")
 	}
-	// The login shell starts claude, so that claude has the values of the user's shell files.
-	if want := []string{"/bin/zsh", "-ilc", `exec "$@"`, "forge-chat", "claude"}; !slices.Equal(opts.Argv[:min(5, len(opts.Argv))], want) {
+	// The login shell starts env with FORGE_RUN, PATH, the agent command, and its chat args.
+	if want := []string{"/bin/zsh", "-ilc", `exec "$@"`, "forge-chat", "env"}; !slices.Equal(opts.Argv[:min(5, len(opts.Argv))], want) {
 		t.Fatalf("argv starts with %q, want %q", opts.Argv[:min(5, len(opts.Argv))], want)
 	}
-	argv := opts.Argv[4:]
-	for _, banned := range []string{"--permission-mode", "--disallowedTools"} {
-		if slices.Contains(argv, banned) {
-			t.Fatalf("argv has %s: the chat is not a forge agent", banned)
+	envArgs := opts.Argv[5:]
+	if len(envArgs) < 3 || envArgs[0] != "FORGE_RUN="+run.Dir || !strings.HasPrefix(envArgs[1], "PATH=") {
+		t.Fatalf("env args = %q, want FORGE_RUN=%s and PATH=...", envArgs, run.Dir)
+	}
+	if want := []string{"claude", "--setting-sources", "user"}; !slices.Equal(envArgs[2:], want) {
+		t.Fatalf("command args = %q, want %q", envArgs[2:], want)
+	}
+	for _, banned := range []string{"--permission-mode", "--disallowedTools", "--mcp-config", "--settings", "--append-system-prompt-file", "--session-id", "--resume"} {
+		if slices.Contains(envArgs, banned) {
+			t.Fatalf("argv has %s: unexpected flag", banned)
 		}
 	}
-	if got := argAfter(argv, "--setting-sources"); got != "user" {
-		t.Fatalf("--setting-sources = %q, want user, the same as the user's claude alias", got)
-	}
-	if got := argAfter(argv, "--mcp-config"); got != registry {
-		t.Fatalf("--mcp-config = %q, want %q", got, registry)
-	}
 	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
-	if got := argAfter(argv, "--append-system-prompt-file"); got != promptPath {
-		t.Fatalf("prompt file = %q, want %q", got, promptPath)
-	}
-	settingsPath := filepath.Join(run.Dir, "chat-settings.json")
-	if got := argAfter(argv, "--settings"); got != settingsPath {
-		t.Fatalf("settings file = %q, want %q", got, settingsPath)
-	}
-	if argv[len(argv)-1] != promptPath {
-		t.Fatalf("last argument = %q, want the prompt file: no message was given", argv[len(argv)-1])
-	}
 	prompt, err := os.ReadFile(promptPath)
 	if err != nil {
 		t.Fatal(err)
@@ -130,23 +118,19 @@ func TestChatStartsTerminalInWorktree(t *testing.T) {
 			t.Fatalf("chat-prompt.md lacks %q", want)
 		}
 	}
-	settings, err := os.ReadFile(settingsPath)
-	if err != nil {
-		t.Fatal(err)
+	if exists(filepath.Join(run.Dir, "chat-settings.json")) {
+		t.Fatal("chat-settings.json should not be created")
 	}
-	if strings.Contains(string(settings), "FORGE_NODE") || !strings.Contains(string(settings), "FORGE_RUN") {
-		t.Fatalf("chat settings = %s: want FORGE_RUN and no FORGE_NODE", settings)
-	}
-	uuid := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-	if got := argAfter(argv, "--session-id"); !uuid.MatchString(got) {
-		t.Fatalf("session id = %q, want a UUID", got)
+	wantSend := "Send " + chatName(run) + " Read " + promptPath + " and follow it."
+	if !slices.Contains(h.Calls, wantSend) {
+		t.Fatalf("calls = %q, want %q", h.Calls, wantSend)
 	}
 	saved, err := readChatFile(run.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Terminal != chatName(run) || saved.Session != argAfter(argv, "--session-id") {
-		t.Fatalf("chat.json = %+v, want terminal %q and the session of the argv", saved, chatName(run))
+	if saved.Terminal != chatName(run) || saved.Agent != "" {
+		t.Fatalf("chat.json = %+v, want terminal %q and empty agent", saved, chatName(run))
 	}
 	if want := "chat started: " + chatName(run) + "\n"; out != want {
 		t.Fatalf("stdout = %q, want %q", out, want)
@@ -232,20 +216,59 @@ func TestChatMessageToLiveChat(t *testing.T) {
 	}
 }
 
-// TestChatMessageStartsNewChat checks that --message on a new chat is the first argument of claude.
+// TestChatMessageStartsNewChat checks that --message on a new chat is delivered via hc.Send after the prompt path.
 func TestChatMessageStartsNewChat(t *testing.T) {
-	e, h, _ := chatSetup(t)
+	e, h, run := chatSetup(t)
 	if code, _, errOut := runCmd(e, "chat", "--message", "summarise the run"); code != 0 {
 		t.Fatalf("chat exit %d: %s", code, errOut)
 	}
 	argv := h.runs[0].Argv
-	if argv[len(argv)-1] != "summarise the run" {
-		t.Fatalf("last argument = %q, want the message", argv[len(argv)-1])
+	if slices.Contains(argv, "summarise the run") {
+		t.Fatalf("argv = %q: message should be delivered via hc.Send, not argv", argv)
 	}
-	for _, c := range h.Calls {
-		if strings.HasPrefix(c, "Send ") {
-			t.Fatalf("calls = %q: a new chat takes the message in argv, not by send", h.Calls)
-		}
+	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
+	wantSend := "Send " + chatName(run) + " Read " + promptPath + " and follow it.\n\nsummarise the run"
+	if !slices.Contains(h.Calls, wantSend) {
+		t.Fatalf("calls = %q, want %q", h.Calls, wantSend)
+	}
+}
+
+// TestChatWithAgentFlag checks --agent selection (such as agy) and refusal of unknown agents.
+func TestChatWithAgentFlag(t *testing.T) {
+	e, h, run := chatSetup(t)
+	if code, _, errOut := runCmd(e, "chat", "--agent", "nope"); code != 1 || !strings.Contains(errOut, "is not an agent") {
+		t.Fatalf("unknown agent: exit %d, stderr %q, want refusal", code, errOut)
+	}
+	if len(h.runs) != 0 {
+		t.Fatalf("unknown agent opened %d terminals", len(h.runs))
+	}
+
+	code, _, errOut := runCmd(e, "chat", "--agent", "agy", "--model", "gemini-4-neon-high", "--", "--verbose")
+	if code != 0 {
+		t.Fatalf("chat --agent agy exit %d: %s", code, errOut)
+	}
+	if len(h.runs) != 1 {
+		t.Fatalf("hc run calls = %d, want 1", len(h.runs))
+	}
+	envArgs := h.runs[0].Argv[5:]
+	if len(envArgs) < 3 || envArgs[0] != "FORGE_RUN="+run.Dir || !strings.HasPrefix(envArgs[1], "PATH=") {
+		t.Fatalf("env args = %q, want FORGE_RUN and PATH", envArgs)
+	}
+	wantCmd := []string{"agy", "--model", "gemini-4-neon-high", "--verbose"}
+	if !slices.Equal(envArgs[2:], wantCmd) {
+		t.Fatalf("command args = %q, want %q", envArgs[2:], wantCmd)
+	}
+	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
+	wantSend := "Send " + chatName(run) + " Read " + promptPath + " and follow it."
+	if !slices.Contains(h.Calls, wantSend) {
+		t.Fatalf("calls = %q, want %q", h.Calls, wantSend)
+	}
+	saved, err := readChatFile(run.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Agent != "agy" || saved.Terminal != chatName(run) {
+		t.Fatalf("chat.json = %+v, want agent agy and terminal %q", saved, chatName(run))
 	}
 }
 
@@ -264,11 +287,14 @@ func TestChatOpenShowsTerminal(t *testing.T) {
 // It returns the Env, the chatHC, the old run folder, and the repo folder.
 func oldChatSetup(t *testing.T) (Env, *chatHC, string, string) {
 	t.Helper()
-	t.Setenv("FORGE_TRUST_WAIT_MS", "0")
+	t.Setenv("FORGE_TRUST_WAIT_MS", "1")
 	repo := newRepo(t)
 	e, _ := testEnv(t, repo, nil)
 	writeFile(t, filepath.Join(e.Home, "roles", "chat.md"), "CHAT ROLE TEXT\n")
-	h := &chatHC{Fake: &hc.Fake{Infos: map[string]hc.Info{}}}
+	h := &chatHC{Fake: &hc.Fake{
+		Infos:   map[string]hc.Info{},
+		Screens: map[string][]string{hc.TerminalName("old-4", 0, "chat", 1): {"❯ \n"}},
+	}}
 	e.Hc = h
 	return e, h, writeOldRun(t, e, repo, "old-4", "fix/old-4"), repo
 }
@@ -290,11 +316,18 @@ func TestChatOnOldRunStartsOutsideOldFolder(t *testing.T) {
 	if opts.Name != name || opts.Cwd != repo || opts.Label != "old-4/chat" || !opts.Detached {
 		t.Fatalf("run options = %+v, want name %q, cwd %q, label old-4/chat, detached", opts, name, repo)
 	}
+	if want := []string{"/bin/zsh", "-ilc", `exec "$@"`, "forge-chat", "env"}; !slices.Equal(opts.Argv[:min(5, len(opts.Argv))], want) {
+		t.Fatalf("argv starts with %q, want %q", opts.Argv[:min(5, len(opts.Argv))], want)
+	}
+	envArgs := opts.Argv[5:]
+	if len(envArgs) < 3 || envArgs[0] != "FORGE_RUN="+oldDir || !strings.HasPrefix(envArgs[1], "PATH=") {
+		t.Fatalf("env args = %q, want FORGE_RUN=%s and PATH=...", envArgs, oldDir)
+	}
+	if want := []string{"claude", "--setting-sources", "user"}; !slices.Equal(envArgs[2:], want) {
+		t.Fatalf("command args = %q, want %q", envArgs[2:], want)
+	}
 	chatDir := filepath.Join(filepath.Dir(os.Getenv("FORGE_REGISTRY")), "chats", "old-4")
 	promptPath := filepath.Join(chatDir, "chat-prompt.md")
-	if got := argAfter(opts.Argv, "--append-system-prompt-file"); got != promptPath {
-		t.Fatalf("prompt file = %q, want %q", got, promptPath)
-	}
 	prompt, err := os.ReadFile(promptPath)
 	if err != nil {
 		t.Fatal(err)
@@ -308,12 +341,16 @@ func TestChatOnOldRunStartsOutsideOldFolder(t *testing.T) {
 	if !strings.Contains(string(prompt), "forge followup "+oldDir+" ") || strings.Contains(string(prompt), "<old run folder>") {
 		t.Fatalf("chat-prompt.md must show the real old run folder in the follow-up command, not the placeholder")
 	}
+	wantSend := "Send " + name + " Read " + promptPath + " and follow it."
+	if !slices.Contains(h.Calls, wantSend) {
+		t.Fatalf("calls = %q, want %q", h.Calls, wantSend)
+	}
 	saved, err := readChatFile(chatDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Terminal != name || saved.Session == "" {
-		t.Fatalf("chat.json = %+v, want terminal %q and a session", saved, name)
+	if saved.Terminal != name {
+		t.Fatalf("chat.json = %+v, want terminal %q", saved, name)
 	}
 	if want := "chat started: " + name + "\n"; out != want {
 		t.Fatalf("stdout = %q, want %q", out, want)
@@ -338,5 +375,53 @@ func TestChatRefusedForAgent(t *testing.T) {
 	}
 	if len(h.runs) != 0 || len(h.Calls) != 0 {
 		t.Fatalf("hc calls = %q, runs = %d: want none", h.Calls, len(h.runs))
+	}
+}
+
+// TestChatLiveRefusesDifferentAgent checks that a live chat refuses --agent when it names a different agent,
+// both when chat.json leaves Agent empty (resolved via chat role) and when chat.json names an agent.
+func TestChatLiveRefusesDifferentAgent(t *testing.T) {
+	e, h, run := chatSetup(t)
+	if code, _, errOut := runCmd(e, "chat"); code != 0 {
+		t.Fatalf("first chat exit %d: %s", code, errOut)
+	}
+	h.Infos[chatName(run)] = hc.Info{State: "live"}
+
+	code, _, errOut := runCmd(e, "chat", "--agent", "agy")
+	if code != 1 || !strings.Contains(errOut, "is live on claude, and the agent can change only at its start: close the chat first") {
+		t.Fatalf("live chat with --agent agy: exit %d, stderr %q, want refusal naming claude", code, errOut)
+	}
+	if len(h.runs) != 1 {
+		t.Fatalf("hc run calls = %d, want 1", len(h.runs))
+	}
+
+	if code, out, errOut := runCmd(e, "chat", "--agent", "claude"); code != 0 || !strings.Contains(out, "chat already running") {
+		t.Fatalf("live chat with matching --agent claude: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+
+	// Simulate a closed terminal restarted with --agent agy, then live and asked to switch to claude.
+	h.Infos[chatName(run)] = hc.Info{State: "exited"}
+	if code, _, errOut := runCmd(e, "chat", "--agent", "agy"); code != 0 {
+		t.Fatalf("restart with --agent agy exit %d: %s", code, errOut)
+	}
+	h.Infos[chatName(run)] = hc.Info{State: "live"}
+
+	code, _, errOut = runCmd(e, "chat", "--agent", "claude")
+	if code != 1 || !strings.Contains(errOut, "is live on agy, and the agent can change only at its start: close the chat first") {
+		t.Fatalf("live agy chat with --agent claude: exit %d, stderr %q, want refusal naming agy", code, errOut)
+	}
+}
+
+// TestChatStartRefusesStuckDialog checks that startChat refuses when WaitAndSend reports a stuck start dialog.
+func TestChatStartRefusesStuckDialog(t *testing.T) {
+	e, h, run := chatSetup(t)
+	h.Screens[chatName(run)] = []string{"Yes, add it\nNo, exit\n"}
+
+	code, _, errOut := runCmd(e, "chat")
+	if code != 1 || !strings.Contains(errOut, "stopped at a start dialog; open it to answer") {
+		t.Fatalf("stuck start dialog: exit %d, stderr %q, want stuck dialog refusal", code, errOut)
+	}
+	if slices.ContainsFunc(h.Calls, func(c string) bool { return strings.HasPrefix(c, "Send ") }) {
+		t.Fatalf("Send should not run when the start dialog is stuck: calls = %q", h.Calls)
 	}
 }

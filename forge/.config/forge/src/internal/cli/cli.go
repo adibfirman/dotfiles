@@ -139,7 +139,7 @@ forge refs add <reference>... [--run <dir>]   fetch references into the run (Git
 forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]          fetch one reference again; the new copy gets a new number
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
-forge chat [--run <dir>] [--open] [--message <text>] [--model <name>] [--effort <level>] [-- <claude parameters>]   your own Claude in a terminal, with the run as context. The parameters go to claude, and the chat keeps them for its next start
+forge chat [--run <dir>] [--open] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
 forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"]   start the driver again. A stopped round continues. With --note, the model node and the laws node run again with the note.
@@ -152,9 +152,9 @@ forge conform [--run <dir>]        run the conformance tests of the run on the c
 forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
 forge pbt <law-dir>                run laws/<slug>/pbt.mjs with fast-check on compiled MODEL.bend
-forge doctor                       check hc, claude, bend, fast-check, git, herdr
+forge doctor                       check hc, configured agents, bend, fast-check, git, herdr
 forge models                       the model and the effort of each role, from models.json in the forge home
-forge models set <role | default> [--model <name | default>] [--effort <level | default>]   change one row of models.json. It holds for every run, from the next agent
+forge models set <role | default> [--agent <name | default>] [--model <name | default>] [--effort <level | default>]   change one row of agents.json or models.json. It holds for every run, from the next agent
 forge loops                        the limit of each loop, from loops.json in the forge home
 forge loops set <key> <number>     change one number of loops.json. It holds for every run, from its next use
 forge settings [--main <dir>] [--json]   the explore default, the models, the loop limits, and the test command

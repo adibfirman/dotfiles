@@ -6,9 +6,9 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, theme, exec, home, notify } from "herdr";
-import { rowsOf, groupRows, optionsOf, nextOption, cellText, changedRows, setArgs, loopRowsOf, stepLoop, changedLoops, loopArgs, tabLabel } from "./model.js";
+import { rowsOf, groupRows, stepRow, cellText, changedRows, setArgs, loopRowsOf, stepLoop, changedLoops, loopArgs, tabLabel } from "./model.js";
 
-const COL = { role: 112, model: 184, effort: 164 };
+const COL = { role: 104, agent: 132, effort: 132 };
 const alpha = (hex, a) => (/^#[0-9a-f]{6}$/i.test(hex) ? hex + Math.round(a * 255).toString(16).padStart(2, "0") : hex);
 const forgeBin = () => `${home()}/.local/bin/forge`;
 
@@ -23,7 +23,7 @@ export default class ForgeModels extends View {
     const p = props() ?? {};
     // loaded: the rows as the file has them. rows: the rows as the dialog shows them, with the edits.
     // loopsLoaded and loops: the same pair for the loop limits of loops.json.
-    Object.assign(this, { overlay: p.overlay, tab: "models", loaded: null, rows: [], efforts: [], file: "", loopsLoaded: [], loops: [], loopsFile: "", error: null, busy: false });
+    Object.assign(this, { overlay: p.overlay, tab: "models", loaded: null, rows: [], agents: [], agentModels: {}, efforts: [], file: "", agentsFile: "", loopsLoaded: [], loops: [], loopsFile: "", error: null, busy: false });
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.load(cx);
@@ -39,8 +39,11 @@ export default class ForgeModels extends View {
           const s = JSON.parse(r.out);
           this.loaded = rowsOf(s);
           this.rows = this.loaded.map((row) => ({ ...row }));
+          this.agents = s.agents ?? [];
+          this.agentModels = s.agentModels ?? {};
           this.efforts = s.efforts ?? [];
           this.file = s.files?.models ?? "";
+          this.agentsFile = s.files?.agents ?? "";
           this.loopsLoaded = loopRowsOf(s);
           this.loops = this.loopsLoaded.map((row) => ({ ...row }));
           this.loopsFile = s.files?.loops ?? "";
@@ -62,7 +65,7 @@ export default class ForgeModels extends View {
     const row = this.rows.find((r) => r.role === role);
     const was = this.loaded?.find((r) => r.role === role);
     if (!row) return;
-    row[field] = nextOption(optionsOf(row, field, this.efforts, was?.[field]), row[field]);
+    stepRow(row, field, was, { efforts: this.efforts, agents: this.agents, agentModels: this.agentModels, rows: this.rows });
     this.error = null;
     cx.notify();
   }
@@ -118,22 +121,26 @@ export default class ForgeModels extends View {
   }
 
   // One cell: the value, or what the row gets when it has none of its own. A value of its own is brighter.
+  // A falsy width lets the cell flex to fill the remaining row width without overflowing the card.
   cell(t, row, field, width) {
     const own = Boolean(row[field]);
-    return div().id(`fm-${row.role}-${field}`).w(width).h(24).px(8).flex_none().flex().items_center().rounded(6).text_size(12)
+    const box = div().id(`fm-${row.role}-${field}`).h(24).px(8).flex().items_center().rounded(6).text_size(12);
+    const sized = width ? box.w(width).flex_none() : box.flex_1().min_w(0);
+    return sized
       .border_1().border_color(own ? alpha(t.accent, 0.6) : t.border).bg(own ? alpha(t.accent, 0.12) : t.raised)
       .text_color(own ? t.foreground : t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
       .tooltip("Click for the next value")
       .on_click((_e, cx) => this.step(cx, row.role, field))
-      .child(div().truncate().child(cellText(row, field, this.rows)));
+      .child(div().min_w(0).truncate().child(cellText(row, field, this.rows)));
   }
 
-  // One role row: its name, model cell, and effort cell. The default row is brighter.
+  // One role row: its name, agent cell, flexible model cell, and effort cell. The default row is brighter.
   roleRow(t, row) {
     return h_flex().id(`fm-row-${row.role}`).gap(8).items_center()
       .child(div().w(COL.role).flex_none().truncate().text_size(12).text_color(row.role === "default" ? t.foreground : t.muted)
         .when(row.role === "default", (x) => x.font_semibold()).child(row.role))
-      .child(this.cell(t, row, "model", COL.model))
+      .child(this.cell(t, row, "agent", COL.agent))
+      .child(this.cell(t, row, "model", 0))
       .child(this.cell(t, row, "effort", COL.effort));
   }
 
@@ -176,7 +183,7 @@ export default class ForgeModels extends View {
         })
         .child(label);
     };
-    const head = (text, width) => div().w(width).flex_none().text_size(11).text_color(t.dim).child(text);
+    const head = (text, width) => (width ? div().w(width).flex_none() : div().flex_1().min_w(0)).text_size(11).text_color(t.dim).child(text);
     const subtitle = this.tab === "loops"
       ? "The repeat, timeout, and PBT limits of each forge round. A change applies from the next check of the driver."
       : "The model and the effort of each forge role. They hold for every run, and a change applies from the next agent.";
@@ -206,14 +213,14 @@ export default class ForgeModels extends View {
       .when(this.loaded !== null && this.tab === "models", (e) => {
         const { defaultRow, groups } = groupRows(this.rows);
         return e
-          .child(h_flex().gap(8).px(9).child(head("Role", COL.role)).child(head("Model", COL.model)).child(head("Effort", COL.effort)))
+          .child(h_flex().gap(8).px(9).child(head("Role", COL.role)).child(head("Agent", COL.agent)).child(head("Model", 0)).child(head("Effort", COL.effort)))
           .when(Boolean(defaultRow), (x) => x.child(v_flex().id("fm-default-card").p(8).rounded(8).border_1().border_color(t.border).bg(t.surface)
             .child(this.roleRow(t, defaultRow))))
           .child(v_flex().id("fm-rows").flex_1().min_h(0).overflow_y_scrollbar().gap(8)
             .children(groups.map((group) => v_flex().id(`fm-group-${group.id}`).gap(6).p(8).rounded(8).border_1().border_color(t.border).bg(t.surface)
               .child(div().text_size(11).font_semibold().text_color(t.muted).child(group.title))
               .child(v_flex().gap(4).children(group.rows.map((row) => this.roleRow(t, row)))))))
-          .when(Boolean(this.file), (x) => x.child(div().text_size(11).text_color(t.dim).truncate().child(`File: ${this.file}`)));
+          .when(Boolean(this.file || this.agentsFile), (x) => x.child(div().text_size(11).text_color(t.dim).truncate().child(`Files: ${[this.file, this.agentsFile].filter(Boolean).join(" · ")}`)));
       })
       .when(this.loaded !== null && this.tab === "loops", (e) => e
         .child(v_flex().id("fm-loops").flex_1().min_h(0).overflow_y_scrollbar().gap(6).p(8).rounded(6).bg(t.surface)

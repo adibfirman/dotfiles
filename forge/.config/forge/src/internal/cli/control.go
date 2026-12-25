@@ -314,7 +314,10 @@ func logTail(run store.Run, n int) string {
 // When that file cannot be read, claude picks its own model.
 func newCoordinator(home string) coord.Coordinator {
 	choice, _ := rules.ModelFor(home, "coordinator")
+	_, profile, _ := rules.AgentFor(home, "coordinator")
 	return coord.Coordinator{
+		HC:       hc.New(nil),
+		Profile:  profile,
 		Model:    choice.Model,
 		Effort:   choice.Effort,
 		RoleFile: filepath.Join(home, "roles", "coordinator.md"),
@@ -617,16 +620,25 @@ func cmdDoctor(e Env, args []string, out io.Writer) error {
 		return usagef("forge doctor takes no arguments")
 	}
 	pathEnv := rules.AgentPath(e.loginPath)
-	tools := []struct {
+	type tool struct {
 		name, bin string
 		required  bool
-	}{
-		{"hc", e.overrideOr("FORGE_HC", "hc"), true},
-		{"claude", "claude", true},
-		{"git", "git", true},
-		{"herdr", e.overrideOr("FORGE_HERDR", "herdr"), false},
-		{"bend", e.overrideOr("FORGE_BEND", "bend"), false},
 	}
+	tools := []tool{
+		{"hc", e.overrideOr("FORGE_HC", "hc"), true},
+	}
+	cmds, err := rules.ActiveCommands(e.Home)
+	if err != nil {
+		cmds = []string{"claude"}
+	}
+	for _, cmd := range cmds {
+		tools = append(tools, tool{cmd, cmd, true})
+	}
+	tools = append(tools,
+		tool{"git", "git", true},
+		tool{"herdr", e.overrideOr("FORGE_HERDR", "herdr"), false},
+		tool{"bend", e.overrideOr("FORGE_BEND", "bend"), false},
+	)
 	var missing []string
 	for _, t := range tools {
 		if p, ok := findBin(t.bin, pathEnv); ok {

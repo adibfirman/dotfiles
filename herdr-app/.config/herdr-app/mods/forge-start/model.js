@@ -172,8 +172,13 @@ export function branchText(run, none) {
  */
 export function modelText(choice) {
   if (typeof choice === "string") return choice;
+  const agent = String(choice?.agent ?? "");
   const model = String(choice?.model ?? "");
   const effort = String(choice?.effort ?? "");
-  if (!model && !effort) return "not set";
-  return effort ? `${model || "default"} · effort ${effort}` : model;
+  const parts = [];
+  if (agent) parts.push(agent);
+  if (model) parts.push(model);
+  else if (effort) parts.push("default");
+  if (effort) parts.push(`effort ${effort}`);
+  return parts.length ? parts.join(" · ") : "not set";
 }

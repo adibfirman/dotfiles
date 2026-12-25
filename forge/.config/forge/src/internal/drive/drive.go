@@ -128,10 +128,13 @@ func Defaults(home string) Deps {
 	starter := agent.New(hc.New(nil))
 	starter.Home = home
 	agentPath := rules.AgentPath(rules.LoginShellPath)
+	_, profile, _ := rules.AgentFor(home, "coordinator")
 	return Deps{
 		Agent: liveAgents{starter},
 		Bend:  bendx.Checker{NodePath: agentPath},
 		Coord: coord.Coordinator{
+			HC:       hc.New(nil),
+			Profile:  profile,
 			Model:    coordinatorChoice(home).Model,
 			Effort:   coordinatorChoice(home).Effort,
 			RoleFile: filepath.Join(home, "roles", "coordinator.md"),

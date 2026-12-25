@@ -1,0 +1,42 @@
+{
+  "agents": {
+    "agy": {
+      "command": "agy",
+      "args": [
+        "--dangerously-skip-permissions"
+      ],
+      "chatArgs": [],
+      "modelFlag": "--model",
+      "effortFlag": "--effort",
+      "models": [
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-helium-medium",
+        "claude-sonnet-5-5-medium",
+        "claude-opus-5-5-high"
+      ]
+    },
+    "claude": {
+      "command": "claude",
+      "args": [
+        "--setting-sources",
+        "user",
+        "--permission-mode",
+        "bypassPermissions"
+      ],
+      "chatArgs": [
+        "--setting-sources",
+        "user"
+      ],
+      "modelFlag": "--model",
+      "effortFlag": "--effort",
+      "models": [
+        "fable",
+        "opus",
+        "sonnet",
+        "haiku"
+      ]
+    }
+  },
+  "default": "agy"
+}

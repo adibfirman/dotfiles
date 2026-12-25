@@ -11,60 +11,76 @@ import (
 	"forge/internal/hc"
 )
 
-// chatTail returns what the chat start number i gave claude after the prompt file: the claude parameters, then the
-// message.
+// chatTail returns what the chat start number i gave the agent after the command and its base chatArgs:
+// the agent parameters (--model, --effort, and any extra parameters).
 func chatTail(t *testing.T, h *chatHC, i int) []string {
 	t.Helper()
 	if len(h.runs) <= i {
 		t.Fatalf("hc run calls = %d, want more than %d", len(h.runs), i)
 	}
 	argv := h.runs[i].Argv
-	at := slices.Index(argv, "--append-system-prompt-file")
-	if at < 0 {
-		t.Fatalf("argv has no prompt file: %q", argv)
+	at := slices.Index(argv, "env")
+	if at < 0 || at+4 > len(argv) {
+		t.Fatalf("argv has no env command: %q", argv)
 	}
-	return argv[at+2:]
+	if !strings.HasPrefix(argv[at+1], "FORGE_RUN=") || !strings.HasPrefix(argv[at+2], "PATH=") {
+		t.Fatalf("env prefix = %q, want FORGE_RUN= and PATH=", argv[at+1:at+3])
+	}
+	cmd := argv[at+3]
+	tail := argv[at+4:]
+	if cmd == "claude" && len(tail) >= 2 && tail[0] == "--setting-sources" && tail[1] == "user" {
+		tail = tail[2:]
+	}
+	return tail
 }
 
-// TestChatPassesTheParametersToClaudeAndKeepsThem checks the claude parameters of forge chat: --model and --effort
-// first, then the words after "--", all after the flags of forge and before the message. chat.json keeps them, so
-// the next start of the chat uses them again with no flag. New parameters replace the kept ones, and "--" alone
-// makes the chat forget them.
+// TestChatPassesTheParametersToClaudeAndKeepsThem checks the agent parameters of forge chat: --model and --effort
+// first, then the words after "--", all after the command and its base chatArgs. The message is sent via hc.Send,
+// not argv. chat.json keeps the parameters, so the next start of the chat uses them again with no flag. New
+// parameters replace the kept ones, and "--" alone makes the chat forget them.
 func TestChatPassesTheParametersToClaudeAndKeepsThem(t *testing.T) {
 	e, h, run := chatSetup(t)
 	code, _, errOut := runCmd(e, "chat", "--model", "fable", "--effort", "high", "--message", "summarise the run", "--", "--verbose", "--name=forge chat")
 	if code != 0 {
 		t.Fatalf("chat exit %d: %s", code, errOut)
 	}
-	want := []string{"--model", "fable", "--effort", "high", "--verbose", "--name=forge chat", "summarise the run"}
+	want := []string{"--model", "fable", "--effort", "high", "--verbose", "--name=forge chat"}
 	if got := chatTail(t, h, 0); !slices.Equal(got, want) {
-		t.Fatalf("claude got %q after the prompt file, want %q", got, want)
+		t.Fatalf("agent got %q after base chatArgs, want %q", got, want)
+	}
+	if slices.Contains(h.runs[0].Argv, "summarise the run") {
+		t.Fatalf("argv = %q: message should be sent via hc.Send, not argv", h.runs[0].Argv)
+	}
+	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
+	wantSend := "Send " + chatName(run) + " Read " + promptPath + " and follow it.\n\nsummarise the run"
+	if !slices.Contains(h.Calls, wantSend) {
+		t.Fatalf("calls = %q, want %q", h.Calls, wantSend)
 	}
 	saved, err := readChatFile(run.Dir)
-	if err != nil || !slices.Equal(saved.Params, want[:6]) {
-		t.Fatalf("chat.json params = %q, %v, want %q", saved.Params, err, want[:6])
+	if err != nil || !slices.Equal(saved.Params, want) {
+		t.Fatalf("chat.json params = %q, %v, want %q", saved.Params, err, want)
 	}
 
 	// The terminal is gone. A new chat command with no parameter uses the kept ones.
 	if code, _, errOut := runCmd(e, "chat"); code != 0 {
 		t.Fatalf("second chat exit %d: %s", code, errOut)
 	}
-	if got := chatTail(t, h, 1); !slices.Equal(got, want[:6]) {
-		t.Fatalf("the second chat gave claude %q, want the kept parameters %q", got, want[:6])
+	if got := chatTail(t, h, 1); !slices.Equal(got, want) {
+		t.Fatalf("the second chat gave agent %q, want the kept parameters %q", got, want)
 	}
 
 	if code, _, errOut := runCmd(e, "chat", "--", "--model", "opus"); code != 0 {
 		t.Fatalf("third chat exit %d: %s", code, errOut)
 	}
 	if got := chatTail(t, h, 2); !slices.Equal(got, []string{"--model", "opus"}) {
-		t.Fatalf("the third chat gave claude %q, want only the new parameters", got)
+		t.Fatalf("the third chat gave agent %q, want only the new parameters", got)
 	}
 
 	if code, _, errOut := runCmd(e, "chat", "--"); code != 0 {
 		t.Fatalf("fourth chat exit %d: %s", code, errOut)
 	}
 	if got := chatTail(t, h, 3); len(got) != 0 {
-		t.Fatalf("the fourth chat gave claude %q, want no parameter", got)
+		t.Fatalf("the fourth chat gave agent %q, want no parameter", got)
 	}
 	if saved, _ := readChatFile(run.Dir); len(saved.Params) != 0 {
 		t.Fatalf("chat.json params = %q after \"--\" alone, want none", saved.Params)
@@ -123,9 +139,9 @@ func TestChatRefusesParametersThatItCannotPass(t *testing.T) {
 	}{
 		"a bad model name":             {"is not a model name", []string{"--model", "fable --verbose"}},
 		"a bad effort":                 {`the effort "huge" is not one of`, []string{"--effort", "huge"}},
-		"the session of the chat":      {"the claude parameter --resume is not allowed", []string{"--", "--resume", "abc"}},
-		"the settings, with an equals": {"the claude parameter --settings is not allowed", []string{"--", "--verbose", "--settings=/tmp/x.json"}},
-		"print mode":                   {"the claude parameter -p is not allowed", []string{"--", "-p"}},
+		"print mode, long flag":        {"the parameter --print is not allowed", []string{"--", "--print"}},
+		"print mode, with an equals":   {"the parameter --print is not allowed", []string{"--", "--verbose", "--print=json"}},
+		"print mode":                   {"the parameter -p is not allowed", []string{"--", "-p"}},
 		"a first word that is no flag": {`"fable" is none`, []string{"--", "fable"}},
 		"a plain word before --":       {"forge chat [--run <dir>]", []string{"fable"}},
 	} {
@@ -170,7 +186,7 @@ func TestALiveChatTakesNoNewParameters(t *testing.T) {
 }
 
 // TestDriverStartsTheChatWithItsParameters checks the chat that the driver opens when a round waits for the user:
-// it gets the parameters that the chat keeps, before the first prompt.
+// it gets the parameters that the chat keeps, and sends the first prompt via hc.Send.
 func TestDriverStartsTheChatWithItsParameters(t *testing.T) {
 	e, h, run := chatSetup(t)
 	waitingRound(t, run)
@@ -179,8 +195,47 @@ func TestDriverStartsTheChatWithItsParameters(t *testing.T) {
 	}
 	e.tellChatAboutWait(run, io.Discard)
 	tail := chatTail(t, h, 0)
-	if len(tail) != 3 || !slices.Equal(tail[:2], []string{"--model", "fable"}) || !strings.Contains(tail[2], run.AsksPath()) {
-		t.Fatalf("claude got %q after the prompt file, want --model fable and then the first prompt", tail)
+	if !slices.Equal(tail, []string{"--model", "fable"}) {
+		t.Fatalf("agent got %q after base chatArgs, want [--model fable]", tail)
+	}
+	prefix := "Send " + chatName(run) + " Read " + filepath.Join(run.Dir, "chat-prompt.md") + " and follow it.\n\n"
+	sent := slices.ContainsFunc(h.Calls, func(c string) bool {
+		return strings.HasPrefix(c, prefix) && strings.Contains(c, run.AsksPath())
+	})
+	if !sent {
+		t.Fatalf("calls = %q, want Send with prompt path and asks path %q", h.Calls, run.AsksPath())
+	}
+}
+
+// TestChatAgentPersistsInChatFile checks that --agent is saved in chat.json and reused on the next start.
+func TestChatAgentPersistsInChatFile(t *testing.T) {
+	e, h, run := chatSetup(t)
+	if code, _, errOut := runCmd(e, "chat", "--agent", "agy", "--model", "gemini-4-neon-high"); code != 0 {
+		t.Fatalf("first chat exit %d: %s", code, errOut)
+	}
+	saved, err := readChatFile(run.Dir)
+	if err != nil || saved.Agent != "agy" {
+		t.Fatalf("chat.json = %+v, %v, want agent agy", saved, err)
+	}
+	// Terminal is not live; next start without --agent reuses the saved agent and parameters.
+	if code, _, errOut := runCmd(e, "chat"); code != 0 {
+		t.Fatalf("second chat exit %d: %s", code, errOut)
+	}
+	if at := slices.Index(h.runs[1].Argv, "env"); at < 0 || h.runs[1].Argv[at+3] != "agy" {
+		t.Fatalf("second chat argv = %q, want agy command", h.runs[1].Argv)
+	}
+	if got := chatTail(t, h, 1); !slices.Equal(got, []string{"--model", "gemini-4-neon-high"}) {
+		t.Fatalf("second chat tail = %q, want [--model gemini-4-neon-high]", got)
+	}
+	// Switching --agent updates chat.json.
+	if code, _, errOut := runCmd(e, "chat", "--agent", "claude"); code != 0 {
+		t.Fatalf("third chat exit %d: %s", code, errOut)
+	}
+	if at := slices.Index(h.runs[2].Argv, "env"); at < 0 || h.runs[2].Argv[at+3] != "claude" {
+		t.Fatalf("third chat argv = %q, want claude command", h.runs[2].Argv)
+	}
+	if saved, err := readChatFile(run.Dir); err != nil || saved.Agent != "claude" {
+		t.Fatalf("chat.json = %+v, %v, want agent claude", saved, err)
 	}
 }
 

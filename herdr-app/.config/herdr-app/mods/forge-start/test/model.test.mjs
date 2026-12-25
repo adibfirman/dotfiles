@@ -272,5 +272,7 @@ test("modelText: the model and the effort of a role on one line", async () => {
   assert.equal(modelText({ effort: "low" }), "default · effort low");
   assert.equal(modelText({}), "not set");
   assert.equal(modelText("sonnet"), "sonnet");
+  assert.equal(modelText({ agent: "agy", model: "gemini-4-neon-medium", effort: "high" }), "agy · gemini-4-neon-medium · effort high");
+  assert.equal(modelText({ agent: "claude", model: "sonnet" }), "claude · sonnet");
 });
 

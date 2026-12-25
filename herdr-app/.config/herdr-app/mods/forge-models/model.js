@@ -9,15 +9,30 @@ export const DEFAULT_ROW = "default";
 const CHAT_ROW = "chat";
 
 /**
- * The rows of the dialog, in order: the default row, then each role. A row is { role, model, effort }, with the
- * values that the row has of its own. "" means that the row has no value of its own: a role then takes the value of
- * the default row, and the default row then names no effort.
+ * The rows of the dialog, in order: the default row, then each role. A row is { role, agent, model, effort }, with
+ * the values that the row has of its own. "" means that the row has no value of its own: a role then takes the value
+ * of the default row, and the default row then names no effort.
  */
 export function rowsOf(settings) {
   const file = settings?.modelsFile ?? {};
   const own = file.roles ?? {};
-  const row = (role, c) => ({ role, model: String(c?.model ?? ""), effort: String(c?.effort ?? "") });
-  return [row(DEFAULT_ROW, file.default), ...(settings?.modelRoles ?? []).map((role) => row(role, own[role]))];
+  const agentsFile = settings?.agentsFile ?? {};
+  const ownAgents = agentsFile.roles ?? {};
+  const row = (role, c, a) => ({
+    role,
+    agent: String(a ?? ""),
+    model: String(c?.model ?? ""),
+    effort: String(c?.effort ?? ""),
+  });
+  return [
+    row(DEFAULT_ROW, file.default, agentsFile.default),
+    ...(settings?.modelRoles ?? []).map((role) => row(role, own[role], ownAgents[role])),
+  ];
+}
+
+/** The effective agent of a row: its own agent, or the default row's agent, or "". */
+export function effectiveAgent(row, rows = []) {
+  return row?.agent || (rows ?? []).find((r) => r.role === DEFAULT_ROW)?.agent || "";
 }
 
 /** The step groups of the Models tab, in flow order, with cross-step roles last. */
@@ -57,17 +72,50 @@ export function groupRows(rows) {
 }
 
 /** The values a cell can have, in the order that a click steps through them. "" is "no value of its own". */
-export function optionsOf(row, field, efforts, current) {
-  const list = field === "model" ? [...MODEL_CHOICES] : [...(efforts ?? [])];
+export function optionsOf(row, field, efforts, current, ctx = {}) {
+  let list;
+  if (field === "agent") {
+    list = [...(ctx?.agents ?? [])];
+  } else if (field === "model") {
+    const agent = effectiveAgent(row, ctx?.rows ?? []);
+    const forAgent = ctx?.agentModels?.[agent];
+    list = forAgent?.length ? [...forAgent] : [...MODEL_CHOICES];
+  } else {
+    list = [...(efforts ?? [])];
+  }
   if (current && !list.includes(current)) list.push(current);
-  // The default row always has a model. Every other cell can be empty.
-  return row.role === DEFAULT_ROW && field === "model" ? list : ["", ...list];
+  // The default row always has a model (and agent). Every other cell can be empty.
+  return row.role === DEFAULT_ROW && (field === "model" || field === "agent") ? list : ["", ...list];
 }
 
 /** The value after `current` in the options: a click on a cell steps to it. A value that is not in the list steps to the first one. */
 export function nextOption(options, current) {
   if (!options.length) return current;
   return options[(options.indexOf(current) + 1) % options.length];
+}
+
+/**
+ * Steps one cell of `row` to the next option. When switching `agent`, resets or adapts `row.model` so it stays valid
+ * for the new agent.
+ */
+export function stepRow(row, field, loadedRow, ctx = {}) {
+  const prev = row[field];
+  const sameAgent = !loadedRow || (row.agent === loadedRow.agent && (row.agent !== "" || row.role === DEFAULT_ROW));
+  const current = field === "model" && !sameAgent ? row.model : loadedRow?.[field];
+  const next = nextOption(optionsOf(row, field, ctx?.efforts, current, ctx), prev);
+  row[field] = next;
+  if (field === "agent" && next !== prev) {
+    if (row.role === DEFAULT_ROW) {
+      const models = ctx?.agentModels?.[next];
+      const valid = models?.length ? models : MODEL_CHOICES;
+      if (!valid.includes(row.model)) {
+        row.model = valid[0] ?? MODEL_CHOICES[0];
+      }
+    } else {
+      row.model = "";
+    }
+  }
+  return next;
 }
 
 /**
@@ -78,17 +126,22 @@ export function nextOption(options, current) {
 export function cellText(row, field, rows) {
   const value = row[field];
   if (value) return value;
+  if (field === "agent") {
+    if (row.role === DEFAULT_ROW) return "claude";
+    const base = rows.find((r) => r.role === DEFAULT_ROW)?.agent;
+    return base ? `default (${base})` : "default";
+  }
   if (row.role === DEFAULT_ROW) return "none";
   if (row.role === CHAT_ROW) return "your default";
   const base = rows.find((r) => r.role === DEFAULT_ROW)?.[field];
   return base ? `default (${base})` : "default (none)";
 }
 
-/** The rows whose model or effort differ from the loaded ones. */
+/** The rows whose agent, model, or effort differ from the loaded ones. */
 export function changedRows(loaded, edited) {
   return edited.filter((row) => {
     const was = loaded.find((r) => r.role === row.role);
-    return !was || was.model !== row.model || was.effort !== row.effort;
+    return !was || was.agent !== row.agent || was.model !== row.model || was.effort !== row.effort;
   });
 }
 
@@ -98,18 +151,24 @@ export function changedRows(loaded, edited) {
  */
 export function setArgs(row) {
   const args = ["models", "set", row.role];
+  if (row.agent || (Object.hasOwn(row, "agent") && row.agent !== undefined && row.role !== DEFAULT_ROW)) {
+    args.push("--agent", row.agent || "default");
+  }
   if (row.model || row.role !== DEFAULT_ROW) args.push("--model", row.model || "default");
   args.push("--effort", row.effort || "default");
   return args;
 }
 
-/** One line for a person: the model and the effort of a role, as `forge settings --json` gives them in `models`. */
+/** One line for a person: the agent, the model, and the effort of a role, as `forge settings --json` gives them in `models`. */
 export function modelText(choice) {
   if (typeof choice === "string") return choice;
+  const agent = String(choice?.agent ?? "");
   const model = String(choice?.model ?? "");
   const effort = String(choice?.effort ?? "");
-  if (!model && !effort) return "not set";
-  return effort ? `${model || "default"} · effort ${effort}` : model;
+  if (!agent && !model && !effort) return "not set";
+  const base = !model && !effort ? "" : effort ? `${model || "default"} · effort ${effort}` : model;
+  if (agent && base) return `${agent} · ${base}`;
+  return agent || base;
 }
 
 /** The lowest and the highest number that forge accepts for a loop limit. */

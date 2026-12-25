@@ -101,31 +101,3 @@ func TestChatSessionRefusedForAgent(t *testing.T) {
 		t.Fatalf("session = %q, want it unchanged", saved.Session)
 	}
 }
-
-// TestChatSettingsRunSessionHook checks that the settings of a started chat hold a SessionStart hook,
-// and that running the command of that hook with a new session ID moves chat.json to that ID.
-func TestChatSettingsRunSessionHook(t *testing.T) {
-	e, h, run := chatSetup(t)
-	if code, _, errOut := runCmd(e, "chat"); code != 0 {
-		t.Fatalf("chat exit %d: %s", code, errOut)
-	}
-	data, err := os.ReadFile(argAfter(h.runs[0].Argv, "--settings"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `"command": "'/fake/forge' chat-session --dir '` + run.Dir + `'"`
-	if !strings.Contains(string(data), `"SessionStart"`) || !strings.Contains(string(data), want) {
-		t.Fatalf("chat settings lack the SessionStart hook %s:\n%s", want, data)
-	}
-	e.Stdin = strings.NewReader(`{"session_id":"` + newSession + `","source":"clear"}`)
-	if code, _, errOut := runCmd(e, "chat-session", "--dir", run.Dir); code != 0 {
-		t.Fatalf("chat-session exit %d: %s", code, errOut)
-	}
-	saved, err := readChatFile(run.Dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if saved.Session != newSession || saved.Terminal != chatName(run) {
-		t.Fatalf("chat.json = %+v, want session %q and terminal %q", saved, newSession, chatName(run))
-	}
-}

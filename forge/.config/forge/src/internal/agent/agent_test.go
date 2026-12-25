@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"forge/internal/hc"
+	"forge/internal/rules"
 	"forge/internal/store"
 )
 
@@ -119,112 +120,180 @@ func keysCalls(calls []string) []string {
 	return out
 }
 
-// TestClaudeArgsOrder checks the flags and the task position for an MCP role, a role with no MCP,
-// and a bare role that starts in safe mode.
-func TestClaudeArgsOrder(t *testing.T) {
+// sendCalls returns the Send calls that the fake recorded, in order.
+func sendCalls(calls []string) []string {
+	var out []string
+	for _, c := range calls {
+		if strings.HasPrefix(c, "Send ") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// TestStartArgvAndAgentProfiles checks the agnostic env wrapper and profile args for claude and agy from agents.json.
+func TestStartArgvAndAgentProfiles(t *testing.T) {
+	agentsJSON := `{
+  "agents": {
+    "claude": {
+      "command": "claude",
+      "args": ["--setting-sources", "user", "--permission-mode", "bypassPermissions"],
+      "modelFlag": "--model",
+      "effortFlag": "--effort"
+    },
+    "agy": {
+      "command": "agy",
+      "args": ["--dangerously-skip-permissions"],
+      "modelFlag": "--model",
+      "effortFlag": "--effort"
+    }
+  },
+  "default": "claude",
+  "roles": {
+    "laws": "agy",
+    "review": "agy"
+  }
+}`
 	tests := []struct {
-		name string
-		role string
-		// modelRole is the row of the models file, when the node does not take the row of its role.
-		modelRole  string
-		wantStrict bool
-		wantSafe   bool
-		wantModel  string
-		// wantEffort is the --effort value, or "" when the models file gives the role no effort: then no flag.
-		wantEffort string
+		name      string
+		role      string
+		modelRole string
+		wantAgent string
+		wantCmd   string
+		wantArgs  []string
 	}{
-		{name: "MCP role loads the MCP servers", role: "code", wantStrict: false, wantSafe: false, wantModel: "sonnet"},
-		{name: "role with no MCP runs strict", role: "review", wantStrict: true, wantSafe: false, wantModel: "sonnet"},
-		{name: "laws starts in safe mode", role: "laws", wantStrict: true, wantSafe: true, wantModel: "opus", wantEffort: "high"},
-		{name: "proof starts in safe mode", role: "proof", wantStrict: true, wantSafe: true, wantModel: "sonnet", wantEffort: "low"},
-		{name: "commit starts in safe mode", role: "commit", wantStrict: true, wantSafe: true, wantModel: "sonnet"},
-		{name: "a model role gives the model and the effort, and the role gives the rest", role: "code", modelRole: "laws", wantStrict: false, wantSafe: false, wantModel: "opus", wantEffort: "high"},
+		{
+			name:      "claude default profile",
+			role:      "code",
+			wantAgent: "claude",
+			wantCmd:   "claude",
+			wantArgs:  []string{"--setting-sources", "user", "--permission-mode", "bypassPermissions", "--model", "sonnet"},
+		},
+		{
+			name:      "agy profile without effort",
+			role:      "review",
+			wantAgent: "agy",
+			wantCmd:   "agy",
+			wantArgs:  []string{"--dangerously-skip-permissions", "--model", "sonnet"},
+		},
+		{
+			name:      "agy profile with effort",
+			role:      "laws",
+			wantAgent: "agy",
+			wantCmd:   "agy",
+			wantArgs:  []string{"--dangerously-skip-permissions", "--model", "opus", "--effort", "high"},
+		},
+		{
+			name:      "modelRole selects both agent profile and model/effort",
+			role:      "code",
+			modelRole: "laws",
+			wantAgent: "agy",
+			wantCmd:   "agy",
+			wantArgs:  []string{"--dangerously-skip-permissions", "--model", "opus", "--effort", "high"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
+			writeTest(t, filepath.Join(f.home, rules.AgentsFileName), agentsJSON)
 			writeTest(t, filepath.Join(f.home, "roles", tt.role+".md"), "ROLE\n")
-			spec := f.spec(tt.role)
-			spec.ModelRole = tt.modelRole
-			if _, err := f.starter.Start(spec); err != nil {
+			sp := f.spec(tt.role)
+			sp.ModelRole = tt.modelRole
+
+			started, err := f.starter.Start(sp)
+			if err != nil {
 				t.Fatalf("Start: %v", err)
 			}
 			argv := f.client.runs[0].Argv
-			if argv[0] != "claude" {
-				t.Fatalf("argv[0] = %q, want claude", argv[0])
+			wantPrefix := []string{
+				"env",
+				"FORGE_RUN=" + f.run.Dir,
+				"FORGE_NODE=n1-t1",
+				"PATH=" + rules.AgentPath(f.starter.LoginPath),
+				tt.wantCmd,
 			}
-			first := "--setting-sources"
-			if tt.wantSafe {
-				first = "--safe-mode"
+			wantArgv := append(wantPrefix, tt.wantArgs...)
+			if !slices.Equal(argv, wantArgv) {
+				t.Fatalf("argv = %v, want %v", argv, wantArgv)
 			}
-			if got := slices.Contains(argv, "--safe-mode"); got != tt.wantSafe {
-				t.Fatalf("--safe-mode present = %v, want %v", got, tt.wantSafe)
-			}
-			if got := slices.Contains(argv, "--setting-sources"); got == tt.wantSafe {
-				t.Fatalf("--setting-sources present = %v, want %v", got, !tt.wantSafe)
-			}
-			order := []string{first, "--mcp-config", "--disallowedTools", "--add-dir", "--permission-mode", "--settings", "--append-system-prompt-file", "--model"}
-			if got := slices.Contains(argv, "--strict-mcp-config"); got != tt.wantStrict {
-				t.Fatalf("--strict-mcp-config present = %v, want %v", got, tt.wantStrict)
-			}
-			if tt.wantStrict {
-				order = slices.Insert(order, 2, "--strict-mcp-config")
-			}
-			last := -1
-			for _, flag := range order {
-				idx := slices.Index(argv, flag)
-				if idx <= last {
-					t.Fatalf("flag %s at %d, want after %d in argv %v", flag, idx, last, argv)
+			for _, forbidden := range []string{"--disallowedTools", "--settings", "--mcp-config", "--append-system-prompt-file", "--safe-mode"} {
+				if slices.Contains(argv, forbidden) {
+					t.Errorf("argv unexpectedly contains Claude-specific flag %q: %v", forbidden, argv)
 				}
-				last = idx
 			}
-			if got := argv[slices.Index(argv, "--model")+1]; got != tt.wantModel {
-				t.Fatalf("model = %q, want %q", got, tt.wantModel)
+			if tt.wantAgent == "agy" && slices.Contains(argv, "--setting-sources") {
+				t.Errorf("agy argv unexpectedly contains --setting-sources: %v", argv)
 			}
-			at := slices.Index(argv, "--effort")
-			switch {
-			case tt.wantEffort == "" && at >= 0:
-				t.Fatalf("argv has --effort %s, and the models file gives the role %s no effort", argv[at+1], tt.role)
-			case tt.wantEffort != "" && (at < 0 || argv[at+1] != tt.wantEffort):
-				t.Fatalf("argv = %v, want --effort %s", argv, tt.wantEffort)
+
+			recData, err := os.ReadFile(filepath.Join(f.run.SpawnDir(1), "n1-t1.json"))
+			if err != nil {
+				t.Fatal(err)
 			}
-			if got := argv[len(argv)-1]; !strings.HasPrefix(got, "Do the thing carefully") {
-				t.Fatalf("last argv item = %q, want the task", got)
+			var rec record
+			if err := json.Unmarshal(recData, &rec); err != nil {
+				t.Fatalf("spawn record is not JSON: %v", err)
+			}
+			if rec.Agent != tt.wantAgent {
+				t.Errorf("record.Agent = %q, want %q", rec.Agent, tt.wantAgent)
+			}
+			if rec.Terminal != started.Terminal {
+				t.Errorf("record.Terminal = %q, want %q", rec.Terminal, started.Terminal)
 			}
 		})
 	}
 }
 
-// TestSettingsFile checks the env keys, the floor rule and its rtk forms, and the AskUserQuestion deny.
-func TestSettingsFile(t *testing.T) {
+// TestBriefFileAndSend checks that Start writes <node>-t<try>-brief.md with role prompt,
+// Forge Rules (deny rules + extra dirs), and task + output path, keeps TaskPath, and sends Read <briefPath>.
+func TestBriefFileAndSend(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.starter.Start(f.spec("code")); err != nil {
+	extra := t.TempDir()
+	sp := f.spec("code")
+	sp.ExtraDirs = []string{extra}
+
+	if _, err := f.starter.Start(sp); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(f.run.SpawnDir(1), "n1-t1-settings.json"))
+
+	briefPath := filepath.Join(f.run.SpawnDir(1), "n1-t1-brief.md")
+	data, err := os.ReadFile(briefPath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read brief file: %v", err)
 	}
-	var got settingsFile
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatalf("settings is not JSON: %v", err)
-	}
-	if got.Env["FORGE_RUN"] != f.run.Dir {
-		t.Errorf("FORGE_RUN = %q, want %q", got.Env["FORGE_RUN"], f.run.Dir)
-	}
-	if got.Env["FORGE_NODE"] != "n1-t1" {
-		t.Errorf("FORGE_NODE = %q, want n1-t1", got.Env["FORGE_NODE"])
-	}
-	if got.Env["PATH"] == "" {
-		t.Error("PATH is empty")
-	}
-	for _, rule := range []string{"Bash(rm -rf:*)", "Bash(rtk rm -rf:*)", "Bash(rtk proxy rm -rf:*)", "AskUserQuestion"} {
-		if !slices.Contains(got.Permissions.Deny, rule) {
-			t.Errorf("deny list has no %q", rule)
+	brief := string(data)
+
+	for _, want := range []string{
+		"COMMON\n\n---\n\nCODE",
+		"## Forge Rules",
+		"- Bash(rm -rf:*)",
+		"- Bash(rtk rm -rf:*)",
+		"- Bash(rtk proxy rm -rf:*)",
+		"- AskUserQuestion",
+		"- " + f.run.Dir,
+		"- " + f.run.RoundDir(1),
+		"- " + extra,
+		"Do the thing carefully for the test run",
+		"forge: run r1, round 1, node n1, try 1.",
+		"Write your full output to " + f.run.OutPath(1, "n1") + ".",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("brief missing %q\n--- brief ---\n%s", want, brief)
 		}
 	}
-	if !got.EnableAllProjectMcpServers {
-		t.Error("enableAllProjectMcpServers = false for an MCP role, want true")
+
+	savedTask, err := os.ReadFile(f.run.TaskPath(1, "n1", 1))
+	if err != nil {
+		t.Fatalf("read task file: %v", err)
+	}
+	if string(savedTask) != taskText(sp) {
+		t.Errorf("saved task = %q, want %q", string(savedTask), taskText(sp))
+	}
+
+	name := hc.TerminalName("r1", 1, "n1", 1)
+	wantSend := "Send " + name + " Read " + briefPath + " and follow it."
+	sends := sendCalls(f.fake.Calls)
+	if !slices.Equal(sends, []string{wantSend}) {
+		t.Errorf("sends = %v, want [%q]", sends, wantSend)
 	}
 }
 
@@ -262,27 +331,6 @@ func TestPromptTextBareRole(t *testing.T) {
 	}
 }
 
-// TestTaskText checks that the task ends with the output path line and is saved at the task path.
-func TestTaskText(t *testing.T) {
-	f := newFixture(t)
-	if _, err := f.starter.Start(f.spec("code")); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	argv := f.client.runs[0].Argv
-	task := argv[len(argv)-1]
-	wantEnd := "Write your full output to " + f.run.OutPath(1, "n1") + "."
-	if !strings.HasSuffix(task, wantEnd) {
-		t.Errorf("task does not end with %q: %q", wantEnd, task)
-	}
-	saved, err := os.ReadFile(f.run.TaskPath(1, "n1", 1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(saved) != task {
-		t.Errorf("saved task differs from the task argument")
-	}
-}
-
 // TestTaskNamesReferencesIndex checks that the task names refs/INDEX.md only when the run has references.
 func TestTaskNamesReferencesIndex(t *testing.T) {
 	f := newFixture(t)
@@ -303,42 +351,83 @@ func TestTaskNamesReferencesIndex(t *testing.T) {
 	}
 }
 
-// TestAcceptTrust checks each start dialog: the key sent, whether the folder is trusted, and whether the agent is stuck.
-func TestAcceptTrust(t *testing.T) {
-	allowed := t.TempDir()
-	other := t.TempDir()
+// TestWaitReadyAndAcceptTrust checks generic trust dialogs, ready screen prompts, and hc.Get status readiness.
+func TestWaitReadyAndAcceptTrust(t *testing.T) {
 	ready := "❯ \n"
 	tests := []struct {
 		name        string
 		screens     []string
+		info        hc.Info
 		wantKeys    []string
 		wantTrusted bool
 		wantStuck   bool
 	}{
 		{
-			name:        "trust folder gets down enter",
-			screens:     []string{"Yes, I trust this folder\n", ready},
+			name:        "do you trust the files in this folder gets enter",
+			screens:     []string{"Do you trust the files in this folder?\n", ready},
+			wantKeys:    []string{"Keys t enter"},
+			wantTrusted: true,
+		},
+		{
+			name:        "yes i trust this folder gets down enter",
+			screens:     []string{"No, exit\nYes, I trust this folder\n", ready},
 			wantKeys:    []string{"Keys t down enter"},
 			wantTrusted: true,
 		},
 		{
-			name:     "added folder that is allowed gets down enter",
-			screens:  []string{"Adding a new directory:\n" + allowed + "\n", ready},
+			name:        "yes i trust this folder before no exit gets enter",
+			screens:     []string{"Yes, I trust this folder\nNo, exit\n", ready},
+			wantKeys:    []string{"Keys t enter"},
+			wantTrusted: true,
+		},
+		{
+			name:        "trust this directory gets enter",
+			screens:     []string{"Trust this directory?\n", "> \n"},
+			wantKeys:    []string{"Keys t enter"},
+			wantTrusted: true,
+		},
+		{
+			name:        "is this a project you created or one you trust gets enter",
+			screens:     []string{"Is this a project you created or one you trust?\n", ready},
+			wantKeys:    []string{"Keys t enter"},
+			wantTrusted: true,
+		},
+		{
+			name:     "yes i accept gets down enter",
+			screens:  []string{"Yes, I accept\n", ready},
 			wantKeys: []string{"Keys t down enter"},
 		},
 		{
-			name:      "added folder that is not allowed is stuck with no key",
-			screens:   []string{"Adding a new directory:\n" + other + "\n"},
-			wantStuck: true,
+			name:     "adding a new directory gets down enter",
+			screens:  []string{"Adding a new directory:\n/tmp/dir\n", ready},
+			wantKeys: []string{"Keys t down enter"},
 		},
 		{
-			name:     "CLAUDE.md import gets the safe enter",
+			name:     "CLAUDE.md import gets enter",
 			screens:  []string{"Allow external CLAUDE.md file imports\n", ready},
 			wantKeys: []string{"Keys t enter"},
 		},
 		{
-			name:    "ready screen ends the wait with no key",
-			screens: []string{ready},
+			name:    "angle bracket prompt ends the wait with no key",
+			screens: []string{"> \n"},
+		},
+		{
+			name:    "esc to interrupt ends the wait with no key",
+			screens: []string{"Working (esc to interrupt)\n"},
+		},
+		{
+			name:    "record symbol ends the wait with no key",
+			screens: []string{"⏺ Ready\n"},
+		},
+		{
+			name:    "hc get status idle ends the wait with no key",
+			screens: []string{"Starting...\n"},
+			info:    hc.Info{State: "live", Status: "idle"},
+		},
+		{
+			name:    "hc get status done ends the wait with no key",
+			screens: []string{"Starting...\n"},
+			info:    hc.Info{State: "live", Status: "done"},
 		},
 		{
 			name:      "dialog that never goes away is stuck after the wait",
@@ -350,7 +439,8 @@ func TestAcceptTrust(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.fake.Screens["t"] = tt.screens
-			got := f.starter.acceptTrust("t", []string{allowed})
+			f.fake.Infos["t"] = tt.info
+			got := f.starter.waitReadyAndAcceptTrust("t")
 			if got.trusted != tt.wantTrusted || got.stuck != tt.wantStuck {
 				t.Fatalf("trusted=%v stuck=%v, want trusted=%v stuck=%v", got.trusted, got.stuck, tt.wantTrusted, tt.wantStuck)
 			}
@@ -362,41 +452,67 @@ func TestAcceptTrust(t *testing.T) {
 	}
 }
 
-// TestFirstMessageFallback checks that the task is sent once when it did not arrive, and not when it is on screen.
-func TestFirstMessageFallback(t *testing.T) {
-	tests := []struct {
-		name     string
-		onScreen bool
-		wantSend int
-	}{
-		{name: "task not on screen gets one send", onScreen: false, wantSend: 1},
-		{name: "task on screen gets no send", onScreen: true, wantSend: 0},
+// TestAcceptTrustAllowedDirs checks that AcceptTrust still honors the allowed folder list for Adding a new directory.
+func TestAcceptTrustAllowedDirs(t *testing.T) {
+	allowed := t.TempDir()
+	other := t.TempDir()
+
+	f1 := newFixture(t)
+	f1.fake.Screens["t"] = []string{"Adding a new directory:\n" + allowed + "\n", "Yes, I trust this folder\n", "Yes, I trust this folder\n", "❯ \n"}
+	if !f1.starter.AcceptTrust("t", []string{allowed}) {
+		t.Fatal("AcceptTrust = false for allowed dir + trust folder, want true")
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newFixture(t)
-			name := hc.TerminalName("r1", 1, "n1", 1)
-			screen := "no task here"
-			if tt.onScreen {
-				// The check compares the first 40 characters of the full task text, footer included.
-				screen = "forge: " + taskText(f.spec("code"))
-			}
-			f.fake.RunAnswer = map[string]any{"first_message": map[string]any{"sent": false}}
-			f.fake.Screens[name] = []string{"❯ \n", screen}
-			if _, err := f.starter.Start(f.spec("code")); err != nil {
-				t.Fatalf("Start: %v", err)
-			}
-			sends := 0
-			for _, c := range f.fake.Calls {
-				if strings.HasPrefix(c, "Send ") {
-					sends++
-				}
-			}
-			if sends != tt.wantSend {
-				t.Errorf("sends = %d, want %d", sends, tt.wantSend)
-			}
-		})
+
+	f2 := newFixture(t)
+	f2.fake.Screens["t"] = []string{"Adding a new directory:\n" + other + "\n"}
+	if f2.starter.AcceptTrust("t", []string{allowed}) {
+		t.Fatal("AcceptTrust = true for disallowed dir, want false")
 	}
+	if len(keysCalls(f2.fake.Calls)) != 0 {
+		t.Errorf("disallowed dir got keys %v, want none", keysCalls(f2.fake.Calls))
+	}
+
+	f3 := newFixture(t)
+	f3.fake.Screens["t"] = []string{"Adding a new directory: " + allowed + "\n"}
+	res := waitTrustReady(f3.client, "t", []string{allowed}, f3.starter.TrustWait, f3.clock.Sleep, f3.clock.Now)
+	if !res.stuck || res.trusted {
+		t.Fatalf("wrapped Adding a new directory: stuck=%v trusted=%v, want stuck=true trusted=false", res.stuck, res.trusted)
+	}
+	if len(keysCalls(f3.fake.Calls)) != 0 {
+		t.Errorf("wrapped Adding a new directory got keys %v, want none", keysCalls(f3.fake.Calls))
+	}
+}
+
+// TestWaitAndSend checks that WaitAndSend accepts trust then sends the prompt, and skips sending when stuck.
+func TestWaitAndSend(t *testing.T) {
+	t.Run("accepts trust and sends prompt", func(t *testing.T) {
+		f := newFixture(t)
+		f.fake.Screens["t"] = []string{"Do you trust the files in this folder?\n", "> \n"}
+		trusted, stuck, _, err := WaitAndSend(f.client, "t", "Read /tmp/brief.md and follow it.", f.starter.TrustWait, f.clock.Sleep, f.clock.Now)
+		if err != nil {
+			t.Fatalf("WaitAndSend: %v", err)
+		}
+		if !trusted || stuck {
+			t.Fatalf("trusted=%v stuck=%v, want true/false", trusted, stuck)
+		}
+		if got := sendCalls(f.fake.Calls); !slices.Equal(got, []string{"Send t Read /tmp/brief.md and follow it."}) {
+			t.Errorf("sends = %v", got)
+		}
+	})
+	t.Run("stuck dialog does not send prompt", func(t *testing.T) {
+		f := newFixture(t)
+		f.fake.Screens["t"] = []string{"Yes, I accept\n"}
+		_, stuck, _, err := WaitAndSend(f.client, "t", "Read /tmp/brief.md and follow it.", f.starter.TrustWait, f.clock.Sleep, f.clock.Now)
+		if err != nil {
+			t.Fatalf("WaitAndSend: %v", err)
+		}
+		if !stuck {
+			t.Fatal("stuck = false, want true")
+		}
+		if got := sendCalls(f.fake.Calls); len(got) != 0 {
+			t.Errorf("stuck dialog sent prompt: %v", got)
+		}
+	})
 }
 
 // TestCloseSavesAndKills checks that a live terminal is saved and killed, and that a gone one is not touched.
@@ -481,8 +597,9 @@ func TestNudgeTexts(t *testing.T) {
 	}
 }
 
-// TestSourceDirsInAddDir checks that an explore agent gets an existing read folder of SOURCES.md in --add-dir, and a code agent does not.
-func TestSourceDirsInAddDir(t *testing.T) {
+// TestSourceDirsInBrief checks that an explore agent gets an existing read folder of SOURCES.md in its brief file,
+// and a code agent does not.
+func TestSourceDirsInBrief(t *testing.T) {
 	plans := t.TempDir()
 	missing := filepath.Join(plans, "missing")
 	sources := "## explore\n- read: " + plans + "\n- read: " + missing + "\n"
@@ -493,12 +610,18 @@ func TestSourceDirsInAddDir(t *testing.T) {
 	if _, err := explore.starter.Start(explore.spec("explore")); err != nil {
 		t.Fatalf("Start explore: %v", err)
 	}
-	argv := explore.client.runs[0].Argv
-	if !slices.Contains(argv, plans) {
-		t.Errorf("explore argv lacks --add-dir folder %q: %v", plans, argv)
+	exploreBrief, err := os.ReadFile(filepath.Join(explore.run.SpawnDir(1), "n1-t1-brief.md"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if slices.Contains(argv, missing) {
-		t.Errorf("explore argv has missing folder %q: %v", missing, argv)
+	if !strings.Contains(string(exploreBrief), plans) {
+		t.Errorf("explore brief lacks source dir %q:\n%s", plans, exploreBrief)
+	}
+	if strings.Contains(string(exploreBrief), missing) {
+		t.Errorf("explore brief has missing dir %q:\n%s", missing, exploreBrief)
+	}
+	if slices.Contains(explore.client.runs[0].Argv, plans) {
+		t.Errorf("explore argv unexpectedly contains %q: %v", plans, explore.client.runs[0].Argv)
 	}
 
 	code := newFixture(t)
@@ -506,8 +629,12 @@ func TestSourceDirsInAddDir(t *testing.T) {
 	if _, err := code.starter.Start(code.spec("code")); err != nil {
 		t.Fatalf("Start code: %v", err)
 	}
-	if slices.Contains(code.client.runs[0].Argv, plans) {
-		t.Errorf("code argv has folder %q, want none", plans)
+	codeBrief, err := os.ReadFile(filepath.Join(code.run.SpawnDir(1), "n1-t1-brief.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(codeBrief), plans) {
+		t.Errorf("code brief has folder %q, want none", plans)
 	}
 }
 
@@ -526,7 +653,7 @@ func TestStuckDialogClosesTerminal(t *testing.T) {
 	f := newFixture(t)
 	name := hc.TerminalName("r1", 1, "n1", 1)
 	f.fake.Infos[name] = hc.Info{State: "live"}
-	f.fake.Screens[name] = []string{"Adding a new directory:\n" + t.TempDir() + "\n"}
+	f.fake.Screens[name] = []string{"Do you trust the files in this folder?\n"}
 	_, err := f.starter.Start(f.spec("code"))
 	if err == nil || !strings.Contains(err.Error(), "spawn: dialog not answered") {
 		t.Fatalf("Start error = %v, want spawn: dialog not answered", err)
@@ -543,7 +670,6 @@ func TestStartClosesTerminalWhenLaterStepFails(t *testing.T) {
 	t.Run("record write fails", func(t *testing.T) {
 		f := newFixture(t)
 		f.fake.Infos[name] = hc.Info{State: "live"}
-		f.fake.RunAnswer = map[string]any{"first_message": map[string]any{"sent": true}}
 		// A folder at the record path makes the record write fail.
 		if err := os.MkdirAll(filepath.Join(f.run.SpawnDir(1), "n1-t1.json"), 0o755); err != nil {
 			t.Fatal(err)
@@ -556,18 +682,16 @@ func TestStartClosesTerminalWhenLaterStepFails(t *testing.T) {
 			t.Error("terminal was not closed after the record write failed")
 		}
 	})
-	t.Run("first message send fails", func(t *testing.T) {
+	t.Run("brief send fails", func(t *testing.T) {
 		f := newFixture(t)
 		f.fake.Infos[name] = hc.Info{State: "live"}
-		f.fake.RunAnswer = map[string]any{"first_message": map[string]any{"sent": false}}
-		f.fake.Screens[name] = []string{"❯ \n", "no task here"}
 		f.fake.Errs["Send"] = errors.New("boom")
 		_, err := f.starter.Start(f.spec("code"))
 		if err == nil || !strings.Contains(err.Error(), "boom") {
 			t.Fatalf("Start error = %v, want the send error", err)
 		}
 		if !slices.Contains(f.fake.Calls, "Kill "+name) {
-			t.Error("terminal was not closed after the first message send failed")
+			t.Error("terminal was not closed after the brief send failed")
 		}
 	})
 }

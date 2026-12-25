@@ -1,6 +1,6 @@
-// Package agent starts, watches, and closes the claude agents that forge runs in herdr-app terminals.
-// It builds the prompt, the settings, and the MCP config of each try, answers the start dialogs,
-// and sends the task. Every call to the outside goes through hc, so tests use hc.Fake.
+// Package agent starts, watches, and closes the CLI agents that forge runs in herdr-app terminals.
+// It builds the brief file of each try, starts the configured agent CLI via env, answers the start
+// dialogs, and sends the brief path. Every call to the outside goes through hc, so tests use hc.Fake.
 package agent
 
 import (
@@ -36,18 +36,12 @@ const changePoll = 200 * time.Millisecond
 // stuckTail is how many characters of the screen a stuck error keeps.
 const stuckTail = 500
 
-// taskCheckLines is how many screen lines are read to see whether the task arrived.
-const taskCheckLines = 80
-
-// taskCheckChars is how many characters of the task must be on screen to count as arrived.
-const taskCheckChars = 40
-
 // Starter starts agents through an hc client. Its fields are the outside world, so tests replace them.
 // Build it with New, or set every field.
 type Starter struct {
 	// HC runs the terminals.
 	HC hc.Client
-	// Home is the forge home, which holds roles/, models.json, deny-floor.json, and SOURCES.md.
+	// Home is the forge home, which holds roles/, agents.json, models.json, deny-floor.json, and SOURCES.md.
 	Home string
 	// Sleep waits for the given time. Tests use a fake clock.
 	Sleep func(time.Duration)
@@ -71,10 +65,10 @@ type Spec struct {
 	Node string
 	// Try is the try number, from 1.
 	Try int
-	// Role is the agent role, which picks the prompt, the model, and the MCP config.
+	// Role is the agent role, which picks the prompt and the rules.
 	Role string
-	// ModelRole is the row of the models file that the node takes its model and its effort from, when that row
-	// is not the row of Role. A fix node has the code role and the model row "fix". Empty means Role.
+	// ModelRole is the row of the models and agents files that the node takes its agent, model, and effort from,
+	// when that row is not the row of Role. A fix node has the code role and the model row "fix". Empty means Role.
 	ModelRole string
 	// Cwd is the folder the terminal starts in.
 	Cwd string
@@ -109,7 +103,7 @@ func New(client hc.Client) Starter {
 }
 
 // DefaultRegistry returns $FORGE_MCP_REGISTRY, else ~/.claude/mcp-servers.json.
-// The forge agents and the chat read their MCP servers from this file.
+// Callers such as forge chat read their MCP servers from this file.
 func DefaultRegistry() string {
 	if p := os.Getenv("FORGE_MCP_REGISTRY"); p != "" {
 		return p
@@ -130,8 +124,8 @@ func defaultTrustWaitFromEnv() time.Duration {
 	return time.Duration(ms) * time.Millisecond
 }
 
-// Start runs one try of a node: it writes the files of the try, starts claude in a terminal,
-// answers the start dialogs, sends the task when it did not arrive, and writes the spawn record.
+// Start runs one try of a node: it writes the brief and task files of the try, starts the configured
+// agent in a terminal, answers the start dialogs, sends the brief path, and writes the spawn record.
 // A dialog that stays open closes the terminal and returns an error.
 func (s Starter) Start(sp Spec) (Started, error) {
 	modelRole := sp.Role
@@ -142,14 +136,14 @@ func (s Starter) Start(sp Spec) (Started, error) {
 	if err != nil {
 		return Started{}, err
 	}
+	agentName, profile, err := rules.AgentFor(s.Home, modelRole)
+	if err != nil {
+		return Started{}, err
+	}
 	dir := sp.Run.SpawnDir(sp.Round)
 	base := fmt.Sprintf("%s-t%d", sp.Node, sp.Try)
 	prompt, err := s.promptText(sp.Role)
 	if err != nil {
-		return Started{}, err
-	}
-	promptPath := filepath.Join(dir, base+"-prompt.md")
-	if err := writeFile(promptPath, []byte(prompt)); err != nil {
 		return Started{}, err
 	}
 	deny, err := rules.Deny(rules.DenyInput{
@@ -163,22 +157,6 @@ func (s Starter) Start(sp Spec) (Started, error) {
 	if err != nil {
 		return Started{}, err
 	}
-	settings, err := s.settingsJSON(sp, deny)
-	if err != nil {
-		return Started{}, err
-	}
-	settingsPath := filepath.Join(dir, base+"-settings.json")
-	if err := writeFile(settingsPath, settings); err != nil {
-		return Started{}, err
-	}
-	mcp, err := s.mcpConfig(sp.Role)
-	if err != nil {
-		return Started{}, err
-	}
-	mcpPath := filepath.Join(dir, base+"-mcp.json")
-	if err := writeFile(mcpPath, mcp); err != nil {
-		return Started{}, err
-	}
 	srcDirs, err := s.sourceDirs(sp)
 	if err != nil {
 		return Started{}, err
@@ -190,44 +168,48 @@ func (s Starter) Start(sp Spec) (Started, error) {
 	if err := writeFile(sp.Run.TaskPath(sp.Round, sp.Node, sp.Try), []byte(task)); err != nil {
 		return Started{}, err
 	}
-	args := claudeArgs(claudeFiles{
-		role:     sp.Role,
-		mcp:      mcpPath,
-		settings: settingsPath,
-		prompt:   promptPath,
-		model:    choice.Model,
-		effort:   choice.Effort,
-		deny:     deny,
-		dirs:     dirs,
-	})
+	briefPath := filepath.Join(dir, base+"-brief.md")
+	brief := briefText(prompt, deny, dirs, task)
+	if err := writeFile(briefPath, []byte(brief)); err != nil {
+		return Started{}, err
+	}
+	argv := []string{
+		"env",
+		"FORGE_RUN=" + sp.Run.Dir,
+		fmt.Sprintf("FORGE_NODE=%s-t%d", sp.Node, sp.Try),
+		"PATH=" + rules.AgentPath(s.LoginPath),
+		profile.Command,
+	}
+	argv = append(argv, profile.WorkerArgs(choice.Model, choice.Effort)...)
 	name := hc.TerminalName(sp.Run.ID, sp.Round, sp.Node, sp.Try)
 	label := fmt.Sprintf("%s/%d/%s", sp.Run.ID, sp.Round, sp.Node)
-	terminal, raw, err := s.HC.Run(hc.RunOptions{
+	terminal, _, err := s.HC.Run(hc.RunOptions{
 		Name:  name,
 		Cwd:   sp.Cwd,
 		Label: label,
-		Argv:  append(append([]string{"claude"}, args...), task),
+		Argv:  argv,
 	})
 	if err != nil {
 		return Started{}, fmt.Errorf("spawn: hc run failed: %w", err)
 	}
-	trust := s.acceptTrust(terminal, append([]string{sp.Cwd}, dirs...))
-	if err := s.deliverTask(terminal, task, raw); err != nil {
+	trusted, stuck, screen, err := WaitAndSend(s.HC, terminal, "Read "+briefPath+" and follow it.", s.TrustWait, s.Sleep, s.Now)
+	if err != nil {
 		return Started{}, errors.Join(err, s.Close(sp.Run, sp.Round, sp.Node, sp.Try, terminal))
 	}
 	if err := writeRecord(filepath.Join(dir, base+".json"), record{
 		Role:     sp.Role,
+		Agent:    agentName,
 		Name:     name,
 		Terminal: terminal,
 		Model:    choice.Model,
-		Trusted:  trust.trusted,
-		Stuck:    trust.stuck,
+		Trusted:  trusted,
+		Stuck:    stuck,
 	}); err != nil {
 		return Started{}, errors.Join(err, s.Close(sp.Run, sp.Round, sp.Node, sp.Try, terminal))
 	}
-	if trust.stuck {
+	if stuck {
 		closeErr := s.Close(sp.Run, sp.Round, sp.Node, sp.Try, terminal)
-		return Started{}, errors.Join(fmt.Errorf("spawn: dialog not answered: %s", lastChars(trust.screen, stuckTail)), closeErr)
+		return Started{}, errors.Join(fmt.Errorf("spawn: dialog not answered: %s", lastChars(screen, stuckTail)), closeErr)
 	}
 	return Started{Terminal: terminal, Name: name, Model: choice.Model}, nil
 }
@@ -284,110 +266,32 @@ func (s Starter) promptText(role string) (string, error) {
 	return strings.Join(parts, "\n\n---\n\n") + "\n", nil
 }
 
-// settingsFile is the JSON shape of the settings file of one agent.
-type settingsFile struct {
-	Permissions                       permissions       `json:"permissions"`
-	SkipDangerousModePermissionPrompt bool              `json:"skipDangerousModePermissionPrompt"`
-	EnableAllProjectMcpServers        bool              `json:"enableAllProjectMcpServers"`
-	Attribution                       attribution       `json:"attribution"`
-	IncludeCoAuthoredBy               bool              `json:"includeCoAuthoredBy"`
-	Env                               map[string]string `json:"env"`
-}
-
-// permissions is the permissions block of the settings file.
-type permissions struct {
-	Deny        []string `json:"deny"`
-	DefaultMode string   `json:"defaultMode"`
-}
-
-// attribution turns off the commit and PR credit lines that claude adds.
-type attribution struct {
-	Commit string `json:"commit"`
-	PR     string `json:"pr"`
-}
-
-// settingsJSON builds the settings file of one try. Only an MCP role loads the project MCP servers.
-func (s Starter) settingsJSON(sp Spec, deny []string) ([]byte, error) {
-	out := settingsFile{
-		Permissions:                       permissions{Deny: deny, DefaultMode: "bypassPermissions"},
-		SkipDangerousModePermissionPrompt: true,
-		EnableAllProjectMcpServers:        rules.MCPRole(sp.Role),
-		Env: map[string]string{
-			"FORGE_RUN":  sp.Run.Dir,
-			"FORGE_NODE": fmt.Sprintf("%s-t%d", sp.Node, sp.Try),
-			"PATH":       rules.AgentPath(s.LoginPath),
-		},
-	}
-	data, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("encode settings: %w", err)
-	}
-	return append(data, '\n'), nil
-}
-
-// mcpFile is the content of the MCP config file of one agent.
-type mcpFile struct {
-	MCPServers json.RawMessage `json:"mcpServers"`
-}
-
-// mcpConfig returns the MCP config of a role. An MCP role gets the mcpServers of the registry.
-// Any other role gets an empty list, and claude runs with --strict-mcp-config.
-func (s Starter) mcpConfig(role string) ([]byte, error) {
-	servers := json.RawMessage("{}")
-	if rules.MCPRole(role) {
-		data, err := os.ReadFile(s.MCPRegistry)
-		switch {
-		case err == nil:
-			var reg mcpFile
-			if err := json.Unmarshal(data, &reg); err != nil {
-				return nil, fmt.Errorf("parse MCP registry %s: %w", s.MCPRegistry, err)
-			}
-			if len(reg.MCPServers) > 0 {
-				servers = reg.MCPServers
-			}
-		case !errors.Is(err, fs.ErrNotExist):
-			return nil, fmt.Errorf("read MCP registry %s: %w", s.MCPRegistry, err)
+// briefText builds the brief markdown file for one try: the role prompt, the Forge Rules section
+// with active deny rules and extra allowed directories, and the task with its output path.
+func briefText(prompt string, deny, dirs []string, task string) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(prompt))
+	b.WriteString("\n\n---\n\n## Forge Rules\n\n")
+	b.WriteString("Do not run or use these disallowed tools, commands, or edits:\n")
+	if len(deny) == 0 {
+		b.WriteString("- none\n")
+	} else {
+		for _, rule := range deny {
+			fmt.Fprintf(&b, "- %s\n", rule)
 		}
 	}
-	out, err := json.MarshalIndent(mcpFile{MCPServers: servers}, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("encode MCP config: %w", err)
+	b.WriteString("\nAllowed extra directories outside the working directory:\n")
+	if len(dirs) == 0 {
+		b.WriteString("- none\n")
+	} else {
+		for _, dir := range dirs {
+			fmt.Fprintf(&b, "- %s\n", dir)
+		}
 	}
-	return append(out, '\n'), nil
-}
-
-// claudeFiles holds the parts of the claude command line that depend on the try.
-type claudeFiles struct {
-	role     string
-	mcp      string
-	settings string
-	prompt   string
-	model    string
-	effort   string
-	deny     []string
-	dirs     []string
-}
-
-// claudeArgs returns the claude flags in the order that forge uses. The task is added by the caller.
-func claudeArgs(f claudeFiles) []string {
-	args := []string{"--setting-sources", "user", "--mcp-config", f.mcp}
-	if rules.BareRole(f.role) {
-		args = []string{"--safe-mode", "--mcp-config", f.mcp}
-	}
-	if !rules.MCPRole(f.role) {
-		args = append(args, "--strict-mcp-config")
-	}
-	args = append(args, "--disallowedTools")
-	args = append(args, f.deny...)
-	args = append(args, "--add-dir")
-	args = append(args, f.dirs...)
-	args = append(args, "--permission-mode", "bypassPermissions", "--settings", f.settings,
-		"--append-system-prompt-file", f.prompt, "--model", f.model)
-	// With no effort in the models file, claude takes its own level.
-	if f.effort != "" {
-		args = append(args, "--effort", f.effort)
-	}
-	return args
+	b.WriteString("\n---\n\n")
+	b.WriteString(strings.TrimSpace(task))
+	b.WriteByte('\n')
+	return b.String()
 }
 
 // addDirs returns the run folder, the round folder, and the extra folders, without the cwd and without duplicates.
@@ -418,7 +322,7 @@ func containsString(list []string, s string) bool {
 	return false
 }
 
-// taskText returns the task that claude gets: the task, a separator, and the forge lines with the output path.
+// taskText returns the task that the agent gets: the task, a separator, and the forge lines with the output path.
 // When the run has references, the forge lines name their index first.
 func taskText(sp Spec) string {
 	refLine := ""
@@ -427,32 +331,6 @@ func taskText(sp Spec) string {
 	}
 	return fmt.Sprintf("%s\n\n---\nforge: run %s, round %d, node %s, try %d.%s\nWrite your full output to %s.",
 		sp.Task, sp.Run.ID, sp.Round, sp.Node, sp.Try, refLine, sp.Run.OutPath(sp.Round, sp.Node))
-}
-
-// deliverTask sends the task when the first message was not sent and the task is not on the screen.
-// It reads the screen first, because a send that failed may still have arrived.
-func (s Starter) deliverTask(terminal, task string, raw map[string]any) error {
-	sent, known := hc.FirstMessageSent(raw)
-	if !known || sent {
-		return nil
-	}
-	screen, _ := s.HC.Read(terminal, taskCheckLines)
-	if strings.Contains(screen, firstChars(task, taskCheckChars)) {
-		return nil
-	}
-	if err := s.HC.Send(terminal, task); err != nil {
-		return fmt.Errorf("spawn: send task: %w", err)
-	}
-	return nil
-}
-
-// firstChars returns the first n characters of text.
-func firstChars(text string, n int) string {
-	runes := []rune(text)
-	if len(runes) <= n {
-		return text
-	}
-	return string(runes[:n])
 }
 
 // lastChars returns the last n characters of text.
@@ -467,6 +345,7 @@ func lastChars(text string, n int) string {
 // record is the spawn record of one try, saved as <node>-t<try>.json.
 type record struct {
 	Role     string `json:"role"`
+	Agent    string `json:"agent"`
 	Name     string `json:"name"`
 	Terminal string `json:"terminal"`
 	Model    string `json:"model"`
@@ -542,78 +421,162 @@ type trustResult struct {
 	screen  string
 }
 
-// Patterns of the start dialogs. dialogRe names every dialog button that forge knows.
+// Patterns of the start dialogs and ready prompts.
 var (
 	addedDirRe = regexp.MustCompile(`Adding a new directory:\s*\n\s*([^\n]+?)\s*\n`)
-	readyRe    = regexp.MustCompile(`(?m)^\s*❯ \s*$`)
-	dialogRe   = regexp.MustCompile(`No, exit|Yes, add it|Yes, I trust this folder|Yes, I accept|Allow external CLAUDE\.md file imports`)
+	readyRe    = regexp.MustCompile(`(?m)^\s*(?:❯|>)\s*$`)
+	dialogRe   = regexp.MustCompile(`(?i)no, exit|yes, add it|do you trust the files in this folder|yes, i trust this folder|trust this directory|is this a project you created or one you trust|yes, i accept|adding a new directory|allow external claude\.md`)
 )
 
-// acceptTrust answers the start dialogs of claude. It says yes to a new folder and to an --add-dir folder
-// that is in allowed. It never says yes to another folder. It answers bypass mode, and it keeps the safe
-// answer to the CLAUDE.md import question. It returns when claude is ready, or when the wait runs out.
-func (s Starter) acceptTrust(terminal string, allowed []string) trustResult {
-	allowedSet := make(map[string]bool, len(allowed))
-	for _, d := range allowed {
-		allowedSet[realPath(d)] = true
+// WaitAndSend waits for terminal to be ready (accepting any generic trust dialogs) and sends prompt
+// when prompt is non-empty and no dialog remained stuck.
+func WaitAndSend(hcClient hc.Client, terminal, prompt string, trustWait time.Duration, sleep func(time.Duration), now func() time.Time) (trusted bool, stuck bool, screen string, err error) {
+	trust := waitTrustReady(hcClient, terminal, nil, trustWait, sleep, now)
+	if trust.stuck {
+		return trust.trusted, true, trust.screen, nil
 	}
-	until := s.Now().Add(s.TrustWait)
+	if prompt != "" {
+		if err := hcClient.Send(terminal, prompt); err != nil {
+			return trust.trusted, false, trust.screen, fmt.Errorf("spawn: send brief: %w", err)
+		}
+	}
+	return trust.trusted, false, trust.screen, nil
+}
+
+// DeliverBrief waits for terminal to be ready (accepting trust dialogs) and instructs the agent to read briefPath.
+func (s Starter) DeliverBrief(terminal, briefPath string) error {
+	_, stuck, screen, err := WaitAndSend(s.HC, terminal, "Read "+briefPath+" and follow it.", s.TrustWait, s.Sleep, s.Now)
+	if err != nil {
+		return err
+	}
+	if stuck {
+		return fmt.Errorf("spawn: dialog not answered: %s", lastChars(screen, stuckTail))
+	}
+	return nil
+}
+
+// waitReadyAndAcceptTrust runs the generic trust/ready loop on terminal.
+func (s Starter) waitReadyAndAcceptTrust(terminal string) trustResult {
+	return waitTrustReady(s.HC, terminal, nil, s.TrustWait, s.Sleep, s.Now)
+}
+
+// AcceptTrust answers the start dialogs of a terminal started with these folders.
+// It says yes to the folders in allowed and leaves any other dialog on the screen. It reports whether the folder was trusted.
+func (s Starter) AcceptTrust(terminal string, allowed []string) bool {
+	return waitTrustReady(s.HC, terminal, allowed, s.TrustWait, s.Sleep, s.Now).trusted
+}
+
+// waitTrustReady answers generic start trust dialogs via hc.Keys and returns when the screen shows
+// a ready prompt or hc.Get reports status idle or done, or when trustWait runs out.
+func waitTrustReady(hcClient hc.Client, terminal string, allowed []string, trustWait time.Duration, sleep func(time.Duration), now func() time.Time) trustResult {
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	if now == nil {
+		now = time.Now
+	}
+	if trustWait <= 0 {
+		trustWait = defaultTrustWait
+	}
+	var allowedSet map[string]bool
+	if allowed != nil {
+		allowedSet = make(map[string]bool, len(allowed))
+		for _, d := range allowed {
+			allowedSet[realPath(d)] = true
+		}
+	}
+	until := now().Add(trustWait)
 	trusted := false
 	screen := ""
 	answer := func(keys ...string) {
-		_ = s.HC.Keys(terminal, keys...)
-		s.waitChange(terminal, screen)
+		_ = hcClient.Keys(terminal, keys...)
+		waitChange(hcClient, terminal, screen, sleep, now)
 	}
-	for s.Now().Before(until) {
-		screen = s.readScreen(terminal)
-		if m := addedDirRe.FindStringSubmatch(screen); m != nil {
-			if !allowedSet[realPath(m[1])] {
-				return trustResult{trusted: trusted, stuck: true, screen: screen}
+	for now().Before(until) {
+		screen = readScreen(hcClient, terminal)
+		low := strings.ToLower(screen)
+		if strings.Contains(low, "adding a new directory") {
+			if allowedSet != nil {
+				m := addedDirRe.FindStringSubmatch(screen)
+				if m == nil || !allowedSet[realPath(m[1])] {
+					return trustResult{trusted: trusted, stuck: true, screen: screen}
+				}
 			}
 			answer("down", "enter")
 			continue
 		}
-		if strings.Contains(screen, "Yes, I trust this folder") {
-			answer("down", "enter")
+		if strings.Contains(low, "yes, i trust") {
+			answer(trustKeys(screen)...)
 			trusted = true
 			continue
 		}
-		if strings.Contains(screen, "Yes, I accept") {
+		if strings.Contains(low, "yes, i accept") {
 			answer("down", "enter")
 			continue
 		}
-		if strings.Contains(screen, "Allow external CLAUDE.md file imports") {
+		if strings.Contains(low, "allow external claude.md") {
 			answer("enter")
 			continue
 		}
-		if readyRe.MatchString(screen) || strings.Contains(screen, "esc to interrupt") || strings.Contains(screen, "⏺") {
+		if strings.Contains(low, "do you trust the files in this folder") ||
+			strings.Contains(low, "trust this directory") ||
+			strings.Contains(low, "is this a project you created or one you trust") {
+			answer("enter")
+			trusted = true
+			continue
+		}
+		if isReadyScreen(screen) || isReadyStatus(hcClient, terminal) {
 			return trustResult{trusted: trusted, stuck: false, screen: screen}
 		}
-		s.Sleep(trustPoll)
+		sleep(trustPoll)
 	}
 	return trustResult{trusted: trusted, stuck: dialogRe.MatchString(screen), screen: screen}
 }
 
-// AcceptTrust answers the start dialogs of a terminal that claude started with these folders.
-// It says yes to the folders in allowed and leaves any other dialog on the screen. It reports whether the folder was trusted.
-func (s Starter) AcceptTrust(terminal string, allowed []string) bool {
-	return s.acceptTrust(terminal, allowed).trusted
+// trustKeys returns the keys to accept a workspace trust dialog. It sends down+enter only when "no, exit"
+// appears before "yes, i trust"; otherwise "yes, i trust" is already selected and enter accepts it.
+func trustKeys(screen string) []string {
+	low := strings.ToLower(screen)
+	noIdx := strings.Index(low, "no, exit")
+	yesIdx := strings.Index(low, "yes, i trust")
+	if noIdx >= 0 && yesIdx > noIdx {
+		return []string{"down", "enter"}
+	}
+	return []string{"enter"}
+}
+
+// isReadyScreen reports whether the terminal screen shows an interactive prompt or active output marker.
+func isReadyScreen(screen string) bool {
+	if readyRe.MatchString(screen) {
+		return true
+	}
+	low := strings.ToLower(screen)
+	return strings.Contains(low, "esc to interrupt") || strings.Contains(screen, "⏺")
+}
+
+// isReadyStatus reports whether hc.Get says the terminal is idle or done.
+func isReadyStatus(hcClient hc.Client, terminal string) bool {
+	info, err := hcClient.Get(terminal)
+	if err != nil || info.ExitCode != nil {
+		return false
+	}
+	return info.Status == "idle" || info.Status == "done"
 }
 
 // waitChange waits up to 3 seconds for the screen to differ from before, so one dialog never gets two answers.
-func (s Starter) waitChange(terminal, before string) {
-	until := s.Now().Add(trustStepWait)
-	for s.Now().Before(until) {
-		if s.readScreen(terminal) != before {
+func waitChange(hcClient hc.Client, terminal, before string, sleep func(time.Duration), now func() time.Time) {
+	until := now().Add(trustStepWait)
+	for now().Before(until) {
+		if readScreen(hcClient, terminal) != before {
 			return
 		}
-		s.Sleep(changePoll)
+		sleep(changePoll)
 	}
 }
 
 // readScreen returns the whole screen of a terminal. A failed read gives an empty screen, so the wait goes on.
-func (s Starter) readScreen(terminal string) string {
-	screen, err := s.HC.Read(terminal, 0)
+func readScreen(hcClient hc.Client, terminal string) string {
+	screen, err := hcClient.Read(terminal, 0)
 	if err != nil {
 		return ""
 	}

@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"forge/internal/hc"
+	"forge/internal/rules"
 )
 
 // fakeExec records the call and returns a canned answer.
@@ -30,20 +33,68 @@ func (f *fakeExec) run(ctx context.Context, cwd, stdin string, args ...string) (
 	return f.out, f.err
 }
 
-// valuesAfter returns the words after flag, up to the next flag.
-func valuesAfter(args []string, flag string) []string {
-	i := slices.Index(args, flag)
-	if i < 0 {
-		return nil
+type fakeClock struct {
+	now time.Time
+}
+
+func (c *fakeClock) Now() time.Time        { return c.now }
+func (c *fakeClock) Sleep(d time.Duration) { c.now = c.now.Add(d) }
+
+type recordingHC struct {
+	*hc.Fake
+	runs      []hc.RunOptions
+	sends     []string
+	screens   []string
+	liveAfter bool
+	briefPath string
+	outPath   string
+	briefText string
+	writeOut  string
+}
+
+func (r *recordingHC) Run(opts hc.RunOptions) (string, map[string]any, error) {
+	r.runs = append(r.runs, opts)
+	if r.Fake.Infos == nil {
+		r.Fake.Infos = map[string]hc.Info{}
 	}
-	var vals []string
-	for _, a := range args[i+1:] {
-		if strings.HasPrefix(a, "--") {
-			break
+	if _, ok := r.Fake.Infos[opts.Name]; !ok {
+		r.Fake.Infos[opts.Name] = hc.Info{State: "live"}
+	}
+	if r.Fake.Screens == nil {
+		r.Fake.Screens = map[string][]string{}
+	}
+	if len(r.screens) > 0 {
+		r.Fake.Screens[opts.Name] = slices.Clone(r.screens)
+	} else if _, ok := r.Fake.Screens[opts.Name]; !ok {
+		r.Fake.Screens[opts.Name] = []string{"❯ \n"}
+	}
+	return r.Fake.Run(opts)
+}
+
+func (r *recordingHC) Send(terminal, text string) error {
+	r.sends = append(r.sends, text)
+	if bp, ok := strings.CutPrefix(text, "Read "); ok {
+		if bp, ok := strings.CutSuffix(bp, " and follow it."); ok {
+			r.briefPath = bp
+			r.outPath = filepath.Join(filepath.Dir(bp), "out.md")
+			if data, err := os.ReadFile(bp); err == nil {
+				r.briefText = string(data)
+			}
+			if r.writeOut != "" {
+				tmp := r.outPath + ".tmp"
+				if err := os.WriteFile(tmp, []byte(r.writeOut), 0o644); err != nil {
+					return err
+				}
+				if err := os.Rename(tmp, r.outPath); err != nil {
+					return err
+				}
+			}
 		}
-		vals = append(vals, a)
 	}
-	return vals
+	if !r.liveAfter {
+		// Leave live unless caller configured exit.
+	}
+	return r.Fake.Send(terminal, text)
 }
 
 func TestDecideCallArgs(t *testing.T) {
@@ -52,8 +103,6 @@ func TestDecideCallArgs(t *testing.T) {
 	if err := os.WriteFile(role, []byte(roleText), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeExec{out: "DECISION: stop\nREASON: test"}
-	c := Coordinator{Exec: f.run, Model: "sonnet-test", Effort: "low", RoleFile: role}
 	in := FailureInput{
 		RunDir:  "/run",
 		Node:    "code-t1",
@@ -64,43 +113,319 @@ func TestDecideCallArgs(t *testing.T) {
 		Tries:   2,
 		Earlier: []Try{{N: 1, Error: "old error", Hint: "Earlier hint text.", Decision: "retry"}},
 	}
-	c.Decide(context.Background(), in)
 
-	if !slices.Contains(f.args, "-p") {
-		t.Errorf("args %q: missing -p", f.args)
-	}
-	if got := valuesAfter(f.args, "--model"); !slices.Equal(got, []string{"sonnet-test"}) {
-		t.Errorf("--model values = %q, want [sonnet-test]", got)
-	}
-	if got := valuesAfter(f.args, "--effort"); !slices.Equal(got, []string{"low"}) {
-		t.Errorf("--effort values = %q, want [low]", got)
-	}
-	if got := valuesAfter(f.args, "--append-system-prompt"); !slices.Equal(got, []string{roleText}) {
-		t.Errorf("--append-system-prompt values = %q, want the role file text", got)
-	}
-	if got := valuesAfter(f.args, "--disallowedTools"); !slices.Equal(got, disallowed) {
-		t.Errorf("--disallowedTools values = %q, want %q", got, disallowed)
-	}
-	if got := valuesAfter(f.args, "--allowedTools"); !slices.Equal(got, []string{"Read", "Grep", "Glob"}) {
-		t.Errorf("--allowedTools values = %q, want Read Grep Glob", got)
-	}
-	if !slices.Contains(f.args, "--safe-mode") {
-		t.Errorf("args %q: missing --safe-mode", f.args)
-	}
-	if slices.Contains(f.args, "--setting-sources") {
-		t.Errorf("args %q: has --setting-sources, want none in safe mode", f.args)
-	}
-	if !slices.Contains(f.args, "--strict-mcp-config") {
-		t.Errorf("args %q: missing --strict-mcp-config", f.args)
-	}
-	if f.cwd != "/run" {
-		t.Errorf("cwd = %q, want /run", f.cwd)
-	}
-	for _, want := range []string{"Write the parser", "tests failed: boom", "Earlier hint text.", "Do T1."} {
-		if !strings.Contains(f.stdin, want) {
-			t.Errorf("prompt on stdin lacks %q", want)
+	t.Run("default profile fallback via hc", func(t *testing.T) {
+		clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+		fake := &hc.Fake{}
+		client := &recordingHC{
+			Fake:     fake,
+			writeOut: "DECISION: stop\nREASON: test",
 		}
-	}
+		c := Coordinator{
+			HC:        client,
+			Model:     "sonnet-test",
+			Effort:    "low",
+			RoleFile:  role,
+			Path:      "/custom/bin",
+			Sleep:     clock.Sleep,
+			Now:       clock.Now,
+			TrustWait: 5 * time.Second,
+		}
+		d := c.Decide(context.Background(), in)
+		if d.Kind != "stop" || d.Reason != "test" || d.Fallback {
+			t.Fatalf("Decide() = %+v, want stop/test without fallback", d)
+		}
+		if len(client.runs) != 1 {
+			t.Fatalf("Run count = %d, want 1", len(client.runs))
+		}
+		opts := client.runs[0]
+		if opts.Cwd != "/run" {
+			t.Errorf("Cwd = %q, want /run", opts.Cwd)
+		}
+		if opts.Label != "coord" {
+			t.Errorf("Label = %q, want coord", opts.Label)
+		}
+		if !strings.HasPrefix(opts.Name, "f-coord-0-") {
+			t.Errorf("Name = %q, want prefix f-coord-0-", opts.Name)
+		}
+		wantArgv := []string{
+			"env", "PATH=/custom/bin",
+			"claude", "--setting-sources", "user", "--permission-mode", "bypassPermissions",
+			"--model", "sonnet-test", "--effort", "low",
+		}
+		if !slices.Equal(opts.Argv, wantArgv) {
+			t.Errorf("Argv = %q, want %q", opts.Argv, wantArgv)
+		}
+		if len(client.sends) != 1 || client.sends[0] != "Read "+client.briefPath+" and follow it." {
+			t.Errorf("Send calls = %q, want Read <briefPath> and follow it.", client.sends)
+		}
+		wantOutInstr := "Exception to the read-only rule: write your complete answer directly to " + client.outPath + " (do not edit any repository file or run any shell command)."
+		for _, want := range []string{roleText, "Write the parser", "tests failed: boom", "Earlier hint text.", "Do T1.", wantOutInstr} {
+			if !strings.Contains(client.briefText, want) {
+				t.Errorf("brief.md lacks %q", want)
+			}
+		}
+		if !slices.Contains(fake.Calls, "Kill "+opts.Name) {
+			t.Errorf("Calls = %q, missing Kill %s", fake.Calls, opts.Name)
+		}
+	})
+
+	t.Run("CoordArgs override vs fallback to Args", func(t *testing.T) {
+		override := []string{"--safe-coord", "--read-only"}
+		emptyOverride := []string{}
+		cases := []struct {
+			name     string
+			path     string
+			profile  rules.AgentProfile
+			model    string
+			effort   string
+			wantArgv []string
+		}{
+			{
+				name: "falls back to Args when CoordArgs is nil",
+				path: "/custom/bin",
+				profile: rules.AgentProfile{
+					Command:    "agy",
+					Args:       []string{"--dangerously-skip-permissions"},
+					ModelFlag:  "--model",
+					EffortFlag: "--effort",
+				},
+				model:    "m1",
+				effort:   "high",
+				wantArgv: []string{"env", "PATH=/custom/bin", "agy", "--dangerously-skip-permissions", "--model", "m1", "--effort", "high"},
+			},
+			{
+				name: "uses CoordArgs when set",
+				path: "/custom/bin",
+				profile: rules.AgentProfile{
+					Command:    "agy",
+					Args:       []string{"--dangerously-skip-permissions"},
+					CoordArgs:  &override,
+					ModelFlag:  "--model",
+					EffortFlag: "--effort",
+				},
+				model:    "m1",
+				effort:   "high",
+				wantArgv: []string{"env", "PATH=/custom/bin", "agy", "--safe-coord", "--read-only", "--model", "m1", "--effort", "high"},
+			},
+			{
+				name: "empty CoordArgs overrides Args and empty Path omits env",
+				path: "",
+				profile: rules.AgentProfile{
+					Command:   "custom-cli",
+					Args:      []string{"--full-auto"},
+					CoordArgs: &emptyOverride,
+				},
+				wantArgv: []string{"custom-cli"},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+				fake := &hc.Fake{}
+				client := &recordingHC{
+					Fake:     fake,
+					writeOut: "DECISION: stop\nREASON: ok",
+				}
+				c := Coordinator{
+					HC:        client,
+					Profile:   tc.profile,
+					Model:     tc.model,
+					Effort:    tc.effort,
+					Path:      tc.path,
+					Sleep:     clock.Sleep,
+					Now:       clock.Now,
+					TrustWait: 5 * time.Second,
+				}
+				d := c.Decide(context.Background(), FailureInput{RunDir: "/run", Error: "err"})
+				if d.Kind != "stop" || d.Fallback {
+					t.Fatalf("Decide() = %+v, want stop without fallback", d)
+				}
+				if got := client.runs[0].Argv; !slices.Equal(got, tc.wantArgv) {
+					t.Errorf("Argv = %q, want %q", got, tc.wantArgv)
+				}
+				if !slices.Contains(fake.Calls, "Kill "+client.runs[0].Name) {
+					t.Errorf("missing Kill call in %q", fake.Calls)
+				}
+			})
+		}
+	})
+
+	t.Run("answers trust prompt before sending brief", func(t *testing.T) {
+		clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+		fake := &hc.Fake{}
+		client := &recordingHC{
+			Fake:     fake,
+			screens:  []string{"Do you trust the files in this folder?\n ❯ No, exit\n   Yes, I trust this folder\n", "❯ \n"},
+			writeOut: "DECISION: stop\nREASON: trusted",
+		}
+		c := Coordinator{
+			HC:        client,
+			Sleep:     clock.Sleep,
+			Now:       clock.Now,
+			TrustWait: 5 * time.Second,
+		}
+		d := c.Decide(context.Background(), in)
+		if d.Kind != "stop" || d.Reason != "trusted" {
+			t.Fatalf("Decide() = %+v, want stop/trusted", d)
+		}
+		term := client.runs[0].Name
+		wantKeys := "Keys " + term + " down enter"
+		if !slices.Contains(fake.Calls, wantKeys) {
+			t.Errorf("Calls = %q, missing %q", fake.Calls, wantKeys)
+		}
+	})
+
+	t.Run("answers trust prompt with enter when yes precedes no", func(t *testing.T) {
+		clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+		fake := &hc.Fake{}
+		client := &recordingHC{
+			Fake:     fake,
+			screens:  []string{"Yes, I trust this folder\nNo, exit\n", "❯ \n"},
+			writeOut: "DECISION: stop\nREASON: trusted",
+		}
+		c := Coordinator{
+			HC:        client,
+			Sleep:     clock.Sleep,
+			Now:       clock.Now,
+			TrustWait: 5 * time.Second,
+		}
+		d := c.Decide(context.Background(), in)
+		if d.Kind != "stop" || d.Reason != "trusted" {
+			t.Fatalf("Decide() = %+v, want stop/trusted", d)
+		}
+		term := client.runs[0].Name
+		wantKeys := "Keys " + term + " enter"
+		if !slices.Contains(fake.Calls, wantKeys) {
+			t.Errorf("Calls = %q, missing %q", fake.Calls, wantKeys)
+		}
+		badKeys := "Keys " + term + " down enter"
+		if slices.Contains(fake.Calls, badKeys) {
+			t.Errorf("Calls = %q, unexpected %q", fake.Calls, badKeys)
+		}
+	})
+
+	t.Run("stuck dialog returns error without sending brief", func(t *testing.T) {
+		clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+		fake := &hc.Fake{}
+		client := &recordingHC{
+			Fake:     fake,
+			screens:  []string{"Do you trust the files in this folder?\n"},
+			writeOut: "DECISION: stop\nREASON: should not run",
+		}
+		c := Coordinator{
+			HC:        client,
+			Sleep:     clock.Sleep,
+			Now:       clock.Now,
+			TrustWait: 5 * time.Second,
+		}
+		_, err := c.callHC(context.Background(), "/run", "prompt")
+		if err == nil || !strings.Contains(err.Error(), "coordinator start dialog not answered") {
+			t.Fatalf("callHC() err = %v, want coordinator start dialog not answered", err)
+		}
+		if len(client.sends) != 0 {
+			t.Errorf("stuck dialog sent brief: %v", client.sends)
+		}
+		if !slices.Contains(fake.Calls, "Kill "+client.runs[0].Name) {
+			t.Errorf("Calls = %q, missing Kill", fake.Calls)
+		}
+	})
+
+	t.Run("angle bracket prompt is recognized as ready", func(t *testing.T) {
+		clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+		fake := &hc.Fake{}
+		client := &recordingHC{
+			Fake:     fake,
+			screens:  []string{"Trust this directory?\n", "> \n"},
+			writeOut: "DECISION: stop\nREASON: ready",
+		}
+		c := Coordinator{
+			HC:        client,
+			Sleep:     clock.Sleep,
+			Now:       clock.Now,
+			TrustWait: 5 * time.Second,
+		}
+		d := c.Decide(context.Background(), in)
+		if d.Kind != "stop" || d.Reason != "ready" || d.Fallback {
+			t.Fatalf("Decide() = %+v, want stop/ready without fallback", d)
+		}
+		term := client.runs[0].Name
+		if wantKeys := "Keys " + term + " enter"; !slices.Contains(fake.Calls, wantKeys) {
+			t.Errorf("Calls = %q, missing %q", fake.Calls, wantKeys)
+		}
+		if len(client.sends) != 1 {
+			t.Errorf("Send count = %d, want 1", len(client.sends))
+		}
+	})
+
+	t.Run("terminal exit without output falls back", func(t *testing.T) {
+		clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+		fake := &hc.Fake{}
+		client := &recordingHC{
+			Fake: fake,
+		}
+		// Override Infos so IsLive returns false once polling starts.
+		c := Coordinator{
+			HC: &exitAfterSendHC{recordingHC: client},
+			Sleep: func(d time.Duration) {
+				clock.Sleep(d)
+			},
+			Now:       clock.Now,
+			TrustWait: time.Second,
+		}
+		d := c.Decide(context.Background(), in)
+		if !d.Fallback || d.Kind != "retry" {
+			t.Fatalf("Decide() = %+v, want fallback retry", d)
+		}
+		if !slices.Contains(fake.Calls, "Kill "+client.runs[0].Name) {
+			t.Errorf("Calls = %q, missing Kill", fake.Calls)
+		}
+	})
+
+	t.Run("Exec path prepends role file and passes CoordArgsFor", func(t *testing.T) {
+		f := &fakeExec{out: "DECISION: stop\nREASON: test"}
+		coordArgs := []string{"--coord-only"}
+		c := Coordinator{
+			Exec:     f.run,
+			Model:    "sonnet-test",
+			Effort:   "low",
+			RoleFile: role,
+			Profile: rules.AgentProfile{
+				Command:    "claude",
+				Args:       []string{"--ignored"},
+				CoordArgs:  &coordArgs,
+				ModelFlag:  "--model",
+				EffortFlag: "--effort",
+			},
+		}
+		d := c.Decide(context.Background(), in)
+		if d.Kind != "stop" || d.Reason != "test" {
+			t.Fatalf("Decide() = %+v, want stop/test", d)
+		}
+		wantArgs := []string{"--coord-only", "--model", "sonnet-test", "--effort", "low"}
+		if !slices.Equal(f.args, wantArgs) {
+			t.Errorf("args = %q, want %q", f.args, wantArgs)
+		}
+		if f.cwd != "/run" {
+			t.Errorf("cwd = %q, want /run", f.cwd)
+		}
+		for _, want := range []string{roleText, "Write the parser", "tests failed: boom", "Earlier hint text.", "Do T1."} {
+			if !strings.Contains(f.stdin, want) {
+				t.Errorf("prompt on stdin lacks %q", want)
+			}
+		}
+	})
+}
+
+type exitAfterSendHC struct {
+	*recordingHC
+}
+
+func (e *exitAfterSendHC) Send(terminal, text string) error {
+	err := e.recordingHC.Send(terminal, text)
+	code := 1
+	e.Fake.Infos[terminal] = hc.Info{State: "exited", ExitCode: &code}
+	return err
 }
 
 func TestDecideReadsAnswer(t *testing.T) {
@@ -233,16 +558,6 @@ func TestAskReturnsAnswer(t *testing.T) {
 	bad := &fakeExec{err: errors.New("boom")}
 	if _, err := (Coordinator{Exec: bad.run, Timeout: time.Second}).Ask(context.Background(), AskInput{}); err == nil {
 		t.Errorf("Ask() with exec error: want error, got nil")
-	}
-}
-
-func TestEnvWithPath(t *testing.T) {
-	got := envWithPath([]string{"HOME=/h", "PATH=/old"}, "/new")
-	if !slices.Contains(got, "PATH=/new") || slices.Contains(got, "PATH=/old") {
-		t.Errorf("envWithPath() = %q, want PATH=/new only", got)
-	}
-	if kept := envWithPath([]string{"PATH=/old"}, ""); !slices.Equal(kept, []string{"PATH=/old"}) {
-		t.Errorf("envWithPath with empty path = %q, want the env unchanged", kept)
 	}
 }
 

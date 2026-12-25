@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,28 +26,26 @@ var sessionIDRe = regexp.MustCompile(`^[0-9a-f-]{36}$`)
 // oldFollowupNote is the paragraph of the chat prompt that tells the user how to continue an old run.
 const oldFollowupNote = "This run is from the earlier forge. It cannot continue. To have forge do more work on it, send a follow-up: `forge followup %s \"<text>\"`. That creates a new run, which starts at EXPLORE in auto mode with this run's spec as input."
 
-// chatFile is chat.json: the chat terminal of the run and the claude session that it runs.
+// chatFile is chat.json: the chat terminal of the run, the selected agent, and any saved parameters.
 // A new run keeps it in its run folder. An old run keeps it in the state folder, because its folder is read-only.
 type chatFile struct {
 	Terminal string `json:"terminal"`
+	Agent    string `json:"agent,omitempty"`
 	Session  string `json:"session"`
-	// Params are the claude parameters that the user gave for the chat, for example --model fable. The next
+	// Params are the agent parameters that the user gave for the chat, for example --model fable. The next
 	// start of the chat uses them again, until the user gives other ones. The row chat of the models file is
 	// not kept here: it is read at each start.
 	Params []string `json:"params,omitempty"`
 }
 
 // chatUse is the usage line of forge chat.
-const chatUse = "forge chat [--run <dir>] [--open] [--message <text>] [--model <name>] [--effort <level>] [-- <claude parameters>]"
+const chatUse = "forge chat [--run <dir>] [--open] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]"
 
-// chatOwnFlags are the claude flags that forge sets for the chat itself, and the flags that would end the chat at
-// once or start another conversation. The user cannot pass them as parameters.
-var chatOwnFlags = []string{
-	"--resume", "-r", "--continue", "-c", "--session-id", "--settings", "--append-system-prompt-file",
-	"--setting-sources", "--mcp-config", "--add-dir", "--print", "-p",
-}
+// chatOwnFlags are the flags that would end the chat at once instead of starting an interactive session.
+// The user cannot pass them as parameters.
+var chatOwnFlags = []string{"--print", "-p"}
 
-// chatParams reads the claude parameters of a forge chat command: --model and --effort first, then the words after
+// chatParams reads the agent parameters of a forge chat command: --model and --effort first, then the words after
 // "--". given is false when the command names none of them, so the chat keeps the parameters that it had. A "--"
 // with no word after it gives the empty list on purpose: the chat then forgets the parameters that it kept.
 func chatParams(model, effort string, extra []string, hasExtra bool) (params []string, given bool, err error) {
@@ -65,19 +62,19 @@ func chatParams(model, effort string, extra []string, hasExtra bool) (params []s
 		params = append(params, "--effort", effort)
 	}
 	if len(extra) > 0 && !strings.HasPrefix(extra[0], "-") {
-		return nil, false, refusef("the claude parameters must start with a flag, and %q is none: claude would read it as the first message", extra[0])
+		return nil, false, refusef("the agent parameters must start with a flag, and %q is none: the agent would read it as the first message", extra[0])
 	}
 	for _, word := range extra {
 		name, _, _ := strings.Cut(word, "=")
 		if slices.Contains(chatOwnFlags, name) {
-			return nil, false, refusef("the claude parameter %s is not allowed: forge sets it for the chat, or it would not start the chat of the run", name)
+			return nil, false, refusef("the parameter %s is not allowed: forge sets it for the chat, or it would not start the chat of the run", name)
 		}
 	}
 	params = append(params, extra...)
 	return params, model != "" || effort != "" || hasExtra, nil
 }
 
-// startParams returns the claude parameters of a chat start: the ones that chat.json keeps, else the row chat of
+// startParams returns the agent parameters of a chat start: the ones that chat.json keeps, else the row chat of
 // the models file.
 func (e Env) startParams(chat chatFile) []string {
 	if len(chat.Params) > 0 {
@@ -103,22 +100,32 @@ func (e Env) roleChatParams() []string {
 	return params
 }
 
-// cmdChat starts the user's own Claude in a herdr-app terminal, in the run's worktree. A chat terminal
-// that is still live is reused. The chat is not a forge agent: it gets no forge mode, no node, no bypass
-// mode, and no deny list. It runs with the user's own settings.
+// cmdChat starts the configured chat agent in a herdr-app terminal, in the run's worktree. A chat terminal
+// that is still live is reused. The chat is not a forge worker: it gets no forge mode, no node, no bypass
+// mode, and no deny list.
 func cmdChat(e Env, args []string, out io.Writer) error {
-	// The words after "--" are parameters for claude, so the flags of forge are read only before it.
+	// The words after "--" are parameters for the agent, so the flags of forge are read only before it.
 	var extra []string
 	cut := slices.Index(args, "--")
 	if cut >= 0 {
 		args, extra = args[:cut], args[cut+1:]
 	}
-	f, err := parseArgs(args, []string{"run", "message", "model", "effort"}, []string{"open"})
+	f, err := parseArgs(args, []string{"run", "message", "agent", "model", "effort"}, []string{"open"})
 	if err != nil {
 		return err
 	}
 	if len(f.pos) > 0 {
 		return usagef("%s", chatUse)
+	}
+	agentName := f.get("agent")
+	if agentName != "" {
+		agents, err := rules.ReadAgents(e.Home)
+		if err != nil {
+			return refusef("%v", err)
+		}
+		if _, ok := agents.Agents[agentName]; !ok {
+			return refusef("%q is not an agent (the agents are %s)", agentName, strings.Join(agents.AgentNames(), ", "))
+		}
 	}
 	params, paramsGiven, err := chatParams(f.get("model"), f.get("effort"), extra, cut >= 0)
 	if err != nil {
@@ -154,6 +161,9 @@ func cmdChat(e Env, args []string, out io.Writer) error {
 	terminal, reused := chat.Terminal, true
 	if terminal == "" || !hc.IsLive(e.Hc, terminal) {
 		reused = false
+		if agentName != "" {
+			chat.Agent = agentName
+		}
 		// The parameters of the command win, and chat.json keeps them for the next start. Else the chat uses the
 		// ones that it keeps. A chat that keeps none takes the row chat of the models file, as the file is now.
 		if paramsGiven {
@@ -162,11 +172,27 @@ func cmdChat(e Env, args []string, out io.Writer) error {
 		if terminal, err = e.startChat(run, place, cwd, chat, e.startParams(chat), message, hasMessage); err != nil {
 			return err
 		}
-	} else if paramsGiven && !slices.Equal(params, chat.Params) {
-		return refusef("the chat %s of this run is live, and claude takes these parameters only at its start: close the chat first, or change the model in the chat with /model", terminal)
-	} else if hasMessage {
-		if err := e.Hc.Send(terminal, message); err != nil {
-			return refusef("could not send the message to the chat %s: %v", terminal, err)
+	} else {
+		if agentName != "" {
+			effectiveLiveAgent := chat.Agent
+			if effectiveLiveAgent == "" {
+				if resolved, _, err := rules.AgentFor(e.Home, rules.ChatRole); err == nil {
+					effectiveLiveAgent = resolved
+				} else {
+					effectiveLiveAgent, _ = rules.DefaultAgents().For(rules.ChatRole)
+				}
+			}
+			if agentName != effectiveLiveAgent {
+				return refusef("the chat %s of this run is live on %s, and the agent can change only at its start: close the chat first", terminal, effectiveLiveAgent)
+			}
+		}
+		if paramsGiven && !slices.Equal(params, chat.Params) {
+			return refusef("the chat %s of this run is live, and the agent takes these parameters only at its start: close the chat first, or change the model in the chat with /model", terminal)
+		}
+		if hasMessage {
+			if err := e.Hc.Send(terminal, message); err != nil {
+				return refusef("could not send the message to the chat %s: %v", terminal, err)
+			}
 		}
 	}
 	if f.flag("open") {
@@ -228,10 +254,53 @@ func oldChatFile(dir, key string) (string, error) {
 	return filepath.Join(folder, "chat.json"), nil
 }
 
-// startChat writes the prompt and the settings of the chat into place, starts claude in a new terminal
-// in cwd with the prompt, the claude parameters, and the message, and records the terminal and the session in
-// place/chat.json. params are the parameters of this start. chat.Params are the ones that the user gave, which
-// chat.json keeps.
+// chatAgentProfile resolves the agent profile for chat: chat.Agent when set, else the chat role
+// from agents.json, falling back to the built-in default agent on any read error.
+func (e Env) chatAgentProfile(name string) rules.AgentProfile {
+	if name != "" {
+		agents, err := rules.ReadAgents(e.Home)
+		if err != nil {
+			agents = rules.DefaultAgents()
+		}
+		if p, ok := agents.Agents[name]; ok {
+			return p
+		}
+		_, p := agents.For(rules.ChatRole)
+		return p
+	}
+	_, p, err := rules.AgentFor(e.Home, rules.ChatRole)
+	if err != nil {
+		_, p = rules.DefaultAgents().For(rules.ChatRole)
+	}
+	return p
+}
+
+// splitModelEffort pulls --model and --effort values out of params and returns them alongside
+// any remaining extra flags.
+func splitModelEffort(params []string) (model, effort string, extra []string) {
+	for i := 0; i < len(params); i++ {
+		switch {
+		case params[i] == "--model" && i+1 < len(params):
+			model = params[i+1]
+			i++
+		case strings.HasPrefix(params[i], "--model="):
+			model = strings.TrimPrefix(params[i], "--model=")
+		case params[i] == "--effort" && i+1 < len(params):
+			effort = params[i+1]
+			i++
+		case strings.HasPrefix(params[i], "--effort="):
+			effort = strings.TrimPrefix(params[i], "--effort=")
+		default:
+			extra = append(extra, params[i])
+		}
+	}
+	return model, effort, extra
+}
+
+// startChat writes the prompt of the chat into place, starts the configured agent in a new terminal
+// in cwd, records the terminal in place/chat.json, waits for trust dialogs, and sends the prompt path
+// (plus message when hasMessage). params are the parameters of this start. chat.Params are the ones that
+// the user gave, which chat.json keeps.
 func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, params []string, message string, hasMessage bool) (string, error) {
 	prompt, err := e.chatPrompt(run)
 	if err != nil {
@@ -241,47 +310,19 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, params [
 	if err := os.WriteFile(promptPath, []byte(prompt), 0o644); err != nil {
 		return "", fmt.Errorf("write %s: %w", promptPath, err)
 	}
-	session := chat.Session
-	if !sessionIDRe.MatchString(session) {
-		if session, err = newSessionID(); err != nil {
-			return "", err
-		}
-	}
-	resume := sessionSaved(session, e.claudeProjects())
-	if err := writeChatFile(place, chatFile{Session: session, Params: chat.Params}); err != nil {
+	if err := writeChatFile(place, chatFile{Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
 		return "", err
 	}
-	settingsPath := filepath.Join(place, "chat-settings.json")
-	settings, err := json.MarshalIndent(map[string]any{
-		"env":   map[string]string{"FORGE_RUN": run.Dir, "PATH": rules.AgentPath(e.loginPath)},
-		"hooks": e.chatSessionHook(place),
-	}, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("encode chat settings: %w", err)
+	profile := e.chatAgentProfile(chat.Agent)
+	model, effort, extraParams := splitModelEffort(params)
+	argv := []string{
+		"env",
+		"FORGE_RUN=" + run.Dir,
+		"PATH=" + rules.AgentPath(e.loginPath),
+		profile.Command,
 	}
-	if err := os.WriteFile(settingsPath, append(settings, '\n'), 0o644); err != nil {
-		return "", fmt.Errorf("write %s: %w", settingsPath, err)
-	}
-	dirs := chatDirs(run, cwd)
-	// The same flags as the user's `claude` alias: no repo CLAUDE.md, and the user's own MCP servers.
-	argv := []string{"claude", "--setting-sources", "user"}
-	if registry := agent.DefaultRegistry(); exists(registry) {
-		argv = append(argv, "--mcp-config", registry)
-	}
-	if resume {
-		argv = append(argv, "--resume", session)
-	} else {
-		argv = append(argv, "--session-id", session)
-	}
-	if len(dirs) > 0 {
-		argv = append(argv, "--add-dir")
-		argv = append(argv, dirs...)
-	}
-	argv = append(argv, "--settings", settingsPath, "--append-system-prompt-file", promptPath)
-	argv = append(argv, params...)
-	if hasMessage {
-		argv = append(argv, message)
-	}
+	argv = append(argv, profile.ChatArgsFor(model, effort)...)
+	argv = append(argv, extraParams...)
 	terminal, _, err := e.Hc.Run(hc.RunOptions{
 		Name:     hc.TerminalName(run.ID, 0, "chat", 1),
 		Cwd:      cwd,
@@ -292,13 +333,21 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, params [
 	if err != nil {
 		return "", refusef("start the chat: %v", err)
 	}
-	if err := writeChatFile(place, chatFile{Terminal: terminal, Session: session, Params: chat.Params}); err != nil {
+	if err := writeChatFile(place, chatFile{Terminal: terminal, Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
 		return "", err
 	}
-	// The folders that claude adds can each ask a dialog first. The address is already in chat.json, so
-	// herdr-app shows the terminal while the trust dialogs are answered. A dialog that forge does not answer
-	// stays on the terminal, where the user sees it.
-	agent.New(e.Hc).AcceptTrust(terminal, dirs)
+	initialPrompt := "Read " + promptPath + " and follow it."
+	if hasMessage {
+		initialPrompt += "\n\n" + message
+	}
+	starter := agent.New(e.Hc)
+	_, stuck, _, err := agent.WaitAndSend(e.Hc, terminal, initialPrompt, starter.TrustWait, starter.Sleep, starter.Now)
+	if err != nil {
+		return "", refusef("send the chat prompt: %v", err)
+	}
+	if stuck {
+		return "", refusef("the chat %s stopped at a start dialog; open it to answer", terminal)
+	}
 	return terminal, nil
 }
 
@@ -445,53 +494,6 @@ func pathNote(p string) string {
 		return p
 	}
 	return p + " (not written yet)"
-}
-
-// chatDirs returns the run folder and the repo worktrees, without the working folder of the chat, and only
-// the ones that exist. claude gets them with --add-dir.
-func chatDirs(run store.Run, cwd string) []string {
-	var dirs []string
-	add := func(d string) {
-		if d == "" || d == cwd || slices.Contains(dirs, d) || !exists(d) {
-			return
-		}
-		dirs = append(dirs, d)
-	}
-	add(run.Dir)
-	for _, r := range run.Repos {
-		add(r.Worktree)
-	}
-	return dirs
-}
-
-// claudeProjects returns the folder where claude keeps its saved conversations.
-func (e Env) claudeProjects() string {
-	dir := e.env("CLAUDE_CONFIG_DIR")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = "."
-		}
-		dir = filepath.Join(home, ".claude")
-	}
-	return filepath.Join(dir, "projects")
-}
-
-// sessionSaved reports whether claude saved a conversation with this id in any project folder under root.
-func sessionSaved(id, root string) bool {
-	matches, _ := filepath.Glob(filepath.Join(root, "*", id+".jsonl"))
-	return len(matches) > 0
-}
-
-// newSessionID returns a random UUID version 4, which claude accepts as a session id.
-func newSessionID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("make a session id: %w", err)
-	}
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
 // readChatFile reads chat.json in folder dir. A missing file gives the zero value.

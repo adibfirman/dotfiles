@@ -1,22 +1,42 @@
-// Package coord asks the coordinator, a headless claude call, for a decision.
+// Package coord asks the coordinator, an agent terminal run through hc, for a decision.
 // It covers a failed node, a stop that a result causes, and a status question.
 package coord
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
+
+	"forge/internal/hc"
+	"forge/internal/rules"
 )
 
-// Exec runs the claude binary with args and stdin, in cwd, and returns its stdout.
+// Exec runs an agent command with args and stdin, in cwd, and returns its stdout.
 type Exec func(ctx context.Context, cwd string, stdin string, args ...string) (stdout string, err error)
 
 // defaultTimeout bounds one coordinator call when Coordinator.Timeout is zero.
 const defaultTimeout = 5 * time.Minute
+
+// defaultTrustWait bounds how long start trust dialogs may take before sending the brief.
+const defaultTrustWait = 20 * time.Second
+
+// trustStepWait bounds how long the screen may stay unchanged after answering a dialog.
+const trustStepWait = 3 * time.Second
+
+// trustPoll is the pause between two screen reads while waiting for the agent prompt.
+const trustPoll = 500 * time.Millisecond
+
+// changePoll is the pause between two screen reads while waiting for a dialog to clear.
+const changePoll = 200 * time.Millisecond
+
+// defaultPoll is the pause between two checks for the coordinator output file.
+const defaultPoll = 500 * time.Millisecond
 
 // repeatLimit is how many times in a row the same error must come before the
 // prompt asks for a change of approach.
@@ -25,22 +45,20 @@ const repeatLimit = 3
 // repeatNote is added to the failure prompt when the same error came repeatLimit times in a row.
 const repeatNote = "The same error came 3 times in a row. Answer change, or give a hint that names a different approach."
 
-// emptyMCP is an MCP config with no servers, so the coordinator loads none.
-const emptyMCP = `{"mcpServers":{}}`
-
-// disallowed lists the tools the coordinator must never use.
-var disallowed = []string{"Edit", "Write", "Bash", "Agent", "Task", "AskUserQuestion", "NotebookEdit"}
-
-// Coordinator asks the coordinator model. Path is the PATH of the claude call
-// and applies to the real Exec only.
+// Coordinator asks the coordinator model. Path is the PATH of the coordinator call.
 type Coordinator struct {
-	Exec  Exec
-	Model string
-	// Effort is the effort level of the models file. Empty sends no --effort.
-	Effort   string
-	RoleFile string
-	Path     string
-	Timeout  time.Duration
+	Exec    Exec
+	HC      hc.Client
+	Profile rules.AgentProfile
+	Model   string
+	// Effort is the effort level of the models file. Empty sends no effort flag.
+	Effort    string
+	RoleFile  string
+	Path      string
+	Timeout   time.Duration
+	Sleep     func(time.Duration)
+	Now       func() time.Time
+	TrustWait time.Duration
 }
 
 // Decision is the coordinator's answer for a failed node.
@@ -136,10 +154,10 @@ func (c Coordinator) AskStop(ctx context.Context, in StopInput) StopDecision {
 	return parseStopDecision(out)
 }
 
-// call runs one coordinator call and returns its stdout. The stdout comes back
-// even when the call fails, so the caller can keep it.
+// call runs one coordinator call and returns its answer. When Exec is set, it runs Exec;
+// otherwise it runs the configured agent profile through hc.
 func (c Coordinator) call(ctx context.Context, cwd, prompt string) (string, error) {
-	args, err := c.args()
+	fullPrompt, err := buildPrompt(c.RoleFile, prompt)
 	if err != nil {
 		return "", err
 	}
@@ -149,74 +167,211 @@ func (c Coordinator) call(ctx context.Context, cwd, prompt string) (string, erro
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	run := c.Exec
-	if run == nil {
-		run = claudeExec(c.Path)
+	if c.Exec != nil {
+		return c.Exec(cctx, cwd, fullPrompt, c.Profile.CoordArgsFor(c.Model, c.Effort)...)
 	}
-	return run(cctx, cwd, prompt, args...)
+	return c.callHC(cctx, cwd, fullPrompt)
 }
 
-// args builds the claude flags. The coordinator reads only, loads no MCP server, and starts in safe mode.
-func (c Coordinator) args() ([]string, error) {
-	args := []string{
-		"-p",
-		"--safe-mode",
-		"--output-format", "text",
-		"--allowedTools", "Read", "Grep", "Glob",
-		"--disallowedTools",
+// buildPrompt prepends the role file text to prompt when roleFile is set.
+func buildPrompt(roleFile, prompt string) (string, error) {
+	if roleFile == "" {
+		return prompt, nil
 	}
-	args = append(args, disallowed...)
-	args = append(args, "--strict-mcp-config", "--mcp-config", emptyMCP)
-	if c.Model != "" {
-		args = append(args, "--model", c.Model)
+	role, err := os.ReadFile(roleFile)
+	if err != nil {
+		return "", fmt.Errorf("read role file: %w", err)
 	}
-	if c.Effort != "" {
-		args = append(args, "--effort", c.Effort)
+	roleText := strings.TrimSpace(string(role))
+	if roleText == "" {
+		return prompt, nil
 	}
-	if c.RoleFile != "" {
-		role, err := os.ReadFile(c.RoleFile)
-		if err != nil {
-			return nil, fmt.Errorf("read role file: %w", err)
-		}
-		args = append(args, "--append-system-prompt", string(role))
-	}
-	return args, nil
+	return roleText + "\n\n---\n\n" + prompt, nil
 }
 
-// claudeExec returns the real Exec. It runs $FORGE_CLAUDE, or claude, with the
-// prompt on stdin and PATH set to path when path is not empty.
-func claudeExec(path string) Exec {
-	return func(ctx context.Context, cwd, stdin string, args ...string) (string, error) {
-		bin := os.Getenv("FORGE_CLAUDE")
-		if bin == "" {
-			bin = "claude"
+// coordArgv builds the argv for hc.Run: env PATH=<path> (when path is non-empty),
+// the profile command, and its coordinator arguments.
+func coordArgv(path string, profile rules.AgentProfile, model, effort string) []string {
+	coordArgs := profile.CoordArgsFor(model, effort)
+	argv := make([]string, 0, len(coordArgs)+3)
+	if path != "" {
+		argv = append(argv, "env", "PATH="+path)
+	}
+	argv = append(argv, profile.Command)
+	argv = append(argv, coordArgs...)
+	return argv
+}
+
+// callHC runs one coordinator call in an hc terminal using a brief file and an output file.
+func (c Coordinator) callHC(ctx context.Context, cwd, fullPrompt string) (string, error) {
+	hcClient := c.HC
+	if hcClient == nil {
+		hcClient = hc.New(nil)
+	}
+	profile := c.Profile
+	if profile.Command == "" {
+		profile = rules.DefaultAgents().Agents[rules.DefaultAgentName]
+	}
+	dir, err := os.MkdirTemp("", "forge-coord-*")
+	if err != nil {
+		return "", fmt.Errorf("create coordinator temp folder: %w", err)
+	}
+	defer os.RemoveAll(dir)
+
+	briefPath := filepath.Join(dir, "brief.md")
+	outPath := filepath.Join(dir, "out.md")
+	brief := fmt.Sprintf("%s\n\n---\nException to the read-only rule: write your complete answer directly to %s (do not edit any repository file or run any shell command).\n",
+		fullPrompt, outPath)
+	if err := os.WriteFile(briefPath, []byte(brief), 0o644); err != nil {
+		return "", fmt.Errorf("write coordinator brief: %w", err)
+	}
+
+	terminal, _, err := hcClient.Run(hc.RunOptions{
+		Name:  hc.TerminalName("coord", 0, filepath.Base(dir), 1),
+		Cwd:   cwd,
+		Label: "coord",
+		Argv:  coordArgv(c.Path, profile, c.Model, c.Effort),
+	})
+	if err != nil {
+		return "", fmt.Errorf("launch coordinator terminal: %w", err)
+	}
+	defer func() { _ = hcClient.Kill(terminal) }()
+
+	sleep := c.Sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	now := c.Now
+	if now == nil {
+		now = time.Now
+	}
+	trustWait := c.TrustWait
+	if trustWait <= 0 {
+		trustWait = defaultTrustWait
+	}
+	if acceptTrust(ctx, hcClient, terminal, trustWait, now, sleep) {
+		return "", fmt.Errorf("coordinator start dialog not answered")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	if err := hcClient.Send(terminal, "Read "+briefPath+" and follow it."); err != nil {
+		return "", fmt.Errorf("send coordinator brief: %w", err)
+	}
+
+	for {
+		if data, err := os.ReadFile(outPath); err == nil {
+			return string(data), nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("read coordinator output: %w", err)
 		}
-		cmd := exec.CommandContext(ctx, bin, args...)
-		cmd.Dir = cwd
-		cmd.Stdin = strings.NewReader(stdin)
-		cmd.Env = envWithPath(os.Environ(), path)
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			return stdout.String(), fmt.Errorf("run %s: %w: %s", bin, err, strings.TrimSpace(stderr.String()))
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
-		return stdout.String(), nil
+		if !hc.IsLive(hcClient, terminal) {
+			if data, err := os.ReadFile(outPath); err == nil {
+				return string(data), nil
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return "", fmt.Errorf("read coordinator output: %w", err)
+			}
+			return "", fmt.Errorf("coordinator terminal %s exited without writing output", terminal)
+		}
+		sleep(defaultPoll)
 	}
 }
 
-// envWithPath returns env with PATH replaced by path. An empty path keeps env as it is.
-func envWithPath(env []string, path string) []string {
-	if path == "" {
-		return env
+var (
+	readyRe  = regexp.MustCompile(`(?m)^\s*(?:❯|>)\s*$`)
+	dialogRe = regexp.MustCompile(`(?i)no, exit|yes, add it|do you trust the files in this folder|yes, i trust|trust this directory|is this a project you created or one you trust|yes, i accept|yes, proceed|allow external claude\.md|\(y/n\)|\[y/n\]`)
+)
+
+// acceptTrust answers generic start trust dialogs on terminal until the agent prompt appears,
+// the context expires, or trustWait runs out. It reports whether a start dialog remained stuck.
+func acceptTrust(ctx context.Context, client hc.Client, terminal string, trustWait time.Duration, now func() time.Time, sleep func(time.Duration)) bool {
+	until := now().Add(trustWait)
+	screen := ""
+	answer := func(before string, keys ...string) {
+		_ = client.Keys(terminal, keys...)
+		waitChange(ctx, client, terminal, before, now, sleep)
 	}
-	out := make([]string, 0, len(env)+1)
-	for _, kv := range env {
-		if !strings.HasPrefix(kv, "PATH=") {
-			out = append(out, kv)
+	for now().Before(until) {
+		if ctx.Err() != nil {
+			return false
 		}
+		screen = readScreen(client, terminal)
+		low := strings.ToLower(screen)
+		if strings.Contains(low, "yes, i trust") {
+			answer(screen, trustKeys(screen)...)
+			continue
+		}
+		if strings.Contains(screen, "Yes, I accept") {
+			answer(screen, "down", "enter")
+			continue
+		}
+		if strings.Contains(screen, "Yes, proceed") {
+			if strings.Contains(screen, "No, exit") {
+				answer(screen, "down", "enter")
+			} else {
+				answer(screen, "enter")
+			}
+			continue
+		}
+		if strings.Contains(screen, "Allow external CLAUDE.md file imports") {
+			answer(screen, "enter")
+			continue
+		}
+		if strings.Contains(low, "do you trust the files in this folder") ||
+			strings.Contains(low, "trust this directory") ||
+			strings.Contains(low, "is this a project you created or one you trust") {
+			answer(screen, "enter")
+			continue
+		}
+		if strings.Contains(low, "trust") && (strings.Contains(low, "(y/n)") || strings.Contains(low, "[y/n]")) {
+			answer(screen, "y", "enter")
+			continue
+		}
+		if readyRe.MatchString(screen) || strings.Contains(screen, "esc to interrupt") || strings.Contains(screen, "⏺") {
+			return false
+		}
+		if info, err := client.Get(terminal); err == nil && (info.ExitCode != nil || (info.State != "" && info.State != "live") || (info.State == "live" && (info.Status == "idle" || info.Status == "done"))) {
+			return false
+		}
+		sleep(trustPoll)
 	}
-	return append(out, "PATH="+path)
+	return dialogRe.MatchString(screen)
+}
+
+// trustKeys returns the keys to accept a workspace trust dialog. It sends down+enter only when "no, exit"
+// appears before "yes, i trust"; otherwise "yes, i trust" is already selected and enter accepts it.
+func trustKeys(screen string) []string {
+	low := strings.ToLower(screen)
+	noIdx := strings.Index(low, "no, exit")
+	yesIdx := strings.Index(low, "yes, i trust")
+	if noIdx >= 0 && yesIdx > noIdx {
+		return []string{"down", "enter"}
+	}
+	return []string{"enter"}
+}
+
+// waitChange waits up to trustStepWait for the screen to differ from before.
+func waitChange(ctx context.Context, client hc.Client, terminal, before string, now func() time.Time, sleep func(time.Duration)) {
+	until := now().Add(trustStepWait)
+	for now().Before(until) {
+		if ctx.Err() != nil || readScreen(client, terminal) != before {
+			return
+		}
+		sleep(changePoll)
+	}
+}
+
+// readScreen returns the whole screen of terminal, or "" on error.
+func readScreen(client hc.Client, terminal string) string {
+	screen, err := client.Read(terminal, 0)
+	if err != nil {
+		return ""
+	}
+	return screen
 }
 
 // repeatedError reports whether the current error came repeatLimit times in a row,

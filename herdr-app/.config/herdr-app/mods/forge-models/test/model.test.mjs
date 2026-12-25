@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MODEL_CHOICES, rowsOf, groupRows, optionsOf, nextOption, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, PBT_RUNS_MAX, loopRowsOf, stepLoop, tabLabel, changedLoops, loopArgs } from "../model.js";
+import { MODEL_CHOICES, rowsOf, groupRows, effectiveAgent, optionsOf, nextOption, stepRow, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, PBT_RUNS_MAX, loopRowsOf, stepLoop, tabLabel, changedLoops, loopArgs } from "../model.js";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const settings = () => ({
@@ -11,14 +11,21 @@ const settings = () => ({
 
 test("rowsOf: the default row first, then each role with the values of its own", () => {
   assert.deepEqual(rowsOf(settings()), [
-    { role: "default", model: "sonnet", effort: "medium" },
-    { role: "plan", model: "opus", effort: "" },
-    { role: "proof", model: "", effort: "low" },
-    { role: "commit", model: "", effort: "" },
-    { role: "chat", model: "", effort: "" },
+    { role: "default", agent: "", model: "sonnet", effort: "medium" },
+    { role: "plan", agent: "", model: "opus", effort: "" },
+    { role: "proof", agent: "", model: "", effort: "low" },
+    { role: "commit", agent: "", model: "", effort: "" },
+    { role: "chat", agent: "", model: "", effort: "" },
   ]);
-  assert.deepEqual(rowsOf({}), [{ role: "default", model: "", effort: "" }]);
-  assert.deepEqual(rowsOf(null), [{ role: "default", model: "", effort: "" }]);
+  assert.deepEqual(rowsOf({ ...settings(), agentsFile: { default: "claude", roles: { plan: "agy" } } }), [
+    { role: "default", agent: "claude", model: "sonnet", effort: "medium" },
+    { role: "plan", agent: "agy", model: "opus", effort: "" },
+    { role: "proof", agent: "", model: "", effort: "low" },
+    { role: "commit", agent: "", model: "", effort: "" },
+    { role: "chat", agent: "", model: "", effort: "" },
+  ]);
+  assert.deepEqual(rowsOf({}), [{ role: "default", agent: "", model: "", effort: "" }]);
+  assert.deepEqual(rowsOf(null), [{ role: "default", agent: "", model: "", effort: "" }]);
 });
 
 test("groupRows: pins default and groups all forge roles by step, putting unknown roles in OTHER", () => {
@@ -52,8 +59,20 @@ test("groupRows: omits empty groups and handles missing default or null input", 
     groups.map((g) => [g.id, g.rows.map((r) => r.role)]),
     [["plan", ["plan"]], ["other", ["future"]]],
   );
-  assert.deepEqual(groupRows(rowsOf({})), { defaultRow: { role: "default", model: "", effort: "" }, groups: [] });
+  assert.deepEqual(groupRows(rowsOf({})), { defaultRow: { role: "default", agent: "", model: "", effort: "" }, groups: [] });
   assert.deepEqual(groupRows(null), { defaultRow: null, groups: [] });
+});
+
+test("effectiveAgent: returns own agent or default row agent", () => {
+  const rows = [
+    { role: "default", agent: "claude", model: "sonnet", effort: "" },
+    { role: "plan", agent: "agy", model: "gemini-4-neon-medium", effort: "" },
+    { role: "proof", agent: "", model: "", effort: "" },
+  ];
+  assert.equal(effectiveAgent(rows[0], rows), "claude");
+  assert.equal(effectiveAgent(rows[1], rows), "agy");
+  assert.equal(effectiveAgent(rows[2], rows), "claude");
+  assert.equal(effectiveAgent({ role: "proof", agent: "" }, []), "");
 });
 
 test("optionsOf: a role cell can be empty, and the model of the default row cannot", () => {
@@ -62,6 +81,30 @@ test("optionsOf: a role cell can be empty, and the model of the default row cann
   assert.deepEqual(optionsOf(def, "effort", EFFORTS, def.effort), ["", ...EFFORTS]);
   assert.deepEqual(optionsOf(plan, "model", EFFORTS, plan.model), ["", ...MODEL_CHOICES]);
   assert.deepEqual(optionsOf(plan, "effort", EFFORTS, plan.effort), ["", ...EFFORTS]);
+});
+
+test("optionsOf: supports agent options and per-agent model choices", () => {
+  const rows = [
+    { role: "default", agent: "claude", model: "sonnet", effort: "" },
+    { role: "plan", agent: "agy", model: "gemini-4-neon-medium", effort: "" },
+    { role: "proof", agent: "", model: "", effort: "" },
+  ];
+  const ctx = {
+    rows,
+    agents: ["claude", "agy"],
+    agentModels: {
+      claude: ["opus", "sonnet"],
+      agy: ["gemini-4-neon-medium", "gemini-4-flash"],
+    },
+  };
+  assert.deepEqual(optionsOf(rows[0], "agent", EFFORTS, rows[0].agent, ctx), ["claude", "agy"]);
+  assert.deepEqual(optionsOf(rows[1], "agent", EFFORTS, rows[1].agent, ctx), ["", "claude", "agy"]);
+  assert.deepEqual(optionsOf({ role: "plan", agent: "codex" }, "agent", EFFORTS, "codex", ctx), ["", "claude", "agy", "codex"]);
+
+  assert.deepEqual(optionsOf(rows[0], "model", EFFORTS, rows[0].model, ctx), ["opus", "sonnet"]);
+  assert.deepEqual(optionsOf(rows[1], "model", EFFORTS, rows[1].model, ctx), ["", "gemini-4-neon-medium", "gemini-4-flash"]);
+  assert.deepEqual(optionsOf(rows[2], "model", EFFORTS, rows[2].model, ctx), ["", "opus", "sonnet"]);
+  assert.deepEqual(optionsOf(rows[2], "model", EFFORTS, "custom-model", ctx), ["", "opus", "sonnet", "custom-model"]);
 });
 
 test("optionsOf: a full model name of the file stays a choice", () => {
@@ -78,6 +121,62 @@ test("nextOption steps through the options and starts again at the end", () => {
   assert.equal(nextOption([], "x"), "x");
 });
 
+test("stepRow: stepping agent resets model on role rows and adapts model on default row", () => {
+  const ctx = {
+    efforts: EFFORTS,
+    agents: ["claude", "agy"],
+    agentModels: {
+      claude: ["opus", "sonnet"],
+      agy: ["gemini-4-neon-medium", "gemini-4-flash"],
+    },
+  };
+  const def = { role: "default", agent: "claude", model: "sonnet", effort: "medium" };
+  const loadedDef = { ...def };
+  stepRow(def, "agent", loadedDef, { ...ctx, rows: [def] });
+  assert.deepEqual(def, { role: "default", agent: "agy", model: "gemini-4-neon-medium", effort: "medium" });
+
+  // Keeps model on default row when the new agent supports it.
+  const defShared = { role: "default", agent: "claude", model: "shared", effort: "" };
+  stepRow(defShared, "agent", defShared, {
+    agents: ["claude", "agy"],
+    agentModels: { claude: ["shared"], agy: ["gemini", "shared"] },
+  });
+  assert.equal(defShared.agent, "agy");
+  assert.equal(defShared.model, "shared");
+
+  // Role row resets model to "" when switching agent.
+  const plan = { role: "plan", agent: "", model: "opus", effort: "" };
+  const loadedPlan = { ...plan };
+  stepRow(plan, "agent", loadedPlan, { ...ctx, rows: [def, plan] });
+  assert.deepEqual(plan, { role: "plan", agent: "claude", model: "", effort: "" });
+});
+
+test("stepRow: after switching agent from claude to agy, stepping model cycles only through agy models", () => {
+  const ctx = {
+    efforts: EFFORTS,
+    agents: ["claude", "agy"],
+    agentModels: {
+      claude: ["opus", "sonnet"],
+      agy: ["gemini-4-neon-medium", "gemini-4-flash"],
+    },
+  };
+  const def = { role: "default", agent: "claude", model: "sonnet", effort: "" };
+  const row = { role: "plan", agent: "claude", model: "opus", effort: "" };
+  const loadedRow = { ...row };
+  const rowCtx = { ...ctx, rows: [def, row] };
+
+  stepRow(row, "agent", loadedRow, rowCtx);
+  assert.equal(row.agent, "agy");
+  assert.equal(row.model, "");
+
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    seen.push(stepRow(row, "model", loadedRow, rowCtx));
+  }
+  assert.deepEqual(seen, ["gemini-4-neon-medium", "gemini-4-flash", "", "gemini-4-neon-medium"]);
+  assert.equal(seen.includes("opus"), false);
+});
+
 test("cellText: an empty cell says what the row gets", () => {
   const rows = rowsOf(settings());
   const by = (role) => rows.find((r) => r.role === role);
@@ -86,9 +185,19 @@ test("cellText: an empty cell says what the row gets", () => {
   assert.equal(cellText(by("proof"), "model", rows), "default (sonnet)");
   assert.equal(cellText(by("chat"), "model", rows), "your default");
   assert.equal(cellText(by("default"), "effort", rows), "medium");
+  assert.equal(cellText(by("default"), "agent", rows), "claude");
+  assert.equal(cellText(by("plan"), "agent", rows), "default");
+  assert.equal(cellText(by("chat"), "agent", rows), "default");
   const bare = rowsOf({ modelsFile: { default: { model: "sonnet" } }, modelRoles: ["plan"] });
   assert.equal(cellText(bare[0], "effort", bare), "none");
   assert.equal(cellText(bare[1], "effort", bare), "default (none)");
+
+  const withAgent = rowsOf({ ...settings(), agentsFile: { default: "agy", roles: { plan: "claude" } } });
+  const byA = (role) => withAgent.find((r) => r.role === role);
+  assert.equal(cellText(byA("default"), "agent", withAgent), "agy");
+  assert.equal(cellText(byA("plan"), "agent", withAgent), "claude");
+  assert.equal(cellText(byA("proof"), "agent", withAgent), "default (agy)");
+  assert.equal(cellText(byA("chat"), "agent", withAgent), "default (agy)");
 });
 
 test("changedRows gives only the rows that differ from the loaded ones", () => {
@@ -96,10 +205,12 @@ test("changedRows gives only the rows that differ from the loaded ones", () => {
   const edited = loaded.map((r) => ({ ...r }));
   assert.deepEqual(changedRows(loaded, edited), []);
   edited[1].effort = "high";
+  edited[2].agent = "agy";
   edited[4].model = "fable";
   assert.deepEqual(changedRows(loaded, edited), [
-    { role: "plan", model: "opus", effort: "high" },
-    { role: "chat", model: "fable", effort: "" },
+    { role: "plan", agent: "", model: "opus", effort: "high" },
+    { role: "proof", agent: "agy", model: "", effort: "low" },
+    { role: "chat", agent: "", model: "fable", effort: "" },
   ]);
 });
 
@@ -108,12 +219,21 @@ test("setArgs: the word default takes a value away, and the default row keeps it
   assert.deepEqual(setArgs({ role: "plan", model: "", effort: "" }), ["models", "set", "plan", "--model", "default", "--effort", "default"]);
   assert.deepEqual(setArgs({ role: "default", model: "sonnet", effort: "" }), ["models", "set", "default", "--model", "sonnet", "--effort", "default"]);
   assert.deepEqual(setArgs({ role: "default", model: "", effort: "low" }), ["models", "set", "default", "--effort", "low"]);
+
+  assert.deepEqual(setArgs({ role: "plan", agent: "agy", model: "gemini-4-neon-medium", effort: "high" }), ["models", "set", "plan", "--agent", "agy", "--model", "gemini-4-neon-medium", "--effort", "high"]);
+  assert.deepEqual(setArgs({ role: "plan", agent: "", model: "", effort: "" }), ["models", "set", "plan", "--agent", "default", "--model", "default", "--effort", "default"]);
+  assert.deepEqual(setArgs({ role: "default", agent: "agy", model: "gemini-4-neon-medium", effort: "" }), ["models", "set", "default", "--agent", "agy", "--model", "gemini-4-neon-medium", "--effort", "default"]);
+  assert.deepEqual(setArgs({ role: "default", agent: "", model: "sonnet", effort: "" }), ["models", "set", "default", "--model", "sonnet", "--effort", "default"]);
 });
 
-test("modelText: the model and the effort of a role on one line", () => {
+test("modelText: the agent, model, and effort of a role on one line", () => {
   assert.equal(modelText({ model: "opus", effort: "high" }), "opus · effort high");
   assert.equal(modelText({ model: "sonnet" }), "sonnet");
   assert.equal(modelText({ effort: "low" }), "default · effort low");
+  assert.equal(modelText({ agent: "agy", model: "gemini-4-neon-medium", effort: "high" }), "agy · gemini-4-neon-medium · effort high");
+  assert.equal(modelText({ agent: "claude", model: "sonnet" }), "claude · sonnet");
+  assert.equal(modelText({ agent: "agy", effort: "low" }), "agy · default · effort low");
+  assert.equal(modelText({ agent: "agy" }), "agy");
   assert.equal(modelText({}), "not set");
   assert.equal(modelText("sonnet"), "sonnet");
 });

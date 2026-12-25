@@ -34,9 +34,11 @@ func TestWaitStartsChatWhenNoneRuns(t *testing.T) {
 	if len(h.runs) != 1 {
 		t.Fatalf("chat starts = %d, want 1", len(h.runs))
 	}
-	argv := h.runs[0].Argv
-	if last := argv[len(argv)-1]; !strings.Contains(last, run.AsksPath()) {
-		t.Fatalf("the first prompt %q does not name the asks file", last)
+	sent := slices.ContainsFunc(h.Calls, func(c string) bool {
+		return strings.HasPrefix(c, "Send "+chatName(run)+" ") && strings.Contains(c, run.AsksPath())
+	})
+	if !sent {
+		t.Fatalf("no Send to %s naming %s: %v", chatName(run), run.AsksPath(), h.Calls)
 	}
 	if slices.ContainsFunc(h.Calls, func(c string) bool { return strings.HasPrefix(c, "Focus") }) {
 		t.Fatalf("the chat was shown: %v", h.Calls)
