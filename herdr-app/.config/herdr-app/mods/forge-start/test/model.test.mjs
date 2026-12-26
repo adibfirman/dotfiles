@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  beginArgs,
   canSaveDraft,
   deleteDraftFile,
   draftFile,
   draftRows,
   draftToRemove,
+  overrideSetArgs,
   parseRefs,
   parseRequest,
   pasteLine,
@@ -109,6 +111,49 @@ test("startArgs adds one --ref per reference, in order, after the other flags", 
 test("startArgs adds no --ref when there are no references", () => {
   assert.equal(startArgs({ file: "/i/a.md", refs: [] }).includes("--ref"), false);
   assert.deepEqual(startArgs({ file: "/i/a.md" }), ["start", "/i/a.md", "--here", "--explore", "auto"]);
+});
+
+test("beginArgs for a repo with no branch uses --run and --here", () => {
+  assert.deepEqual(
+    beginArgs({ run: "/runs/1", file: "/i/a.md" }),
+    ["begin", "--run", "/runs/1", "/i/a.md", "--here", "--explore", "auto"],
+  );
+});
+
+test("beginArgs for a repo with a branch uses --branch and no --here", () => {
+  assert.deepEqual(
+    beginArgs({ run: "/runs/1", file: "/i/a.md", branch: "  feat/ABC-123  " }),
+    ["begin", "--run", "/runs/1", "/i/a.md", "--branch", "feat/ABC-123", "--explore", "auto"],
+  );
+});
+
+test("beginArgs for a workspace adds --repo flags without --here, plus --explore and --ref flags", () => {
+  assert.deepEqual(
+    beginArgs({
+      run: "/runs/1",
+      file: "/i/a.md",
+      workspace: true,
+      repos: ["api", "web-app"],
+      explore: "me",
+      refs: ["INT-639", "https://x.atlassian.net/wiki/p/1"],
+    }),
+    [
+      "begin",
+      "--run",
+      "/runs/1",
+      "/i/a.md",
+      "--repo",
+      "api",
+      "--repo",
+      "web-app",
+      "--explore",
+      "me",
+      "--ref",
+      "INT-639",
+      "--ref",
+      "https://x.atlassian.net/wiki/p/1",
+    ],
+  );
 });
 
 test("parseRefs trims each line, drops blank lines and repeats, and keeps the order", () => {
@@ -274,5 +319,24 @@ test("modelText: the model and the effort of a role on one line", async () => {
   assert.equal(modelText("sonnet"), "sonnet");
   assert.equal(modelText({ agent: "agy", model: "gemini-4-neon-medium", effort: "high" }), "agy · gemini-4-neon-medium · effort high");
   assert.equal(modelText({ agent: "claude", model: "sonnet" }), "claude · sonnet");
+});
+
+test("overrideSetArgs skips empty entries and formats --agent, --model, --effort", () => {
+  assert.deepEqual(overrideSetArgs("/runs/1", null), []);
+  assert.deepEqual(
+    overrideSetArgs("/runs/1", {
+      explore: null,
+      plan: {},
+      code: { agent: "", model: "", effort: "" },
+      review: { model: "opus", effort: "high" },
+      implement: { agent: "agy", model: "gemini-4-neon-medium", effort: "medium" },
+      commit: { effort: "low" },
+    }),
+    [
+      ["models", "set", "--run", "/runs/1", "review", "--model", "opus", "--effort", "high"],
+      ["models", "set", "--run", "/runs/1", "implement", "--agent", "agy", "--model", "gemini-4-neon-medium", "--effort", "medium"],
+      ["models", "set", "--run", "/runs/1", "commit", "--effort", "low"],
+    ],
+  );
 });
 

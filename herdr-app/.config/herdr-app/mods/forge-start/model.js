@@ -147,6 +147,34 @@ export function startArgs({ file, workspace = false, branch = "", repos = [], ex
   return ["start", file, ...where, ...repoArgs, "--explore", explore, ...spaceArgs, ...refArgs];
 }
 
+/**
+ * The argument list of `forge begin` for an existing 0-round run, using `--run` instead of `--space`.
+ */
+export function beginArgs({ run, file, workspace = false, branch = "", repos = [], explore = "auto", refs = [] }) {
+  const name = branch.trim();
+  const where = name ? ["--branch", name] : workspace ? [] : ["--here"];
+  const repoArgs = repos.flatMap((r) => ["--repo", r]);
+  const refArgs = refs.flatMap((r) => ["--ref", r]);
+  return ["begin", "--run", run, file, ...where, ...repoArgs, "--explore", explore, ...refArgs];
+}
+
+/**
+ * Returns `forge models set --run <runDir>` argument arrays for each role that has at least one non-empty override field.
+ */
+export function overrideSetArgs(runDir, overrides) {
+  const out = [];
+  const entries = Object.entries(overrides ?? {}).sort(([a], [b]) => (a === "default" ? -1 : b === "default" ? 1 : 0));
+  for (const [role, o] of entries) {
+    if (!o || (!o.agent && !o.model && !o.effort)) continue;
+    const args = ["models", "set", "--run", runDir, role];
+    if (o.agent) args.push("--agent", o.agent);
+    if (o.model) args.push("--model", o.model);
+    if (o.effort) args.push("--effort", o.effort);
+    out.push(args);
+  }
+  return out;
+}
+
 /** The reason Start is off, or null when Start can run. A workspace run needs a branch name. */
 export function startBlocked({ workspace = false, branch = "" }) {
   return workspace && !branch.trim() ? "A workspace run needs a branch name. Type one above." : null;

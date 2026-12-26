@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MODEL_CHOICES, rowsOf, groupRows, effectiveAgent, optionsOf, nextOption, stepRow, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, PBT_RUNS_MAX, loopRowsOf, stepLoop, tabLabel, changedLoops, loopArgs } from "../model.js";
+import { MODEL_CHOICES, rowsOf, runRowsOf, hasRunOverride, hasAnyRunOverride, effectiveRunAgent, cellTextRun, optionsOfRun, stepRunRow, setRunArgs, resetRunArgs, groupRows, effectiveAgent, optionsOf, nextOption, stepRow, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, PBT_RUNS_MAX, loopRowsOf, stepLoop, tabLabel, changedLoops, loopArgs } from "../model.js";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const settings = () => ({
@@ -300,4 +300,61 @@ test("changedLoops and loopArgs: only a row with a new number is written, as for
   assert.deepEqual(changedLoops(loaded, edited), [{ key: "audit.rounds", value: 3 }]);
   assert.deepEqual(changedLoops(loaded, loaded), []);
   assert.deepEqual(loopArgs({ key: "audit.rounds", value: 3 }), ["loops", "set", "audit.rounds", "3"]);
+});
+
+test("runRowsOf and hasRunOverride: reads sparse per-run overrides only", () => {
+  const s = {
+    ...settings(),
+    runOverrides: {
+      models: { default: { effort: "high" }, roles: { plan: { model: "haiku" } } },
+      agents: { roles: { plan: "agy" } },
+    },
+  };
+  const rows = runRowsOf(s);
+  assert.deepEqual(rows, [
+    { role: "default", agent: "", model: "", effort: "high" },
+    { role: "plan", agent: "agy", model: "haiku", effort: "" },
+    { role: "proof", agent: "", model: "", effort: "" },
+    { role: "commit", agent: "", model: "", effort: "" },
+    { role: "chat", agent: "", model: "", effort: "" },
+  ]);
+  assert.equal(hasRunOverride(rows[0]), true);
+  assert.equal(hasRunOverride(rows[1]), true);
+  assert.equal(hasRunOverride(rows[2]), false);
+  assert.equal(hasAnyRunOverride(rows), true);
+  assert.equal(hasAnyRunOverride(runRowsOf(settings())), false);
+});
+
+test("cellTextRun, optionsOfRun, stepRunRow, setRunArgs, resetRunArgs", () => {
+  const gSettings = {
+    ...settings(),
+    agentsFile: { default: "claude", roles: {} },
+    agents: ["agy", "claude"],
+    agentModels: { agy: ["gemini-4-neon-high"], claude: ["opus", "sonnet", "haiku"] },
+  };
+  const globalRows = rowsOf(gSettings);
+  const runRows = runRowsOf({
+    ...gSettings,
+    runOverrides: {
+      models: { default: { model: "opus" }, roles: { plan: { effort: "high" } } },
+      agents: { roles: { plan: "agy" } },
+    },
+  });
+  assert.equal(cellTextRun(runRows[0], "model", globalRows, runRows), "opus");
+  assert.equal(cellTextRun(runRows[0], "agent", globalRows, runRows), "claude (global)");
+  assert.equal(cellTextRun(runRows[2], "model", globalRows, runRows), "opus (run default)");
+  assert.equal(cellTextRun(runRows[4], "model", globalRows, runRows), "your default (global)");
+  assert.equal(effectiveRunAgent(runRows[1], runRows, globalRows), "agy");
+  assert.deepEqual(optionsOfRun(runRows[0], "model", EFFORTS, "", { agents: gSettings.agents, agentModels: gSettings.agentModels, rows: runRows, globalRows }), ["", "opus", "sonnet", "haiku"]);
+
+  const row = { role: "plan", agent: "agy", model: "gemini-4-neon-high", effort: "" };
+  stepRunRow(row, "agent", { ...row }, { efforts: EFFORTS, agents: gSettings.agents, agentModels: gSettings.agentModels, rows: [runRows[0], row], globalRows });
+  assert.equal(row.agent, "claude");
+  assert.equal(row.model, "");
+
+  assert.deepEqual(setRunArgs("/runs/r1", { role: "plan", agent: "agy", model: "", effort: "high" }), [
+    "models", "set", "--run", "/runs/r1", "plan", "--agent", "agy", "--model", "global", "--effort", "high",
+  ]);
+  assert.deepEqual(resetRunArgs("/runs/r1"), ["models", "reset", "--run", "/runs/r1"]);
+  assert.deepEqual(resetRunArgs("/runs/r1", "plan"), ["models", "reset", "--run", "/runs/r1", "plan"]);
 });

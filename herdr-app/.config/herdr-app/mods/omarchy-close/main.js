@@ -1,12 +1,13 @@
+// Safe tab/pane close controller: confirms closing the last tab and parks Forge Chat terminals.
 import { View, div } from "gpui-kit";
-import { spaces, panes, focused, run, openOverlay, notify, nextCommand, shared, setShared } from "herdr";
+import { spaces, panes, terminals, focused, run, openOverlay, notify, nextCommand, shared, setShared } from "herdr";
 import { closeSafely } from "./safe-close.js";
 
 export default class OmarchyClose extends View {
   init(_props, cx) {
     cx.spawn(async (cx) => {
       const api = {
-        spaces, panes, focused, notify,
+        spaces, panes, terminals, focused, notify,
         command: (command, args) => run(command, args),
         confirmCloseSpace: (space) => openOverlay({
           mod: "omarchy-dialog",

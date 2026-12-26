@@ -19,13 +19,14 @@
 // change of the run folder, and when the shown round changes. The window does not move: every part stops presses.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Popover, TextView, TextareaState, Textarea } from "gpui-base";
-import { props, theme, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
+import { props, theme, panes, closeOverlay, openOverlay, exec, home, shared, setShared, notify, run, settings, watchFolder, readTextFile } from "herdr";
 import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutMachine, machineSubLine, kindName, subLine, statusWords, cap, fenced, hardBreaks, isMarkdown, opensOutput, outputOverlay, OUTPUT_MAX } from "./graph.js";
 // Copies of ../prs and ../forge-refs: Herdr loads no file outside the mod folder. Edit the source, then copy (test/copies.test.mjs).
 import Prs from "./prs/main.js";
 import { busyLive } from "./prs/model.js";
 import Refs from "./forge-refs/main.js";
-import { tabClick, tabName, rightChange } from "./tabs.js";
+import ChatPreview from "./chat-preview/main.js";
+import { tabClick, tabName, rightChange, previewActive } from "./tabs.js";
 import { chatLabel, chatArgs, keptParams, keptAgent, chatAgentOptions } from "./chat.js";
 import { keptStatus, statusSlot } from "./status.js";
 
@@ -119,13 +120,17 @@ export default class ForgeWindow extends View {
     Object.assign(this, { st: null, error: null, removed: false, loadGen: 0, loadedRound: null, busy: false, roundsOpen: false, views: {}, cur: null,
       size: { width: 640, height: 420 }, zoom: 1, drag: null, dragged: false, lay: null, layFor: null, slotKey: null });
     const p = this.given();
+    if (p.part === "chat-head") return;
     if (p.part === "right") {
       this.tab = tabName(p.tab);
       this.entity = this.make(cx, this.tab, false);
+      this.previewAt = null;
+      this.previewEntity = null;
       this.releaseStaleLock(p.run);
       cx.timer.every(4000, (cx) => { this.releaseStaleLock(p.run); cx.notify(); });
       return;
     }
+    if (p.part === "bar") this.modalPreviewAt = null;
     if (p.run && DATA_PARTS.has(p.part)) this.st = keptStatus(shared("forge.status"), p.run, shownRound(p));
     if (p.part === "output") {
       // The output dialog reads its file on open and every 8 s while it is open.
@@ -307,6 +312,11 @@ export default class ForgeWindow extends View {
   async close(_cx) {
     const p = this.given();
     if (p.part === "output" && p.overlay && shared("forge.peek")?.id === p.overlay) setShared("forge.peek", null);
+    if (this.previewEntity) {
+      try { this.previewEntity.release(); } catch {}
+      this.previewEntity = null;
+      this.previewAt = null;
+    }
   }
 
   // ---------------------------------------------------------------- actions
@@ -333,17 +343,10 @@ export default class ForgeWindow extends View {
     const p = this.given();
     if (!p.run || chatLabel(shared("forge.chat"), p.run, Date.now()).opening) return;
     const at = Date.now();
+    const args = chatArgs(p.run, this.chatForm?.value() ?? "", p.old === true, this.chatAgent);
     setShared("forge.chat", { run: p.run, state: "opening", at });
+    setShared("forge.startRunChat", { run: p.run, args, at });
     cx.notify();
-    cx.spawn(async (cx) => {
-      const r = await exec(forgeBin(), chatArgs(p.run, this.chatForm?.value() ?? "", p.old === true, this.chatAgent), { timeout: 60_000 }).catch((e) => ({ code: 1, stderr: String(e) }));
-      const cur = shared("forge.chat");
-      if (cur?.run === p.run && cur.at === at) {
-        setShared("forge.chat", { run: p.run, state: r.code === 0 ? null : `error: ${(r.stderr || r.stdout || "").trim().slice(0, 200)}`, at });
-      }
-      // The area that started the command can be gone after a reopen.
-      try { cx.notify(); } catch {}
-    });
   }
 
   // ---------------------------------------------------------------- view
@@ -352,7 +355,8 @@ export default class ForgeWindow extends View {
     const t = theme();
     this.zoom = zoomOf(settings());
     const p = this.given();
-    if (p.part === "right") return this.right(t, p);
+    if (p.part === "chat-head") return this.chatHead(t, p);
+    if (p.part === "right") return this.right(t, p, cx);
     if (p.part === "agent") return this.agent(t, p);
     if (p.part === "output") return this.output(t, p);
     if (!p.run || !DATA_PARTS.has(p.part)) return div();
@@ -360,6 +364,67 @@ export default class ForgeWindow extends View {
     if (shownRound(p) !== this.loadedRound) this.load(cx);
     if (p.part === "bar") return this.bar(t, p);
     return this.graph(t, p);
+  }
+
+  // The header strip above the embedded chat or live terminal on the left side of the run window:
+  // shows "Chat" + terminal address on the left, search (in chat mode) + Chat | TUI toggle on the right.
+  chatHead(t, p) {
+    const mode = p.mode === "tui" ? "tui" : "chat";
+    const existingPane = p.terminal ? panes().find((x) => x.terminal === p.terminal) : null;
+    const seg = (id, label, target) => {
+      const active = mode === target;
+      return div().id(id).px(8).h(20).flex().items_center().rounded(4).text_size(11).cursor_pointer()
+        .when(active, (e) => e.bg(t.selected).text_color(t.foreground).font_semibold())
+        .when(!active, (e) => e.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          if (!active) setShared("forge.chatView", target);
+        })
+        .child(label);
+    };
+    const openInTab = (_e, cx) => {
+      cx.stop_propagation();
+      if (!p.terminal) return;
+      const win = shared("forge.window");
+      if (win?.id) {
+        try { closeOverlay(win.id); } catch {}
+        setShared("forge.window", null);
+        setShared("forge.preview", null);
+        setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);
+      }
+      if (existingPane) {
+        run("tab.select", { id: existingPane.tab });
+        return;
+      }
+      const id = p.run ? String(p.run).split("/").pop() : null;
+      setShared("forge.openChatTab", { run: p.run ?? null, id, at: Date.now() });
+      run("terminal.keep", { terminal: p.terminal });
+    };
+    return h_flex().id("fw-chat-head").size_full().px(10).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(div().flex_none().font_semibold().text_color(t.foreground).child("Chat"))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(p.terminal ? String(p.terminal) : ""))
+      .when(Boolean(p.terminal), (e) => e.child(
+        div().id("fw-chat-tab").flex_none().h(22).px(7).flex().items_center().rounded(5)
+          .border_1().border_color(t.border).bg(t.background).text_size(11).text_color(t.muted)
+          .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(existingPane ? "Switch to this chat's tab" : "Open this chat as a tab (also visible on iOS)")
+          .on_click(openInTab)
+          .child(existingPane ? "Go to tab" : "Open in tab")
+      ))
+      .when(mode === "chat", (e) => e.child(
+        div().id("fw-chat-search").flex_none().w(22).h(22).flex().items_center().justify_center().rounded(5)
+          .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Search chat")
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            run("chat.search");
+          })
+          .child(ico("search", 13))
+      ))
+      .child(h_flex().id("fw-chat-toggle").flex_none().p(2).gap(2).items_center().rounded(6).border_1().border_color(t.border).bg(t.background)
+        .child(seg("fw-chat-mode-chat", "Chat", "chat"))
+        .child(seg("fw-chat-mode-tui", "TUI", "tui")));
   }
 
   // The output dialog of a finished box: a header with the title, the path (dim, cut), and a close button; below it the
@@ -452,14 +517,42 @@ export default class ForgeWindow extends View {
   }
 
   // The bar: the run title, the branch, the status in words, the stop reason or the notice (one line each, the full text
-  // in the tooltip), Resume (stopped only), and close.
+  // in the tooltip), Resume (stopped only), settings gear, panel toggle, and close.
   bar(t, p) {
     const st = this.st;
     const title = st?.run?.title || p.title || st?.run?.id || "";
+    const pv = previewActive(shared("forge.preview"), p.run);
+    if (pv && shared("forge.right") === false && pv.at !== this.modalPreviewAt) {
+      this.modalPreviewAt = pv.at;
+      Promise.resolve().then(() => {
+        const cur = previewActive(shared("forge.preview"), p.run);
+        if (!cur || shared("forge.right") !== false || cur.at !== pv.at) return;
+        const old = shared("forge.peek");
+        if (old?.id) {
+          try {
+            closeOverlay(old.id);
+          } catch {
+            // already closed
+          }
+        }
+        const id = openOverlay({
+          kind: "dialog",
+          modal: true,
+          width: 0.72,
+          height: 0.82,
+          mod: "chat-preview",
+          props: { previewKey: cur.key, modal: true, clearForgePreview: true },
+        });
+        setShared("forge.peek", { id, previewKey: cur.key });
+      });
+    } else if (!pv) {
+      this.modalPreviewAt = null;
+    }
     // A failed load means the status in st is old: it is not shown as live.
     const stale = Boolean(this.error);
-    const color = st && !stale && !st.run?.old ? statusColor(t, st.status) : t.dim;
-    const words = this.removed ? "This run was removed" : stale ? "Status unavailable" : st ? statusWords(st) : "Loading…";
+    const isChat = Boolean(st && !stale && !st.run?.old && st.status === "chat");
+    const color = st && !stale && !st.run?.old ? (isChat ? t.accent : statusColor(t, st.status)) : t.dim;
+    const words = this.removed ? "This run was removed" : stale ? "Status unavailable" : st ? (isChat ? "Chat" : statusWords(st)) : "Loading…";
     // The stop reason of a stopped round. It wins over the notice.
     const reason = !this.removed && !stale && st && !st.run?.old && st.status === "stopped" ? String(st.stopReason ?? "").trim() : "";
     const second = reason
@@ -474,6 +567,17 @@ export default class ForgeWindow extends View {
       .child(div().flex_none().px(7).py(1).rounded(10).text_size(11).bg(alpha(color, 0.16)).text_color(color).tooltip(this.error ?? (reason || words)).child(words))
       .when(Boolean(second), (e) => e.child(second))
       .when(st?.status === "stopped" && !stale && !st.run?.old, (e) => e.child(this.button(t, "fw-resume", "Resume", (cx) => this.resume(cx), true)))
+      .when(!st?.run?.old && Boolean(p.run), (e) => e.child(
+        div().id("fw-settings").flex_none().w(26).h(26).flex().items_center().justify_center().rounded(6)
+          .bg(t.raised).text_color(t.muted).cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Run settings: override models and agents for this run")
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            openOverlay({ mod: "forge-models", kind: "dialog", width: 680, height: 640, props: { run: p.run, title } });
+          })
+          .child(ico("settings", 13))
+      ))
       .child(this.rightButton(t))
       .child(div().id("fw-close").flex_none().w(26).h(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close the window (ctrl-s esc)")
@@ -482,6 +586,7 @@ export default class ForgeWindow extends View {
           const w = shared("forge.window");
           if (w?.run) setShared("forge.lastWindow", { run: w.run, tab: w.tab ?? "graph" });
           setShared("forge.window", null);
+          setShared("forge.preview", null);
           setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);
           closeOverlay(p.overlay);
         }).child(ico("x", 14)));
@@ -499,11 +604,41 @@ export default class ForgeWindow extends View {
       .child(shown ? "Hide panel" : "Show panel");
   }
 
+  syncPreview(cx, p) {
+    const pv = previewActive(shared("forge.preview"), p.run);
+    if (pv) {
+      if (!this.previewEntity || pv.at !== this.previewAt) {
+        try { this.previewEntity?.release(); } catch {}
+        this.previewAt = pv.at;
+        this.previewEntity = cx.new(ChatPreview, { previewKey: pv.key, backLabel: "Back", clearForgePreview: true });
+      }
+      return pv;
+    }
+    if (this.previewEntity) {
+      try { this.previewEntity.release(); } catch {}
+      this.previewEntity = null;
+      this.previewAt = null;
+    }
+    return null;
+  }
+
   // The three tabs. An Add of a pull request (shared "prs.busy") or an Add reference (shared "refs.busy") of this run locks the
   // switch: a switch would close it mid-way. Only a busy job of this run counts. A refs.busy older than 180 s (or with
   // no time, from before the time was kept) is a lock left by a quit app, so it does not count. A prs.busy with no `at`
   // or older than 10 s is a lock left by a cancelled task, so it does not count either.
-  right(t, p) {
+  // When a chat preview is active for this run, show it inline with a Back header instead of the tabs.
+  right(t, p, cx) {
+    const pv = this.syncPreview(cx, p);
+    if (pv && this.previewEntity) {
+      return v_flex().id("fw-right").size_full().min_h(0).gap(6)
+        .child(h_flex().id("fw-preview-head").h(32).flex_none().px(6).gap(8).items_center().bg(t.chrome)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .child(div().id("fw-preview-back").h(24).px(8).flex().items_center().rounded(6).text_size(12)
+            .bg(t.raised).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
+            .on_click(() => setShared("forge.preview", null))
+            .child(`← Back to ${this.tab}`)))
+        .child(div().id("fw-panel").flex_1().min_h(0).rounded(8).border_1().border_color(t.border).bg(t.background).overflow_hidden().child(this.previewEntity));
+    }
     return v_flex().id("fw-right").size_full().min_h(0).gap(6)
       .child(div().h(32).flex_none().child(this.tabs(t, p)))
       .child(div().id("fw-panel").flex_1().min_h(0).rounded(8).border_1().border_color(t.border).bg(t.background).overflow_hidden().child(this.entity));
@@ -579,6 +714,11 @@ export default class ForgeWindow extends View {
   graph(t, p) {
     const st = this.st;
     if (!st) return this.note(t, this.error ?? "Loading…");
+    if (st.status === "chat" || (st.round === 0 && (!st.nodes || st.nodes.length === 0))) {
+      return v_flex().id("fw-graph-empty").size_full().min_h(0).items_center().justify_center().p(24).bg(t.background).text_color(t.dim)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(div().text_size(12.5).text_center().child("No round yet. Discuss in chat, then run forge begin when ready."));
+    }
     if (this.layFor !== st) {
       this.lay = layoutMachine(st);
       this.layFor = st;

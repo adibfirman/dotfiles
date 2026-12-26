@@ -6,9 +6,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Popover } from "gpui-base";
 import { props, closeOverlay, theme, exec, home, readTextFile, writeTextFile, notify, setShared, window } from "herdr";
 import * as fs from "fs/promises";
-import { PASTE_SCRIPT, pasteLine, pasteName, requestText, slugOf, canSaveDraft, draftFile, draftRows, saveDraftFile, deleteDraftFile, removeDraftAfterStart, startArgs, startBlocked, parseRefs, branchText } from "./model.js";
-
-import { modelText } from "./model.js";
+import { PASTE_SCRIPT, pasteLine, pasteName, requestText, slugOf, canSaveDraft, draftFile, draftRows, saveDraftFile, deleteDraftFile, removeDraftAfterStart, startArgs, beginArgs, overrideSetArgs, startBlocked, parseRefs, branchText } from "./model.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
 const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).flex_none();
@@ -36,7 +34,7 @@ export default class ForgeStart extends View {
   init(_props, cx) {
     const p = props() ?? {};
     // Nothing is picked at the start: the run goes to the space you pick, never to the active one on its own.
-    Object.assign(this, { spaces: p.spaces ?? [], space: null, folder: null, overlay: p.overlay, repo: null, workspace: false, childRepos: [], picked: new Set(), runs: [], error: null, busy: null, settings: null, settingsError: null, settingsOpen: false, notRepo: false, explore: "auto", drafts: [], bound: null, boundText: null, reposOpen: false });
+    Object.assign(this, { spaces: p.spaces ?? [], space: null, folder: null, overlay: p.overlay, repo: null, workspace: false, childRepos: [], picked: new Set(), runs: [], error: null, busy: null, settings: null, settingsError: null, settingsOpen: false, notRepo: false, explore: "auto", drafts: [], bound: null, boundText: null, reposOpen: false, runOverrides: {} });
     this.branchIn = InputState.new({ placeholder: "Branch name, like feat/ABC-123" });
     // The search box of the repos list (the select under "Repos to add now").
     this.repoSearch = InputState.new({ placeholder: "Search repos" });
@@ -49,7 +47,7 @@ export default class ForgeStart extends View {
   // A click on a space chip: forget what the last space loaded, then load this one.
   pick(cx, s) {
     if (this.busy || s.id === this.space) return;
-    Object.assign(this, { space: s.id, folder: s.folder ?? null, repo: null, runs: [], error: null, settings: null, settingsError: null, notRepo: false, workspace: false, childRepos: [], picked: new Set(), explore: "auto", drafts: [], bound: null, boundText: null, reposOpen: false });
+    Object.assign(this, { space: s.id, folder: s.folder ?? null, repo: null, runs: [], error: null, settings: null, settingsError: null, notRepo: false, workspace: false, childRepos: [], picked: new Set(), explore: "auto", drafts: [], bound: null, boundText: null, reposOpen: false, runOverrides: {} });
     cx.notify();
     this.load(cx);
   }
@@ -258,15 +256,47 @@ export default class ForgeStart extends View {
       const file = `${inbox}/${slugOf(goal)}-${Date.now().toString(36).slice(-4)}.md`;
       await runOk("mkdir", ["-p", inbox]).then(throwIfFailed);
       await writeTextFile(file, this.formRequest(false), null);
-      const args = startArgs({ file, workspace: this.workspace, branch, repos: this.workspace ? [...this.picked] : [], explore: this.explore, space: this.space, refs: parseRefs(this.refs.value()) });
-      const r = await forge(args, this.repo.top);
-      if (!r.ok) {
-        // The request file of this failed start is not used: remove it. A failed delete does not hide the error.
-        await draftIo.rm(file).catch(() => {});
-        throw new Error(r.err);
+      const ovArgs = overrideSetArgs("x", this.runOverrides);
+      let dir = "";
+      if (ovArgs.length === 0) {
+        const args = startArgs({ file, workspace: this.workspace, branch, repos: this.workspace ? [...this.picked] : [], explore: this.explore, space: this.space, refs: parseRefs(this.refs.value()) });
+        const r = await forge(args, this.repo.top);
+        if (!r.ok) {
+          // The request file of this failed start is not used: remove it. A failed delete does not hide the error.
+          await draftIo.rm(file).catch(() => {});
+          throw new Error(r.err);
+        }
+        // The last line of the output is the run folder.
+        dir = r.out.trim().split("\n").filter(Boolean).pop() ?? "";
+      } else {
+        const co = await forge(["start", "--chat-only", "--space", this.space, "--json"], this.repo.top);
+        if (!co.ok) {
+          await draftIo.rm(file).catch(() => {});
+          throw new Error(co.err || "forge start --chat-only failed");
+        }
+        try {
+          dir = JSON.parse(co.out)?.run ?? "";
+        } catch {
+          dir = "";
+        }
+        if (!dir) {
+          await draftIo.rm(file).catch(() => {});
+          throw new Error("forge start --chat-only returned no run dir");
+        }
+        for (const args of overrideSetArgs(dir, this.runOverrides)) {
+          const sr = await forge(args, this.repo.top);
+          if (!sr.ok) {
+            await draftIo.rm(file).catch(() => {});
+            throw new Error(sr.err || "forge models set failed");
+          }
+        }
+        const bArgs = beginArgs({ run: dir, file, workspace: this.workspace, branch, repos: this.workspace ? [...this.picked] : [], explore: this.explore, refs: parseRefs(this.refs.value()) });
+        const br = await forge(bArgs, this.repo.top);
+        if (!br.ok) {
+          await draftIo.rm(file).catch(() => {});
+          throw new Error(br.err || "forge begin failed");
+        }
       }
-      // The last line of the output is the run folder.
-      const dir = r.out.trim().split("\n").filter(Boolean).pop() ?? "";
       // A bound draft is used up now that Start worked. This never throws.
       await removeDraftAfterStart(draftIo, this.bound, true);
       // "With me": the run window opens now, so the first round shows up in front of you.
@@ -311,18 +341,74 @@ export default class ForgeStart extends View {
     return [capital(r.step) || "Running", t.working];
   }
 
-  // The read-only settings: the explore default, and the model and the effort of each role. Where to change them is named below.
+  // Cycle a per-run override (agent, model, or effort) for a role or "default".
+  stepOverride(cx, role, field) {
+    if (this.busy || !this.settings) return;
+    const s = this.settings;
+    const cur = this.runOverrides[role]?.[field] ?? "";
+    const baseAgent = role === "default" ? (s.agentsFile?.default ?? "") : (s.models?.[role]?.agent ?? s.agentsFile?.default ?? "");
+    const effAgent = field === "model" ? (this.runOverrides[role]?.agent || (role !== "default" ? this.runOverrides.default?.agent : "") || baseAgent) : "";
+    let list = [];
+    if (field === "agent") list = s.agents ?? [];
+    else if (field === "model") list = s.agentModels?.[effAgent] ?? ["fable", "opus", "sonnet", "haiku"];
+    else list = s.efforts ?? [];
+    const opts = ["", ...list];
+    const next = opts[(opts.indexOf(cur) + 1) % opts.length];
+    const prev = { ...(this.runOverrides[role] ?? {}) };
+    if (next) prev[field] = next;
+    else delete prev[field];
+    if (field === "agent" && next !== cur && prev.model) {
+      const nextEff = next || (role !== "default" ? this.runOverrides.default?.agent : "") || baseAgent;
+      const valid = s.agentModels?.[nextEff] ?? ["fable", "opus", "sonnet", "haiku"];
+      if (!valid.includes(prev.model)) delete prev.model;
+    }
+    if (prev.agent || prev.model || prev.effort) this.runOverrides[role] = prev;
+    else delete this.runOverrides[role];
+    cx.notify();
+  }
+
+  // The settings panel: the explore default, and per-run model/agent/effort overrides for default and each role.
   settingsView(t) {
     const s = this.settings;
     if (!s) return div().text_size(11.5).text_color(this.settingsError ? t.blocked : t.dim).child(this.settingsError ? `Settings: ${this.settingsError}` : this.space ? "Loading settings…" : "Pick a space to see its settings.");
     const heading = (text) => div().pt(6).text_size(11.5).font_semibold().text_color(t.muted).child(text);
+    const hasOverrides = Object.keys(this.runOverrides).length > 0;
+    const rows = [
+      ["default", { agent: s.agentsFile?.default ?? "", model: s.modelsFile?.default?.model ?? "", effort: s.modelsFile?.default?.effort ?? "" }],
+      ...Object.entries(s.models ?? {}),
+    ];
+    const pill = (role, field, baseVal, w) => {
+      const own = this.runOverrides[role]?.[field] ?? "";
+      const defOv = role !== "default" ? (this.runOverrides.default?.[field] ?? "") : "";
+      const text = own || defOv || baseVal || "none";
+      const isOv = Boolean(own);
+      const box = div().id(`fs-ov-${role}-${field}`).h(22).px(8).flex().items_center().rounded(5).text_size(11.5)
+        .border_1().border_color(isOv ? alpha(t.accent, 0.6) : t.border)
+        .bg(isOv ? alpha(t.accent, 0.12) : t.raised)
+        .text_color(isOv ? t.accent : t.muted)
+        .tooltip("Click to override for this run")
+        .when(!this.busy, (e) => e.cursor_pointer().hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.stepOverride(cx, role, field)));
+      return (w ? box.w(w).flex_none() : box.flex_1().min_w(0)).child(div().min_w(0).truncate().child(text));
+    };
     return v_flex().gap(8).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border)
       .child(heading("Explore default"))
       .child(div().id("fs-explore-default").text_size(12).child(s.explore === "me" ? "With me" : "Auto"))
-      .child(heading("Models"))
-      .children(Object.entries(s.models ?? {}).map(([role, model]) => h_flex().id(`fs-model-${role}`).gap(8).text_size(12)
-        .child(div().w(112).flex_none().text_color(t.muted).child(role))
-        .child(div().text_color(t.foreground).child(modelText(model)))))
+      .child(h_flex().justify_between().items_center()
+        .child(heading("Models (click to override for this run)"))
+        .when(hasOverrides, (e) => e.child(div().id("fs-reset-overrides").h(22).px(8).flex().items_center().rounded(5).text_size(11.5)
+          .bg(t.raised).border_1().border_color(t.border).text_color(t.accent)
+          .when(!this.busy, (x) => x.cursor_pointer().hover((y) => y.bg(t.hover)).on_click((_e, cx) => { this.runOverrides = {}; cx.notify(); }))
+          .child("Reset overrides"))))
+      .children(rows.map(([role, base]) => {
+        const rowOv = this.runOverrides[role];
+        const hasRowOv = Boolean(rowOv?.agent || rowOv?.model || rowOv?.effort);
+        return h_flex().id(`fs-model-${role}`).gap(6).items_center().text_size(12)
+          .child(div().w(96).flex_none().truncate().text_color(hasRowOv ? t.accent : role === "default" ? t.foreground : t.muted)
+            .when(hasRowOv || role === "default", (x) => x.font_semibold()).child(role))
+          .child(pill(role, "agent", base?.agent, 84))
+          .child(pill(role, "model", base?.model, 0))
+          .child(pill(role, "effort", base?.effort, 72));
+      }))
       .child(div().id("fs-settings-where").text_size(11.5).text_color(t.dim)
         .child(`The models hold for every run. Change them with the gear next to the plus of the forge list (file: ${s.files.models}). The explore default is in ${s.files.config}.`));
   }

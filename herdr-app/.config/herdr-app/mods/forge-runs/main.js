@@ -12,7 +12,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, openOverlay, closeOverlay, notify, exec, theme, shared, setShared, layout, home, checking, nextCommand, run, hc, readTextFile, appHome, playSound } from "herdr";
 import { soundsEnabled, nodeSnapshot, nodeEnds, nodeToast, chatEvent, chatToast, unreadAfter, runToast, toastArgs } from "./alerts.js";
 import { orphans, branchText, branchLines } from "./spaces.js";
-import { openState, runWindowLayout, rightShown, rightDiffers, queueOpen, dropOpen, claimOpen, isCurrentOpen, releaseOpen } from "./window.js";
+import { openState, runWindowLayout, rightShown, rightDiffers, chatViewOf, chatViewDiffers, queueOpen, dropOpen, claimOpen, isCurrentOpen, releaseOpen } from "./window.js";
 import { rowMark, chatWorking } from "./mark.js";
 
 // A Lucide icon from omarchy-chrome/; it takes the text color of its parent.
@@ -20,13 +20,15 @@ const ico = (name, size) => svg(`mods/omarchy-chrome/${name}.svg`).size(size).fl
 
 const forgeBin = () => `${home()}/.local/bin/forge`;
 
-const live = (a) => (a && terminals().some((t) => t.address === a && t.state === "live") ? a : null);
+const isLiveChat = (t) => t.state === "live" && !(t.reported === true && t.program?.shell === true && !t.program?.agent);
+const live = (a) => (a && terminals().some((t) => t.address === a && isLiveChat(t)) ? a : null);
 // The step names of forge runs, in words for a row.
 const STEP_WORD = { explore: "Explore", prove: "Prove", plan: "Plan", execute: "Execute" };
 
-// The status in words for a row: Old for an old run, the step while it runs, Done, Stopped.
+// The status in words for a row: Old for an old run, Chat for a 0-round chat-only run, the step while it runs, Done, Stopped.
 function statusWord(f) {
   if (f.old) return "Old";
+  if (f.status === "chat") return "Chat";
   if (f.status === "done") return "Done";
   if (f.status === "stopped") return "Stopped";
   return STEP_WORD[f.step] ?? "Running";
@@ -105,7 +107,8 @@ async function openRunWindowNow(job, gen) {
   ({ tb, round } = openState(shared("forge.window"), f.dir, job.tab));
   // The right side follows shared "forge.right" (the bar button, ctrl-s ]). forge.window keeps the choice it opened with.
   const right = rightShown(shared("forge.right"));
-  const win = runWindowLayout({ f, tb, term, title, right });
+  const chatView = chatViewOf(shared("forge.chatView"));
+  const win = runWindowLayout({ f, tb, term, title, right, chatView });
   // The run window is a modal dialog: it dims the rest and takes the keyboard, so the chat input has it at once.
   // A dialog has no key, so the shown one closes first (a chat change opens it again).
   const old = shared("forge.window");
@@ -117,7 +120,10 @@ async function openRunWindowNow(job, gen) {
     }
   }
   const id = openOverlay({ kind: "dialog", modal: true, width: 0.9, height: 0.88, layout: win });
-  setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round, right });
+  setShared("forge.window", { run: f.dir, id, terminal: term, tab: tb, round, right, chatView });
+  if (term && shared("forge.chat")?.run === f.dir && shared("forge.chat")?.state === "opening") {
+    setShared("forge.chat", { run: f.dir, state: null, at: Date.now() });
+  }
   markUnread(f.dir, null, f.dir);
 }
 
@@ -140,6 +146,7 @@ function closeRunWindow() {
   }
   if (win.run) setShared("forge.lastWindow", { run: win.run, tab: win.tab ?? "graph" });
   setShared("forge.window", null);
+  setShared("forge.preview", null);
   setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);
   pendingOpen = null;
 }
@@ -209,15 +216,21 @@ export default class ForgeRuns extends View {
     this.nodePrev = new Map(); // per run folder: the last node statuses
     this.primed = false; // false until the first poll: that poll only records what is there
     this.openAt = shared("forge.open")?.at ?? null; // a request from before this mod loaded is not acted on
+    this.startChatAt = shared("forge.startChat")?.at ?? null;
+    this.startRunChatAt = shared("forge.startRunChat")?.at ?? null;
     this.rightAsked = null; // "<window id>:<right shown>" of the last reopen that followRight asked for
+    this.chatViewAsked = null; // "<window id>:<chatView>" of the last reopen that followChatView asked for
     this.working = new Set();
     this.loadForge(cx);
     cx.timer.every(8000, (cx) => this.loadForge(cx));
     this.runsAgain = shared("forge.runsAgain") ?? null; // the remove-run popup bumps it after it removes a run
     cx.timer.every(2000, (cx) => {
+      this.startChatRequested();
+      this.startRunChatRequested();
       this.openRequested(cx);
       this.followWindow(cx);
       this.followRight();
+      this.followChatView();
       const again = shared("forge.runsAgain") ?? null;
       if (again !== this.runsAgain) {
         this.runsAgain = again;
@@ -316,7 +329,7 @@ export default class ForgeRuns extends View {
   // shared "forge.runs": the list with each run's owning space, for the agents list's forge groups.
   publish() {
     const sp = spaces(), ps = panes();
-    const list = this.forge.map((f) => ({ dir: f.dir, ticket: f.ticket ?? f.id, title: f.title || f.ticket || f.id, space: ownerOf(f, sp, ps) }));
+    const list = this.forge.map((f) => ({ dir: f.dir, ticket: f.ticket ?? f.id, title: f.title || f.ticket || f.id, space: ownerOf(f, sp, ps), status: statusWord(f), needsUser: Boolean(f.needsUser) }));
     const key = JSON.stringify(list);
     if (key === this.published) return;
     this.published = key;
@@ -341,12 +354,63 @@ export default class ForgeRuns extends View {
     if (f) openRunWindow(f, o.tab ?? "graph");
   }
 
+  // shared "forge.startChat" = { space, cwd, at }: omarchy-new-menu asks to start a blank chat-only run
+  // and open its tab. Runs here (not in the popup overlay) via global exec() so closing the menu does
+  // not cancel it and we never touch an expired render cx.
+  startChatRequested() {
+    const req = shared("forge.startChat");
+    if (!req?.at || req.at === this.startChatAt) return;
+    this.startChatAt = req.at;
+    if (!req.cwd) {
+      notify({ title: "Forge Chat", body: "Active space has no folder.", level: "error" });
+      return;
+    }
+    Promise.resolve().then(async () => {
+      const bin = forgeBin();
+      const startArgs = ["start", "--chat-only", "--json", ...(req.space ? ["--space", req.space] : [])];
+      try {
+        if (shared("forge.window")?.id) closeRunWindow();
+        const r1 = await exec(bin, startArgs, { cwd: req.cwd, timeout: 30_000 });
+        if (r1.code !== 0) {
+          notify({ title: "Forge Chat", body: (r1.stderr || r1.stdout || "Could not start Forge chat").trim().slice(0, 300), level: "error" });
+          return;
+        }
+        const { run: runDir, id } = JSON.parse(r1.stdout);
+        setShared("forge.openChatTab", { run: runDir, id, at: Date.now() });
+        setShared("forge.runsAgain", Date.now());
+        const r2 = await exec(bin, ["chat", "--run", runDir, "--focus"], { cwd: req.cwd, timeout: 60_000 });
+        if (r2.code !== 0) {
+          notify({ title: "Forge Chat", body: (r2.stderr || r2.stdout || "Could not open Forge chat").trim().slice(0, 300), level: "error" });
+        }
+      } catch (err) {
+        notify({ title: "Forge Chat", body: String((err?.message ?? err) || "Could not start Forge chat").trim().slice(0, 300), level: "error" });
+      }
+    });
+  }
+
+  // shared "forge.startRunChat" = { run, args, at }: forge-window's "Start a chat" button asks to run
+  // `forge chat` here (not in the modal overlay) so closing/reopening the window never strands exec().
+  startRunChatRequested() {
+    const req = shared("forge.startRunChat");
+    if (!req?.at || req.at === this.startRunChatAt || !req.run || !Array.isArray(req.args)) return;
+    this.startRunChatAt = req.at;
+    Promise.resolve().then(async () => {
+      const r = await exec(forgeBin(), req.args, { timeout: 60_000 }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+      const cur = shared("forge.chat");
+      if (cur?.run === req.run && cur.at === req.at) {
+        setShared("forge.chat", { run: req.run, state: r.code === 0 ? null : `error: ${(r.stderr || r.stdout || "").trim().slice(0, 200)}`, at: req.at });
+      }
+    });
+  }
+
   // setShared re-renders every mod, so render calls this: a request in "forge.open" (the agents list,
   // the Start dialog, cmd-escape) or a tab change in "forge.window" (the window's tabs) acts at once, not on the
   // next 2 s tick. It runs after the frame, not inside it. A run not in the list yet is left to openRequested
   // on the timer, which loads the list first.
   sharedChanged() {
     if (checking()) return;
+    this.startChatRequested();
+    this.startRunChatRequested();
     const o = shared("forge.open");
     if (o?.at && o.at !== this.openAt) {
       const f = this.forge.find((x) => x.dir === o.dir);
@@ -357,6 +421,7 @@ export default class ForgeRuns extends View {
       return;
     }
     this.followRight();
+    this.followChatView();
   }
 
   // The open run window follows shared "forge.right" (the bar button, ctrl-s ]): a window that was opened with the
@@ -372,6 +437,20 @@ export default class ForgeRuns extends View {
     const f = this.forge.find((x) => x.dir === win.run);
     if (!f) return;
     this.rightAsked = key;
+    openRunWindow(f, win.tab);
+  }
+
+  // The open run window follows shared "forge.chatView": a window with a live terminal that was opened with the
+  // other chatView opens again with the new layout.
+  followChatView() {
+    const win = shared("forge.window");
+    const want = shared("forge.chatView");
+    if (!chatViewDiffers(win, want)) return;
+    const key = `${win.id}:${chatViewOf(want)}`;
+    if (key === this.chatViewAsked) return;
+    const f = this.forge.find((x) => x.dir === win.run);
+    if (!f) return;
+    this.chatViewAsked = key;
     openRunWindow(f, win.tab);
   }
 

@@ -215,3 +215,102 @@ export function changedLoops(loaded, edited) {
 export function loopArgs(row) {
   return ["loops", "set", row.key, String(row.value)];
 }
+
+/**
+ * Sparse per-run override rows from `forge settings --run <dir> --json`.
+ * An empty field ("") means inherited from the run's default row or global config.
+ */
+export function runRowsOf(settings) {
+  const ov = settings?.runOverrides ?? {};
+  const m = ov.models ?? {};
+  const mRoles = m.roles ?? {};
+  const a = ov.agents ?? {};
+  const aRoles = a.roles ?? {};
+  const row = (role, c, ag) => ({
+    role,
+    agent: String(ag ?? ""),
+    model: String(c?.model ?? ""),
+    effort: String(c?.effort ?? ""),
+  });
+  return [
+    row(DEFAULT_ROW, m.default, a.default),
+    ...(settings?.modelRoles ?? []).map((role) => row(role, mRoles[role], aRoles[role])),
+  ];
+}
+
+export function hasRunOverride(row) {
+  return Boolean(row?.agent || row?.model || row?.effort);
+}
+
+export function hasAnyRunOverride(rows) {
+  return (rows ?? []).some(hasRunOverride);
+}
+
+/** Effective agent for a role in run-override mode: run role -> run default -> global role -> global default. */
+export function effectiveRunAgent(row, runRows = [], globalRows = []) {
+  if (row?.agent) return row.agent;
+  if (row?.role !== DEFAULT_ROW) {
+    const runDef = (runRows ?? []).find((r) => r.role === DEFAULT_ROW)?.agent;
+    if (runDef) return runDef;
+  }
+  const gRow = (globalRows ?? []).find((r) => r.role === row?.role);
+  return effectiveAgent(gRow ?? { role: row?.role, agent: "" }, globalRows);
+}
+
+/** Display text for a cell in per-run override mode. */
+export function cellTextRun(row, field, globalRows = [], runRows = []) {
+  if (row?.[field]) return row[field];
+  if (row?.role !== DEFAULT_ROW && !(row?.role === CHAT_ROW && field !== "agent")) {
+    const runDef = (runRows ?? []).find((r) => r.role === DEFAULT_ROW)?.[field];
+    if (runDef) return `${runDef} (run default)`;
+  }
+  const gRow = (globalRows ?? []).find((r) => r.role === row?.role) ?? { role: row?.role, agent: "", model: "", effort: "" };
+  const base = cellText(gRow, field, globalRows);
+  return base.includes("(") ? base.replace("(default)", "(global)") : `${base} (global)`;
+}
+
+/** Stepping options in per-run mode: "" (inherit global/run default) is always first, including on the default row. */
+export function optionsOfRun(row, field, efforts, current, ctx = {}) {
+  let list;
+  if (field === "agent") {
+    list = [...(ctx?.agents ?? [])];
+  } else if (field === "model") {
+    const agent = effectiveRunAgent(row, ctx?.rows ?? [], ctx?.globalRows ?? []);
+    const forAgent = ctx?.agentModels?.[agent];
+    list = forAgent?.length ? [...forAgent] : [...MODEL_CHOICES];
+  } else {
+    list = [...(efforts ?? [])];
+  }
+  if (current && !list.includes(current)) list.push(current);
+  return ["", ...list];
+}
+
+/** Steps one cell in per-run override mode. Changing agent resets model to "" if incompatible. */
+export function stepRunRow(row, field, loadedRow, ctx = {}) {
+  const prev = row[field];
+  const sameAgent = !loadedRow || row.agent === loadedRow.agent;
+  const current = field === "model" && !sameAgent ? row.model : loadedRow?.[field];
+  const next = nextOption(optionsOfRun(row, field, ctx?.efforts, current, ctx), prev);
+  row[field] = next;
+  if (field === "agent" && next !== prev && row.model) {
+    const eff = effectiveRunAgent(row, ctx?.rows ?? [], ctx?.globalRows ?? []);
+    const valid = ctx?.agentModels?.[eff]?.length ? ctx.agentModels[eff] : MODEL_CHOICES;
+    if (!valid.includes(row.model)) row.model = "";
+  }
+  return next;
+}
+
+/** Arguments of `forge models set --run <dir>` for one row. Empty values pass "global" to clear run overrides. */
+export function setRunArgs(runDir, row) {
+  return [
+    "models", "set", "--run", runDir, row.role,
+    "--agent", row.agent || "global",
+    "--model", row.model || "global",
+    "--effort", row.effort || "global",
+  ];
+}
+
+/** Arguments of `forge models reset --run <dir> [role]`. */
+export function resetRunArgs(runDir, role = "") {
+  return role ? ["models", "reset", "--run", runDir, role] : ["models", "reset", "--run", runDir];
+}
