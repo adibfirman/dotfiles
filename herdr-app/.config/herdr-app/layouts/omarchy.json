@@ -726,75 +726,33 @@
               "type": "row",
               "children": [
                 {
-                  "id": "conversation-view",
-                  "type": "stack",
-                  "children": [
-                    {
-                      "id": "main",
-                      "type": "block",
-                      "content": {
-                        "tab": "active",
-                        "pane": {
-                          "header": {
-                            "content": {
-                              "mod": "omarchy-pane"
-                            },
-                            "reveal": "always",
-                            "height": 30,
-                            "position": "top"
-                          },
-                          "background": "background",
-                          "border": {
-                            "width": 2,
-                            "color": "border"
-                          },
-                          "focus": {
-                            "width": 2,
-                            "color": "accent"
-                          },
-                          "radius": 0,
-                          "gap": 10,
-                          "lone": true
-                        }
-                      }
-                    },
-                    {
-                      "id": "conversation-page",
-                      "type": "column",
-                      "children": [
-                        {
-                          "id": "conversation-header",
-                          "type": "block",
-                          "content": {
-                            "mod": "omarchy-pane",
-                            "props": {
-                              "presentation": true
-                            }
-                          },
-                          "size": {
-                            "px": 30
-                          }
+                  "id": "main",
+                  "type": "block",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "header": {
+                        "content": {
+                          "mod": "omarchy-pane"
                         },
-                        {
-                          "id": "conversation-chat",
-                          "type": "block",
-                          "content": {
-                            "mod": "chat",
-                            "props": {
-                              "presentation": true
-                            }
-                          }
-                        }
-                      ],
+                        "reveal": "always",
+                        "height": 30,
+                        "position": "top"
+                      },
                       "background": "background",
                       "border": {
                         "width": 2,
                         "color": "border"
                       },
-                      "radius": 0
+                      "focus": {
+                        "width": 2,
+                        "color": "accent"
+                      },
+                      "radius": 0,
+                      "gap": 10,
+                      "lone": true
                     }
-                  ],
-                  "active": "main"
+                  }
                 },
                 {
                   "id": "panel",
@@ -838,13 +796,6 @@
                             }
                           ],
                           "active": "changes-view"
-                        },
-                        {
-                          "id": "chat-preview",
-                          "type": "block",
-                          "content": {
-                            "mod": "chat-preview"
-                          }
                         }
                       ],
                       "active": "changes"

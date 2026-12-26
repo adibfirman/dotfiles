@@ -8,7 +8,6 @@ import { renderPaneHeader } from "./pane.js";
 import { spaces, panes, terminals, props, run, openOverlay, theme, shared, setShared, layout, exec, readTextFile, home, appHome, nextCommand, notify, settings, window } from "herdr";
 import { resumeCommand, argvOf } from "./reopen.js";
 import { jump } from "./jump.js";
-import { openChat as openConversation, findNode, presentationPane, activePage, pageMeta } from "./presentation.js";
 
 // The last closed tabs (newest last), kept across restarts for ctrl-alt-shift-t.
 const CLOSED = "omarchy-tabs.closed";
@@ -147,10 +146,7 @@ export default class Tabs extends View {
       const first = this.space === undefined;
       this.space = space.id; this.pending = null;
       if (!(first && !(space.id in this.panels))) {
-        const stored = this.panels[space.id] ?? null;
-        const canRestore = Boolean(stored) && (enabled.includes(stored)
-          || (stored === "chat-preview" && Boolean(body?.children?.some((c) => c.id === "chat-preview"))));
-        const want = canRestore ? stored : null;
+        const stored = this.panels[space.id] ?? null, want = enabled.includes(stored) ? stored : null;
         if (want !== now) {
           this.pending = { want, until: Date.now() + 1000 };
           if (want) { run("layout.select", { stack: "panel-body", child: want }); run("layout.show", { id: "panel" }); }
@@ -166,86 +162,9 @@ export default class Tabs extends View {
     }
     if (this.panels[space.id] === now) return;
     // A remembered panel this space can't show now (Changes outside git) stays remembered.
-    if (now === null && this.panels[space.id] && !enabled.includes(this.panels[space.id]) && this.panels[space.id] !== "chat-preview") return;
+    if (now === null && this.panels[space.id] && !enabled.includes(this.panels[space.id])) return;
     this.panels[space.id] = now;
     localStorage.setItem("panels", JSON.stringify(this.panels));
-  }
-
-  syncConversation(space, allPanes, allTerminals, tree) {
-    const view = findNode(tree, "conversation-view");
-    if (!view) return;
-    const activeTab = space?.tabs?.find((tab) => tab.active);
-    const current = activeTab?.id;
-    const meta = pageMeta(activePage(tree));
-    const owner = meta ? presentationPane(meta, allPanes) : null;
-    this.tabViews ??= new Map();
-    if (this.viewTab && this.viewTab !== current) {
-      if (view.active !== "main" && owner?.tab === this.viewTab && meta) {
-        this.tabViews.set(this.viewTab, meta);
-      } else if (view.active === "main") {
-        this.tabViews.delete(this.viewTab);
-      }
-    }
-    if (!this.viewTab && owner && view.active !== "main" && meta) {
-      this.tabViews.set(owner.tab, meta);
-    }
-    if (this.viewTab !== current) {
-      this.viewTab = current;
-      this.leavingChat = false;
-      this.enteringChat = null;
-      const saved = this.tabViews.get(current);
-      const target = saved ? presentationPane(saved, allPanes) : null;
-      if (target && target.tab === current) {
-        setShared("chat.presentation", saved);
-        this.enteringChat = { child: "conversation-page", until: Date.now() + 1000 };
-        run("layout.select", { stack: "conversation-view", child: "conversation-page" });
-        return;
-      }
-    }
-    if (this.enteringChat) {
-      if (view.active === this.enteringChat.child || Date.now() >= this.enteringChat.until) {
-        this.enteringChat = null;
-      } else {
-        return;
-      }
-    }
-    const leaveChat = view.active !== "main" && (!owner || owner.tab !== current);
-    if (leaveChat && !this.leavingChat) {
-      this.leavingChat = true;
-      run("layout.select", { stack: "conversation-view", child: "main" });
-    }
-    if (!leaveChat) this.leavingChat = false;
-
-    const req = shared("forge.openChatTab");
-    if (req?.at && req.at !== this.openedChatAt && Date.now() - req.at < 30_000 && current && !this.openingForgeChat) {
-      const wantLabel = req.id ? `${req.id}/chat` : null;
-      const tabPanes = allPanes.filter((p) => p.tab === current && p.terminal);
-      const match = tabPanes.find((p) => {
-        const t = allTerminals.find((x) => x.address === p.terminal);
-        return wantLabel ? t?.labels?.forge === wantLabel : activeTab?.name?.startsWith("Forge:");
-      });
-      if (match) {
-        if (this.openChatTryAt !== req.at) {
-          this.openChatTryAt = req.at;
-          this.openChatTries = 0;
-        }
-        this.openingForgeChat = true;
-        Promise.resolve().then(async () => {
-          try {
-            await openConversation({ pane: match.pane, tab: match.tab, terminal: match.terminal });
-            this.openedChatAt = req.at;
-          } catch (err) {
-            this.openChatTries = (this.openChatTries ?? 0) + 1;
-            if (this.openChatTries >= 3) {
-              this.openedChatAt = req.at;
-              notify({ title: "Forge Chat", body: String((err?.message ?? err) || "Could not open Chat view").trim().slice(0, 300), level: "error" });
-            }
-          } finally {
-            this.openingForgeChat = false;
-          }
-        });
-      }
-    }
   }
 
   render(cx) {
@@ -311,7 +230,6 @@ export default class Tabs extends View {
         .when(c.active || this.overTab === c.id, el => el.child(div().id(`close-${c.id}`).flex_none().p(2).rounded(0).text_color(t.dim).hover(s => s.bg(hov).text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); requestClose("tab.close", { id: c.id }); }).child(svg("mods/omarchy-tabs/icons/close.svg").size(14))));
     };
     const root = layout();
-    this.syncConversation(space, allPanes, allTerminals, root);
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const enabled = panel && body
       ? [...(shared("workspace.panels") ?? ["files", "changes"]), "graph"].filter(id => Boolean(find(body, id)))

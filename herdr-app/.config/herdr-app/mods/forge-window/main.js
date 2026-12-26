@@ -8,10 +8,13 @@
 //   "graph":  the state machine of the shown round (graph.js): one box for each node kind, and each loop as an arrow that goes back. A click on a box with more than one node lists its nodes. A click on a running box opens its terminal in a forge peek dialog (openForgePeek). Its top left has
 //             the round button ("Round n of total"): a click opens the rounds, newest first. A click on a row writes
 //             round in shared "forge.window". The shown round has a mark.
+//   "chat-head": the strip above the live chat terminal: "Chat", the terminal address, "Open in tab" / "Go to tab", and
+//             "Handoff" (two clicks: it asks `forge handoff --run <dir>` through shared "forge.handoffRun", which forge-runs runs).
 //   "agent":  the chat area, when the run has no live chat terminal (forge-runs shows the terminal instead): a centered
 //             "Start a chat" button (`forge chat --run <dir>`), for an old run too. A new run also has a box
 //             for claude parameters, for example `--model fable`: the button, or Enter in the box, passes them after "--", and the box
-//             first shows the ones that the chat keeps in chat.json.
+//             first shows the ones that the chat keeps in chat.json. A run with no saved session shows the agent pills; a run whose
+//             chat.json keeps a session locks the agent (no pills) and shows Handoff, which clears the session so the agent can change.
 //   "output": the output file of a finished box (a click on it opens a modal dialog on top of the run window, outputOverlay
 //             in graph.js): the title and the path, then the file
 //             as text (a .md file as markdown with each line break kept, any other file as a code block). It re-reads the file every 8 s.
@@ -25,9 +28,8 @@ import { GRAPH_DEFAULTS, boxBorder, boxPadY, layoutMachine, machineSubLine, kind
 import Prs from "./prs/main.js";
 import { busyLive } from "./prs/model.js";
 import Refs from "./forge-refs/main.js";
-import ChatPreview from "./chat-preview/main.js";
-import { tabClick, tabName, rightChange, previewActive } from "./tabs.js";
-import { chatLabel, chatArgs, keptParams, keptAgent, chatAgentOptions } from "./chat.js";
+import { tabClick, tabName, rightChange } from "./tabs.js";
+import { chatLabel, chatArgs, keptParams, keptAgent, keptSession, chatAgentOptions, handoffLabel } from "./chat.js";
 import { keptStatus, statusSlot } from "./status.js";
 
 // A forge terminal opens in the forge-peek dialog: the run title on top (mod forge-peek), the terminal below. A modal
@@ -124,13 +126,10 @@ export default class ForgeWindow extends View {
     if (p.part === "right") {
       this.tab = tabName(p.tab);
       this.entity = this.make(cx, this.tab, false);
-      this.previewAt = null;
-      this.previewEntity = null;
       this.releaseStaleLock(p.run);
       cx.timer.every(4000, (cx) => { this.releaseStaleLock(p.run); cx.notify(); });
       return;
     }
-    if (p.part === "bar") this.modalPreviewAt = null;
     if (p.run && DATA_PARTS.has(p.part)) this.st = keptStatus(shared("forge.status"), p.run, shownRound(p));
     if (p.part === "output") {
       // The output dialog reads its file on open and every 8 s while it is open.
@@ -144,6 +143,9 @@ export default class ForgeWindow extends View {
       this.chatAgents = [];
       this.chatDefaultAgent = "";
       this.chatAgentTouched = false;
+      this.chatSession = ""; // the saved session of chat.json: it locks the agent until a handoff clears it
+      this.confirmHandoff = false;
+      this.handingOff = false;
       // The parameter box of the chat. An old run has none: its chat.json is not in the run folder.
       this.chatForm = TextareaState.new({ placeholder: "--model <name> --effort <level>", rows: 1 });
       this.chatForm.set_auto_grow(1, 3);
@@ -160,18 +162,28 @@ export default class ForgeWindow extends View {
   }
 
   // The box first shows the parameters that the chat of the run keeps. Text that the user typed meanwhile stays.
-  loadChatParams(cx, run) {
+  // The saved session of chat.json locks the agent; a handoff clears it, and then this runs again.
+  loadChatParams(cx, run, reset = false) {
+    if (reset) this.chatAgentTouched = false;
     cx.spawn(async (cx) => {
       const text = await readTextFile(`${run}/chat.json`).catch(() => null);
       const kept = keptParams(text);
       const agent = keptAgent(text);
+      const session = keptSession(text);
       let changed = false;
       if (kept && !this.chatForm.value()) {
         this.chatForm.set_value(kept);
         changed = true;
+      } else if (reset && !kept && this.chatForm.value()) {
+        this.chatForm.set_value("");
+        changed = true;
       }
-      if (agent && !this.chatAgentTouched && !this.chatAgent) {
+      if (!this.chatAgentTouched && agent !== this.chatAgent) {
         this.chatAgent = agent;
+        changed = true;
+      }
+      if (session !== this.chatSession) {
+        this.chatSession = session;
         changed = true;
       }
       if (changed) {
@@ -312,11 +324,6 @@ export default class ForgeWindow extends View {
   async close(_cx) {
     const p = this.given();
     if (p.part === "output" && p.overlay && shared("forge.peek")?.id === p.overlay) setShared("forge.peek", null);
-    if (this.previewEntity) {
-      try { this.previewEntity.release(); } catch {}
-      this.previewEntity = null;
-      this.previewAt = null;
-    }
   }
 
   // ---------------------------------------------------------------- actions
@@ -343,10 +350,59 @@ export default class ForgeWindow extends View {
     const p = this.given();
     if (!p.run || chatLabel(shared("forge.chat"), p.run, Date.now()).opening) return;
     const at = Date.now();
-    const args = chatArgs(p.run, this.chatForm?.value() ?? "", p.old === true, this.chatAgent);
+    // A saved session keeps its own agent: forge resumes it, so no --agent is passed.
+    const args = chatArgs(p.run, this.chatForm?.value() ?? "", p.old === true, this.chatSession ? "" : this.chatAgent);
     setShared("forge.chat", { run: p.run, state: "opening", at });
     setShared("forge.startRunChat", { run: p.run, args, at });
     cx.notify();
+  }
+
+  // Hand the chat off: `forge handoff --run <dir>`, run by forge-runs (shared "forge.handoffRun"), not here: the run
+  // window is a modal overlay that closes and reopens. shared "forge.handoff" shows the state to every part.
+  handoff(cx, p) {
+    if (!p.run || p.old || handoffLabel(shared("forge.handoff"), p.run, Date.now()).running) return;
+    const at = Date.now();
+    this.confirmHandoff = false;
+    setShared("forge.handoff", { run: p.run, state: "running", at });
+    setShared("forge.handoffRun", { run: p.run, at });
+    try { cx.notify(); } catch {}
+  }
+
+  // The Handoff button with its inline confirm: the first click asks "Confirm handoff?" (with Cancel, and it falls back
+  // after 8 s), so one stray click never ends a live session. The second click runs it. Not shown for an old run.
+  handoffButton(t, p, id) {
+    const h = handoffLabel(shared("forge.handoff"), p.run, Date.now());
+    const chip = (bid) => div().id(bid).flex_none().h(22).px(7).flex().items_center().rounded(5).border_1().text_size(11);
+    if (h.running) return chip(id).border_color(t.border).bg(t.background).text_color(t.dim).child("Handing off…");
+    if (this.confirmHandoff) {
+      return h_flex().id(`${id}-confirm`).flex_none().gap(4).items_center()
+        .child(chip(id).border_color(t.blocked).bg(t.background).text_color(t.blocked).cursor_pointer()
+          .hover((s) => s.bg(t.hover)).tooltip("Run forge handoff for this run now")
+          .on_click((_e, cx) => { cx.stop_propagation(); this.handoff(cx, p); })
+          .child("Confirm handoff?"))
+        .child(chip(`${id}-cancel`).border_color(t.border).bg(t.background).text_color(t.muted).cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.confirmHandoff = false; cx.notify(); })
+          .child("Cancel"));
+    }
+    return chip(id).border_color(t.border).bg(t.background).text_color(t.muted).cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip("Hand off this chat: forge saves it, so the next chat can use another agent")
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.confirmHandoff = true;
+        try {
+          cx.timer.after(8000, (cx2) => {
+            if (!this.confirmHandoff) return;
+            this.confirmHandoff = false;
+            try { cx2.notify(); } catch {}
+          });
+        } catch {
+          // no timer: Cancel still works
+        }
+        cx.notify();
+      })
+      .child("Handoff");
   }
 
   // ---------------------------------------------------------------- view
@@ -357,7 +413,7 @@ export default class ForgeWindow extends View {
     const p = this.given();
     if (p.part === "chat-head") return this.chatHead(t, p);
     if (p.part === "right") return this.right(t, p, cx);
-    if (p.part === "agent") return this.agent(t, p);
+    if (p.part === "agent") return this.agent(t, p, cx);
     if (p.part === "output") return this.output(t, p);
     if (!p.run || !DATA_PARTS.has(p.part)) return div();
     // A click on another round (shared "forge.window".round) loads that round's status.
@@ -366,22 +422,11 @@ export default class ForgeWindow extends View {
     return this.graph(t, p);
   }
 
-  // The header strip above the embedded chat or live terminal on the left side of the run window:
-  // shows "Chat" + terminal address on the left, search (in chat mode) + Chat | TUI toggle on the right.
+  // The header strip above the live chat terminal on the left side of the run window: "Chat" and the terminal address
+  // on the left; "Open in tab" / "Go to tab" and "Handoff" on the right. A failed handoff shows its error in place of the address.
   chatHead(t, p) {
-    const mode = p.mode === "tui" ? "tui" : "chat";
     const existingPane = p.terminal ? panes().find((x) => x.terminal === p.terminal) : null;
-    const seg = (id, label, target) => {
-      const active = mode === target;
-      return div().id(id).px(8).h(20).flex().items_center().rounded(4).text_size(11).cursor_pointer()
-        .when(active, (e) => e.bg(t.selected).text_color(t.foreground).font_semibold())
-        .when(!active, (e) => e.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
-        .on_click((_e, cx) => {
-          cx.stop_propagation();
-          if (!active) setShared("forge.chatView", target);
-        })
-        .child(label);
-    };
+    const h = handoffLabel(shared("forge.handoff"), p.run, Date.now());
     const openInTab = (_e, cx) => {
       cx.stop_propagation();
       if (!p.terminal) return;
@@ -389,21 +434,19 @@ export default class ForgeWindow extends View {
       if (win?.id) {
         try { closeOverlay(win.id); } catch {}
         setShared("forge.window", null);
-        setShared("forge.preview", null);
         setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);
       }
       if (existingPane) {
         run("tab.select", { id: existingPane.tab });
         return;
       }
-      const id = p.run ? String(p.run).split("/").pop() : null;
-      setShared("forge.openChatTab", { run: p.run ?? null, id, at: Date.now() });
       run("terminal.keep", { terminal: p.terminal });
     };
     return h_flex().id("fw-chat-head").size_full().px(10).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(div().flex_none().font_semibold().text_color(t.foreground).child("Chat"))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(p.terminal ? String(p.terminal) : ""))
+      .child(div().id("fw-chat-note").flex_1().min_w(0).truncate().text_size(11).text_color(h.error ? t.blocked : t.dim)
+        .tooltip(h.error ?? "").child(h.error ?? (p.terminal ? String(p.terminal) : "")))
       .when(Boolean(p.terminal), (e) => e.child(
         div().id("fw-chat-tab").flex_none().h(22).px(7).flex().items_center().rounded(5)
           .border_1().border_color(t.border).bg(t.background).text_size(11).text_color(t.muted)
@@ -412,19 +455,7 @@ export default class ForgeWindow extends View {
           .on_click(openInTab)
           .child(existingPane ? "Go to tab" : "Open in tab")
       ))
-      .when(mode === "chat", (e) => e.child(
-        div().id("fw-chat-search").flex_none().w(22).h(22).flex().items_center().justify_center().rounded(5)
-          .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .tooltip("Search chat")
-          .on_click((_e, cx) => {
-            cx.stop_propagation();
-            run("chat.search");
-          })
-          .child(ico("search", 13))
-      ))
-      .child(h_flex().id("fw-chat-toggle").flex_none().p(2).gap(2).items_center().rounded(6).border_1().border_color(t.border).bg(t.background)
-        .child(seg("fw-chat-mode-chat", "Chat", "chat"))
-        .child(seg("fw-chat-mode-tui", "TUI", "tui")));
+      .when(Boolean(p.run) && p.old !== true, (e) => e.child(this.handoffButton(t, p, "fw-chat-handoff")));
   }
 
   // The output dialog of a finished box: a header with the title, the path (dim, cut), and a close button; below it the
@@ -471,17 +502,27 @@ export default class ForgeWindow extends View {
 
   // The chat area, shown where the chat terminal would be (no live chat): a title, one line, and the Start a chat
   // button, also for an old run. A new run has the parameter box left of the button and a caption below them. An error
-  // takes the place of the caption.
-  agent(t, p) {
+  // takes the place of the caption. With no saved session the agent pills let you pick the harness; with a saved session
+  // (chat.json) the agent is locked: no pills, a line that names it, and a Handoff button that clears the session.
+  agent(t, p, cx) {
     const c = chatLabel(shared("forge.chat"), p.run, Date.now());
     const opening = c.opening;
-    const failed = Boolean(c.error);
+    const h = handoffLabel(shared("forge.handoff"), p.run, Date.now());
+    // A finished handoff changed chat.json: read it again, so the agent pills come back.
+    if (this.handingOff && !h.running) {
+      this.handingOff = false;
+      if (p.run && !p.old) this.loadChatParams(cx, p.run, true);
+    }
+    this.handingOff = h.running;
+    const error = c.error || h.error;
+    const failed = Boolean(error);
     const withBox = !p.old && Boolean(this.chatForm);
+    const locked = !p.old && Boolean(this.chatSession);
     const agents = this.chatAgents ?? [];
     const opts = agents.length > 0
       ? chatAgentOptions(agents, this.chatDefaultAgent, this.chatAgent)
       : [];
-    const agentRow = opts.length > 0
+    const agentRow = !locked && opts.length > 0
       ? h_flex().id("fw-chat-agents").gap(6).items_center().justify_center()
           .child(div().text_size(11).text_color(t.dim).child("Agent"))
           .children(opts.map((opt) => {
@@ -497,23 +538,30 @@ export default class ForgeWindow extends View {
               .child(opt.label);
           }))
       : null;
+    const lockedLine = locked
+      ? div().id("fw-chat-locked").text_size(11.5).text_color(t.muted).text_center()
+          .child(`Resume ${this.chatAgent || this.chatDefaultAgent || "saved"} session`)
+      : null;
     const start = div().id("fw-chat").h(32).px(16).flex().flex_none().items_center().rounded(6).text_size(12.5)
       .bg(t.solid).text_color(t.solid_foreground).when(!opening, (x) => x.cursor_pointer().hover((s) => s.opacity(0.9)).on_click((_e, cx) => this.openChat(cx)))
       .child(opening ? "Starting…" : "Start a chat");
+    const handoff = locked ? this.handoffButton(t, p, "fw-agent-handoff") : null;
     return v_flex().id("fw-agent").size_full().min_h(0).items_center().justify_center().gap(14).px(24).bg(t.background).text_color(t.foreground)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(v_flex().items_center().gap(4)
         .child(div().text_size(14).font_semibold().child("Chat with this run"))
         .child(div().text_size(11.5).text_color(t.dim).text_center().child("Your configured agent, with this run as context.")))
       .when(Boolean(agentRow), (e) => e.child(agentRow))
+      .when(Boolean(lockedLine), (e) => e.child(lockedLine))
       .child(withBox
         ? h_flex().id("fw-chat-row").w_full().max_w(460).gap(8).items_center()
           .child(div().id("fw-chat-params").flex_1().min_w(0).px(10).py(6).rounded(6).border_1().border_color(t.input).bg(t.background)
             .child(Textarea.new(this.chatForm).text_size(12)))
           .child(start)
-        : start)
+          .when(Boolean(handoff), (e) => e.child(handoff))
+        : h_flex().gap(8).items_center().child(start).when(Boolean(handoff), (e) => e.child(handoff)))
       .when(failed || withBox, (e) => e.child(div().w_full().max_w(460).text_size(11).text_color(failed ? t.blocked : t.dim).text_center()
-        .child(failed ? c.error : "agent parameters · kept for the next start")));
+        .child(failed ? error : "agent parameters · kept for the next start")));
   }
 
   // The bar: the run title, the branch, the status in words, the stop reason or the notice (one line each, the full text
@@ -521,38 +569,10 @@ export default class ForgeWindow extends View {
   bar(t, p) {
     const st = this.st;
     const title = st?.run?.title || p.title || st?.run?.id || "";
-    const pv = previewActive(shared("forge.preview"), p.run);
-    if (pv && shared("forge.right") === false && pv.at !== this.modalPreviewAt) {
-      this.modalPreviewAt = pv.at;
-      Promise.resolve().then(() => {
-        const cur = previewActive(shared("forge.preview"), p.run);
-        if (!cur || shared("forge.right") !== false || cur.at !== pv.at) return;
-        const old = shared("forge.peek");
-        if (old?.id) {
-          try {
-            closeOverlay(old.id);
-          } catch {
-            // already closed
-          }
-        }
-        const id = openOverlay({
-          kind: "dialog",
-          modal: true,
-          width: 0.72,
-          height: 0.82,
-          mod: "chat-preview",
-          props: { previewKey: cur.key, modal: true, clearForgePreview: true },
-        });
-        setShared("forge.peek", { id, previewKey: cur.key });
-      });
-    } else if (!pv) {
-      this.modalPreviewAt = null;
-    }
     // A failed load means the status in st is old: it is not shown as live.
     const stale = Boolean(this.error);
-    const isChat = Boolean(st && !stale && !st.run?.old && st.status === "chat");
-    const color = st && !stale && !st.run?.old ? (isChat ? t.accent : statusColor(t, st.status)) : t.dim;
-    const words = this.removed ? "This run was removed" : stale ? "Status unavailable" : st ? (isChat ? "Chat" : statusWords(st)) : "Loading…";
+    const color = st && !stale && !st.run?.old ? statusColor(t, st.status) : t.dim;
+    const words = this.removed ? "This run was removed" : stale ? "Status unavailable" : st ? statusWords(st) : "Loading…";
     // The stop reason of a stopped round. It wins over the notice.
     const reason = !this.removed && !stale && st && !st.run?.old && st.status === "stopped" ? String(st.stopReason ?? "").trim() : "";
     const second = reason
@@ -586,7 +606,6 @@ export default class ForgeWindow extends View {
           const w = shared("forge.window");
           if (w?.run) setShared("forge.lastWindow", { run: w.run, tab: w.tab ?? "graph" });
           setShared("forge.window", null);
-          setShared("forge.preview", null);
           setShared("forge.closed", (shared("forge.closed") ?? 0) + 1);
           closeOverlay(p.overlay);
         }).child(ico("x", 14)));
@@ -604,41 +623,11 @@ export default class ForgeWindow extends View {
       .child(shown ? "Hide panel" : "Show panel");
   }
 
-  syncPreview(cx, p) {
-    const pv = previewActive(shared("forge.preview"), p.run);
-    if (pv) {
-      if (!this.previewEntity || pv.at !== this.previewAt) {
-        try { this.previewEntity?.release(); } catch {}
-        this.previewAt = pv.at;
-        this.previewEntity = cx.new(ChatPreview, { previewKey: pv.key, backLabel: "Back", clearForgePreview: true });
-      }
-      return pv;
-    }
-    if (this.previewEntity) {
-      try { this.previewEntity.release(); } catch {}
-      this.previewEntity = null;
-      this.previewAt = null;
-    }
-    return null;
-  }
-
   // The three tabs. An Add of a pull request (shared "prs.busy") or an Add reference (shared "refs.busy") of this run locks the
   // switch: a switch would close it mid-way. Only a busy job of this run counts. A refs.busy older than 180 s (or with
   // no time, from before the time was kept) is a lock left by a quit app, so it does not count. A prs.busy with no `at`
   // or older than 10 s is a lock left by a cancelled task, so it does not count either.
-  // When a chat preview is active for this run, show it inline with a Back header instead of the tabs.
   right(t, p, cx) {
-    const pv = this.syncPreview(cx, p);
-    if (pv && this.previewEntity) {
-      return v_flex().id("fw-right").size_full().min_h(0).gap(6)
-        .child(h_flex().id("fw-preview-head").h(32).flex_none().px(6).gap(8).items_center().bg(t.chrome)
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(div().id("fw-preview-back").h(24).px(8).flex().items_center().rounded(6).text_size(12)
-            .bg(t.raised).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
-            .on_click(() => setShared("forge.preview", null))
-            .child(`← Back to ${this.tab}`)))
-        .child(div().id("fw-panel").flex_1().min_h(0).rounded(8).border_1().border_color(t.border).bg(t.background).overflow_hidden().child(this.previewEntity));
-    }
     return v_flex().id("fw-right").size_full().min_h(0).gap(6)
       .child(div().h(32).flex_none().child(this.tabs(t, p)))
       .child(div().id("fw-panel").flex_1().min_h(0).rounded(8).border_1().border_color(t.border).bg(t.background).overflow_hidden().child(this.entity));
@@ -714,7 +703,7 @@ export default class ForgeWindow extends View {
   graph(t, p) {
     const st = this.st;
     if (!st) return this.note(t, this.error ?? "Loading…");
-    if (st.status === "chat" || (st.round === 0 && (!st.nodes || st.nodes.length === 0))) {
+    if (st.round === 0 && (!st.nodes || st.nodes.length === 0)) {
       return v_flex().id("fw-graph-empty").size_full().min_h(0).items_center().justify_center().p(24).bg(t.background).text_color(t.dim)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(div().text_size(12.5).text_center().child("No round yet. Discuss in chat, then run forge begin when ready."));

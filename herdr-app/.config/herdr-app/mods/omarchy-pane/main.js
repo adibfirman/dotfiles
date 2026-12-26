@@ -6,8 +6,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, terminals, props, run, theme, home, shared, setShared, openOverlay, notify } from "herdr";
-import { openChat as openConversation, showTerminal, presentationPane, currentPresentation } from "./presentation.js";
+import { panes, terminals, props, run, theme, home, shared, setShared, openOverlay } from "herdr";
 import { requestClose } from "./close.js";
 
 function icon(p, size, color) {
@@ -21,12 +20,6 @@ function folder(cwd) {
   return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
 }
 
-function isChatAgent(p, term) {
-  if (term?.state !== "live") return false;
-  const info = `${p?.app ?? ""} ${term?.report?.app ?? ""} ${term?.foreground?.name ?? ""} ${term?.program?.key ?? ""} ${term?.argv?.[0] ?? ""}`;
-  return /claude|codex|\b(agy|antigravity)\b/i.test(info);
-}
-
 function forgeRunFor(term) {
   const label = term?.labels?.forge;
   if (typeof label !== "string" || !label.endsWith("/chat")) return null;
@@ -37,67 +30,15 @@ function forgeRunFor(term) {
 export default class Pane extends View {
   init() {
     this.hovered = false;
-    this.moving = false;
   }
 
   me() {
-    return props()?.presentation ? presentationPane(currentPresentation() ?? props(), panes()) : panes().find((p) => p.pane === props()?.pane);
+    return panes().find((p) => p.pane === props()?.pane);
   }
 
   // A tab's only pane has nothing to zoom over.
   alone(p) {
     return panes().filter((other) => other.tab === p.tab).length === 1;
-  }
-
-  selectView(p, term, mode, cx) {
-    if (!p || !term || this.moving) return;
-    const inChat = Boolean(props()?.presentation);
-    if ((mode === "chat" && inChat) || (mode === "tui" && !inChat)) return;
-    this.moving = true;
-    cx.notify();
-    cx.spawn(async (cx) => {
-      try {
-        const target = { pane: p.pane, tab: p.tab, terminal: term.address };
-        if (mode === "chat") await openConversation(target);
-        else await showTerminal(target);
-      } catch (e) {
-        notify({ title: mode === "chat" ? "Couldn't open chat" : "Couldn't switch to TUI", body: String(e?.message ?? e), level: "error" });
-      }
-      this.moving = false;
-      cx.notify();
-    });
-  }
-
-  viewToggle(t, p, term, inChat) {
-    const seg = (id, label, active, mode) =>
-      div()
-        .id(id)
-        .px(7)
-        .h(18)
-        .flex()
-        .items_center()
-        .rounded(0)
-        .text_size(11)
-        .cursor_pointer()
-        .when(active, (el) => el.bg(t.foreground + "1e").text_color(t.foreground).font_semibold())
-        .when(!active, (el) => el.text_color(t.dim).hover((s) => s.bg(t.foreground + "0f").text_color(t.foreground)))
-        .on_click((_e, cx) => {
-          cx.stop_propagation();
-          this.selectView(p, term, mode, cx);
-        })
-        .child(label);
-    return h_flex()
-      .id(`ph-view-toggle-${p.pane}`)
-      .flex_none()
-      .items_center()
-      .rounded(0)
-      .border_1()
-      .border_color(t.border)
-      .bg(t.surface)
-      .when(this.moving, (el) => el.opacity(0.6))
-      .child(seg(`ph-mode-chat-${p.pane}`, "Chat", inChat, "chat"))
-      .child(div().w(1).h(12).bg(t.border))
-      .child(seg(`ph-mode-tui-${p.pane}`, "TUI", !inChat, "tui"));
   }
 
   button(t, id, icon, command, args) {
@@ -119,43 +60,8 @@ export default class Pane extends View {
 
   render(cx) {
     const t = theme();
-    const inChat = Boolean(props()?.presentation);
     const p = this.me();
-    if (!p) {
-      if (!inChat) return div();
-      return h_flex()
-        .id("pane-head-fallback")
-        .size_full()
-        .px(10)
-        .gap(8)
-        .items_center()
-        .bg(t.background)
-        .border_b(1)
-        .border_color(t.border)
-        .text_size(12)
-        .child(div().flex_1().truncate().text_color(t.dim).child("Chat"))
-        .child(
-          div()
-            .id("ph-fallback-tui")
-            .px(8)
-            .h(20)
-            .flex()
-            .items_center()
-            .rounded(0)
-            .border_1()
-            .border_color(t.border)
-            .bg(t.surface)
-            .text_size(11)
-            .text_color(t.foreground)
-            .cursor_pointer()
-            .hover((s) => s.bg(t.foreground + "14").border_color(t.foreground + "40"))
-            .on_click((_e, cx) => {
-              cx.stop_propagation();
-              run("layout.select", { stack: "conversation-view", child: "main" });
-            })
-            .child("TUI")
-        );
-    }
+    if (!p) return div();
     // The icon names the program; the header says what it works on: its title, else the folder.
     const clean = (p.title ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
     // A shell's title is often just its terminal address ("t4c"), which says nothing either.
@@ -166,9 +72,8 @@ export default class Pane extends View {
     const pane = p.pane;
     const term = p.terminal ? terminals().find((x) => x.address === p.terminal) ?? null : null;
     const forgeRun = forgeRunFor(term);
-    const agent = isChatAgent(p, term);
     return h_flex()
-      .id(`pane-head-${pane}${inChat ? "-chat" : ""}`)
+      .id(`pane-head-${pane}`)
       .size_full()
       .px(10)
       .gap(8)
@@ -178,7 +83,7 @@ export default class Pane extends View {
       .border_color(t.border)
       .text_size(12)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
-      .on_click(() => { if (!inChat) run("pane.focus", { pane }); })
+      .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
       .child(div().flex_1().truncate().text_color(t.dim).child(folder(p.cwd) !== name ? folder(p.cwd) : ""))
@@ -226,31 +131,12 @@ export default class Pane extends View {
             })
             .child(svg("mods/omarchy-chrome/settings.svg").size(14))
         ))
-      .when(agent && inChat, (el) => el
-        .child(
-          div()
-            .id(`ph-search-${pane}`)
-            .p(3)
-            .rounded(0)
-            .border_1()
-            .border_color(t.surface)
-            .text_color(t.dim)
-            .cursor_pointer()
-            .tooltip("Search chat")
-            .hover((s) => s.bg(t.foreground + "14").border_color(t.foreground + "40").text_color(t.foreground))
-            .on_click((_e, cx) => {
-              cx.stop_propagation();
-              run("chat.search");
-            })
-            .child(svg("mods/chat/icons/search.svg").size(14))
-        ))
       // A zoomed pane shows only its unzoom button, always.
-      .when(!inChat && p.zoomed, el => el.child(this.button(t, `ph-z-${pane}`, "unzoom", "pane.zoom", { pane })))
-      .when(!inChat && this.hovered && !p.zoomed, el => el
+      .when(p.zoomed, el => el.child(this.button(t, `ph-z-${pane}`, "unzoom", "pane.zoom", { pane })))
+      .when(this.hovered && !p.zoomed, el => el
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
         .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
         .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane }))
-        .when(!this.alone(p), (e) => e.child(this.button(t, `ph-z-${pane}`, "zoom", "pane.zoom", { pane }))))
-      .when(agent, (el) => el.child(this.viewToggle(t, p, term, inChat)));
+        .when(!this.alone(p), (e) => e.child(this.button(t, `ph-z-${pane}`, "zoom", "pane.zoom", { pane }))));
   }
 }

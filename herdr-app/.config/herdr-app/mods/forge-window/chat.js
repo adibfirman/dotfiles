@@ -11,6 +11,26 @@ export function chatLabel(entry, run, now) {
   return { opening: false, error: null };
 }
 
+export const HANDOFF_TTL_MS = 305_000;
+
+/**
+ * The state of a handoff (shared "forge.handoff" = { run, state, at }) for one run: running while the entry is fresh
+ * (a lock left by a quit app ends after HANDOFF_TTL_MS), or an error text that stays until the next handoff.
+ */
+export function handoffLabel(entry, run, now) {
+  if (entry?.run !== run) return { running: false, error: null };
+  if (entry.state === "running") {
+    return { running: now - (entry.at ?? 0) < HANDOFF_TTL_MS, error: null };
+  }
+  if (typeof entry.state === "string" && entry.state.startsWith("error")) {
+    return { running: false, error: entry.state };
+  }
+  return { running: false, error: null };
+}
+
+/** The arguments of `forge handoff` for one run. */
+export const handoffArgs = (run) => ["handoff", "--run", run];
+
 /** The words of the parameter box of the chat: the text, cut at spaces. A value with a space in it cannot be typed. */
 export function chatWords(text) {
   return String(text ?? "").split(/\s+/).filter(Boolean);
@@ -47,6 +67,16 @@ export function keptAgent(chatJson) {
   try {
     const agent = JSON.parse(chatJson)?.agent;
     return typeof agent === "string" ? agent.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+/** The saved agent session id of chat.json (trimmed), or "" when there is none. A saved session locks the agent. */
+export function keptSession(chatJson) {
+  try {
+    const session = JSON.parse(chatJson)?.session;
+    return typeof session === "string" ? session.trim() : "";
   } catch {
     return "";
   }

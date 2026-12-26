@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tabOf, openState, runWindowLayout, rightShown, rightDiffers, chatViewOf, chatViewDiffers, queueOpen, dropOpen, OPEN_LIMIT_MS, claimOpen, isCurrentOpen, releaseOpen } from "../window.js";
+import { tabOf, openState, runWindowLayout, rightShown, rightDiffers, queueOpen, dropOpen, OPEN_LIMIT_MS, claimOpen, isCurrentOpen, releaseOpen } from "../window.js";
 
 const f = { dir: "/runs/a", worktree: "/wt", old: false };
 // The right block of a layout: column > row > right block.
@@ -29,28 +29,21 @@ test("openState: a given tab wins over the window tab", () => {
   assert.deepEqual(s, { tb: "pr", round: 3 });
 });
 
-test("runWindowLayout: a live terminal puts chat-head and embedded chat in the left column by default", () => {
-  for (const chatView of [undefined, "chat"]) {
-    const l = runWindowLayout({ f, tb: "graph", term: "t7", title: "T", ...(chatView ? { chatView } : {}) });
-    const left = l.children[1].children[0];
-    assert.equal(left.type, "column");
-    assert.deepEqual(left.children[0].content, {
-      mod: "forge-window",
-      props: { part: "chat-head", run: f.dir, terminal: "t7", mode: "chat" },
-    });
-    assert.deepEqual(left.children[1].content, {
-      mod: "chat",
-      props: { embedded: true, terminal: "t7", run: f.dir },
-    });
-  }
-});
-
-test("runWindowLayout: chatView tui puts chat-head in tui mode and the live terminal in the left column", () => {
-  const l = runWindowLayout({ f, tb: "graph", term: "t7", title: "T", chatView: "tui" });
+test("runWindowLayout: a live terminal puts chat-head above the plain terminal in the left column", () => {
+  const l = runWindowLayout({ f, tb: "graph", term: "t7", title: "T" });
   const left = l.children[1].children[0];
   assert.equal(left.type, "column");
-  assert.equal(left.children[0].content.props.mode, "tui");
+  assert.deepEqual(left.children[0].content, {
+    mod: "forge-window",
+    props: { part: "chat-head", run: f.dir, terminal: "t7" },
+  });
   assert.deepEqual(left.children[1].content, { terminal: "t7" });
+});
+
+test("runWindowLayout: chat-head of an old run knows that the run is old", () => {
+  const l = runWindowLayout({ f: { ...f, old: true }, tb: "graph", term: "t7", title: "T" });
+  const left = l.children[1].children[0];
+  assert.deepEqual(left.children[0].content.props, { part: "chat-head", run: f.dir, terminal: "t7", old: true });
 });
 
 test("runWindowLayout: no terminal shows the agent part (R15)", () => {
@@ -96,12 +89,9 @@ test("runWindowLayout: right false hides the right block, and the chat block sta
   assert.equal(left.type, "column");
   assert.deepEqual(left.children[0].content, {
     mod: "forge-window",
-    props: { part: "chat-head", run: f.dir, terminal: "t7", mode: "chat" },
+    props: { part: "chat-head", run: f.dir, terminal: "t7" },
   });
-  assert.deepEqual(left.children[1].content, {
-    mod: "chat",
-    props: { embedded: true, terminal: "t7", run: f.dir },
-  });
+  assert.deepEqual(left.children[1].content, { terminal: "t7" });
   assert.equal("hidden" in left, false);
 });
 
@@ -122,25 +112,6 @@ test("rightDiffers: a window opened with the other choice opens again; no window
   assert.equal(rightDiffers({ run: "/runs/a", right: false }, false), false);
   assert.equal(rightDiffers({ run: "/runs/a" }, null), false);
   assert.equal(rightDiffers(null, false), false);
-});
-
-test("chatViewOf: only tui stays tui, anything else is chat", () => {
-  assert.equal(chatViewOf("tui"), "tui");
-  for (const v of ["chat", undefined, null, "other"]) assert.equal(chatViewOf(v), "chat");
-});
-
-test("chatViewDiffers: only true when window has run and terminal and chatView differs", () => {
-  assert.equal(chatViewDiffers({ run: "/runs/a", terminal: "t7", chatView: "chat" }, "tui"), true);
-  assert.equal(chatViewDiffers({ run: "/runs/a", terminal: "t7" }, "tui"), true);
-  assert.equal(chatViewDiffers({ run: "/runs/a", terminal: "t7", chatView: "tui" }, "chat"), true);
-  assert.equal(chatViewDiffers({ run: "/runs/a", terminal: "t7", chatView: "tui" }, undefined), true);
-  assert.equal(chatViewDiffers({ run: "/runs/a", terminal: "t7", chatView: "tui" }, "tui"), false);
-  assert.equal(chatViewDiffers({ run: "/runs/a", terminal: "t7" }, "chat"), false);
-  assert.equal(chatViewDiffers({ run: "/runs/a", terminal: "t7" }, undefined), false);
-  assert.equal(chatViewDiffers({ run: "/runs/a" }, "tui"), false);
-  assert.equal(chatViewDiffers({ run: "/runs/a", terminal: "" }, "tui"), false);
-  assert.equal(chatViewDiffers({ terminal: "t7" }, "tui"), false);
-  assert.equal(chatViewDiffers(null, "tui"), false);
 });
 
 test("queueOpen: a timer job keeps a waiting job, a user job replaces it (R20)", () => {

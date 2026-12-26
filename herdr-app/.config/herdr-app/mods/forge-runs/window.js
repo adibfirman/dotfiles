@@ -19,19 +19,12 @@ export const rightShown = (v) => v !== false;
 // (shared "forge.right"): forge-runs then opens it again, the same way a chat change does. No window gives false.
 export const rightDiffers = (win, want) => Boolean(win?.run) && rightShown(win.right) !== rightShown(want);
 
-// The left chat mode: "chat" (the embedded chat mod, default) or "tui" (the live terminal).
-export const chatViewOf = (v) => (v === "tui" ? "tui" : "chat");
-
-// True when the open run window has a live terminal and was opened with the other chatView than `want`.
-export const chatViewDiffers = (win, want) => Boolean(win?.run && win?.terminal) && chatViewOf(win.chatView) !== chatViewOf(want);
-
-// The layout of the run window. Left: a column with the chat-head bar and either the embedded chat mod or the live
-// terminal when `term` is set, else the chat area (forge-window part agent).
+// The layout of the run window. Left: a column with the chat-head bar and the live terminal (the plain TUI) when `term`
+// is set, else the chat area (forge-window part agent).
 // Top: the bar. Right: one forge-window view that holds the tabs and the nested content (graph, pull requests, or references).
 // right false hides the right block, so the chat takes the full width. The block stays in the tree, so the shape is the same.
-export function runWindowLayout({ f, tb, term, title, right = true, chatView = "chat" }) {
+export function runWindowLayout({ f, tb, term, title, right = true }) {
   const panel = { background: "background", border: { width: 1, color: "border" }, radius: 8 };
-  const view = chatViewOf(chatView);
   const left = term
     ? {
         type: "column",
@@ -39,10 +32,8 @@ export function runWindowLayout({ f, tb, term, title, right = true, chatView = "
         min: 260,
         ...panel,
         children: [
-          { type: "block", size: { px: 30 }, content: { mod: "forge-window", props: { part: "chat-head", run: f.dir, terminal: term, mode: view } } },
-          view === "tui"
-            ? { type: "block", size: { weight: 1 }, content: { terminal: term } }
-            : { type: "block", size: { weight: 1 }, content: { mod: "chat", props: { embedded: true, terminal: term, run: f.dir } } },
+          { type: "block", size: { px: 30 }, content: { mod: "forge-window", props: { part: "chat-head", run: f.dir, terminal: term, ...(f.old ? { old: true } : {}) } } },
+          { type: "block", size: { weight: 1 }, content: { terminal: term } },
         ],
       }
     : { type: "block", size: { weight: 1 }, min: 260, ...panel, content: { mod: "forge-window", props: { part: "agent", run: f.dir, ...(f.old ? { old: true } : {}) } } };

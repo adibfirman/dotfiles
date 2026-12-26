@@ -23,8 +23,3 @@ export function rightChange(cur, patch) {
   if (patch.tab === cur && patch.prReset !== true) return null;
   return { tab: patch.tab, reset: patch.prReset === true };
 }
-
-// Returns the preview request when it belongs to `run` and has a key, else null.
-export function previewActive(preview, run) {
-  return preview?.run === run && Boolean(preview?.key) ? preview : null;
-}

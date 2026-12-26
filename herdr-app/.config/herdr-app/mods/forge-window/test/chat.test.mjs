@@ -7,6 +7,10 @@ import {
   chatArgs,
   keptParams,
   keptAgent,
+  keptSession,
+  HANDOFF_TTL_MS,
+  handoffLabel,
+  handoffArgs,
   chatAgentOptions,
 } from "../chat.js";
 
@@ -151,3 +155,38 @@ test("chatAgentOptions deduplicates the default agent and preserves custom selec
   ]);
 });
 
+
+test("keptSession reads the saved session of chat.json, and returns empty string otherwise", () => {
+  assert.equal(keptSession('{"terminal":"t1","session":"abc-123"}'), "abc-123");
+  assert.equal(keptSession('{"session":"  s1  "}'), "s1");
+  assert.equal(keptSession('{"terminal":"t1"}'), "");
+  assert.equal(keptSession('{"session":42}'), "");
+  assert.equal(keptSession('{"session":"   "}'), "");
+  assert.equal(keptSession("not JSON"), "");
+  assert.equal(keptSession(null), "");
+});
+
+test("handoffLabel: a fresh running entry gives running true", () => {
+  const entry = { run: "r1", state: "running", at: NOW - 1000 };
+  assert.deepEqual(handoffLabel(entry, "r1", NOW), { running: true, error: null });
+});
+
+test("handoffLabel: a running entry older than HANDOFF_TTL_MS gives running false", () => {
+  const entry = { run: "r1", state: "running", at: NOW - HANDOFF_TTL_MS - 1 };
+  assert.deepEqual(handoffLabel(entry, "r1", NOW), { running: false, error: null });
+});
+
+test("handoffLabel: an error entry keeps its error", () => {
+  const entry = { run: "r1", state: "error: no session", at: NOW - 3_600_000 };
+  assert.deepEqual(handoffLabel(entry, "r1", NOW), { running: false, error: "error: no session" });
+});
+
+test("handoffLabel: another run, a null state, and no entry give both empty", () => {
+  assert.deepEqual(handoffLabel({ run: "r2", state: "running", at: NOW }, "r1", NOW), { running: false, error: null });
+  assert.deepEqual(handoffLabel({ run: "r1", state: null, at: NOW }, "r1", NOW), { running: false, error: null });
+  assert.deepEqual(handoffLabel(undefined, "r1", NOW), { running: false, error: null });
+});
+
+test("handoffArgs: forge handoff --run <dir>", () => {
+  assert.deepEqual(handoffArgs("/ws/.forge/runs/r1"), ["handoff", "--run", "/ws/.forge/runs/r1"]);
+});
