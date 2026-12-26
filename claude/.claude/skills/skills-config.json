@@ -406,6 +406,13 @@
       "path": "skills/untangle-codebase",
       "branch": "main",
       "destination": "technical/untangle-codebase"
+    },
+    {
+      "name": "handoff",
+      "source": "https://github.com/mattpocock/skills",
+      "path": "skills/productivity/handoff",
+      "branch": "main",
+      "destination": "handoff"
     }
   ]
 }
