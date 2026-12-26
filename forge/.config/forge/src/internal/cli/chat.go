@@ -30,6 +30,8 @@ const oldFollowupNote = "This run is from the earlier forge. It cannot continue.
 // A new run keeps it in its run folder. An old run keeps it in the state folder, because its folder is read-only.
 type chatFile struct {
 	Terminal string `json:"terminal"`
+	Tab      string `json:"tab,omitempty"`
+	Space    string `json:"space,omitempty"`
 	Agent    string `json:"agent,omitempty"`
 	Session  string `json:"session"`
 	// Params are the agent parameters that the user gave for the chat, for example --model fable. The next
@@ -39,7 +41,7 @@ type chatFile struct {
 }
 
 // chatUse is the usage line of forge chat.
-const chatUse = "forge chat [--run <dir>] [--open] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]"
+const chatUse = "forge chat [--run <dir>] [--open] [--focus] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]"
 
 // chatOwnFlags are the flags that would end the chat at once instead of starting an interactive session.
 // The user cannot pass them as parameters.
@@ -77,16 +79,22 @@ func chatParams(model, effort string, extra []string, hasExtra bool) (params []s
 // startParams returns the agent parameters of a chat start: the ones that chat.json keeps, else the row chat of
 // the models file.
 func (e Env) startParams(chat chatFile) []string {
+	return e.startParamsFor("", chat)
+}
+
+// startParamsFor returns the agent parameters of a chat start for runDir: the ones that chat.json keeps,
+// else the resolved chat model and effort for runDir.
+func (e Env) startParamsFor(runDir string, chat chatFile) []string {
 	if len(chat.Params) > 0 {
 		return chat.Params
 	}
-	return e.roleChatParams()
+	return e.roleChatParams(runDir)
 }
 
-// roleChatParams returns the parameters from the row chat of the models file: the model, the effort, or both. A
-// models file with a fault gives none, so the chat still starts.
-func (e Env) roleChatParams() []string {
-	choice, err := rules.ModelFor(e.Home, rules.ChatRole)
+// roleChatParams returns the parameters from the row chat of the models file (with per-run overrides for runDir):
+// the model, the effort, or both. A models file with a fault gives none, so the chat still starts.
+func (e Env) roleChatParams(runDir string) []string {
+	choice, err := rules.ResolveModel(e.Home, runDir, rules.ChatRole)
 	if err != nil {
 		return nil
 	}
@@ -110,7 +118,7 @@ func cmdChat(e Env, args []string, out io.Writer) error {
 	if cut >= 0 {
 		args, extra = args[:cut], args[cut+1:]
 	}
-	f, err := parseArgs(args, []string{"run", "message", "agent", "model", "effort"}, []string{"open"})
+	f, err := parseArgs(args, []string{"run", "message", "agent", "model", "effort"}, []string{"open", "focus"})
 	if err != nil {
 		return err
 	}
@@ -169,14 +177,14 @@ func cmdChat(e Env, args []string, out io.Writer) error {
 		if paramsGiven {
 			chat.Params = params
 		}
-		if terminal, err = e.startChat(run, place, cwd, chat, e.startParams(chat), message, hasMessage); err != nil {
+		if terminal, err = e.startChatWithFocus(run, place, cwd, chat, e.startParamsFor(run.Dir, chat), message, hasMessage, f.flag("focus")); err != nil {
 			return err
 		}
 	} else {
 		if agentName != "" {
 			effectiveLiveAgent := chat.Agent
 			if effectiveLiveAgent == "" {
-				if resolved, _, err := rules.AgentFor(e.Home, rules.ChatRole); err == nil {
+				if resolved, _, err := rules.ResolveAgent(e.Home, run.Dir, rules.ChatRole); err == nil {
 					effectiveLiveAgent = resolved
 				} else {
 					effectiveLiveAgent, _ = rules.DefaultAgents().For(rules.ChatRole)
@@ -255,8 +263,8 @@ func oldChatFile(dir, key string) (string, error) {
 }
 
 // chatAgentProfile resolves the agent profile for chat: chat.Agent when set, else the chat role
-// from agents.json, falling back to the built-in default agent on any read error.
-func (e Env) chatAgentProfile(name string) rules.AgentProfile {
+// from per-run overrides and agents.json, falling back to the built-in default agent on any read error.
+func (e Env) chatAgentProfile(runDir, name string) rules.AgentProfile {
 	if name != "" {
 		agents, err := rules.ReadAgents(e.Home)
 		if err != nil {
@@ -268,11 +276,16 @@ func (e Env) chatAgentProfile(name string) rules.AgentProfile {
 		_, p := agents.For(rules.ChatRole)
 		return p
 	}
-	_, p, err := rules.AgentFor(e.Home, rules.ChatRole)
+	_, p, err := rules.ResolveAgent(e.Home, runDir, rules.ChatRole)
 	if err != nil {
 		_, p = rules.DefaultAgents().For(rules.ChatRole)
 	}
 	return p
+}
+
+// chatTabTitle returns the herdr-app tab name for a run's chat.
+func chatTabTitle(run store.Run) string {
+	return "Forge: " + firstOf(run.Title, run.ID, "New chat")
 }
 
 // splitModelEffort pulls --model and --effort values out of params and returns them alongside
@@ -302,6 +315,11 @@ func splitModelEffort(params []string) (model, effort string, extra []string) {
 // (plus message when hasMessage). params are the parameters of this start. chat.Params are the ones that
 // the user gave, which chat.json keeps.
 func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, params []string, message string, hasMessage bool) (string, error) {
+	return e.startChatWithFocus(run, place, cwd, chat, params, message, hasMessage, false)
+}
+
+// startChatWithFocus is like startChat, and passes focus when starting inside a herdr-app tab.
+func (e Env) startChatWithFocus(run store.Run, place, cwd string, chat chatFile, params []string, message string, hasMessage bool, focus bool) (string, error) {
 	prompt, err := e.chatPrompt(run)
 	if err != nil {
 		return "", err
@@ -313,7 +331,8 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, params [
 	if err := writeChatFile(place, chatFile{Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
 		return "", err
 	}
-	profile := e.chatAgentProfile(chat.Agent)
+	profile := e.chatAgentProfile(run.Dir, chat.Agent)
+	usesSystemPromptFile := filepath.Base(profile.Command) == "claude"
 	model, effort, extraParams := splitModelEffort(params)
 	argv := []string{
 		"env",
@@ -322,23 +341,58 @@ func (e Env) startChat(run store.Run, place, cwd string, chat chatFile, params [
 		profile.Command,
 	}
 	argv = append(argv, profile.ChatArgsFor(model, effort)...)
-	argv = append(argv, extraParams...)
-	terminal, _, err := e.Hc.Run(hc.RunOptions{
-		Name:     hc.TerminalName(run.ID, 0, "chat", 1),
-		Cwd:      cwd,
-		Label:    run.ID + "/chat",
-		Detached: true,
-		Argv:     loginShellArgv(e.env("SHELL"), argv),
-	})
-	if err != nil {
-		return "", refusef("start the chat: %v", err)
+	if usesSystemPromptFile {
+		argv = append(argv, "--append-system-prompt-file", promptPath)
 	}
-	if err := writeChatFile(place, chatFile{Terminal: terminal, Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
+	argv = append(argv, extraParams...)
+	shellArgv := loginShellArgv(e.env("SHELL"), argv)
+	var terminal string
+	if focus {
+		if tr, ok := e.Hc.(hc.TabRunner); ok {
+			t, tab, tabErr := tr.RunInTab(hc.TabRunOptions{
+				Space: run.Space,
+				Name:  chatTabTitle(run),
+				Cwd:   cwd,
+				Label: run.ID + "/chat",
+				Focus: focus,
+				Argv:  shellArgv,
+			})
+			if tabErr == nil && t != "" {
+				terminal = t
+				chat.Tab = tab
+				chat.Space = run.Space
+			} else if tabErr != nil {
+				return "", refusef("open chat tab: %v", tabErr)
+			}
+		}
+	}
+	if terminal == "" {
+		var runErr error
+		terminal, _, runErr = e.Hc.Run(hc.RunOptions{
+			Name:     hc.TerminalName(run.ID, 0, "chat", 1),
+			Cwd:      cwd,
+			Label:    run.ID + "/chat",
+			Detached: true,
+			Argv:     shellArgv,
+		})
+		if runErr != nil {
+			return "", refusef("start the chat: %v", runErr)
+		}
+		chat.Tab = ""
+	}
+	if err := writeChatFile(place, chatFile{Terminal: terminal, Tab: chat.Tab, Space: chat.Space, Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
 		return "", err
 	}
-	initialPrompt := "Read " + promptPath + " and follow it."
-	if hasMessage {
-		initialPrompt += "\n\n" + message
+	var initialPrompt string
+	if usesSystemPromptFile {
+		if hasMessage {
+			initialPrompt = message
+		}
+	} else {
+		initialPrompt = "Read " + promptPath + " and follow it."
+		if hasMessage {
+			initialPrompt += "\n\n" + message
+		}
 	}
 	starter := agent.New(e.Hc)
 	_, stuck, _, err := agent.WaitAndSend(e.Hc, terminal, initialPrompt, starter.TrustWait, starter.Sleep, starter.Now)
@@ -415,6 +469,9 @@ func newRunLines(b *strings.Builder, run store.Run) error {
 		}
 	} else {
 		b.WriteString("- Newest round with a report: none yet\n")
+	}
+	if reqBytes, reqErr := os.ReadFile(run.RequestPath()); !found && (reqErr != nil || strings.TrimSpace(string(reqBytes)) == "") {
+		b.WriteString("- State: chat-only (no round started yet; use `forge begin` when ready to start round 1)\n")
 	}
 	fmt.Fprintf(b, "- Worktree of the run: %s\n", run.Worktree)
 	for _, r := range run.Repos {

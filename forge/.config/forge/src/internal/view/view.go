@@ -3,7 +3,9 @@
 package view
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -106,6 +108,9 @@ func Build(run store.Run, rounds []store.Round, pick int, notice string) Status 
 	i := pickIndex(numbers, pick)
 	if i < 0 {
 		st.Steps = stepStatuses(nil, roundState{})
+		if isChatOnly(run) {
+			st.Status = "chat"
+		}
 		return st
 	}
 	cur := sorted[i]
@@ -119,6 +124,18 @@ func Build(run store.Run, rounds []store.Round, pick int, notice string) Status 
 	st.Edges = newEdges(st.Nodes, depsOf(cur.Nodes))
 	st.Loops = loopsOf(cur)
 	return st
+}
+
+// isChatOnly reports whether run has a directory whose request.md is missing or contains only whitespace.
+func isChatOnly(run store.Run) bool {
+	if run.Dir == "" {
+		return false
+	}
+	data, err := os.ReadFile(run.RequestPath())
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	return strings.TrimSpace(string(data)) == ""
 }
 
 // depsOf maps each node id of a round to the ids that the node waits for.
@@ -205,7 +222,11 @@ func factKey(id string) (round, num int, ok bool) {
 func Text(s Status) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n", s.Run.Title)
-	fmt.Fprintf(&b, "Round %d: %s\n", s.Round, s.Status)
+	if s.Round == 0 && s.Status == "chat" {
+		b.WriteString("Chat: no round started yet\n")
+	} else {
+		fmt.Fprintf(&b, "Round %d: %s\n", s.Round, s.Status)
+	}
 	for _, step := range s.Steps {
 		fmt.Fprintf(&b, "\n%s: %s\n", stepTitles[step.Name], step.Status)
 		for _, n := range s.Nodes {

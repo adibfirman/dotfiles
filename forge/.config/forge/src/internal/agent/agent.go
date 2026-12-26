@@ -132,11 +132,11 @@ func (s Starter) Start(sp Spec) (Started, error) {
 	if sp.ModelRole != "" {
 		modelRole = sp.ModelRole
 	}
-	choice, err := s.model(modelRole)
+	choice, err := s.modelForRun(sp.Run.Dir, modelRole)
 	if err != nil {
 		return Started{}, err
 	}
-	agentName, profile, err := rules.AgentFor(s.Home, modelRole)
+	agentName, profile, err := rules.ResolveAgent(s.Home, sp.Run.Dir, modelRole)
 	if err != nil {
 		return Started{}, err
 	}
@@ -217,6 +217,11 @@ func (s Starter) Start(sp Spec) (Started, error) {
 // model returns the model and the effort of a role from <home>/models.json. The file holds for every run.
 func (s Starter) model(role string) (rules.ModelChoice, error) {
 	return rules.ModelFor(s.Home, role)
+}
+
+// modelForRun resolves the effective model and effort of a role for a run.
+func (s Starter) modelForRun(runDir, role string) (rules.ModelChoice, error) {
+	return rules.ResolveModel(s.Home, runDir, role)
 }
 
 // sourceDirs returns the read and write folders of the home and project SOURCES.md files that apply

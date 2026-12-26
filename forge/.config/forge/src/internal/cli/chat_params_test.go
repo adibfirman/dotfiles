@@ -31,6 +31,11 @@ func chatTail(t *testing.T, h *chatHC, i int) []string {
 	if cmd == "claude" && len(tail) >= 2 && tail[0] == "--setting-sources" && tail[1] == "user" {
 		tail = tail[2:]
 	}
+	if cmd == "claude" {
+		if idx := slices.Index(tail, "--append-system-prompt-file"); idx >= 0 && idx+1 < len(tail) {
+			tail = append(slices.Clone(tail[:idx]), tail[idx+2:]...)
+		}
+	}
 	return tail
 }
 
@@ -51,8 +56,7 @@ func TestChatPassesTheParametersToClaudeAndKeepsThem(t *testing.T) {
 	if slices.Contains(h.runs[0].Argv, "summarise the run") {
 		t.Fatalf("argv = %q: message should be sent via hc.Send, not argv", h.runs[0].Argv)
 	}
-	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
-	wantSend := "Send " + chatName(run) + " Read " + promptPath + " and follow it.\n\nsummarise the run"
+	wantSend := "Send " + chatName(run) + " summarise the run"
 	if !slices.Contains(h.Calls, wantSend) {
 		t.Fatalf("calls = %q, want %q", h.Calls, wantSend)
 	}
@@ -198,12 +202,12 @@ func TestDriverStartsTheChatWithItsParameters(t *testing.T) {
 	if !slices.Equal(tail, []string{"--model", "fable"}) {
 		t.Fatalf("agent got %q after base chatArgs, want [--model fable]", tail)
 	}
-	prefix := "Send " + chatName(run) + " Read " + filepath.Join(run.Dir, "chat-prompt.md") + " and follow it.\n\n"
+	prefix := "Send " + chatName(run) + " "
 	sent := slices.ContainsFunc(h.Calls, func(c string) bool {
 		return strings.HasPrefix(c, prefix) && strings.Contains(c, run.AsksPath())
 	})
 	if !sent {
-		t.Fatalf("calls = %q, want Send with prompt path and asks path %q", h.Calls, run.AsksPath())
+		t.Fatalf("calls = %q, want Send with asks path %q", h.Calls, run.AsksPath())
 	}
 }
 

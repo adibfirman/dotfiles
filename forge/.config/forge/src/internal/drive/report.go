@@ -233,7 +233,7 @@ func planTestJob(run store.Run, d *Deps, n int, rp store.Repo, hint string, cach
 // start. It returns "" and the reason when the coordinator gives no command that may run.
 func testCommandAgain(run store.Run, d *Deps, n int, rp store.Repo, hint string, files []string, last string) (string, string) {
 	ask := coord.CommandInput{
-		Kind: "test", Repo: rp.Name, Worktree: rp.Worktree, PlanPath: newestPlan(run, n), Hint: hint, Changed: files,
+		RunDir: run.Dir, Kind: "test", Repo: rp.Name, Worktree: rp.Worktree, PlanPath: newestPlan(run, n), Hint: hint, Changed: files,
 		Refused: "the command could not start: a program of it was not found", Last: last,
 	}
 	answer := d.Coord.Command(context.Background(), ask)

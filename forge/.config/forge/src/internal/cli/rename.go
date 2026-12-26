@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"forge/internal/hc"
 	"forge/internal/store"
 )
 
@@ -42,6 +43,11 @@ func cmdRename(e Env, args []string, out io.Writer) error {
 		}
 		if err := store.Register(run); err != nil {
 			return err
+		}
+		if chat, err := readChatFile(run.Dir); err == nil && chat.Tab != "" {
+			if tr, ok := e.Hc.(hc.TabRunner); ok {
+				_ = tr.RenameTab(chat.Tab, chatTabTitle(run))
+			}
 		}
 	}
 	fmt.Fprintf(out, "renamed: %s\n", title)

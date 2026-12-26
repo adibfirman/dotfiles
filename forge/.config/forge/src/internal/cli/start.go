@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -45,9 +47,12 @@ type staged struct {
 func cmdStart(e Env, args []string, out io.Writer) error {
 	f, err := parseArgs(args,
 		[]string{"branch", "base", "repo", "explore", "until", "space", "title", "ref"},
-		[]string{"here", "no-drive", "json"})
+		[]string{"here", "no-drive", "json", "chat-only"})
 	if err != nil {
 		return err
+	}
+	if f.flag("chat-only") {
+		return e.startChatOnly(f, out)
 	}
 	if len(f.pos) == 0 {
 		return usagef("forge start needs a file or text: forge start <file | text> [flags]")
@@ -137,6 +142,70 @@ func cmdStart(e Env, args []string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, made.Dir)
 	return nil
+}
+
+// startChatOnly creates a 0-round chat-only run without starting a driver or making workspace worktrees.
+func (e Env) startChatOnly(f flagSet, out io.Writer) error {
+	place, err := e.locate()
+	if err != nil {
+		return err
+	}
+	title := firstOf(f.get("title"), strings.Join(f.pos, " "), "New chat")
+	id, err := uniqueChatID(place.main)
+	if err != nil {
+		return err
+	}
+	explore := firstOf(f.get("explore"), "me")
+	if explore != "auto" && explore != "me" && explore != "skip" {
+		return refusef("explore must be auto, me, or skip, not %q", explore)
+	}
+	run := store.Run{
+		ID:      id,
+		Title:   title,
+		Main:    place.main,
+		Mode:    place.mode,
+		Explore: explore,
+		Space:   f.get("space"),
+	}
+	var wts []madeWT
+	switch place.mode {
+	case "repo":
+		if base := f.get("base"); base != "" {
+			if err := checkNames("", base, nil); err != nil {
+				return err
+			}
+		}
+		if err := e.setupRepoRun(&run, f.get("base"), true, &wts); err != nil {
+			return err
+		}
+	case "workspace":
+		run.Worktree = place.main
+		run.Repos = []store.Repo{}
+	}
+	made, _, err := e.launch(run, "", nil, true, staged{}, false, nil)
+	if err != nil {
+		return err
+	}
+	if f.flag("json") {
+		return writeJSON(out, map[string]string{"run": made.Dir, "id": made.ID})
+	}
+	fmt.Fprintln(out, made.Dir)
+	return nil
+}
+
+// uniqueChatID returns a new chat-<6hex> run id whose folder does not exist under main yet.
+func uniqueChatID(main string) (string, error) {
+	for i := 0; i < 32; i++ {
+		var b [3]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", fmt.Errorf("generate chat id: %w", err)
+		}
+		id := "chat-" + hex.EncodeToString(b[:])
+		if !exists(filepath.Join(store.RunsDir(main), id)) {
+			return id, nil
+		}
+	}
+	return "", refusef("could not generate a unique chat run id")
 }
 
 // readRequest returns the request text. When the first argument is a file, the text is the file.
@@ -373,6 +442,9 @@ func (e Env) stageRefs(main, id string, reqs []refReq) (staged, error) {
 
 // moveRefs moves the refs folder of a staged fetch into the run folder. Nothing is moved when nothing was fetched.
 func moveRefs(stage, runDir string) error {
+	if stage == "" {
+		return nil
+	}
 	src := filepath.Join(stage, "refs")
 	if !exists(src) {
 		return nil

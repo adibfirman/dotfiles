@@ -3,6 +3,7 @@ package hc
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -311,5 +312,233 @@ func TestFakeScreensInOrder(t *testing.T) {
 		if got != w {
 			t.Fatalf("Read %d = %q, want %q", i, got, w)
 		}
+	}
+}
+
+var _ TabRunner = (*CLI)(nil)
+
+// TestLabelAndRenameTab verifies exact hc label and herdr-app do tab.rename argv and error handling.
+func TestLabelAndRenameTab(t *testing.T) {
+	t.Run("label ok", func(t *testing.T) {
+		rec := &recorder{}
+		c := New(rec.run)
+		if err := c.Label("t1", "forge", "run1/chat"); err != nil {
+			t.Fatalf("Label: %v", err)
+		}
+		want := []string{"label", "t1", "forge=run1/chat"}
+		if len(rec.args) != 1 || !slices.Equal(rec.args[0], want) {
+			t.Fatalf("argv = %q, want %q", rec.args, want)
+		}
+	})
+
+	t.Run("label error", func(t *testing.T) {
+		rec := &recorder{code: 1, stderr: "not found\n"}
+		c := New(rec.run)
+		err := c.Label("t1", "forge", "run1/chat")
+		if err == nil || !strings.Contains(err.Error(), "not found") {
+			t.Fatalf("Label err = %v, want error containing 'not found'", err)
+		}
+	})
+
+	t.Run("rename ok", func(t *testing.T) {
+		appRec := &recorder{stdout: `{"ok":true}`}
+		c := New((&recorder{}).run)
+		c.app = appRec.run
+		if err := c.RenameTab("tab-9", "Forge: My Chat"); err != nil {
+			t.Fatalf("RenameTab: %v", err)
+		}
+		want := []string{"do", "tab.rename", `{"id":"tab-9","name":"Forge: My Chat"}`}
+		if len(appRec.args) != 1 || !slices.Equal(appRec.args[0], want) {
+			t.Fatalf("argv = %q, want %q", appRec.args, want)
+		}
+	})
+
+	t.Run("rename non-zero exit", func(t *testing.T) {
+		appRec := &recorder{code: 2, stderr: "app error\n"}
+		c := New((&recorder{}).run)
+		c.app = appRec.run
+		err := c.RenameTab("tab-9", "Forge: My Chat")
+		if err == nil || !strings.Contains(err.Error(), "app error") {
+			t.Fatalf("RenameTab err = %v, want error containing 'app error'", err)
+		}
+	})
+
+	t.Run("rename JSON error", func(t *testing.T) {
+		appRec := &recorder{stdout: `{"error":"tab not found"}`}
+		c := New((&recorder{}).run)
+		c.app = appRec.run
+		err := c.RenameTab("tab-9", "Forge: My Chat")
+		if err == nil || !strings.Contains(err.Error(), "tab not found") {
+			t.Fatalf("RenameTab err = %v, want error containing 'tab not found'", err)
+		}
+	})
+}
+
+// TestRunInTabDirectAndLSDiff verifies direct JSON reply and herdr-app ls diff fallback, plus hc label.
+func TestRunInTabDirectAndLSDiff(t *testing.T) {
+	t.Run("direct JSON reply", func(t *testing.T) {
+		hcRec := &recorder{}
+		var appCalls [][]string
+		c := New(hcRec.run)
+		c.app = func(args ...string) (int, string, string) {
+			appCalls = append(appCalls, args)
+			if len(args) == 1 && args[0] == "ls" {
+				return 0, `{"spaces":[{"id":"sp1","tabs":[{"id":"tab-old","name":"Old","terminals":[{"terminal":"t0"}]}]}]}`, ""
+			}
+			if len(args) == 3 && args[0] == "do" && args[1] == "tab.new" {
+				return 0, `{"tab":"tab-new","terminal":"t42"}`, ""
+			}
+			return 1, "", "unexpected app call"
+		}
+
+		term, tab, err := c.RunInTab(TabRunOptions{
+			Space: "sp1",
+			Name:  "Forge: Chat",
+			Cwd:   "/repo",
+			Label: "r1/chat",
+			Focus: true,
+			Argv:  []string{"claude", "--resume", "abc"},
+		})
+		if err != nil {
+			t.Fatalf("RunInTab: %v", err)
+		}
+		if term != "t42" || tab != "tab-new" {
+			t.Fatalf("got (%q, %q), want (%q, %q)", term, tab, "t42", "tab-new")
+		}
+		if len(appCalls) != 2 {
+			t.Fatalf("appCalls len = %d, want 2: %q", len(appCalls), appCalls)
+		}
+		if !slices.Equal(appCalls[0], []string{"ls"}) {
+			t.Fatalf("first app call = %q, want [ls]", appCalls[0])
+		}
+		if appCalls[1][0] != "do" || appCalls[1][1] != "tab.new" {
+			t.Fatalf("second app call = %q, want [do tab.new ...]", appCalls[1])
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(appCalls[1][2]), &payload); err != nil {
+			t.Fatalf("unmarshal tab.new payload: %v", err)
+		}
+		if payload["name"] != "Forge: Chat" || payload["folder"] != "/repo" || payload["space"] != "sp1" || payload["focus"] != true {
+			t.Fatalf("unexpected payload: %+v", payload)
+		}
+		wantLabel := []string{"label", "t42", "forge=r1/chat"}
+		if len(hcRec.args) != 1 || !slices.Equal(hcRec.args[0], wantLabel) {
+			t.Fatalf("hc calls = %q, want %q", hcRec.args, wantLabel)
+		}
+	})
+
+	t.Run("herdr-app ls diff fallback", func(t *testing.T) {
+		hcRec := &recorder{}
+		lsCount := 0
+		var tabNewPayload map[string]any
+		c := New(hcRec.run)
+		c.app = func(args ...string) (int, string, string) {
+			if len(args) == 1 && args[0] == "ls" {
+				lsCount++
+				switch lsCount {
+				case 1:
+					return 0, `{"spaces":[{"id":"sp1","tabs":[{"id":"tab-1","name":"Shell","terminals":[{"terminal":"t1"}]}]}]}`, ""
+				case 2:
+					// First poll after tab.new: new tab has no terminal yet.
+					return 0, `{"spaces":[{"id":"sp1","tabs":[{"id":"tab-1","name":"Shell","terminals":[{"terminal":"t1"}]},{"id":"tab-2","name":"Forge: Chat","terminals":[]}]}]}`, ""
+				default:
+					// Second poll: another unrelated new tab plus the matching space/name tab with terminal.
+					return 0, `{"spaces":[{"id":"sp2","tabs":[{"id":"tab-other","name":"Other","terminals":[{"terminal":"t88"}]}]},{"id":"sp1","tabs":[{"id":"tab-1","name":"Shell","terminals":[{"terminal":"t1"}]},{"id":"tab-2","name":"Forge: Chat","terminals":[{"terminal":"t99"}]}]}]}`, ""
+				}
+			}
+			if len(args) == 3 && args[0] == "do" && args[1] == "tab.new" {
+				_ = json.Unmarshal([]byte(args[2]), &tabNewPayload)
+				return 0, `{}`, ""
+			}
+			return 1, "", "unexpected app call"
+		}
+
+		term, tab, err := c.RunInTab(TabRunOptions{
+			Space: "sp1",
+			Name:  "Forge: Chat",
+			Cwd:   "/repo",
+			Label: "r2/chat",
+			Focus: false,
+			Argv:  []string{"claude"},
+		})
+		if err != nil {
+			t.Fatalf("RunInTab: %v", err)
+		}
+		if term != "t99" || tab != "tab-2" {
+			t.Fatalf("got (%q, %q), want (%q, %q)", term, tab, "t99", "tab-2")
+		}
+		if lsCount != 3 {
+			t.Fatalf("lsCount = %d, want 3", lsCount)
+		}
+		if tabNewPayload["focus"] != false {
+			t.Fatalf("focus = %v, want false", tabNewPayload["focus"])
+		}
+		wantLabel := []string{"label", "t99", "forge=r2/chat"}
+		if len(hcRec.args) != 1 || !slices.Equal(hcRec.args[0], wantLabel) {
+			t.Fatalf("hc calls = %q, want %q", hcRec.args, wantLabel)
+		}
+	})
+
+	t.Run("space omitted when empty", func(t *testing.T) {
+		hcRec := &recorder{}
+		var tabNewPayload map[string]any
+		c := New(hcRec.run)
+		c.app = func(args ...string) (int, string, string) {
+			if len(args) == 1 && args[0] == "ls" {
+				return 0, `{"spaces":[]}`, ""
+			}
+			if len(args) == 3 && args[0] == "do" && args[1] == "tab.new" {
+				_ = json.Unmarshal([]byte(args[2]), &tabNewPayload)
+				return 0, `{"tab":"tab-3","terminal":"t3"}`, ""
+			}
+			return 1, "", "unexpected"
+		}
+		term, tab, err := c.RunInTab(TabRunOptions{
+			Name: "Forge: Chat",
+			Cwd:  "/repo",
+			Argv: []string{"claude"},
+		})
+		if err != nil {
+			t.Fatalf("RunInTab: %v", err)
+		}
+		if term != "t3" || tab != "tab-3" {
+			t.Fatalf("got (%q, %q), want (%q, %q)", term, tab, "t3", "tab-3")
+		}
+		if _, hasSpace := tabNewPayload["space"]; hasSpace {
+			t.Fatalf("payload unexpectedly includes space: %+v", tabNewPayload)
+		}
+		if len(hcRec.args) != 0 {
+			t.Fatalf("expected no hc label call when Label is empty, got %q", hcRec.args)
+		}
+	})
+}
+
+// TestRunInTabFailsWhenAppUnavailable verifies non-zero herdr-app ls returns an error cleanly.
+func TestRunInTabFailsWhenAppUnavailable(t *testing.T) {
+	hcRec := &recorder{}
+	appRec := &recorder{code: 1, stderr: "herdr-app is not running\n"}
+	c := New(hcRec.run)
+	c.app = appRec.run
+
+	term, tab, err := c.RunInTab(TabRunOptions{
+		Name:  "Forge: Chat",
+		Cwd:   "/repo",
+		Label: "r1/chat",
+		Argv:  []string{"claude"},
+	})
+	if err == nil {
+		t.Fatal("RunInTab returned nil error when herdr-app ls failed")
+	}
+	if !strings.Contains(err.Error(), "herdr-app is not running") {
+		t.Fatalf("error = %v, want 'herdr-app is not running'", err)
+	}
+	if term != "" || tab != "" {
+		t.Fatalf("got (%q, %q), want empty strings on error", term, tab)
+	}
+	if len(appRec.args) != 1 || !slices.Equal(appRec.args[0], []string{"ls"}) {
+		t.Fatalf("app calls = %q, want only [ls]", appRec.args)
+	}
+	if len(hcRec.args) != 0 {
+		t.Fatalf("hc calls = %q, want none", hcRec.args)
 	}
 }

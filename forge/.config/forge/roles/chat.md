@@ -18,6 +18,14 @@ Before you answer a question about the run, read these files:
 - The log of a round is `rounds/<NNN>/log.jsonl`. Each line is one event.
 - The output of one node is `rounds/<NNN>/out/<node>.md`.
 
+## Chat-only run (before round 1)
+
+- When `forge status` shows `Chat: no round started yet`, no exploration or round has started yet.
+- Discuss, brainstorm, and inspect code freely with the user under their normal rules.
+- When the user is ready to start the Forge pipeline, show this command first and run it only after the user says yes:
+  `forge begin --run <run dir> "<request>" [--explore me|auto|skip] [--branch <name>] [--repo <name>...]`
+- In a workspace run, `--branch <name>` is required, and `--repo <name>` lists the repos to change now.
+
 ## Spaces of the run
 
 - A space is a herdr-app space. A pane is one terminal in a space. `hc` reads and controls a pane by its address, for example `t5ry`.

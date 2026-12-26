@@ -132,6 +132,7 @@ func Defaults(home string) Deps {
 		Bend:  bendx.Checker{NodePath: agentPath},
 		Coord: coord.Coordinator{
 			HC:       hc.New(nil),
+			Home:     home,
 			Profile:  profile,
 			Model:    coordinatorChoice(home).Model,
 			Effort:   coordinatorChoice(home).Effort,

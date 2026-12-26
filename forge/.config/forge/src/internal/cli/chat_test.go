@@ -100,15 +100,15 @@ func TestChatStartsTerminalInWorktree(t *testing.T) {
 	if len(envArgs) < 3 || envArgs[0] != "FORGE_RUN="+run.Dir || !strings.HasPrefix(envArgs[1], "PATH=") {
 		t.Fatalf("env args = %q, want FORGE_RUN=%s and PATH=...", envArgs, run.Dir)
 	}
-	if want := []string{"claude", "--setting-sources", "user"}; !slices.Equal(envArgs[2:], want) {
+	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
+	if want := []string{"claude", "--setting-sources", "user", "--append-system-prompt-file", promptPath}; !slices.Equal(envArgs[2:], want) {
 		t.Fatalf("command args = %q, want %q", envArgs[2:], want)
 	}
-	for _, banned := range []string{"--permission-mode", "--disallowedTools", "--mcp-config", "--settings", "--append-system-prompt-file", "--session-id", "--resume"} {
+	for _, banned := range []string{"--permission-mode", "--disallowedTools", "--mcp-config", "--settings", "--session-id", "--resume"} {
 		if slices.Contains(envArgs, banned) {
 			t.Fatalf("argv has %s: unexpected flag", banned)
 		}
 	}
-	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
 	prompt, err := os.ReadFile(promptPath)
 	if err != nil {
 		t.Fatal(err)
@@ -121,9 +121,10 @@ func TestChatStartsTerminalInWorktree(t *testing.T) {
 	if exists(filepath.Join(run.Dir, "chat-settings.json")) {
 		t.Fatal("chat-settings.json should not be created")
 	}
-	wantSend := "Send " + chatName(run) + " Read " + promptPath + " and follow it."
-	if !slices.Contains(h.Calls, wantSend) {
-		t.Fatalf("calls = %q, want %q", h.Calls, wantSend)
+	for _, call := range h.Calls {
+		if strings.HasPrefix(call, "Send ") {
+			t.Fatalf("claude chat without --message should not Send a bootstrap prompt; calls = %q", h.Calls)
+		}
 	}
 	saved, err := readChatFile(run.Dir)
 	if err != nil {
@@ -226,8 +227,7 @@ func TestChatMessageStartsNewChat(t *testing.T) {
 	if slices.Contains(argv, "summarise the run") {
 		t.Fatalf("argv = %q: message should be delivered via hc.Send, not argv", argv)
 	}
-	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
-	wantSend := "Send " + chatName(run) + " Read " + promptPath + " and follow it.\n\nsummarise the run"
+	wantSend := "Send " + chatName(run) + " summarise the run"
 	if !slices.Contains(h.Calls, wantSend) {
 		t.Fatalf("calls = %q, want %q", h.Calls, wantSend)
 	}
@@ -323,11 +323,11 @@ func TestChatOnOldRunStartsOutsideOldFolder(t *testing.T) {
 	if len(envArgs) < 3 || envArgs[0] != "FORGE_RUN="+oldDir || !strings.HasPrefix(envArgs[1], "PATH=") {
 		t.Fatalf("env args = %q, want FORGE_RUN=%s and PATH=...", envArgs, oldDir)
 	}
-	if want := []string{"claude", "--setting-sources", "user"}; !slices.Equal(envArgs[2:], want) {
-		t.Fatalf("command args = %q, want %q", envArgs[2:], want)
-	}
 	chatDir := filepath.Join(filepath.Dir(os.Getenv("FORGE_REGISTRY")), "chats", "old-4")
 	promptPath := filepath.Join(chatDir, "chat-prompt.md")
+	if want := []string{"claude", "--setting-sources", "user", "--append-system-prompt-file", promptPath}; !slices.Equal(envArgs[2:], want) {
+		t.Fatalf("command args = %q, want %q", envArgs[2:], want)
+	}
 	prompt, err := os.ReadFile(promptPath)
 	if err != nil {
 		t.Fatal(err)
@@ -341,9 +341,10 @@ func TestChatOnOldRunStartsOutsideOldFolder(t *testing.T) {
 	if !strings.Contains(string(prompt), "forge followup "+oldDir+" ") || strings.Contains(string(prompt), "<old run folder>") {
 		t.Fatalf("chat-prompt.md must show the real old run folder in the follow-up command, not the placeholder")
 	}
-	wantSend := "Send " + name + " Read " + promptPath + " and follow it."
-	if !slices.Contains(h.Calls, wantSend) {
-		t.Fatalf("calls = %q, want %q", h.Calls, wantSend)
+	for _, call := range h.Calls {
+		if strings.HasPrefix(call, "Send ") {
+			t.Fatalf("claude chat without --message should not Send a bootstrap prompt; calls = %q", h.Calls)
+		}
 	}
 	saved, err := readChatFile(chatDir)
 	if err != nil {

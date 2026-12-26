@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,6 +29,16 @@ type RunOptions struct {
 	Label    string   // value of the forge= label
 	Detached bool     // true starts the terminal without a parent terminal and keeps it alive after the starter ends
 	Argv     []string // the command the terminal runs, with its arguments
+}
+
+// TabRunOptions describes a terminal started inside a herdr-app tab.
+type TabRunOptions struct {
+	Space string   // target herdr-app space id (empty = active space)
+	Name  string   // tab name shown on desktop and mobile
+	Cwd   string   // working folder
+	Label string   // value of the forge= label applied via hc label
+	Focus bool     // true selects the new tab; false opens it in the background
+	Argv  []string // command and arguments
 }
 
 // Info is the part of hc get --json that forge reads.
@@ -66,6 +77,13 @@ type Client interface {
 	Focus(terminal string) error
 }
 
+// TabRunner is implemented by clients that can start and rename terminals inside herdr-app tabs.
+type TabRunner interface {
+	RunInTab(opts TabRunOptions) (terminal, tab string, err error)
+	RenameTab(tab, name string) error
+	Label(terminal, key, value string) error
+}
+
 // CLI is the Client that runs the real hc binary through a Runner.
 // app runs the herdr-app binary, which Focus uses.
 type CLI struct {
@@ -81,13 +99,40 @@ func New(run Runner) *CLI {
 	return &CLI{run: run, app: execBin("FORGE_HERDR_APP", "herdr-app")}
 }
 
+// resolveBin returns bin if it is an explicit path or found on PATH, else checks common install paths
+// so GUI-launched processes without ~/.local/bin in PATH still find hc and herdr-app.
+func resolveBin(bin string) string {
+	if strings.ContainsRune(bin, os.PathSeparator) {
+		return bin
+	}
+	if p, err := exec.LookPath(bin); err == nil {
+		return p
+	}
+	var candidates []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".local", "bin", bin))
+	}
+	if bin == "herdr-app" {
+		candidates = append(candidates,
+			"/Applications/Herdr.app/Contents/MacOS/Herdr",
+			"/Applications/Agents/Herdr.app/Contents/MacOS/Herdr",
+		)
+	}
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return c
+		}
+	}
+	return bin
+}
+
 // execBin returns a Runner that runs the binary named by envVar, or def when that variable is empty.
 // It never uses a shell.
 func execBin(envVar, def string) Runner {
 	return func(args ...string) (int, string, string) {
 		bin := os.Getenv(envVar)
 		if bin == "" {
-			bin = def
+			bin = resolveBin(def)
 		}
 		cmd := exec.Command(bin, args...)
 		var stdout, stderr bytes.Buffer
@@ -244,6 +289,207 @@ func (c *CLI) Focus(terminal string) error {
 		return fmt.Errorf("herdr-app do agent.focus: exit %d: %s", code, strings.TrimSpace(stderr))
 	}
 	return nil
+}
+
+// Label sets a key=value label on a terminal with hc label.
+func (c *CLI) Label(terminal, key, value string) error {
+	_, err := c.call("label", terminal, key+"="+value)
+	return err
+}
+
+// appDo runs herdr-app do <action> <payload> and returns the parsed JSON answer if non-empty.
+func (c *CLI) appDo(action, payload string) (map[string]any, error) {
+	code, stdout, stderr := c.app("do", action, payload)
+	if code != 0 {
+		return nil, fmt.Errorf("herdr-app do %s: exit %d: %s", action, code, strings.TrimSpace(stderr))
+	}
+	trimmed := strings.TrimSpace(stdout)
+	if trimmed == "" {
+		return nil, nil
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
+		return nil, fmt.Errorf("herdr-app do %s: answer is not JSON: %w", action, err)
+	}
+	if errVal, ok := raw["error"]; ok && errVal != nil {
+		if s, ok := errVal.(string); ok {
+			if s != "" {
+				return nil, fmt.Errorf("herdr-app do %s: %s", action, s)
+			}
+		} else if b, ok := errVal.(bool); !ok || b {
+			return nil, fmt.Errorf("herdr-app do %s: %v", action, errVal)
+		}
+	}
+	return raw, nil
+}
+
+// RenameTab renames a herdr-app tab with herdr-app do tab.rename.
+func (c *CLI) RenameTab(tab, name string) error {
+	payload, err := json.Marshal(struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}{
+		ID:   tab,
+		Name: name,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = c.appDo("tab.rename", string(payload))
+	return err
+}
+
+type appLSResponse struct {
+	Spaces []appSpace `json:"spaces"`
+}
+
+type appSpace struct {
+	ID   string   `json:"id"`
+	Tabs []appTab `json:"tabs"`
+}
+
+type appTab struct {
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Terminals []appTerminal `json:"terminals"`
+}
+
+type appTerminal struct {
+	Terminal string `json:"terminal"`
+}
+
+// appLS runs herdr-app ls and parses its JSON output.
+func (c *CLI) appLS() (appLSResponse, error) {
+	code, stdout, stderr := c.app("ls")
+	if code != 0 {
+		return appLSResponse{}, fmt.Errorf("herdr-app ls: exit %d: %s", code, strings.TrimSpace(stderr))
+	}
+	var resp appLSResponse
+	if err := json.Unmarshal([]byte(stdout), &resp); err != nil {
+		return appLSResponse{}, fmt.Errorf("herdr-app ls: answer is not JSON: %w", err)
+	}
+	return resp, nil
+}
+
+// findNewTab returns the best new tab not in knownTabs that has a non-empty terminal.
+// When knownTab or knownTerm is set, only a matching tab/terminal is accepted.
+// When space or name is set (without knownTab/knownTerm), a positive match score is required.
+func findNewTab(resp appLSResponse, knownTabs map[string]bool, space, name, knownTab, knownTerm string) (tabID, terminal string, ok bool) {
+	minScore := 0
+	if knownTab == "" && knownTerm == "" && (space != "" || name != "") {
+		minScore = 1
+	}
+	bestScore := minScore - 1
+	for _, sp := range resp.Spaces {
+		for _, tb := range sp.Tabs {
+			if tb.ID == "" || (knownTab == "" && knownTabs[tb.ID]) {
+				continue
+			}
+			if knownTab != "" && tb.ID != knownTab {
+				continue
+			}
+			termID := ""
+			for _, tm := range tb.Terminals {
+				if tm.Terminal == "" {
+					continue
+				}
+				if knownTerm != "" && tm.Terminal != knownTerm {
+					continue
+				}
+				termID = tm.Terminal
+				break
+			}
+			if termID == "" {
+				continue
+			}
+			score := 0
+			if knownTab != "" && tb.ID == knownTab {
+				score += 4
+			}
+			if knownTerm != "" && termID == knownTerm {
+				score += 4
+			}
+			if space != "" && sp.ID == space {
+				score += 2
+			}
+			if name != "" && tb.Name == name {
+				score += 1
+			}
+			if score > bestScore {
+				bestScore = score
+				tabID = tb.ID
+				terminal = termID
+				ok = true
+			}
+		}
+	}
+	return tabID, terminal, ok
+}
+
+// RunInTab starts a terminal inside a herdr-app tab and optionally labels it with forge=<label>.
+func (c *CLI) RunInTab(opts TabRunOptions) (string, string, error) {
+	before, err := c.appLS()
+	if err != nil {
+		return "", "", err
+	}
+	knownTabs := make(map[string]bool)
+	for _, sp := range before.Spaces {
+		for _, tb := range sp.Tabs {
+			knownTabs[tb.ID] = true
+		}
+	}
+
+	payloadMap := map[string]any{
+		"name":   opts.Name,
+		"folder": opts.Cwd,
+		"argv":   opts.Argv,
+		"focus":  opts.Focus,
+	}
+	if opts.Space != "" {
+		payloadMap["space"] = opts.Space
+	}
+	payload, err := json.Marshal(payloadMap)
+	if err != nil {
+		return "", "", err
+	}
+
+	raw, err := c.appDo("tab.new", string(payload))
+	if err != nil {
+		return "", "", err
+	}
+
+	var tab, terminal string
+	if raw != nil {
+		tab, _ = raw["tab"].(string)
+		terminal, _ = raw["terminal"].(string)
+	}
+
+	if tab == "" || terminal == "" {
+		for i := 0; i < 10; i++ {
+			if i > 0 {
+				time.Sleep(200 * time.Millisecond)
+			}
+			after, lsErr := c.appLS()
+			if lsErr != nil {
+				continue
+			}
+			if foundTab, foundTerm, ok := findNewTab(after, knownTabs, opts.Space, opts.Name, tab, terminal); ok {
+				tab = foundTab
+				terminal = foundTerm
+				break
+			}
+		}
+	}
+
+	if terminal == "" {
+		return "", "", errors.New("herdr-app do tab.new: no terminal found for new tab")
+	}
+	if opts.Label != "" {
+		if err := c.Label(terminal, "forge", opts.Label); err != nil {
+			return "", "", err
+		}
+	}
+	return terminal, tab, nil
 }
 
 // nonNameChars matches the runs of characters that hc does not allow in a terminal name.

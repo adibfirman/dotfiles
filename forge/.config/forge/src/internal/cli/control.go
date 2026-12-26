@@ -321,6 +321,7 @@ func newCoordinator(home string) coord.Coordinator {
 	_, profile, _ := rules.AgentFor(home, "coordinator")
 	return coord.Coordinator{
 		HC:       hc.New(nil),
+		Home:     home,
 		Profile:  profile,
 		Model:    choice.Model,
 		Effort:   choice.Effort,
@@ -518,7 +519,7 @@ func (e Env) tellChatAboutWait(run store.Run, out io.Writer) {
 		return
 	}
 	if chat.Terminal == "" || !hc.IsLive(e.Hc, chat.Terminal) {
-		if _, err := e.startChat(run, run.Dir, run.Worktree, chat, e.startParams(chat), message, true); err != nil {
+		if _, err := e.startChat(run, run.Dir, run.Worktree, chat, e.startParamsFor(run.Dir, chat), message, true); err != nil {
 			fmt.Fprintf(out, "could not start the chat for the round that waits: %v\n", err)
 		}
 		return

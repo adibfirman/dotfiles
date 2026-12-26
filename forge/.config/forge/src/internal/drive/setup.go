@@ -121,7 +121,7 @@ func setupOne(run store.Run, d *Deps, n int, rp store.Repo, planPath string) set
 
 // setupAsk asks the coordinator for the setup command of one repo and runs it.
 func setupAsk(run store.Run, d *Deps, n int, rp store.Repo, planPath string) setupRecord {
-	ask := coord.CommandInput{Kind: "setup", Repo: rp.Name, Worktree: rp.Worktree, PlanPath: planPath}
+	ask := coord.CommandInput{RunDir: run.Dir, Kind: "setup", Repo: rp.Name, Worktree: rp.Worktree, PlanPath: planPath}
 	var rec setupRecord
 	for try := 1; try <= commandAsks; try++ {
 		answer := d.Coord.Command(context.Background(), ask)
@@ -371,7 +371,7 @@ func programFound(word, path, worktree string) bool {
 // with the reason. When the coordinator gives no usable answer, the old choice applies: the plan line, then the
 // test script of package.json.
 func testCommandFor(run store.Run, d *Deps, n int, rp store.Repo, hint string, changed []string) (string, string) {
-	ask := coord.CommandInput{Kind: "test", Repo: rp.Name, Worktree: rp.Worktree, PlanPath: newestPlan(run, n), Hint: hint, Changed: changed}
+	ask := coord.CommandInput{RunDir: run.Dir, Kind: "test", Repo: rp.Name, Worktree: rp.Worktree, PlanPath: newestPlan(run, n), Hint: hint, Changed: changed}
 	for try := 1; try <= commandAsks; try++ {
 		answer := d.Coord.Command(context.Background(), ask)
 		if answer.Fallback {

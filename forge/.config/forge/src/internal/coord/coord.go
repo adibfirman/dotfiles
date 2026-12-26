@@ -53,6 +53,7 @@ type Coordinator struct {
 	Model   string
 	// Effort is the effort level of the models file. Empty sends no effort flag.
 	Effort    string
+	Home      string
 	RoleFile  string
 	Path      string
 	Timeout   time.Duration
@@ -127,7 +128,7 @@ type StopDecision struct {
 // Decide asks the coordinator what to do with a failed node. An answer that
 // cannot be used becomes a retry with the error as the hint.
 func (c Coordinator) Decide(ctx context.Context, in FailureInput) Decision {
-	out, err := c.call(ctx, in.RunDir, failurePrompt(in, repeatedError(in)))
+	out, err := c.call(ctx, in.RunDir, in.RunDir, failurePrompt(in, repeatedError(in)))
 	if err != nil {
 		return fallback(out, in.Error, "coordinator call failed: "+err.Error())
 	}
@@ -136,7 +137,7 @@ func (c Coordinator) Decide(ctx context.Context, in FailureInput) Decision {
 
 // Ask sends a status question to the coordinator and returns the answer as written.
 func (c Coordinator) Ask(ctx context.Context, in AskInput) (string, error) {
-	out, err := c.call(ctx, in.RunDir, askPrompt(in))
+	out, err := c.call(ctx, in.RunDir, in.RunDir, askPrompt(in))
 	if err != nil {
 		return "", fmt.Errorf("ask coordinator: %w", err)
 	}
@@ -147,16 +148,31 @@ func (c Coordinator) Ask(ctx context.Context, in AskInput) (string, error) {
 // Its answer is retry with a hint, or stop with a reason. An answer that cannot be used, an error,
 // or a timeout is a stop with Fallback set, so the caller keeps its own reason.
 func (c Coordinator) AskStop(ctx context.Context, in StopInput) StopDecision {
-	out, err := c.call(ctx, in.RunDir, stopPrompt(in))
+	out, err := c.call(ctx, in.RunDir, in.RunDir, stopPrompt(in))
 	if err != nil {
 		return stopFallback(out, "coordinator call failed: "+err.Error())
 	}
 	return parseStopDecision(out)
 }
 
+// resolved resolves the effective coordinator profile, model, and effort for runDir,
+// layering per-run overrides over the global config when Home is set.
+func (c Coordinator) resolved(runDir string) (rules.AgentProfile, string, string) {
+	profile, model, effort := c.Profile, c.Model, c.Effort
+	if c.Home != "" {
+		if _, p, err := rules.ResolveAgent(c.Home, runDir, "coordinator"); err == nil && p.Command != "" {
+			profile = p
+		}
+		if choice, err := rules.ResolveModel(c.Home, runDir, "coordinator"); err == nil {
+			model, effort = choice.Model, choice.Effort
+		}
+	}
+	return profile, model, effort
+}
+
 // call runs one coordinator call and returns its answer. When Exec is set, it runs Exec;
 // otherwise it runs the configured agent profile through hc.
-func (c Coordinator) call(ctx context.Context, cwd, prompt string) (string, error) {
+func (c Coordinator) call(ctx context.Context, runDir, cwd, prompt string) (string, error) {
 	fullPrompt, err := buildPrompt(c.RoleFile, prompt)
 	if err != nil {
 		return "", err
@@ -167,10 +183,13 @@ func (c Coordinator) call(ctx context.Context, cwd, prompt string) (string, erro
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	profile, model, effort := c.resolved(runDir)
 	if c.Exec != nil {
-		return c.Exec(cctx, cwd, fullPrompt, c.Profile.CoordArgsFor(c.Model, c.Effort)...)
+		return c.Exec(cctx, cwd, fullPrompt, profile.CoordArgsFor(model, effort)...)
 	}
-	return c.callHC(cctx, cwd, fullPrompt)
+	rc := c
+	rc.Profile, rc.Model, rc.Effort = profile, model, effort
+	return rc.callHC(cctx, cwd, fullPrompt)
 }
 
 // buildPrompt prepends the role file text to prompt when roleFile is set.
@@ -633,6 +652,8 @@ func askPrompt(in AskInput) string {
 
 // CommandInput is what the coordinator needs to choose the setup or the test command of one repo.
 type CommandInput struct {
+	// RunDir is the run folder used to resolve per-run overrides (never the target worktree).
+	RunDir string
 	// Kind is "setup" or "test".
 	Kind string
 	// Repo is the name of the repo.
@@ -662,7 +683,7 @@ type CommandAnswer struct {
 // Command asks the coordinator for the setup or the test command of one repo. The call works in the worktree.
 // An answer that cannot be used, an error, or a timeout gives Fallback with no command.
 func (c Coordinator) Command(ctx context.Context, in CommandInput) CommandAnswer {
-	out, err := c.call(ctx, in.Worktree, commandPrompt(in))
+	out, err := c.call(ctx, in.RunDir, in.Worktree, commandPrompt(in))
 	if err != nil {
 		return CommandAnswer{Reason: "coordinator call failed: " + err.Error(), Fallback: true, Raw: out}
 	}

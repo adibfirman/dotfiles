@@ -96,6 +96,7 @@ var commands map[string]handler
 func init() {
 	commands = map[string]handler{
 		"start":        cmdStart,
+		"begin":        cmdBegin,
 		"spec":         cmdSpec,
 		"drive":        cmdDrive,
 		"status":       cmdStatus,
@@ -127,11 +128,12 @@ func init() {
 
 // agentDenied lists the commands that only the user may run. An agent gets a refusal for them.
 var agentDenied = map[string]bool{
-	"start": true, "spec": true, "followup": true, "chat": true, "chat-session": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true,
+	"start": true, "begin": true, "spec": true, "followup": true, "chat": true, "chat-session": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true,
 }
 
 // usage is the command list. It is the command list of SPEC.md.
-const usage = `forge start <file | text> [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me|skip] [--until explore|prove|plan|execute] [--space <id>] [--title <text>] [--ref <reference>]...
+const usage = `forge start [--chat-only] <file | text> [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me|skip] [--until explore|prove|plan|execute] [--space <id>] [--title <text>] [--ref <reference>]...
+forge begin [--run <dir>] <file | text> [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me|skip] [--until explore|prove|plan|execute] [--title <text>] [--ref <reference>]...
 forge spec <file | text> [--out <path>] [--ref <reference>]... [--force]   generate SPEC.md directly from a request without creating a run or worktree
 forge drive --run <dir>            the driver loop (started by forge, in its own terminal)
 forge status [--run <dir>] [--round <n>] [--json]
@@ -141,7 +143,7 @@ forge refs add <reference>... [--run <dir>]   fetch references into the run (Git
 forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]          fetch one reference again; the new copy gets a new number
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
-forge chat [--run <dir>] [--open] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
+forge chat [--run <dir>] [--open] [--focus] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
 forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"] [--until explore|prove|plan|execute]   start the driver again. A stopped round continues, or a round finished early at --until continues to the next step. With --note, the model node and the laws node run again with the note.
@@ -155,11 +157,12 @@ forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the
 forge bend <dir> | forge bend --laws <dir>
 forge pbt <law-dir>                run laws/<slug>/pbt.mjs with fast-check on compiled MODEL.bend
 forge doctor                       check hc, configured agents, bend, fast-check, git
-forge models                       the model and the effort of each role, from models.json in the forge home
-forge models set <role | default> [--agent <name | default>] [--model <name | default>] [--effort <level | default>]   change one row of agents.json or models.json. It holds for every run, from the next agent
+forge models [--run <dir>]         the model and the effort of each role, from models.json in the forge home (or for one run)
+forge models set [--run <dir>] <role | default> [--agent <name | default | global>] [--model <name | default | global>] [--effort <level | default | global>]   change one row of agents.json, models.json, or per-run overrides
+forge models reset --run <dir> [role | default]   remove per-run overrides from a run
 forge loops                        the limit of each loop, from loops.json in the forge home
 forge loops set <key> <number>     change one number of loops.json. It holds for every run, from its next use
-forge settings [--main <dir>] [--json]   the explore default, the models, the loop limits, and the test command
+forge settings [--main <dir>] [--run <dir>] [--json]   the explore default, the models, the loop limits, and the test command
 forge slot run [--class light|medium|heavy|ci | --tool <name>] [--label <text>] [--max-wait <duration>] -- <command>...   run a heavy command in the machine-wide queue
 forge slot report                  the peak memory of each class, and why jobs waited
 `

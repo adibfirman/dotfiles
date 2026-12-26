@@ -425,3 +425,21 @@ func TestBuildPartialUntilRoundLeavesLaterStepsWaiting(t *testing.T) {
 		t.Errorf("edges = %v, want %v", st.Edges, wantEdges)
 	}
 }
+
+func TestBuildChatOnlyRun(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "request.md"), "")
+
+	st := Build(store.Run{ID: "run-chat", Title: "Chat run", Dir: dir}, nil, 0, "")
+
+	if st.Status != "chat" {
+		t.Errorf("Status = %q, want %q", st.Status, "chat")
+	}
+	if st.Round != 0 {
+		t.Errorf("Round = %d, want 0", st.Round)
+	}
+	text := Text(st)
+	if !strings.Contains(text, "Chat: no round started yet") {
+		t.Errorf("Text(st) = %q, want it to include %q", text, "Chat: no round started yet")
+	}
+}
