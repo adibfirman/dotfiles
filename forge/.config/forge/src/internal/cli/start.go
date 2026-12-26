@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +16,7 @@ import (
 	"forge/internal/hc"
 	"forge/internal/judge"
 	"forge/internal/refs"
+	"forge/internal/rules"
 	"forge/internal/store"
 )
 
@@ -46,13 +45,10 @@ type staged struct {
 // Every check and the references fetch run before a worktree, a branch, or the run folder is made.
 func cmdStart(e Env, args []string, out io.Writer) error {
 	f, err := parseArgs(args,
-		[]string{"branch", "base", "repo", "explore", "until", "space", "title", "ref"},
-		[]string{"here", "no-drive", "json", "chat-only"})
+		[]string{"branch", "base", "repo", "explore", "until", "space", "title", "ref", "config"},
+		[]string{"here", "no-drive", "json"})
 	if err != nil {
 		return err
-	}
-	if f.flag("chat-only") {
-		return e.startChatOnly(f, out)
 	}
 	if len(f.pos) == 0 {
 		return usagef("forge start needs a file or text: forge start <file | text> [flags]")
@@ -93,6 +89,16 @@ func cmdStart(e Env, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// The config file is read and checked here, before any worktree, run folder, or reference fetch.
+	// The flag is relative to the working folder. The front matter key is relative to the request file.
+	reqDir := e.Cwd
+	if p := e.absPath(f.pos[0]); isFile(p) {
+		reqDir = filepath.Dir(p)
+	}
+	overrides, err := e.loadStartConfig(f.get("config"), fm["config"], reqDir)
+	if err != nil {
+		return err
+	}
 	id := store.RunID(branch, title)
 	if branch == "" && store.Slug(title, 0) == "" {
 		return refusef("the title has no letters or digits, so it makes no run id: use --title or --branch")
@@ -101,10 +107,6 @@ func cmdStart(e Env, args []string, out io.Writer) error {
 		return err
 	}
 	// The refs: list of the front matter is relative to the request file. The --ref flags are relative to the folder.
-	reqDir := e.Cwd
-	if p := e.absPath(f.pos[0]); isFile(p) {
-		reqDir = filepath.Dir(p)
-	}
 	reqs := []refReq{{refs: frontList(text, "refs"), cwd: reqDir}, {refs: f.all("ref"), cwd: e.Cwd}}
 	st, err := e.stageRefs(place.main, id, reqs)
 	if err != nil {
@@ -130,7 +132,7 @@ func cmdStart(e Env, args []string, out io.Writer) error {
 		files = map[string][]byte{"SPEC.md": []byte(body)}
 	}
 	noDrive := f.flag("no-drive")
-	made, started, err := e.launch(run, text, files, noDrive, st, false, wts)
+	made, started, err := e.launch(run, text, files, noDrive, st, false, wts, overrides)
 	if err != nil {
 		return err
 	}
@@ -142,70 +144,6 @@ func cmdStart(e Env, args []string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, made.Dir)
 	return nil
-}
-
-// startChatOnly creates a 0-round chat-only run without starting a driver or making workspace worktrees.
-func (e Env) startChatOnly(f flagSet, out io.Writer) error {
-	place, err := e.locate()
-	if err != nil {
-		return err
-	}
-	title := firstOf(f.get("title"), strings.Join(f.pos, " "), "New chat")
-	id, err := uniqueChatID(place.main)
-	if err != nil {
-		return err
-	}
-	explore := firstOf(f.get("explore"), "me")
-	if explore != "auto" && explore != "me" && explore != "skip" {
-		return refusef("explore must be auto, me, or skip, not %q", explore)
-	}
-	run := store.Run{
-		ID:      id,
-		Title:   title,
-		Main:    place.main,
-		Mode:    place.mode,
-		Explore: explore,
-		Space:   f.get("space"),
-	}
-	var wts []madeWT
-	switch place.mode {
-	case "repo":
-		if base := f.get("base"); base != "" {
-			if err := checkNames("", base, nil); err != nil {
-				return err
-			}
-		}
-		if err := e.setupRepoRun(&run, f.get("base"), true, &wts); err != nil {
-			return err
-		}
-	case "workspace":
-		run.Worktree = place.main
-		run.Repos = []store.Repo{}
-	}
-	made, _, err := e.launch(run, "", nil, true, staged{}, false, nil)
-	if err != nil {
-		return err
-	}
-	if f.flag("json") {
-		return writeJSON(out, map[string]string{"run": made.Dir, "id": made.ID})
-	}
-	fmt.Fprintln(out, made.Dir)
-	return nil
-}
-
-// uniqueChatID returns a new chat-<6hex> run id whose folder does not exist under main yet.
-func uniqueChatID(main string) (string, error) {
-	for i := 0; i < 32; i++ {
-		var b [3]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return "", fmt.Errorf("generate chat id: %w", err)
-		}
-		id := "chat-" + hex.EncodeToString(b[:])
-		if !exists(filepath.Join(store.RunsDir(main), id)) {
-			return id, nil
-		}
-	}
-	return "", refusef("could not generate a unique chat run id")
 }
 
 // readRequest returns the request text. When the first argument is a file, the text is the file.
@@ -455,8 +393,8 @@ func moveRefs(stage, runDir string) error {
 // launch makes the run folder, moves in the staged references, writes the extra files, registers the run,
 // and starts its driver. The run folder is removed only when this call made it. A failed step after that
 // removes the run folder, the registry line, and the worktrees in wts that this start made.
-// When nameRefs is set, the request also gets the line that names the new references (a follow-up does this).
-func (e Env) launch(run store.Run, request string, files map[string][]byte, noDrive bool, st staged, nameRefs bool, wts []madeWT) (store.Run, bool, error) {
+// When ov is not empty, it is written as overrides.json in the run folder. When nameRefs is set, the request also gets the line that names the new references (a follow-up does this).
+func (e Env) launch(run store.Run, request string, files map[string][]byte, noDrive bool, st staged, nameRefs bool, wts []madeWT, ov rules.RunOverrides) (store.Run, bool, error) {
 	run.Created = time.Now().Format(time.RFC3339)
 	folder := filepath.Join(store.RunsDir(run.Main), run.ID)
 	preExisted := exists(folder)
@@ -470,6 +408,11 @@ func (e Env) launch(run store.Run, request string, files map[string][]byte, noDr
 	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(made.Dir, name), data, 0o644); err != nil {
 			return store.Run{}, false, e.undo(made, fmt.Errorf("write %s: %w", name, err), wts)
+		}
+	}
+	if !ov.IsEmpty() {
+		if err := rules.WriteOverrides(made.Dir, ov); err != nil {
+			return store.Run{}, false, e.undo(made, err, wts)
 		}
 	}
 	if err := moveRefs(st.dir, made.Dir); err != nil {
@@ -614,4 +557,26 @@ func (e Env) startDriver(run store.Run) (bool, error) {
 		return false, fmt.Errorf("start the driver of %s: %w", run.ID, err)
 	}
 	return true, nil
+}
+
+// loadStartConfig reads the start config file: the --config flag (relative to the working folder) wins over the
+// config: key of the front matter (relative to the request file folder). It returns empty overrides when neither is set.
+func (e Env) loadStartConfig(flagValue, fmValue, reqDir string) (rules.RunOverrides, error) {
+	path := ""
+	switch {
+	case strings.TrimSpace(flagValue) != "":
+		path = e.absPath(strings.TrimSpace(flagValue))
+	case strings.TrimSpace(fmValue) != "":
+		path = strings.TrimSpace(fmValue)
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(reqDir, path)
+		}
+	default:
+		return rules.RunOverrides{}, nil
+	}
+	ov, err := rules.ReadStartConfig(e.Home, path)
+	if err != nil {
+		return rules.RunOverrides{}, refusef("%v", err)
+	}
+	return ov, nil
 }

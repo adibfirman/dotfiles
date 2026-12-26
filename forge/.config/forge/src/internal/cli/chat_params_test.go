@@ -23,20 +23,52 @@ func chatTail(t *testing.T, h *chatHC, i int) []string {
 	if at < 0 || at+4 > len(argv) {
 		t.Fatalf("argv has no env command: %q", argv)
 	}
-	if !strings.HasPrefix(argv[at+1], "FORGE_RUN=") || !strings.HasPrefix(argv[at+2], "PATH=") {
-		t.Fatalf("env prefix = %q, want FORGE_RUN= and PATH=", argv[at+1:at+3])
+	j := at + 1
+	var assigns []string
+	for j < len(argv) && strings.Contains(argv[j], "=") && !strings.HasPrefix(argv[j], "-") {
+		assigns = append(assigns, argv[j])
+		j++
 	}
-	cmd := argv[at+3]
-	tail := argv[at+4:]
+	if len(assigns) < 2 || !strings.HasPrefix(assigns[0], "FORGE_RUN=") || !strings.HasPrefix(assigns[len(assigns)-1], "PATH=") {
+		t.Fatalf("env prefix = %q, want FORGE_RUN= first and PATH= last", assigns)
+	}
+	cmd := argv[j]
+	tail := argv[j+1:]
 	if cmd == "claude" && len(tail) >= 2 && tail[0] == "--setting-sources" && tail[1] == "user" {
 		tail = tail[2:]
 	}
 	if cmd == "claude" {
-		if idx := slices.Index(tail, "--append-system-prompt-file"); idx >= 0 && idx+1 < len(tail) {
-			tail = append(slices.Clone(tail[:idx]), tail[idx+2:]...)
+		// Drop the flags that forge sets for the claude chat. The rest are the parameters of the user.
+		for _, flag := range []string{"--session-id", "--resume", "--settings", "--append-system-prompt-file", "--mcp-config"} {
+			if idx := slices.Index(tail, flag); idx >= 0 && idx+1 < len(tail) {
+				tail = append(slices.Clone(tail[:idx]), tail[idx+2:]...)
+			}
+		}
+		if idx := slices.Index(tail, "--add-dir"); idx >= 0 {
+			end := idx + 1
+			for end < len(tail) && !strings.HasPrefix(tail[end], "-") {
+				end++
+			}
+			tail = append(slices.Clone(tail[:idx]), tail[end:]...)
 		}
 	}
 	return tail
+}
+
+// chatCommand returns the agent command of a chat argv: the word after env and its NAME=value assignments.
+func chatCommand(argv []string) string {
+	at := slices.Index(argv, "env")
+	if at < 0 {
+		return ""
+	}
+	i := at + 1
+	for i < len(argv) && strings.Contains(argv[i], "=") && !strings.HasPrefix(argv[i], "-") {
+		i++
+	}
+	if i >= len(argv) {
+		return ""
+	}
+	return argv[i]
 }
 
 // TestChatPassesTheParametersToClaudeAndKeepsThem checks the agent parameters of forge chat: --model and --effort
@@ -225,7 +257,7 @@ func TestChatAgentPersistsInChatFile(t *testing.T) {
 	if code, _, errOut := runCmd(e, "chat"); code != 0 {
 		t.Fatalf("second chat exit %d: %s", code, errOut)
 	}
-	if at := slices.Index(h.runs[1].Argv, "env"); at < 0 || h.runs[1].Argv[at+3] != "agy" {
+	if chatCommand(h.runs[1].Argv) != "agy" {
 		t.Fatalf("second chat argv = %q, want agy command", h.runs[1].Argv)
 	}
 	if got := chatTail(t, h, 1); !slices.Equal(got, []string{"--model", "gemini-4-neon-high"}) {
@@ -235,7 +267,7 @@ func TestChatAgentPersistsInChatFile(t *testing.T) {
 	if code, _, errOut := runCmd(e, "chat", "--agent", "claude"); code != 0 {
 		t.Fatalf("third chat exit %d: %s", code, errOut)
 	}
-	if at := slices.Index(h.runs[2].Argv, "env"); at < 0 || h.runs[2].Argv[at+3] != "claude" {
+	if chatCommand(h.runs[2].Argv) != "claude" {
 		t.Fatalf("third chat argv = %q, want claude command", h.runs[2].Argv)
 	}
 	if saved, err := readChatFile(run.Dir); err != nil || saved.Agent != "claude" {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"forge/internal/rules"
 	"forge/internal/store"
 )
 
@@ -77,7 +78,7 @@ func TestLaunchKeepsExistingRunFolder(t *testing.T) {
 	folder := filepath.Join(repo, ".forge", "runs", "keep-me")
 	writeFile(t, filepath.Join(folder, "marker.txt"), "first run")
 	run := store.Run{ID: "keep-me", Title: "Keep me", Main: repo, Mode: "repo", Explore: "auto"}
-	if _, _, err := e.launch(run, "second request", nil, true, staged{}, false, nil); err == nil {
+	if _, _, err := e.launch(run, "second request", nil, true, staged{}, false, nil, rules.RunOverrides{}); err == nil {
 		t.Fatal("launch over an existing run folder succeeded")
 	}
 	data, err := os.ReadFile(filepath.Join(folder, "marker.txt"))

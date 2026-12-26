@@ -33,5 +33,14 @@
         "timeout": 10
       }
     ]
+  },
+  "forge-chat-session": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/forge chat-session --from-env",
+        "timeout": 10
+      }
+    ]
   }
 }

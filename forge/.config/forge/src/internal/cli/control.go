@@ -218,7 +218,7 @@ func (e Env) followupOld(oldDir, text, start, explore string, until store.Step, 
 		return err
 	}
 	defer os.RemoveAll(st.dir)
-	made, started, err := e.launch(run, text, files, false, st, true, nil)
+	made, started, err := e.launch(run, text, files, false, st, true, nil, rules.RunOverrides{})
 	if err != nil {
 		return err
 	}

@@ -202,21 +202,12 @@ func rowOf(en store.Entry) (runRow, error) {
 		row.Round = latest.N
 		row.Step = string(latest.Step)
 		row.Status = string(latest.Status)
-	} else if isBlankRequest(run.RequestPath()) {
-		row.Status = "chat"
-		row.Step = "chat"
 	}
 	_, row.Driver = store.DriverPID(run)
 	row.NeedsUser = needsUser(latest, ok)
 	row.Repo = firstRemote(run.Repos)
 	row.Chat = filepath.Join(run.Dir, "chat.json")
 	return row, nil
-}
-
-// isBlankRequest reports whether path is missing or contains only whitespace.
-func isBlankRequest(path string) bool {
-	data, err := os.ReadFile(path)
-	return err != nil || strings.TrimSpace(string(data)) == ""
 }
 
 // needsUser is true when the round is stopped. Every wait for the user is a stopped round: the questions of

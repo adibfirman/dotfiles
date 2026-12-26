@@ -527,7 +527,7 @@ A folder `<main>/.forge/tickets/<ticket>/` is a run of the earlier program. forg
 ## Commands
 
 ```
-forge start <file | text> [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me|skip] [--until explore|prove|plan|execute] [--space <id>] [--title <text>] [--ref <reference>]...
+forge start <file | text> [--config <file.json>] [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me|skip] [--until explore|prove|plan|execute] [--space <id>] [--title <text>] [--ref <reference>]... [--no-drive] [--json]   start a run. --config sets the agent, the model, and the effort for the run (the front matter key config: does the same; the flag wins)
 forge spec <file | text> [--out <path>] [--ref <reference>]... [--force]   generate SPEC.md directly from a request without creating a run or worktree
 forge drive --run <dir>            the driver loop (started by forge, in its own terminal)
 forge status [--run <dir>] [--round <n>] [--json]
@@ -537,7 +537,9 @@ forge refs add <reference>... [--run <dir>]   fetch references into the run (Git
 forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]   fetch one reference again; the new copy gets a new number
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
-forge chat [--run <dir>] [--open] [--message <text>] [--model <name>] [--effort <level>] [-- <claude parameters>]   your own Claude in a terminal, with the run as context. The parameters go to claude, and the chat keeps them for its next start
+forge chat [--run <dir>] [--open] [--focus] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
+forge chat-session [--dir <dir>] [--from-env]   the SessionStart hook of the chat: saves the session of the agent in chat.json. --from-env reads FORGE_CHAT_DIR and FORGE_CHAT_PROMPT, and does nothing outside a forge chat
+forge handoff [--run <dir>] [--reset] [--json] [focus text]   ask the chat agent for a handoff recap, save it in the references of the run, then clear the chat session so the next forge chat can use another agent. --reset clears the chat state with no recap
 forge rename [--run <dir>] "<title>"   change the title of a run
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"] [--until explore|prove|plan|execute]   start the driver again. A stopped round continues, or a round finished early at --until continues to the next step. With --note, the model node and the laws node run again with the note.

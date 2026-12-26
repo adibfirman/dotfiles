@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,5 +100,70 @@ func TestChatSessionRefusedForAgent(t *testing.T) {
 	}
 	if saved, _ := readChatFile(dir); saved.Session != oldSession {
 		t.Fatalf("session = %q, want it unchanged", saved.Session)
+	}
+}
+
+func TestChatSessionFromEnvNoOpOutsideForge(t *testing.T) {
+	e, _ := testEnv(t, t.TempDir(), nil)
+	e.Stdin = strings.NewReader(`{"conversationId":"` + newSession + `","hookEventName":"SessionStart"}`)
+	code, out, errOut := runCmd(e, "chat-session", "--from-env")
+	if code != 0 || out != "{}\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want 0 and {}", code, out, errOut)
+	}
+}
+
+func TestChatSessionAgySavesSessionAndInjectsPrompt(t *testing.T) {
+	dir := t.TempDir()
+	promptPath := filepath.Join(dir, "chat-prompt.md")
+	writeFile(t, promptPath, "CHAT PROMPT BODY\n")
+	if err := writeChatFile(dir, chatFile{Terminal: "t9", Tab: "tab-2", Space: "sp-1", Agent: "agy", Session: oldSession, Params: []string{"--model", "gemini-4-neon-high"}}); err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{
+		"FORGE_CHAT_DIR":    dir,
+		"FORGE_CHAT_PROMPT": promptPath,
+	}
+	e, _ := testEnv(t, t.TempDir(), vars)
+	e.Stdin = strings.NewReader(`{"conversationId":"` + newSession + `","hookEventName":"SessionStart"}`)
+	code, out, errOut := runCmd(e, "chat-session", "--from-env")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	var resp struct {
+		InjectSteps []struct {
+			SystemMessage struct {
+				SystemMessage string `json:"systemMessage"`
+			} `json:"systemMessage"`
+		} `json:"injectSteps"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatalf("decode %q: %v", out, err)
+	}
+	if len(resp.InjectSteps) != 1 || resp.InjectSteps[0].SystemMessage.SystemMessage != "CHAT PROMPT BODY\n" {
+		t.Fatalf("unexpected agy hook output: %q", out)
+	}
+	saved, err := readChatFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Terminal != "t9" || saved.Tab != "tab-2" || saved.Space != "sp-1" || saved.Agent != "agy" || saved.Session != newSession || strings.Join(saved.Params, " ") != "--model gemini-4-neon-high" {
+		t.Fatalf("chat.json = %+v, want all fields preserved and new session", saved)
+	}
+}
+
+func TestChatSessionAgyWithoutPromptOutputsEmptyObject(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeChatFile(dir, chatFile{Agent: "agy"}); err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{"FORGE_CHAT_DIR": dir}
+	e, _ := testEnv(t, t.TempDir(), vars)
+	e.Stdin = strings.NewReader(`{"conversationId":"` + newSession + `","hookEventName":"SessionStart"}`)
+	code, out, errOut := runCmd(e, "chat-session", "--from-env")
+	if code != 0 || out != "{}\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want 0 and {}", code, out, errOut)
+	}
+	if saved, _ := readChatFile(dir); saved.Session != newSession {
+		t.Fatalf("session = %q, want %q", saved.Session, newSession)
 	}
 }

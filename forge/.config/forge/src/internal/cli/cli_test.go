@@ -718,3 +718,13 @@ func TestParseOwnerRepo(t *testing.T) {
 		}
 	}
 }
+
+// TestHelpCoversAllCommands checks that every registered command appears in `forge help`.
+func TestHelpCoversAllCommands(t *testing.T) {
+	for name := range commands {
+		needle := "forge " + name
+		if !strings.Contains(usage, needle) {
+			t.Errorf("command %q is missing from usage text", name)
+		}
+	}
+}

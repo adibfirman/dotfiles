@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,9 +44,12 @@ type chatFile struct {
 // chatUse is the usage line of forge chat.
 const chatUse = "forge chat [--run <dir>] [--open] [--focus] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]"
 
-// chatOwnFlags are the flags that would end the chat at once instead of starting an interactive session.
-// The user cannot pass them as parameters.
-var chatOwnFlags = []string{"--print", "-p"}
+// chatOwnFlags are the flags that forge sets for the chat itself, and the flags that would end the chat at once
+// or start another conversation. The user cannot pass them as parameters.
+var chatOwnFlags = []string{
+	"--resume", "-r", "--continue", "-c", "--session-id", "--settings", "--append-system-prompt-file",
+	"--setting-sources", "--mcp-config", "--add-dir", "--print", "-p",
+}
 
 // chatParams reads the agent parameters of a forge chat command: --model and --effort first, then the words after
 // "--". given is false when the command names none of them, so the chat keeps the parameters that it had. A "--"
@@ -167,7 +171,19 @@ func cmdChat(e Env, args []string, out io.Writer) error {
 		return err
 	}
 	terminal, reused := chat.Terminal, true
-	if terminal == "" || !hc.IsLive(e.Hc, terminal) {
+	live := terminal != "" && hc.IsLive(e.Hc, terminal)
+	// A chat that has a saved session belongs to one agent. The session of one agent cannot resume in another,
+	// so the agent changes only after forge handoff clears the session.
+	if agentName != "" && (live || chat.Session != "") {
+		saved := e.savedChatAgent(run.Dir, chat)
+		if agentName != saved {
+			if live {
+				return refusef("the chat %s of this run is live on %s, and the agent can change only at its start: close the chat first, then run forge handoff to switch to %s", terminal, saved, agentName)
+			}
+			return refusef("this run already has a %s chat session: run forge handoff first to switch to %s", saved, agentName)
+		}
+	}
+	if !live {
 		reused = false
 		if agentName != "" {
 			chat.Agent = agentName
@@ -181,19 +197,6 @@ func cmdChat(e Env, args []string, out io.Writer) error {
 			return err
 		}
 	} else {
-		if agentName != "" {
-			effectiveLiveAgent := chat.Agent
-			if effectiveLiveAgent == "" {
-				if resolved, _, err := rules.ResolveAgent(e.Home, run.Dir, rules.ChatRole); err == nil {
-					effectiveLiveAgent = resolved
-				} else {
-					effectiveLiveAgent, _ = rules.DefaultAgents().For(rules.ChatRole)
-				}
-			}
-			if agentName != effectiveLiveAgent {
-				return refusef("the chat %s of this run is live on %s, and the agent can change only at its start: close the chat first", terminal, effectiveLiveAgent)
-			}
-		}
 		if paramsGiven && !slices.Equal(params, chat.Params) {
 			return refusef("the chat %s of this run is live, and the agent takes these parameters only at its start: close the chat first, or change the model in the chat with /model", terminal)
 		}
@@ -262,25 +265,31 @@ func oldChatFile(dir, key string) (string, error) {
 	return filepath.Join(folder, "chat.json"), nil
 }
 
-// chatAgentProfile resolves the agent profile for chat: chat.Agent when set, else the chat role
-// from per-run overrides and agents.json, falling back to the built-in default agent on any read error.
-func (e Env) chatAgentProfile(runDir, name string) rules.AgentProfile {
+// chatAgent resolves the agent of the chat: name when set, else the chat role from per-run overrides and
+// agents.json, falling back to the built-in default agent on any read error. It returns the agent name and profile.
+func (e Env) chatAgent(runDir, name string) (string, rules.AgentProfile) {
 	if name != "" {
 		agents, err := rules.ReadAgents(e.Home)
 		if err != nil {
 			agents = rules.DefaultAgents()
 		}
 		if p, ok := agents.Agents[name]; ok {
-			return p
+			return name, p
 		}
-		_, p := agents.For(rules.ChatRole)
-		return p
+		n, p := agents.For(rules.ChatRole)
+		return n, p
 	}
-	_, p, err := rules.ResolveAgent(e.Home, runDir, rules.ChatRole)
+	n, p, err := rules.ResolveAgent(e.Home, runDir, rules.ChatRole)
 	if err != nil {
-		_, p = rules.DefaultAgents().For(rules.ChatRole)
+		n, p = rules.DefaultAgents().For(rules.ChatRole)
 	}
-	return p
+	return n, p
+}
+
+// savedChatAgent returns the agent that the chat of a run belongs to: chat.json names it, else the chat default.
+func (e Env) savedChatAgent(runDir string, chat chatFile) string {
+	name, _ := e.chatAgent(runDir, chat.Agent)
+	return name
 }
 
 // chatTabTitle returns the herdr-app tab name for a run's chat.
@@ -328,21 +337,67 @@ func (e Env) startChatWithFocus(run store.Run, place, cwd string, chat chatFile,
 	if err := os.WriteFile(promptPath, []byte(prompt), 0o644); err != nil {
 		return "", fmt.Errorf("write %s: %w", promptPath, err)
 	}
-	if err := writeChatFile(place, chatFile{Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
-		return "", err
-	}
-	profile := e.chatAgentProfile(run.Dir, chat.Agent)
-	usesSystemPromptFile := filepath.Base(profile.Command) == "claude"
+	agentName, profile := e.chatAgent(run.Dir, chat.Agent)
+	chat.Agent = agentName
+	command := filepath.Base(profile.Command)
 	model, effort, extraParams := splitModelEffort(params)
-	argv := []string{
-		"env",
-		"FORGE_RUN=" + run.Dir,
-		"PATH=" + rules.AgentPath(e.loginPath),
-		profile.Command,
-	}
-	argv = append(argv, profile.ChatArgsFor(model, effort)...)
-	if usesSystemPromptFile {
-		argv = append(argv, "--append-system-prompt-file", promptPath)
+	pathEnv := "PATH=" + rules.AgentPath(e.loginPath)
+	var argv []string
+	var readPrompt bool
+	switch command {
+	case "claude":
+		session := chat.Session
+		if !sessionIDRe.MatchString(session) {
+			if session, err = newSessionID(); err != nil {
+				return "", err
+			}
+		}
+		chat.Session = session
+		resume := sessionSaved(session, e.claudeProjects())
+		if err := writeChatFile(place, chatFile{Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
+			return "", err
+		}
+		settingsPath := filepath.Join(place, "chat-settings.json")
+		settings, err := json.MarshalIndent(map[string]any{
+			"env":   map[string]string{"FORGE_RUN": run.Dir, "PATH": rules.AgentPath(e.loginPath)},
+			"hooks": e.chatSessionHook(place),
+		}, "", "  ")
+		if err != nil {
+			return "", fmt.Errorf("encode chat settings: %w", err)
+		}
+		if err := os.WriteFile(settingsPath, append(settings, '\n'), 0o644); err != nil {
+			return "", fmt.Errorf("write %s: %w", settingsPath, err)
+		}
+		argv = []string{"env", "FORGE_RUN=" + run.Dir, pathEnv, profile.Command}
+		argv = append(argv, profile.ChatArgsFor(model, effort)...)
+		if registry := agent.DefaultRegistry(); exists(registry) {
+			argv = append(argv, "--mcp-config", registry)
+		}
+		if resume {
+			argv = append(argv, "--resume", session)
+		} else {
+			argv = append(argv, "--session-id", session)
+		}
+		if dirs := chatDirs(run, cwd); len(dirs) > 0 {
+			argv = append(argv, "--add-dir")
+			argv = append(argv, dirs...)
+		}
+		argv = append(argv, "--settings", settingsPath, "--append-system-prompt-file", promptPath)
+	default:
+		// agy gets the prompt from its SessionStart hook (forge chat-session --from-env) and saves its session
+		// there. Any other agent has no hook, so it is told to read the prompt file.
+		if err := writeChatFile(place, chatFile{Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
+			return "", err
+		}
+		argv = []string{"env", "FORGE_RUN=" + run.Dir, "FORGE_CHAT_DIR=" + place, "FORGE_CHAT_PROMPT=" + promptPath, pathEnv, profile.Command}
+		argv = append(argv, profile.ChatArgsFor(model, effort)...)
+		if command == "agy" {
+			if sessionIDRe.MatchString(chat.Session) && agySessionSaved(chat.Session, e.agyBrain()) {
+				argv = append(argv, "--resume", chat.Session)
+			}
+		} else {
+			readPrompt = true
+		}
 	}
 	argv = append(argv, extraParams...)
 	shellArgv := loginShellArgv(e.env("SHELL"), argv)
@@ -380,19 +435,22 @@ func (e Env) startChatWithFocus(run store.Run, place, cwd string, chat chatFile,
 		}
 		chat.Tab = ""
 	}
+	if chat.Session == "" {
+		if latest, err := readChatFile(place); err == nil && latest.Session != "" {
+			chat.Session = latest.Session
+		}
+	}
 	if err := writeChatFile(place, chatFile{Terminal: terminal, Tab: chat.Tab, Space: chat.Space, Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
 		return "", err
 	}
 	var initialPrompt string
-	if usesSystemPromptFile {
-		if hasMessage {
-			initialPrompt = message
-		}
-	} else {
+	if readPrompt {
 		initialPrompt = "Read " + promptPath + " and follow it."
 		if hasMessage {
 			initialPrompt += "\n\n" + message
 		}
+	} else if hasMessage {
+		initialPrompt = message
 	}
 	starter := agent.New(e.Hc)
 	_, stuck, _, err := agent.WaitAndSend(e.Hc, terminal, initialPrompt, starter.TrustWait, starter.Sleep, starter.Now)
@@ -469,9 +527,6 @@ func newRunLines(b *strings.Builder, run store.Run) error {
 		}
 	} else {
 		b.WriteString("- Newest round with a report: none yet\n")
-	}
-	if reqBytes, reqErr := os.ReadFile(run.RequestPath()); !found && (reqErr != nil || strings.TrimSpace(string(reqBytes)) == "") {
-		b.WriteString("- State: chat-only (no round started yet; use `forge begin` when ready to start round 1)\n")
 	}
 	fmt.Fprintf(b, "- Worktree of the run: %s\n", run.Worktree)
 	for _, r := range run.Repos {
@@ -553,6 +608,71 @@ func pathNote(p string) string {
 	return p + " (not written yet)"
 }
 
+// chatDirs returns the run folder and the repo worktrees, without the working folder of the chat, and only
+// the ones that exist. claude gets them with --add-dir.
+func chatDirs(run store.Run, cwd string) []string {
+	var dirs []string
+	add := func(d string) {
+		if d == "" || d == cwd || slices.Contains(dirs, d) || !exists(d) {
+			return
+		}
+		dirs = append(dirs, d)
+	}
+	add(run.Dir)
+	for _, r := range run.Repos {
+		add(r.Worktree)
+	}
+	return dirs
+}
+
+// claudeProjects returns the folder where claude keeps its saved conversations.
+func (e Env) claudeProjects() string {
+	dir := e.env("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			home = "."
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	return filepath.Join(dir, "projects")
+}
+
+// sessionSaved reports whether claude saved a conversation with this id in any project folder under root.
+func sessionSaved(id, root string) bool {
+	matches, _ := filepath.Glob(filepath.Join(root, "*", id+".jsonl"))
+	return len(matches) > 0
+}
+
+// agyBrain returns the folder where agy keeps its conversations: FORGE_AGY_BRAIN_DIR, else
+// ~/.gemini/antigravity-cli/brain.
+func (e Env) agyBrain() string {
+	if dir := e.env("FORGE_AGY_BRAIN_DIR"); dir != "" {
+		return dir
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "."
+	}
+	return filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+}
+
+// agySessionSaved reports whether agy has a conversation with this id under root.
+func agySessionSaved(id, root string) bool {
+	return isDir(filepath.Join(root, id))
+}
+
+// newSessionID returns a random UUID version 4, which claude accepts as a session id.
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("make a session id: %w", err)
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
 // readChatFile reads chat.json in folder dir. A missing file gives the zero value.
 func readChatFile(dir string) (chatFile, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "chat.json"))
@@ -569,15 +689,38 @@ func readChatFile(dir string) (chatFile, error) {
 	return c, nil
 }
 
-// writeChatFile writes chat.json in folder dir.
+// writeChatFile writes chat.json in folder dir atomically via a temp file.
 func writeChatFile(dir string, c chatFile) error {
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode chat.json: %w", err)
 	}
 	path := filepath.Join(dir, "chat.json")
-	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+	f, err := os.CreateTemp(dir, "chat.json.tmp-*")
+	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := f.Chmod(0o644); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	cleanup = false
 	return nil
 }

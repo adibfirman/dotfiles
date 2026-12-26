@@ -101,10 +101,30 @@ func TestChatStartsTerminalInWorktree(t *testing.T) {
 		t.Fatalf("env args = %q, want FORGE_RUN=%s and PATH=...", envArgs, run.Dir)
 	}
 	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
-	if want := []string{"claude", "--setting-sources", "user", "--append-system-prompt-file", promptPath}; !slices.Equal(envArgs[2:], want) {
-		t.Fatalf("command args = %q, want %q", envArgs[2:], want)
+	settingsPath := filepath.Join(run.Dir, "chat-settings.json")
+	saved, err := readChatFile(run.Dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, banned := range []string{"--permission-mode", "--disallowedTools", "--mcp-config", "--settings", "--session-id", "--resume"} {
+	if !sessionIDRe.MatchString(saved.Session) {
+		t.Fatalf("chat.json session = %q, want a UUID", saved.Session)
+	}
+	if envArgs[2] != "claude" || !slices.Equal(envArgs[3:5], []string{"--setting-sources", "user"}) {
+		t.Fatalf("command args = %q, want claude --setting-sources user first", envArgs[2:])
+	}
+	if got := argAfter(envArgs, "--session-id"); got != saved.Session {
+		t.Fatalf("--session-id = %q, want the saved session %q", got, saved.Session)
+	}
+	if got := argAfter(envArgs, "--settings"); got != settingsPath {
+		t.Fatalf("--settings = %q, want %q", got, settingsPath)
+	}
+	if got := argAfter(envArgs, "--append-system-prompt-file"); got != promptPath {
+		t.Fatalf("--append-system-prompt-file = %q, want %q", got, promptPath)
+	}
+	if got := argAfter(envArgs, "--add-dir"); got != run.Dir {
+		t.Fatalf("--add-dir = %q, want the run folder %q", got, run.Dir)
+	}
+	for _, banned := range []string{"--permission-mode", "--disallowedTools", "--resume"} {
 		if slices.Contains(envArgs, banned) {
 			t.Fatalf("argv has %s: unexpected flag", banned)
 		}
@@ -118,20 +138,38 @@ func TestChatStartsTerminalInWorktree(t *testing.T) {
 			t.Fatalf("chat-prompt.md lacks %q", want)
 		}
 	}
-	if exists(filepath.Join(run.Dir, "chat-settings.json")) {
-		t.Fatal("chat-settings.json should not be created")
+	settingsData, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Env   map[string]string `json:"env"`
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(settingsData, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.Env["FORGE_RUN"] != run.Dir || settings.Env["PATH"] == "" {
+		t.Fatalf("chat-settings.json env = %v, want FORGE_RUN and PATH", settings.Env)
+	}
+	if hooks := settings.Hooks["SessionStart"]; len(hooks) != 1 || len(hooks[0].Hooks) != 1 || !strings.Contains(hooks[0].Hooks[0].Command, "chat-session --dir '"+run.Dir+"'") {
+		t.Fatalf("chat-settings.json hooks = %+v, want a SessionStart chat-session hook for %s", settings.Hooks, run.Dir)
 	}
 	for _, call := range h.Calls {
 		if strings.HasPrefix(call, "Send ") {
 			t.Fatalf("claude chat without --message should not Send a bootstrap prompt; calls = %q", h.Calls)
 		}
 	}
-	saved, err := readChatFile(run.Dir)
+	saved, err = readChatFile(run.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Terminal != chatName(run) || saved.Agent != "" {
-		t.Fatalf("chat.json = %+v, want terminal %q and empty agent", saved, chatName(run))
+	if saved.Terminal != chatName(run) || saved.Agent != "claude" || !sessionIDRe.MatchString(saved.Session) {
+		t.Fatalf("chat.json = %+v, want terminal %q, agent claude, and a session", saved, chatName(run))
 	}
 	if want := "chat started: " + chatName(run) + "\n"; out != want {
 		t.Fatalf("stdout = %q, want %q", out, want)
@@ -250,18 +288,20 @@ func TestChatWithAgentFlag(t *testing.T) {
 	if len(h.runs) != 1 {
 		t.Fatalf("hc run calls = %d, want 1", len(h.runs))
 	}
+	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
+	wantEnv := []string{"FORGE_RUN=" + run.Dir, "FORGE_CHAT_DIR=" + run.Dir, "FORGE_CHAT_PROMPT=" + promptPath}
 	envArgs := h.runs[0].Argv[5:]
-	if len(envArgs) < 3 || envArgs[0] != "FORGE_RUN="+run.Dir || !strings.HasPrefix(envArgs[1], "PATH=") {
-		t.Fatalf("env args = %q, want FORGE_RUN and PATH", envArgs)
+	if len(envArgs) < 5 || !slices.Equal(envArgs[:3], wantEnv) || !strings.HasPrefix(envArgs[3], "PATH=") {
+		t.Fatalf("env args = %q, want %q and PATH=...", envArgs, wantEnv)
 	}
 	wantCmd := []string{"agy", "--model", "gemini-4-neon-high", "--verbose"}
-	if !slices.Equal(envArgs[2:], wantCmd) {
-		t.Fatalf("command args = %q, want %q", envArgs[2:], wantCmd)
+	if !slices.Equal(envArgs[4:], wantCmd) {
+		t.Fatalf("command args = %q, want %q", envArgs[4:], wantCmd)
 	}
-	promptPath := filepath.Join(run.Dir, "chat-prompt.md")
-	wantSend := "Send " + chatName(run) + " Read " + promptPath + " and follow it."
-	if !slices.Contains(h.Calls, wantSend) {
-		t.Fatalf("calls = %q, want %q", h.Calls, wantSend)
+	for _, call := range h.Calls {
+		if strings.HasPrefix(call, "Send ") {
+			t.Fatalf("agy chat without --message should not Send a bootstrap prompt; calls = %q", h.Calls)
+		}
 	}
 	saved, err := readChatFile(run.Dir)
 	if err != nil {
@@ -269,6 +309,104 @@ func TestChatWithAgentFlag(t *testing.T) {
 	}
 	if saved.Agent != "agy" || saved.Terminal != chatName(run) {
 		t.Fatalf("chat.json = %+v, want agent agy and terminal %q", saved, chatName(run))
+	}
+}
+
+// TestChatAgyResumesSavedSession checks that agy gets --resume only when its saved session exists in the brain folder,
+// and that a message is the only thing that is sent.
+func TestChatAgyResumesSavedSession(t *testing.T) {
+	e, h, run := chatSetup(t)
+	brain := t.TempDir()
+	vars := map[string]string{"FORGE_AGY_BRAIN_DIR": brain}
+	e.Getenv = func(k string) string { return vars[k] }
+	if err := writeChatFile(run.Dir, chatFile{Agent: "agy", Session: oldSession}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCmd(e, "chat"); code != 0 {
+		t.Fatalf("chat exit %d: %s", code, errOut)
+	}
+	if slices.Contains(h.runs[0].Argv, "--resume") {
+		t.Fatalf("argv = %q: the session has no folder in the brain, so there is nothing to resume", h.runs[0].Argv)
+	}
+	if err := os.MkdirAll(filepath.Join(brain, oldSession), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h.Infos[chatName(run)] = hc.Info{State: "exited"}
+	if code, _, errOut := runCmd(e, "chat", "--message", "carry on"); code != 0 {
+		t.Fatalf("second chat exit %d: %s", code, errOut)
+	}
+	if got := argAfter(h.runs[1].Argv, "--resume"); got != oldSession {
+		t.Fatalf("--resume = %q, want %q; argv = %q", got, oldSession, h.runs[1].Argv)
+	}
+	if want := "Send " + chatName(run) + " carry on"; !slices.Contains(h.Calls, want) {
+		t.Fatalf("calls = %q, want %q", h.Calls, want)
+	}
+	for _, call := range h.Calls {
+		if strings.Contains(call, "and follow it") {
+			t.Fatalf("calls = %q: the chat must not send a Read prompt", h.Calls)
+		}
+	}
+	if saved, _ := readChatFile(run.Dir); saved.Session != oldSession || saved.Agent != "agy" {
+		t.Fatalf("chat.json = %+v, want the session and agent kept", saved)
+	}
+}
+
+// TestChatClaudeResumesSavedSession checks that claude resumes a session that it saved, and starts it with
+// --session-id when it saved none.
+func TestChatClaudeResumesSavedSession(t *testing.T) {
+	e, h, run := chatSetup(t)
+	cfg := t.TempDir()
+	vars := map[string]string{"CLAUDE_CONFIG_DIR": cfg}
+	e.Getenv = func(k string) string { return vars[k] }
+	if err := writeChatFile(run.Dir, chatFile{Agent: "claude", Session: oldSession}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCmd(e, "chat"); code != 0 {
+		t.Fatalf("chat exit %d: %s", code, errOut)
+	}
+	if got := argAfter(h.runs[0].Argv, "--session-id"); got != oldSession || slices.Contains(h.runs[0].Argv, "--resume") {
+		t.Fatalf("argv = %q, want --session-id %s with no --resume", h.runs[0].Argv, oldSession)
+	}
+	writeFile(t, filepath.Join(cfg, "projects", "p1", oldSession+".jsonl"), "{}\n")
+	h.Infos[chatName(run)] = hc.Info{State: "exited"}
+	if code, _, errOut := runCmd(e, "chat"); code != 0 {
+		t.Fatalf("second chat exit %d: %s", code, errOut)
+	}
+	if got := argAfter(h.runs[1].Argv, "--resume"); got != oldSession || slices.Contains(h.runs[1].Argv, "--session-id") {
+		t.Fatalf("argv = %q, want --resume %s with no --session-id", h.runs[1].Argv, oldSession)
+	}
+}
+
+// TestChatSessionLockRefusesOtherAgent checks the harness lock: a run that has a saved chat session refuses
+// --agent with another agent, also when the terminal is dead, and names forge handoff. The same agent is allowed.
+func TestChatSessionLockRefusesOtherAgent(t *testing.T) {
+	e, h, run := chatSetup(t)
+	if err := writeChatFile(run.Dir, chatFile{Terminal: "t-dead", Agent: "claude", Session: oldSession}); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := runCmd(e, "chat", "--agent", "agy")
+	if code != 1 || !strings.Contains(errOut, "already has a claude chat session") || !strings.Contains(errOut, "forge handoff") {
+		t.Fatalf("exit %d, stderr %q, want a refusal that names claude and forge handoff", code, errOut)
+	}
+	if len(h.runs) != 0 {
+		t.Fatalf("a refused chat opened %d terminals", len(h.runs))
+	}
+	// A saved session with no agent belongs to the chat default.
+	if err := writeChatFile(run.Dir, chatFile{Session: oldSession}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCmd(e, "chat", "--agent", "agy"); code != 1 || !strings.Contains(errOut, "already has a claude chat session") {
+		t.Fatalf("exit %d, stderr %q, want the default agent to be claude", code, errOut)
+	}
+	if code, _, errOut := runCmd(e, "chat", "--agent", "claude"); code != 0 {
+		t.Fatalf("the same agent: exit %d: %s", code, errOut)
+	}
+	// With no session, the agent can change.
+	if err := writeChatFile(run.Dir, chatFile{Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCmd(e, "chat", "--agent", "agy"); code != 0 {
+		t.Fatalf("no session: exit %d: %s", code, errOut)
 	}
 }
 
@@ -320,13 +458,16 @@ func TestChatOnOldRunStartsOutsideOldFolder(t *testing.T) {
 		t.Fatalf("argv starts with %q, want %q", opts.Argv[:min(5, len(opts.Argv))], want)
 	}
 	envArgs := opts.Argv[5:]
-	if len(envArgs) < 3 || envArgs[0] != "FORGE_RUN="+oldDir || !strings.HasPrefix(envArgs[1], "PATH=") {
-		t.Fatalf("env args = %q, want FORGE_RUN=%s and PATH=...", envArgs, oldDir)
+	if len(envArgs) < 3 || envArgs[0] != "FORGE_RUN="+oldDir || !strings.HasPrefix(envArgs[1], "PATH=") || envArgs[2] != "claude" {
+		t.Fatalf("env args = %q, want FORGE_RUN=%s, PATH=..., and claude", envArgs, oldDir)
 	}
 	chatDir := filepath.Join(filepath.Dir(os.Getenv("FORGE_REGISTRY")), "chats", "old-4")
 	promptPath := filepath.Join(chatDir, "chat-prompt.md")
-	if want := []string{"claude", "--setting-sources", "user", "--append-system-prompt-file", promptPath}; !slices.Equal(envArgs[2:], want) {
-		t.Fatalf("command args = %q, want %q", envArgs[2:], want)
+	if got := argAfter(envArgs, "--append-system-prompt-file"); got != promptPath {
+		t.Fatalf("--append-system-prompt-file = %q, want %q", got, promptPath)
+	}
+	if got := argAfter(envArgs, "--settings"); got != filepath.Join(chatDir, "chat-settings.json") {
+		t.Fatalf("--settings = %q, want the file in the chat folder", got)
 	}
 	prompt, err := os.ReadFile(promptPath)
 	if err != nil {
@@ -389,7 +530,7 @@ func TestChatLiveRefusesDifferentAgent(t *testing.T) {
 	h.Infos[chatName(run)] = hc.Info{State: "live"}
 
 	code, _, errOut := runCmd(e, "chat", "--agent", "agy")
-	if code != 1 || !strings.Contains(errOut, "is live on claude, and the agent can change only at its start: close the chat first") {
+	if code != 1 || !strings.Contains(errOut, "is live on claude, and the agent can change only at its start: close the chat first") || !strings.Contains(errOut, "forge handoff") {
 		t.Fatalf("live chat with --agent agy: exit %d, stderr %q, want refusal naming claude", code, errOut)
 	}
 	if len(h.runs) != 1 {
@@ -400,16 +541,19 @@ func TestChatLiveRefusesDifferentAgent(t *testing.T) {
 		t.Fatalf("live chat with matching --agent claude: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 
-	// Simulate a closed terminal restarted with --agent agy, then live and asked to switch to claude.
+	// A live agy chat refuses claude too. This chat has no session, so it can restart on another agent first.
 	h.Infos[chatName(run)] = hc.Info{State: "exited"}
+	if err := writeChatFile(run.Dir, chatFile{}); err != nil {
+		t.Fatal(err)
+	}
 	if code, _, errOut := runCmd(e, "chat", "--agent", "agy"); code != 0 {
 		t.Fatalf("restart with --agent agy exit %d: %s", code, errOut)
 	}
 	h.Infos[chatName(run)] = hc.Info{State: "live"}
 
 	code, _, errOut = runCmd(e, "chat", "--agent", "claude")
-	if code != 1 || !strings.Contains(errOut, "is live on agy, and the agent can change only at its start: close the chat first") {
-		t.Fatalf("live agy chat with --agent claude: exit %d, stderr %q, want refusal naming agy", code, errOut)
+	if code != 1 || !strings.Contains(errOut, "is live on agy, and the agent can change only at its start: close the chat first") || !strings.Contains(errOut, "forge handoff") {
+		t.Fatalf("live agy chat with --agent claude: exit %d, stderr %q, want refusal naming agy and forge handoff", code, errOut)
 	}
 }
 
@@ -424,5 +568,53 @@ func TestChatStartRefusesStuckDialog(t *testing.T) {
 	}
 	if slices.ContainsFunc(h.Calls, func(c string) bool { return strings.HasPrefix(c, "Send ") }) {
 		t.Fatalf("Send should not run when the start dialog is stuck: calls = %q", h.Calls)
+	}
+}
+
+// sessionDuringRunHC writes a session into chat.json during Run, simulating Agy's SessionStart hook
+// firing before Hc.Run returns.
+type sessionDuringRunHC struct {
+	*chatHC
+	place   string
+	session string
+}
+
+// Run writes the session into chat.json as the child process hook would, then runs the embedded chatHC.
+func (s *sessionDuringRunHC) Run(opts hc.RunOptions) (string, map[string]any, error) {
+	cur, err := readChatFile(s.place)
+	if err != nil {
+		return "", nil, err
+	}
+	cur.Session = s.session
+	if err := writeChatFile(s.place, cur); err != nil {
+		return "", nil, err
+	}
+	return s.chatHC.Run(opts)
+}
+
+// TestChatPreservesConcurrentAgySession checks that startChatWithFocus preserves a session ID written
+// into chat.json by Agy's SessionStart hook while Hc.Run is executing, alongside the new terminal.
+func TestChatPreservesConcurrentAgySession(t *testing.T) {
+	e, h, run := chatSetup(t)
+	e.Hc = &sessionDuringRunHC{
+		chatHC:  h,
+		place:   run.Dir,
+		session: oldSession,
+	}
+	if code, _, errOut := runCmd(e, "chat", "--agent", "agy"); code != 0 {
+		t.Fatalf("chat --agent agy exit %d: %s", code, errOut)
+	}
+	saved, err := readChatFile(run.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Session != oldSession {
+		t.Fatalf("chat.json session = %q, want %q", saved.Session, oldSession)
+	}
+	if saved.Terminal != chatName(run) {
+		t.Fatalf("chat.json terminal = %q, want %q", saved.Terminal, chatName(run))
+	}
+	if saved.Agent != "agy" {
+		t.Fatalf("chat.json agent = %q, want agy", saved.Agent)
 	}
 }

@@ -52,6 +52,9 @@ type Env struct {
 	Hc hc.Client
 	// SpecRunner generates SPEC.md for `forge spec`. Nil runs the configured spec agent through hc.
 	SpecRunner func(cwd, requestPath, specPath, refsIndexPath string) error
+	// HandoffRunner runs the chat agent headless for `forge handoff`: it resumes session in cwd with prompt and
+	// returns what the agent printed. Nil runs the real agent command.
+	HandoffRunner func(cwd string, profile rules.AgentProfile, session, prompt string) (string, error)
 	// NewDeps builds the outside parts of the driver. Nil uses drive.Defaults.
 	NewDeps func(home string) drive.Deps
 	// Coord answers `forge ask`. Nil uses the claude coordinator.
@@ -96,7 +99,6 @@ var commands map[string]handler
 func init() {
 	commands = map[string]handler{
 		"start":        cmdStart,
-		"begin":        cmdBegin,
 		"spec":         cmdSpec,
 		"drive":        cmdDrive,
 		"status":       cmdStatus,
@@ -105,6 +107,7 @@ func init() {
 		"ask":          cmdAsk,
 		"chat":         cmdChat,
 		"chat-session": cmdChatSession,
+		"handoff":      cmdHandoff,
 		"rename":       cmdRename,
 		"stop":         cmdStop,
 		"resume":       cmdResume,
@@ -128,12 +131,11 @@ func init() {
 
 // agentDenied lists the commands that only the user may run. An agent gets a refusal for them.
 var agentDenied = map[string]bool{
-	"start": true, "begin": true, "spec": true, "followup": true, "chat": true, "chat-session": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true,
+	"start": true, "spec": true, "followup": true, "chat": true, "chat-session": true, "handoff": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true,
 }
 
 // usage is the command list. It is the command list of SPEC.md.
-const usage = `forge start [--chat-only] <file | text> [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me|skip] [--until explore|prove|plan|execute] [--space <id>] [--title <text>] [--ref <reference>]...
-forge begin [--run <dir>] <file | text> [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me|skip] [--until explore|prove|plan|execute] [--title <text>] [--ref <reference>]...
+const usage = `forge start <file | text> [--config <file.json>] [--here | --branch <name>] [--base <ref>] [--repo <name[@base]>]... [--explore auto|me|skip] [--until explore|prove|plan|execute] [--space <id>] [--title <text>] [--ref <reference>]... [--no-drive] [--json]   start a run. --config sets the agent, the model, and the effort for the run (the front matter key config: does the same; the flag wins)
 forge spec <file | text> [--out <path>] [--ref <reference>]... [--force]   generate SPEC.md directly from a request without creating a run or worktree
 forge drive --run <dir>            the driver loop (started by forge, in its own terminal)
 forge status [--run <dir>] [--round <n>] [--json]
@@ -144,6 +146,8 @@ forge refs list [--run <dir>] [--json]        the references of the run
 forge refs refresh <n> [--run <dir>]          fetch one reference again; the new copy gets a new number
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
 forge chat [--run <dir>] [--open] [--focus] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
+forge chat-session [--dir <dir>] [--from-env]   the SessionStart hook of the chat: it saves the session of the agent in chat.json. Agents call it, not you. --from-env reads FORGE_CHAT_DIR and FORGE_CHAT_PROMPT, and does nothing outside a forge chat
+forge handoff [--run <dir>] [--reset] [--json] [focus text]   ask the chat agent for a handoff recap, save it in the references of the run, then clear the chat session so the next forge chat can use another agent. --reset clears the chat state with no recap
 forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"] [--until explore|prove|plan|execute]   start the driver again. A stopped round continues, or a round finished early at --until continues to the next step. With --note, the model node and the laws node run again with the note.
@@ -165,6 +169,8 @@ forge loops set <key> <number>     change one number of loops.json. It holds for
 forge settings [--main <dir>] [--run <dir>] [--json]   the explore default, the models, the loop limits, and the test command
 forge slot run [--class light|medium|heavy|ci | --tool <name>] [--label <text>] [--max-wait <duration>] -- <command>...   run a heavy command in the machine-wide queue
 forge slot report                  the peak memory of each class, and why jobs waited
+forge build                        rebuild the forge program (run ~/.local/bin/forge build yourself)
+forge help                         this list
 `
 
 // Main runs the command with the real outside parts and returns the exit code.
