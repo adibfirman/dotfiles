@@ -792,9 +792,50 @@
                         "color": "border"
                       },
                       "radius": 0
+                    },
+                    {
+                      "id": "conversation-page-tbc7326ea4f93e4a296f4f154006b2621b-pde243884fadb263e868f019ec093be2f-t110f",
+                      "type": "column",
+                      "children": [
+                        {
+                          "id": "conversation-header-tbc7326ea4f93e4a296f4f154006b2621b-pde243884fadb263e868f019ec093be2f-t110f",
+                          "type": "block",
+                          "content": {
+                            "mod": "omarchy-pane",
+                            "props": {
+                              "presentation": true,
+                              "terminal": "t110f",
+                              "owner_tab": "tbc7326ea4f93e4a296f4f154006b2621b",
+                              "owner_pane": "pde243884fadb263e868f019ec093be2f"
+                            }
+                          },
+                          "size": {
+                            "px": 30
+                          }
+                        },
+                        {
+                          "id": "conversation-chat-tbc7326ea4f93e4a296f4f154006b2621b-pde243884fadb263e868f019ec093be2f-t110f",
+                          "type": "block",
+                          "content": {
+                            "mod": "chat",
+                            "props": {
+                              "presentation": true,
+                              "terminal": "t110f",
+                              "owner_tab": "tbc7326ea4f93e4a296f4f154006b2621b",
+                              "owner_pane": "pde243884fadb263e868f019ec093be2f"
+                            }
+                          }
+                        }
+                      ],
+                      "background": "background",
+                      "border": {
+                        "width": 2,
+                        "color": "border"
+                      },
+                      "radius": 0
                     }
                   ],
-                  "active": "main"
+                  "active": "conversation-page-tbc7326ea4f93e4a296f4f154006b2621b-pde243884fadb263e868f019ec093be2f-t110f"
                 },
                 {
                   "id": "panel",
