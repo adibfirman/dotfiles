@@ -7,7 +7,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, terminals, props, run, theme, home, shared, setShared, openOverlay, notify } from "herdr";
-import { openChat as openConversation, showTerminal, presentationPane } from "./presentation.js";
+import { openChat as openConversation, showTerminal, presentationPane, currentPresentation } from "./presentation.js";
 import { requestClose } from "./close.js";
 
 function icon(p, size, color) {
@@ -41,7 +41,7 @@ export default class Pane extends View {
   }
 
   me() {
-    return props()?.presentation ? presentationPane(props(), panes()) : panes().find((p) => p.pane === props()?.pane);
+    return props()?.presentation ? presentationPane(currentPresentation() ?? props(), panes()) : panes().find((p) => p.pane === props()?.pane);
   }
 
   // A tab's only pane has nothing to zoom over.

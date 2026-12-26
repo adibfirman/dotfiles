@@ -180,24 +180,25 @@ export default class Tabs extends View {
     const owner = meta ? presentationPane(meta, allPanes) : null;
     this.tabViews ??= new Map();
     if (this.viewTab && this.viewTab !== current) {
-      if (view.active !== "main" && owner?.tab === this.viewTab) {
-        this.tabViews.set(this.viewTab, view.active);
+      if (view.active !== "main" && owner?.tab === this.viewTab && meta) {
+        this.tabViews.set(this.viewTab, meta);
       } else if (view.active === "main") {
         this.tabViews.delete(this.viewTab);
       }
     }
-    if (!this.viewTab && owner && view.active !== "main") {
-      this.tabViews.set(owner.tab, view.active);
+    if (!this.viewTab && owner && view.active !== "main" && meta) {
+      this.tabViews.set(owner.tab, meta);
     }
     if (this.viewTab !== current) {
       this.viewTab = current;
       this.leavingChat = false;
       this.enteringChat = null;
       const saved = this.tabViews.get(current);
-      const target = saved ? presentationPane(pageMeta(findNode(tree, saved)) ?? {}, allPanes) : null;
+      const target = saved ? presentationPane(saved, allPanes) : null;
       if (target && target.tab === current) {
-        this.enteringChat = { child: saved, until: Date.now() + 1000 };
-        run("layout.select", { stack: "conversation-view", child: saved });
+        setShared("chat.presentation", saved);
+        this.enteringChat = { child: "conversation-page", until: Date.now() + 1000 };
+        run("layout.select", { stack: "conversation-view", child: "conversation-page" });
         return;
       }
     }

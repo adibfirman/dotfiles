@@ -16,7 +16,7 @@ import { Transcript, parseAgyModel } from "./parse.js";
 import { inheritedHistory, rebaseHistory } from "./history.js";
 import { folderPoll } from "./poll.js";
 import { ownerPane, qualifyAddress, chatProps } from "./identity.js";
-import { openChat as openConversation, showTerminal, presentationPane, presentationVisible, presentationLayoutReady } from "./presentation.js";
+import { openChat as openConversation, showTerminal, presentationPane, presentationVisible, presentationLayoutReady, currentPresentation } from "./presentation.js";
 import { resolveSession } from "./session.js";
 import { codexTitleIdentity, titleMatchesFile } from "./title.js";
 import { bindingKey, chooseBinding } from "./binding.js";
@@ -70,7 +70,7 @@ const activeSpace = () => spaces().find((s) => s.active) ?? null;
 // Runs independently of the dialog after space.new changes the current space.
 const NEW_SPACE = `
 json, os, shutil, subprocess, sys, time = map(__import__, ("json", "os", "shutil", "subprocess", "sys", "time"))
-spec, tree, extra = map(json.loads, sys.argv[1:4])
+spec = json.loads(sys.argv[1])
 cli = next((c for c in (
     shutil.which("herdr-app"),
     os.path.expanduser("~/.local/bin/herdr-app"),
@@ -82,11 +82,6 @@ def call(command, args):
     reply = json.loads(result.stdout)
     if reply.get("error"): raise RuntimeError(reply["error"])
     return reply
-def find(node, id):
-    if node.get("id") == id: return node
-    for child in node.get("children", []):
-        found = find(child, id)
-        if found is not None: return found
 opened = call("space.new", spec)
 for attempt in range(40):
     listing = json.loads(subprocess.check_output([cli, "ls"], text=True))
@@ -95,26 +90,7 @@ for attempt in range(40):
     if len(targets) == 1: break
     time.sleep(.1)
 else: raise RuntimeError("The new terminal pane did not appear")
-local = lambda value: value.rsplit("/", 1)[-1]
-meta = {**extra, "presentation": True, "terminal": local(opened["terminal"]),
-        "owner_tab": local(opened["tab"]), "owner_pane": local(targets[0]["pane"])}
-stack = find(tree, "conversation-view")
-page = json.loads(json.dumps(find(tree, "conversation-page")))
-pane_bg = ((find(tree, "main") or {}).get("content", {}).get("pane", {}) or {}).get("background")
-if pane_bg: page["background"] = pane_bg
-key = meta["owner_tab"] + "-" + meta["owner_pane"] + "-" + meta["terminal"]
-def rename(node):
-    node["id"] += "-" + key
-    for child in node.get("children", []): rename(child)
-rename(page)
-for child in page["children"]:
-    if child.get("content", {}).get("mod") in ("chat", "chat-pane"):
-        child["content"]["props"] = meta
-stack["children"].append(page)
-stack["active"] = page["id"]
-call("layout.set", {"layout": tree})
-call("chat.focus", {})
-print(json.dumps(opened))
+print(json.dumps({"tab": opened["tab"], "pane": targets[0]["pane"], "terminal": opened["terminal"]}))
 `;
 
 
@@ -291,8 +267,12 @@ export default class Chat extends View {
     this.forgeRun = p.run || null;
     this.dialog = Boolean(p.overlay) && !this.embedded;
     this.presentation = Boolean(p.presentation);
-    this.terminalId = this.dialog ? null : localId(p.terminal);
-    this.owner = { terminal: p.terminal, owner_tab: p.owner_tab, owner_pane: p.owner_pane };
+    const presMeta = this.presentation ? (currentPresentation() ?? p) : p;
+    this.terminalId = this.dialog ? null : localId(presMeta.terminal);
+    this.owner = { terminal: presMeta.terminal, owner_tab: presMeta.owner_tab, owner_pane: presMeta.owner_pane };
+    this.presentationTargetKey = this.presentation && presMeta.terminal && presMeta.owner_tab && presMeta.owner_pane
+      ? `${localId(presMeta.owner_tab)}::${localId(presMeta.owner_pane)}::${localId(presMeta.terminal)}`
+      : null;
     this.started = Boolean(p.started);
     // What the New chat form launched with; Claude doesn't log its effort.
     if (p.model || p.effort) this.chosen = { model: p.model, effort: p.effort, logged: null };
@@ -1820,9 +1800,75 @@ export default class Chat extends View {
     return this.catalogs[key];
   }
 
+  syncPresentationTarget(cx) {
+    if (!this.presentation) return false;
+    const meta = currentPresentation();
+    if (!meta?.terminal || !meta.owner_tab || !meta.owner_pane) return false;
+    const nextKey = `${localId(meta.owner_tab)}::${localId(meta.owner_pane)}::${localId(meta.terminal)}`;
+    if (nextKey === this.presentationTargetKey) return false;
+    const prevId = this.terminalId;
+    const nextId = localId(meta.terminal);
+    if (prevId && this.input) {
+      this.drafts ??= {};
+      this.drafts[prevId] = { text: this.input.value(), attach: [...(this.attach ?? [])] };
+    }
+    this.presentationTargetKey = nextKey;
+    this.terminalId = nextId;
+    this.owner = { terminal: meta.terminal, owner_tab: meta.owner_tab, owner_pane: meta.owner_pane };
+    if (prevId !== nextId) {
+      const saved = (this.drafts ?? {})[nextId];
+      if (this.input) {
+        this.settingHistory = true;
+        this.input.set_value(saved?.text ?? "");
+        this.settingHistory = false;
+      }
+      this.attach = saved?.attach ? [...saved.attach] : [];
+      this.historyIdx = null;
+      this.historyDraft = "";
+      this.loadOutbox();
+    }
+    this.gen = (this.gen ?? 0) + 1;
+    this.file = null;
+    this.t = null;
+    this.sig = null;
+    this.activeTail = null;
+    this.streamLoop = null;
+    this.stream = null;
+    this.running = null;
+    this.pending = [];
+    this.limit = PAGE;
+    this.off = 0;
+    this.frozenStart = null;
+    this.displaySource = null;
+    this.displayEntries = [];
+    this.sessionResolved = false;
+    this.binding = null;
+    this.started = Boolean(meta.started);
+    this.chosen = (meta.model || meta.effort) ? { model: meta.model, effort: meta.effort, logged: null } : null;
+    this.panel = null;
+    this.screen = null;
+    this.idleAsk = null;
+    this.screenSeq = (this.screenSeq ?? 0) + 1;
+    this.syncAsking?.();
+    this.error = null;
+    this.missing = false;
+    this.waitingForLog = false;
+    this.searching = false;
+    try { this.search?.set_value?.(""); } catch {}
+    this.open = new Set();
+    this.liveAgyStatus = null;
+    this.tuiQueued = [];
+    this.tuiQueueBusy = false;
+    this.side = { open: false, items: [], off: 0, viewH: 0, contentH: 0 };
+    this.codexHandoff?.reset();
+    if (cx) this.check(cx);
+    return true;
+  }
+
   // Follows the terminal: which agent runs there, which log it writes, and
   // what it shows while waiting for the person.
   check(cx) {
+    this.syncPresentationTarget();
     const term = this.terminal();
     const mine = this.myPane();
     if (mine && !this.presentation) {
@@ -2932,8 +2978,10 @@ export default class Chat extends View {
         const spec = { folder, machine: machine ?? "", argv: launchArgv(kind, model, effort), ...(task ? { task } : {}) };
         const extra = { started: true, model, effort };
         if (!presentationLayoutReady(layout())) throw new Error("Select the updated Chat layout first");
-        const r = await exec("python3", ["-c", NEW_SPACE, JSON.stringify(spec), JSON.stringify(layout()), JSON.stringify(extra)]);
+        const r = await exec("python3", ["-c", NEW_SPACE, JSON.stringify(spec)]);
         if (r.code !== 0) throw new Error(r.stderr.trim() || "Couldn't start the chat");
+        const opened = JSON.parse(r.stdout);
+        await openConversation(opened, extra);
         closeOverlay(props().overlay);
       } catch (e) {
         this.error = String(e?.message ?? e);
@@ -4173,7 +4221,8 @@ export default class Chat extends View {
     });
   }
 
-  render() {
+  render(cx) {
+    this.syncPresentationTarget(cx);
     if (!this.dialog && !this.embedded && !this.myPane()) return v_flex().id("root").size_full().p(20)
       .child("Chat owner context is missing or ambiguous. Open a new chat from its agent terminal; no terminal has been selected.");
     if (!this.dialog && !this.chatVisible()) return div().id("root").size_full();
