@@ -37,6 +37,18 @@ for dir in \
     esac
 done
 
+load_nvm() {
+    export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+    if [ -s "$NVM_DIR/nvm.sh" ]; then
+        set +e
+        . "$NVM_DIR/nvm.sh"
+        set -e
+    fi
+}
+
+# Load NVM early if already installed so node/npm are on PATH
+load_nvm
+
 # Tool definitions: "Display Name|command_name|check_version_flag"
 TOOLS=(
     "Git|git|--version"
@@ -58,6 +70,7 @@ TOOLS=(
     "Stylua|stylua|--version"
     "CMake|cmake|--version"
     "NVM|nvm|--version"
+    "Node.js|npm|--version"
     "GVM|gvm|version"
     "Lazygit|lazygit|--version"
     "Hunk|hunk|--version"
@@ -708,6 +721,9 @@ get_install_command() {
         "NVM")
             echo "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash"
             ;;
+        "Node.js")
+            echo 'set +e; . "${NVM_DIR:-$HOME/.nvm}/nvm.sh" && nvm install --lts && nvm alias default lts/*; rc=$?; set -e; (exit $rc)'
+            ;;
         "GVM")
             echo "bash < <(curl -s -S -L https://raw.githubusercontent.com/moovweb/gvm/master/binscripts/gvm-installer)"
             ;;
@@ -897,6 +913,8 @@ step_version_managers() {
     print_step "Step 4/6: Version Managers"
     
     run_check "NVM"
+    load_nvm
+    run_check "Node.js"
     run_check "GVM"
     
     echo ""
