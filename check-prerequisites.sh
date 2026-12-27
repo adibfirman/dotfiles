@@ -25,6 +25,18 @@ AUTO_CONFIRM=false
 SKIP_LIST=()
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
+# Ensure user-local tool install directories are on PATH during checks and installs
+for dir in \
+    "$HOME/.local/share/bob/nvim-bin" \
+    "$HOME/.cargo/bin" \
+    "$HOME/.local/bin" \
+    "$HOME/.bun/bin"; do
+    case ":$PATH:" in
+        *":$dir:"*) ;;
+        *) export PATH="$dir:$PATH" ;;
+    esac
+done
+
 # Tool definitions: "Display Name|command_name|check_version_flag"
 TOOLS=(
     "Git|git|--version"
@@ -497,26 +509,6 @@ check_tool() {
                 return 1
             fi
             print_success "Found (v$fc_version)"
-            ((PASSED++))
-            return 0
-        fi
-        print_error "Missing"
-        return 1
-    fi
-
-    # Special handling for Antigravity CLI: installs to ~/.local/bin/agy, which may not be
-    # on PATH before stowing zshrc (installer is run with --skip-path).
-    if [ "$display_name" = "Antigravity CLI" ]; then
-        local agy_bin=""
-        if command -v agy >/dev/null 2>&1; then
-            agy_bin="agy"
-        elif [ -x "$HOME/.local/bin/agy" ]; then
-            agy_bin="$HOME/.local/bin/agy"
-        fi
-        if [ -n "$agy_bin" ]; then
-            local version
-            version=$("$agy_bin" --version 2>&1 | head -1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || echo "unknown")
-            print_success "Found (v$version)"
             ((PASSED++))
             return 0
         fi
