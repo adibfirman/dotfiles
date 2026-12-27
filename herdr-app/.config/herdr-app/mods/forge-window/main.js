@@ -348,8 +348,9 @@ export default class ForgeWindow extends View {
   // after "--". forge-runs shows its terminal once chat.json names it.
   openChat(cx) {
     const p = this.given();
-    if (!p.run || chatLabel(shared("forge.chat"), p.run, Date.now()).opening) return;
-    const at = Date.now();
+    const now = Date.now();
+    if (!p.run || chatLabel(shared("forge.chat"), p.run, now).opening || handoffLabel(shared("forge.handoff"), p.run, now).running) return;
+    const at = now;
     // A saved session keeps its own agent: forge resumes it, so no --agent is passed.
     const args = chatArgs(p.run, this.chatForm?.value() ?? "", p.old === true, this.chatSession ? "" : this.chatAgent);
     setShared("forge.chat", { run: p.run, state: "opening", at });
@@ -538,28 +539,31 @@ export default class ForgeWindow extends View {
               .child(opt.label);
           }))
       : null;
-    const lockedLine = locked
-      ? div().id("fw-chat-locked").text_size(11.5).text_color(t.muted).text_center()
-          .child(`Resume ${this.chatAgent || this.chatDefaultAgent || "saved"} session`)
+    const lockedRow = locked
+      ? h_flex().id("fw-chat-locked-row").gap(8).items_center().justify_center()
+          .child(div().id("fw-chat-locked").text_size(11.5).text_color(t.muted).text_center()
+            .child(`Resume ${this.chatAgent || this.chatDefaultAgent || "saved"} session`))
+          .child(this.handoffButton(t, p, "fw-agent-handoff"))
       : null;
+    const busy = opening || h.running;
     const start = div().id("fw-chat").h(32).px(16).flex().flex_none().items_center().rounded(6).text_size(12.5)
-      .bg(t.solid).text_color(t.solid_foreground).when(!opening, (x) => x.cursor_pointer().hover((s) => s.opacity(0.9)).on_click((_e, cx) => this.openChat(cx)))
+      .bg(t.solid).text_color(t.solid_foreground)
+      .when(busy, (x) => x.opacity(0.5))
+      .when(!busy, (x) => x.cursor_pointer().hover((s) => s.opacity(0.9)).on_click((_e, cx) => this.openChat(cx)))
       .child(opening ? "Starting…" : "Start a chat");
-    const handoff = locked ? this.handoffButton(t, p, "fw-agent-handoff") : null;
     return v_flex().id("fw-agent").size_full().min_h(0).items_center().justify_center().gap(14).px(24).bg(t.background).text_color(t.foreground)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(v_flex().items_center().gap(4)
         .child(div().text_size(14).font_semibold().child("Chat with this run"))
         .child(div().text_size(11.5).text_color(t.dim).text_center().child("Your configured agent, with this run as context.")))
       .when(Boolean(agentRow), (e) => e.child(agentRow))
-      .when(Boolean(lockedLine), (e) => e.child(lockedLine))
+      .when(Boolean(lockedRow), (e) => e.child(lockedRow))
       .child(withBox
         ? h_flex().id("fw-chat-row").w_full().max_w(460).gap(8).items_center()
           .child(div().id("fw-chat-params").flex_1().min_w(0).px(10).py(6).rounded(6).border_1().border_color(t.input).bg(t.background)
             .child(Textarea.new(this.chatForm).text_size(12)))
           .child(start)
-          .when(Boolean(handoff), (e) => e.child(handoff))
-        : h_flex().gap(8).items_center().child(start).when(Boolean(handoff), (e) => e.child(handoff)))
+        : start)
       .when(failed || withBox, (e) => e.child(div().w_full().max_w(460).text_size(11).text_color(failed ? t.blocked : t.dim).text_center()
         .child(failed ? error : "agent parameters · kept for the next start")));
   }
