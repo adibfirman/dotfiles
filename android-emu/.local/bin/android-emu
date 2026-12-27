@@ -1,0 +1,706 @@
+#!/usr/bin/env bash
+# android-emu: run an Android emulator and Android builds on another hc machine.
+# The emulator screen shows on this computer in a scrcpy window.
+#
+# Viewer commands (the computer you sit at):
+#   start | stop | status | build [dir] [--env FILE] | clean [dir|name|--all] | adb <args...>
+#   Run "android-emu help" for the full text.
+# Host commands (the machine that runs the emulator):
+#   install-tools | setup | host-start | host-wait | host-stop | host-status
+#   host-build | host-clean <project|--all>
+#
+# Settings (environment): ANDROID_EMU_MACHINE (default homelab), ANDROID_EMU_SSH,
+# ANDROID_EMU_AVD, ANDROID_EMU_API, ANDROID_EMU_DEVICE, ANDROID_EMU_GPU, ANDROID_EMU_CORES,
+# ANDROID_EMU_MEMORY, ANDROID_EMU_VIEW_SIZE, ANDROID_EMU_SDK.
+#
+# Works with bash 3.2 (macOS) and newer.
+
+set -euo pipefail
+
+PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+
+MACHINE="${ANDROID_EMU_MACHINE:-homelab}"
+AVD_NAME="${ANDROID_EMU_AVD:-android-emu}"
+API_LEVEL="${ANDROID_EMU_API:-36}"
+IMAGE="${ANDROID_EMU_IMAGE:-system-images;android-${API_LEVEL};google_apis_playstore;x86_64}"
+DEVICE="${ANDROID_EMU_DEVICE:-pixel_7}"
+ADB_TUNNEL_PORT="${ANDROID_EMU_ADB_PORT:-5038}"
+SCRCPY_PORT=27183
+METRO_PORT="${ANDROID_EMU_METRO_PORT:-8081}"
+EMU_CORES="${ANDROID_EMU_CORES:-4}"
+EMU_MEMORY="${ANDROID_EMU_MEMORY:-4096}"
+VIEW_SIZE="${ANDROID_EMU_VIEW_SIZE:-1024}"
+WORK_DIR_NAME="android-emu-work"
+EXCLUDE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/android-emu/exclude"
+TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux_latest.zip"
+T_EMU="android-emu"
+T_TUNNEL="android-tunnel"
+T_VIEW="android-view"
+VIEW_TITLE="Android $MACHINE"
+# The script path on the host. The host shell expands $HOME.
+REMOTE_SELF='"$HOME/.local/bin/android-emu"'
+TMP_DIR=""
+
+cleanup() {
+  if [ -n "$TMP_DIR" ]; then rm -rf "$TMP_DIR"; fi
+}
+trap cleanup EXIT
+
+info() { printf '[android-emu] %s\n' "$*"; }
+warn() { printf '[android-emu] WARN: %s\n' "$*" >&2; }
+die() {
+  printf '[android-emu] ERROR: %s\n' "$*" >&2
+  exit 1
+}
+need() { # need <command> <hint>
+  command -v "$1" >/dev/null 2>&1 || die "$1 not found. $2"
+}
+has_line() { # has_line <text> <line>: true when <text> has the exact line
+  case $'\n'"$1"$'\n' in
+    *$'\n'"$2"$'\n'*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+number_setting() { # number_setting <name> <value>: stop when the value is not a whole number
+  case "$2" in
+    '' | *[!0-9]*) die "$1 must be a whole number, but it is \"$2\"" ;;
+  esac
+}
+usage() {
+  cat <<'EOF'
+android-emu: Android emulator and Android builds on another hc machine.
+The emulator screen shows on this computer in a scrcpy window.
+
+Usage: android-emu <command> [options]
+
+Viewer commands (run them on the computer you sit at):
+  start                      Start the emulator on the host, open the SSH tunnel,
+                             and open the scrcpy window.
+  stop                       Close the scrcpy window and the tunnel. On the host, stop
+                             the emulator, a build that still runs, and the adb server.
+                             Remove the finished hc terminals of this tool. Print what
+                             is left. Warns when a work folder is still on the host.
+  status                     Show the state of the emulator, the tunnel, and the window.
+  build [dir] [--env FILE]   Copy the project to the host (without .git), build it
+                             there, and install it on the emulator.
+                             Start Metro on this computer: the app reaches it
+                             through the tunnel. For an Expo project, the host
+                             makes the android folder again for every build
+                             (expo prebuild), when the exclude file leaves it out.
+                               dir         project folder (default: the current folder)
+                               --env FILE  a file in the project that the host loads
+                                           with "source" before the build. Repeat
+                                           --env for more files. A path into the
+                                           project on this computer changes to the
+                                           path of the copy on the host.
+  clean [dir|name|--all]     Uninstall the app from the emulator and delete the
+                             work folder on the host (source copy and all caches).
+  adb <args...>              Run adb against the emulator through the tunnel.
+  help                       Show this text.
+
+Host commands (run them on the machine that runs the emulator):
+  install-tools              Download the Android command-line tools into the SDK folder.
+  setup                      Install the SDK parts and the system image, create the AVD.
+  host-start | host-wait | host-stop | host-status | host-build | host-clean
+                             The viewer commands call these. You do not run them by hand.
+
+Examples:
+  android-emu start
+  android-emu build --env export-env
+  android-emu adb shell input keyevent KEYCODE_HOME
+  android-emu clean
+  android-emu stop
+
+Settings (environment variables):
+  ANDROID_EMU_MACHINE     hc machine that runs the emulator (default: homelab)
+  ANDROID_EMU_SSH         SSH target of that machine (default: from "hc machine ls")
+  ANDROID_EMU_AVD         AVD name (default: android-emu)
+  ANDROID_EMU_API         Android API level for setup (default: 36)
+  ANDROID_EMU_DEVICE      device profile for setup (default: pixel_7)
+  ANDROID_EMU_GPU         emulator -gpu mode: host, auto, swiftshader (default: host,
+                          the GPU of the host machine)
+  ANDROID_EMU_CORES       CPU cores of the emulator (default: 4)
+  ANDROID_EMU_MEMORY      RAM of the emulator in MB (default: 4096)
+                          GPU, CORES, and MEMORY apply when the emulator starts:
+                          run "stop", then "start".
+  ANDROID_EMU_VIEW_SIZE   longest side of the scrcpy video in pixels (default: 1024).
+                          0 = the full screen size: sharper, but more CPU load in Android.
+  ANDROID_EMU_SDK         SDK folder on the host (default: ~/Android/Sdk)
+  ANDROID_EMU_METRO_PORT  Metro port that the tunnel sends back to this computer (default: 8081)
+
+Files:
+  ~/.config/android-emu/exclude   paths that "build" does not copy (rsync patterns)
+  ~/android-emu-work/<project>/   work folder on the host; "clean" deletes it
+EOF
+}
+
+# ============================================
+# VIEWER SIDE
+# ============================================
+
+remote() { # remote <timeout seconds> <shell line>: run a shell line on the host
+  hc exec --on "$MACHINE" --timeout "$1" -- sh -c "$2"
+}
+
+host_status() { remote 30 "$REMOTE_SELF host-status" 2>/dev/null || true; }
+
+ssh_target() {
+  if [ -n "${ANDROID_EMU_SSH:-}" ]; then
+    printf '%s\n' "$ANDROID_EMU_SSH"
+    return 0
+  fi
+  hc machine ls | python3 -c '
+import json, sys
+name = sys.argv[1]
+for m in json.load(sys.stdin).get("machines", []):
+    if m.get("name") == name and m.get("target"):
+        print(m["target"])
+        break
+else:
+    sys.exit(1)
+' "$MACHINE" || die "no SSH target for machine \"$MACHINE\" in hc machine ls. Set ANDROID_EMU_SSH."
+}
+
+vadb() { ADB_SERVER_SOCKET="tcp:localhost:$ADB_TUNNEL_PORT" adb "$@"; }
+
+port_open() { nc -z localhost "$1" >/dev/null 2>&1; }
+
+view_open() { pgrep -f "scrcpy .*--window-title=$VIEW_TITLE" >/dev/null 2>&1; }
+
+end_terminal() { # end_terminal <name>: stop and remove an hc terminal, if it exists
+  hc kill "$1" >/dev/null 2>&1 || true
+  hc rm "$1" >/dev/null 2>&1 || true
+}
+
+project_root() { # project_root [dir]: the git root of dir, or dir itself
+  local dir="${1:-$PWD}"
+  [ -d "$dir" ] || die "folder not found: $dir"
+  git -C "$dir" rev-parse --show-toplevel 2>/dev/null || (cd "$dir" && pwd)
+}
+
+project_name() { # project_name <path or name>: a safe folder name for the host
+  local name
+  name="$(basename "$1")"
+  case "$name" in
+    '' | . | .. | *[!A-Za-z0-9._-]*)
+      die "project name \"$name\" is not allowed. Use a-z, 0-9, dot, dash, underscore."
+      ;;
+  esac
+  printf '%s\n' "$name"
+}
+
+remove_finished_terminals() { # remove the finished hc terminals of this tool (names android-*)
+  hc ls --all 2>/dev/null | python3 -c '
+import json, sys
+for t in json.load(sys.stdin).get("terminals", []):
+    if t.get("state") == "finished" and (t.get("name") or "").startswith("android-"):
+        print(t["address"])
+' 2>/dev/null | while IFS= read -r address; do
+    hc rm "$address" >/dev/null 2>&1 || true
+  done || true
+}
+
+count_processes() { pgrep -c "$@" 2>/dev/null || true; } # count_processes <pgrep options>: 0 when none
+
+env_file_name() { # env_file_name <file>: a safe path inside the project
+  case "$1" in
+    '' | -* | /* | *..* | *[!A-Za-z0-9._/-]*)
+      die "env file \"$1\" is not allowed. Use a path inside the project with a-z, 0-9, dot, dash, underscore, slash."
+      ;;
+  esac
+  printf '%s\n' "$1"
+}
+
+cmd_start() {
+  need hc "Install herdr-core."
+  need adb "Run: brew install --cask android-platform-tools"
+  need scrcpy "Run: brew install scrcpy"
+  need ssh "Install an SSH client."
+  local target i gpu_env=""
+  number_setting ANDROID_EMU_CORES "$EMU_CORES"
+  number_setting ANDROID_EMU_MEMORY "$EMU_MEMORY"
+  number_setting ANDROID_EMU_VIEW_SIZE "$VIEW_SIZE"
+  target="$(ssh_target)"
+
+  if has_line "$(host_status)" "emulator=running"; then
+    info "the emulator already runs on $MACHINE"
+  else
+    info "starting the emulator on $MACHINE"
+    case "${ANDROID_EMU_GPU:-}" in
+      '') ;;
+      *[!a-z_]*) die "ANDROID_EMU_GPU must be a mode name, for example host, auto, or swiftshader" ;;
+      *) gpu_env="ANDROID_EMU_GPU=$ANDROID_EMU_GPU " ;;
+    esac
+    end_terminal "$MACHINE/$T_EMU"
+    hc run --bg --no-parent --on "$MACHINE" --name "$T_EMU" -- \
+      sh -c "${gpu_env}ANDROID_EMU_CORES=$EMU_CORES ANDROID_EMU_MEMORY=$EMU_MEMORY $REMOTE_SELF host-start" >/dev/null
+  fi
+  info "waiting for Android to boot (up to 5 minutes)"
+  remote 330 "$REMOTE_SELF host-wait"
+
+  if port_open "$ADB_TUNNEL_PORT"; then
+    info "the SSH tunnel is already open"
+  else
+    info "opening the SSH tunnel to $target"
+    end_terminal "$T_TUNNEL"
+    hc run --bg --no-parent --name "$T_TUNNEL" -- ssh -CN \
+      -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+      -L "$ADB_TUNNEL_PORT:localhost:5037" \
+      -L "$SCRCPY_PORT:localhost:$SCRCPY_PORT" \
+      -R "$METRO_PORT:localhost:$METRO_PORT" \
+      "$target" >/dev/null
+    i=0
+    until port_open "$ADB_TUNNEL_PORT"; do
+      i=$((i + 1))
+      if [ "$i" -gt 30 ]; then
+        # Show the reason. Example: Tailscale SSH asks for a login check in the browser.
+        warn "the last lines of the tunnel terminal ($T_TUNNEL):"
+        hc read "$T_TUNNEL" --lines 5 >&2 || true
+        die "the SSH tunnel did not open. Fix the cause above, then run: android-emu start"
+      fi
+      sleep 0.5
+    done
+  fi
+
+  info "checking adb through the tunnel"
+  vadb devices || die "adb here cannot talk to adb on $MACHINE. Compare 'adb version' on both computers."
+  vadb reverse "tcp:$METRO_PORT" "tcp:$METRO_PORT" >/dev/null 2>&1 ||
+    warn "adb reverse for Metro port $METRO_PORT failed"
+
+  if view_open; then
+    info "the scrcpy window is already open"
+  else
+    end_terminal "$T_VIEW"
+    # --no-audio: the emulator runs without audio. With audio on, scrcpy stopped with
+    # "Controller error" in the first test through the SSH tunnel.
+    # --max-size: Android makes the video with the CPU, because the emulator has no hardware
+    # encoder. At the full 1080x2400 that took 160 to 184% CPU in Android, at 1024 it took
+    # 32 to 44%. 0 means the full size.
+    hc run --bg --no-parent --name "$T_VIEW" -- env "ADB_SERVER_SOCKET=tcp:localhost:$ADB_TUNNEL_PORT" \
+      scrcpy --force-adb-forward --no-audio "--max-size=$VIEW_SIZE" "--window-title=$VIEW_TITLE" >/dev/null
+    sleep 3
+    view_open || die "the scrcpy window closed again. Read its log with: hc read $T_VIEW"
+  fi
+  info "ready. Drop an .apk file on the scrcpy window to install it."
+}
+
+cmd_stop() {
+  need hc "Install herdr-core."
+  local report line
+  info "closing the scrcpy window and the SSH tunnel"
+  end_terminal "$T_VIEW"
+  end_terminal "$T_TUNNEL"
+  info "stopping the emulator, the builds, and the adb server on $MACHINE"
+  report="$(remote 120 "$REMOTE_SELF host-stop")" || warn "could not stop everything on $MACHINE"
+  end_terminal "$MACHINE/$T_EMU"
+  remove_finished_terminals
+  while IFS= read -r line; do
+    case "$line" in
+      work=*) warn "a work folder is still on $MACHINE: ${line#work=}. Remove it with: android-emu clean ${line#work=}" ;;
+      '') ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done <<EOF
+$report
+EOF
+  if view_open; then warn "a scrcpy window is still open"; fi
+  if port_open "$ADB_TUNNEL_PORT"; then warn "the SSH tunnel is still open"; fi
+}
+
+cmd_status() {
+  need hc "Install herdr-core."
+  local status
+  status="$(host_status)"
+  if [ -n "$status" ]; then
+    printf '%s\n' "$status"
+  else
+    warn "cannot read the status from $MACHINE"
+  fi
+  if port_open "$ADB_TUNNEL_PORT"; then echo "tunnel=open"; else echo "tunnel=closed"; fi
+  if view_open; then echo "view=open"; else echo "view=closed"; fi
+}
+
+cmd_build() {
+  need hc "Install herdr-core."
+  need rsync "Install rsync."
+  [ -f "$EXCLUDE_FILE" ] || die "exclude file not found: $EXCLUDE_FILE (run: stow android-emu)"
+  local root name target dir="" env_file env_args=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --env)
+        [ "$#" -ge 2 ] || die "--env needs a file name. Example: android-emu build --env export-env"
+        env_file="$2"
+        shift 2
+        ;;
+      --env=*)
+        env_file="${1#--env=}"
+        shift
+        ;;
+      -*) die "unknown option for build: $1 (see: android-emu help)" ;;
+      *)
+        [ -z "$dir" ] || die "build takes one project folder, but got \"$dir\" and \"$1\""
+        dir="$1"
+        shift
+        continue
+        ;;
+    esac
+    env_args="$env_args --env $(env_file_name "$env_file")"
+  done
+  root="$(project_root "$dir")"
+  name="$(project_name "$root")"
+  for env_file in $env_args; do
+    case "$env_file" in
+      --env) ;;
+      *) [ -f "$root/$env_file" ] || die "env file not found in the project: $root/$env_file" ;;
+    esac
+  done
+  # An env file can hold absolute paths of this computer. The host needs the
+  # project path to point them at its copy.
+  if [ -n "$env_args" ]; then
+    case "$root" in
+      *[!A-Za-z0-9._/-]*) warn "the project path has special characters: paths in the env files stay as they are" ;;
+      *) env_args="$env_args --viewer-root $root" ;;
+    esac
+  fi
+  # The exclude file leaves the android folder out of the copy when "expo prebuild"
+  # makes that folder. Then the host makes it again for every build, so a change of
+  # tenant, env file, or branch always reaches the native project.
+  if grep -q -x -E '/?android/?' "$EXCLUDE_FILE" 2>/dev/null; then
+    env_args="$env_args --prebuild"
+  fi
+  target="$(ssh_target)"
+  has_line "$(host_status)" "booted=yes" || die "the emulator is not ready. Run: android-emu start"
+
+  info "copying $root to $MACHINE:~/$WORK_DIR_NAME/$name/src (without .git)"
+  remote 30 "mkdir -p \"\$HOME/$WORK_DIR_NAME/$name/src\""
+  rsync -a --delete --exclude-from="$EXCLUDE_FILE" "$root/" "$target:$WORK_DIR_NAME/$name/src/"
+
+  info "building on $MACHINE"
+  hc run --rm --on "$MACHINE" --name android-build --timeout 3600 -- \
+    sh -c "cd \"\$HOME/$WORK_DIR_NAME/$name/src\" && $REMOTE_SELF host-build$env_args"
+  info "the build is installed on the emulator"
+}
+
+cmd_clean() {
+  need hc "Install herdr-core."
+  local name
+  case "${1:-}" in
+    --all) name="--all" ;;
+    '') name="$(project_name "$(project_root)")" ;;
+    *)
+      if [ -d "$1" ]; then
+        name="$(project_name "$(project_root "$1")")"
+      else
+        name="$(project_name "$1")"
+      fi
+      ;;
+  esac
+  info "removing the work folder for $name on $MACHINE"
+  remote 120 "$REMOTE_SELF host-clean $name"
+}
+
+cmd_adb() {
+  need adb "Run: brew install --cask android-platform-tools"
+  vadb "$@"
+}
+
+# ============================================
+# HOST SIDE
+# ============================================
+
+host_env() {
+  [ "$(uname -s)" = "Linux" ] || die "this command runs on the emulator host (Linux)"
+  export ANDROID_HOME="${ANDROID_EMU_SDK:-$HOME/Android/Sdk}"
+  export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+}
+
+emulator_running() { pgrep -f "qemu-system.*-avd $AVD_NAME" >/dev/null 2>&1; }
+
+android_booted() {
+  [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]
+}
+
+cmd_install_tools() {
+  host_env
+  if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+    info "the Android command-line tools are already in $ANDROID_HOME"
+    return 0
+  fi
+  need curl "Install curl."
+  need unzip "Install unzip."
+  TMP_DIR="$(mktemp -d)"
+  info "downloading the Android command-line tools"
+  curl -fL --retry 3 -o "$TMP_DIR/tools.zip" "$TOOLS_URL"
+  unzip -q "$TMP_DIR/tools.zip" -d "$TMP_DIR"
+  [ -x "$TMP_DIR/cmdline-tools/bin/sdkmanager" ] ||
+    die "the download has no sdkmanager. Google may have replaced it with the 'android' CLI."
+  mkdir -p "$ANDROID_HOME/cmdline-tools"
+  rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+  mv "$TMP_DIR/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+  info "installed in $ANDROID_HOME/cmdline-tools/latest"
+}
+
+cmd_setup() {
+  host_env
+  need java "Install Java 17 first (check-prerequisites.sh does it)."
+  [ -w /dev/kvm ] || die "/dev/kvm is not writable for this user. The emulator needs KVM."
+  cmd_install_tools
+  local avds
+  info "accepting the SDK licenses"
+  (yes || true) | sdkmanager --licenses >/dev/null
+  info "installing platform-tools, the emulator, platform $API_LEVEL, and the system image (several GB)"
+  sdkmanager "platform-tools" "emulator" "platforms;android-$API_LEVEL" "$IMAGE"
+  avds="$(avdmanager list avd -c)"
+  if has_line "$avds" "$AVD_NAME"; then
+    info "the AVD $AVD_NAME already exists"
+  else
+    info "creating the AVD $AVD_NAME ($DEVICE)"
+    echo no | avdmanager create avd -n "$AVD_NAME" -k "$IMAGE" -d "$DEVICE"
+  fi
+  info "setup done. On the viewer computer run: android-emu start"
+}
+
+cmd_host_start() {
+  host_env
+  need emulator "Run: android-emu setup"
+  adb start-server >/dev/null 2>&1 || true
+  # -gpu host: Android draws with the GPU of this machine. With "auto" the emulator chose a
+  # software renderer on a Radeon RX 6600: 80% slow frames in a scroll, against 1% with "host".
+  # -memory: with the RAM of the AVD config (about 2.5 GB in Android), Android had less than
+  # 400 MB available while one React Native debug app ran. The app alone used 1.4 GB.
+  # -cores: 6 cores did not make a scroll smoother than 4 in the measurements.
+  number_setting ANDROID_EMU_CORES "$EMU_CORES"
+  number_setting ANDROID_EMU_MEMORY "$EMU_MEMORY"
+  exec emulator -avd "$AVD_NAME" -no-window -no-audio -no-boot-anim -gpu "${ANDROID_EMU_GPU:-host}" \
+    -cores "$EMU_CORES" -memory "$EMU_MEMORY"
+}
+
+cmd_host_wait() {
+  host_env
+  local i=0
+  adb wait-for-device
+  until android_booted; do
+    i=$((i + 1))
+    [ "$i" -le 150 ] || die "Android did not finish booting in 5 minutes"
+    sleep 2
+  done
+  info "Android is ready"
+}
+
+cmd_host_stop() {
+  host_env
+  local i=0 d
+  # A build that still runs, and the processes that a build left behind.
+  pkill -f "android-emu host-build" >/dev/null 2>&1 || true
+  pkill -f "$HOME/$WORK_DIR_NAME/" >/dev/null 2>&1 || true
+  if emulator_running; then
+    adb emu kill >/dev/null 2>&1 || pkill -f "qemu-system.*-avd $AVD_NAME" || true
+    while emulator_running && [ "$i" -lt 15 ]; do
+      i=$((i + 1))
+      sleep 2
+    done
+    if emulator_running; then pkill -9 -f "qemu-system.*-avd $AVD_NAME" || true; fi
+    info "the emulator is stopped"
+  else
+    info "the emulator was not running"
+  fi
+  adb kill-server >/dev/null 2>&1 || true
+  sleep 1
+  info "left on this host: emulator=$(count_processes -f "qemu-system.*-avd $AVD_NAME") netsimd=$(count_processes -x netsimd) adb=$(count_processes -x adb) build=$(count_processes -f "$HOME/$WORK_DIR_NAME/")"
+  for d in "$HOME/$WORK_DIR_NAME"/*/; do
+    [ -d "$d" ] || continue
+    echo "work=$(basename "$d")"
+  done
+}
+
+cmd_host_status() {
+  host_env
+  local d
+  if emulator_running; then
+    echo "emulator=running"
+    if android_booted; then echo "booted=yes"; else echo "booted=no"; fi
+  else
+    echo "emulator=stopped"
+    echo "booted=no"
+  fi
+  for d in "$HOME/$WORK_DIR_NAME"/*/; do
+    [ -d "$d" ] || continue
+    echo "work=$(basename "$d")"
+  done
+}
+
+load_node() { # use the Node version from .nvmrc when nvm is installed
+  local nvm_sh="${NVM_DIR:-$HOME/.nvm}/nvm.sh" rc=0
+  [ -s "$nvm_sh" ] || return 0
+  set +eu
+  # shellcheck disable=SC1090
+  . "$nvm_sh"
+  if [ -f .nvmrc ]; then
+    nvm install >/dev/null
+    rc=$?
+  fi
+  set -eu
+  [ "$rc" -eq 0 ] || die "nvm could not install the Node version from .nvmrc"
+}
+
+cmd_host_build() {
+  host_env
+  need java "Install Java 17 first (check-prerequisites.sh does it)."
+  local work env_files="" env_file viewer_root="" key value prebuild=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --env)
+        [ "$#" -ge 2 ] || die "--env needs a file name"
+        env_files="$env_files $(env_file_name "$2")"
+        shift 2
+        ;;
+      --prebuild)
+        prebuild=1
+        shift
+        ;;
+      --viewer-root)
+        [ "$#" -ge 2 ] || die "--viewer-root needs a path"
+        viewer_root="$2"
+        shift 2
+        ;;
+      *) die "unknown option for host-build: $1" ;;
+    esac
+  done
+  work="$(dirname "$PWD")"
+  case "$work" in
+    "$HOME/$WORK_DIR_NAME"/*) ;;
+    *) die "host-build must run inside ~/$WORK_DIR_NAME/<project>/src" ;;
+  esac
+  # Every cache stays inside the work folder, so "clean" removes it all.
+  export GRADLE_USER_HOME="$work/gradle-home"
+  export YARN_CACHE_FOLDER="$work/yarn-cache"
+  export npm_config_cache="$work/npm-cache"
+  # No Gradle daemon: a daemon stays in memory for hours after the build
+  # (about 5 GB together with its Kotlin daemons).
+  export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.daemon=false"
+  load_node
+  need node "Install Node.js (nvm) on this machine."
+
+  if [ -f yarn.lock ]; then
+    command -v yarn >/dev/null 2>&1 || npm install -g yarn
+    yarn install --frozen-lockfile
+  elif [ -f package-lock.json ]; then
+    npm ci
+  fi
+
+  # Load the env files of the project (build --env), like "source <file>" before a local build.
+  for env_file in $env_files; do
+    [ -f "$env_file" ] || die "env file not found on the host: $PWD/$env_file"
+    info "loading $env_file"
+    set +eu
+    # shellcheck disable=SC1090
+    . "./$env_file"
+    set -eu
+  done
+
+  # An env file can hold absolute paths of the viewer computer (example: the path
+  # to google-services.json). Point those paths at the copy on this host.
+  if [ -n "$viewer_root" ] && [ -n "$env_files" ]; then
+    for key in $(compgen -e); do
+      value="${!key}"
+      case "$value" in
+        "$viewer_root"/*)
+          info "env $key: path changed to the copy on this host"
+          export "$key=$PWD${value#"$viewer_root"}"
+          ;;
+      esac
+    done
+  fi
+
+  if [ -f package.json ] && grep -q '"expo"' package.json; then
+    if [ "$prebuild" = 1 ] && [ -d android ]; then
+      info "removing the old android folder: expo prebuild makes it again"
+      rm -rf -- android
+    fi
+    # --no-bundler: build and install only. The user starts Metro on the viewer computer.
+    # Expo CLI sends the app the address of Metro. Its default is the LAN address of
+    # this host, where no Metro runs. 10.0.2.2 is the emulator's name for the loopback
+    # of this host, and the SSH tunnel carries the Metro port to the viewer computer.
+    export REACT_NATIVE_PACKAGER_HOSTNAME="${REACT_NATIVE_PACKAGER_HOSTNAME:-10.0.2.2}"
+    npx expo run:android --no-bundler
+  elif [ -x android/gradlew ]; then
+    (cd android && ./gradlew installDebug)
+  else
+    die "no Expo project and no android/gradlew in $PWD"
+  fi
+
+  # Keep the app id, so "clean" can uninstall the app from the emulator.
+  if [ -f android/app/build.gradle ]; then
+    sed -n -E "s/^[[:space:]]*applicationId[[:space:]]*=?[[:space:]]*['\"]([^'\"]+)['\"].*/\1/p" \
+      android/app/build.gradle | head -n 1 >"$work/app-id" || true
+  fi
+}
+
+clean_one() { # clean_one <project>: uninstall the app, end its build daemons, delete its work folder
+  local dir="$HOME/$WORK_DIR_NAME/$1" app_id=""
+  if [ ! -d "$dir" ]; then
+    info "no work folder for $1"
+    return 0
+  fi
+  if [ -s "$dir/app-id" ]; then app_id="$(head -n 1 "$dir/app-id")"; fi
+  if [ -n "$app_id" ]; then
+    emulator_running ||
+      die "the emulator is not running, so $app_id cannot be uninstalled. Run 'android-emu start', then clean again."
+    if adb uninstall "$app_id" >/dev/null 2>&1; then
+      info "uninstalled $app_id"
+    else
+      warn "could not uninstall $app_id (it may not be installed)"
+    fi
+  else
+    warn "no app id is recorded for $1, so no app was uninstalled"
+  fi
+  pkill -f "$dir/" >/dev/null 2>&1 || true
+  rm -rf -- "$dir"
+  info "removed $dir"
+}
+
+cmd_host_clean() {
+  host_env
+  local name="${1:-}" d
+  [ -n "$name" ] || die "usage: android-emu host-clean <project|--all>"
+  if [ "$name" = "--all" ]; then
+    for d in "$HOME/$WORK_DIR_NAME"/*/; do
+      [ -d "$d" ] || continue
+      clean_one "$(basename "$d")"
+    done
+    return 0
+  fi
+  clean_one "$(project_name "$name")"
+}
+
+# ============================================
+# MAIN
+# ============================================
+
+main() {
+  local cmd="${1:-help}"
+  if [ "$#" -gt 0 ]; then shift; fi
+  case "$cmd" in
+    start) cmd_start ;;
+    stop) cmd_stop ;;
+    status) cmd_status ;;
+    build) cmd_build "$@" ;;
+    clean) cmd_clean "$@" ;;
+    adb) cmd_adb "$@" ;;
+    install-tools) cmd_install_tools ;;
+    setup) cmd_setup ;;
+    host-start) cmd_host_start ;;
+    host-wait) cmd_host_wait ;;
+    host-stop) cmd_host_stop ;;
+    host-status) cmd_host_status ;;
+    host-build) cmd_host_build "$@" ;;
+    host-clean) cmd_host_clean "$@" ;;
+    help | -h | --help) usage ;;
+    *)
+      usage >&2
+      die "unknown command: $cmd"
+      ;;
+  esac
+}
+
+main "$@"

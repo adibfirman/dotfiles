@@ -1,0 +1,46 @@
+{
+  "place": "none",
+  "title": "Android Emulator",
+  "palette": [
+    {
+      "title": "Android: start",
+      "command": "terminal.open",
+      "args": {
+        "name": "android start",
+        "argv": ["sh", "-c", "PATH=\"$HOME/.local/bin:$PATH\"; android-emu start; echo; echo '[android-emu] done. Press Enter to close.'; read _"]
+      },
+      "group": "Android",
+      "words": "emulator scrcpy homelab phone mobile"
+    },
+    {
+      "title": "Android: stop",
+      "command": "terminal.open",
+      "args": {
+        "name": "android stop",
+        "argv": ["sh", "-c", "PATH=\"$HOME/.local/bin:$PATH\"; android-emu stop; echo; echo '[android-emu] done. Press Enter to close.'; read _"]
+      },
+      "group": "Android",
+      "words": "emulator scrcpy homelab phone mobile"
+    },
+    {
+      "title": "Android: build + install",
+      "command": "terminal.open",
+      "args": {
+        "name": "android build",
+        "argv": ["sh", "-c", "PATH=\"$HOME/.local/bin:$PATH\"; android-emu build; echo; echo '[android-emu] done. Press Enter to close.'; read _"]
+      },
+      "group": "Android",
+      "words": "emulator gradle apk homelab mobile"
+    },
+    {
+      "title": "Android: clean",
+      "command": "terminal.open",
+      "args": {
+        "name": "android clean",
+        "argv": ["sh", "-c", "PATH=\"$HOME/.local/bin:$PATH\"; android-emu clean; echo; echo '[android-emu] done. Press Enter to close.'; read _"]
+      },
+      "group": "Android",
+      "words": "emulator remove copy homelab mobile"
+    }
+  ]
+}

@@ -88,9 +88,9 @@ if [[ $(uname) == 'Darwin' ]]; then
   # mysql cli
   export PATH="/opt/homebrew/opt/mysql-client/bin:$PATH"
 else
-  # Android Stuff on Linux
-  export ANDROID_HOME=/opt/android-sdk
-  export PATH=$ANDROID_HOME/tools/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
+  # Android Stuff on Linux (the SDK that android-emu installs)
+  export ANDROID_HOME=$HOME/Android/Sdk
+  export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
   # End
 fi
 

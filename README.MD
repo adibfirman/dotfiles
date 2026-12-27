@@ -96,6 +96,7 @@ This repository contains system configurations managed with [GNU Stow](https://w
 | [Bun](https://bun.sh/) | `curl -fsSL https://bun.sh/install \| bash` | Runs the forge CLI |
 | [Bend](https://bend-lang.com/) | `curl -fsSL https://bend-lang.com/install.sh \| sh` | Checks the proofs of a spec's invariants for forge |
 | Forge CLI | `stow forge` | Agents grill, verify, and build a change; you approve the spec |
+| android-emu | `stow android-emu` | Android emulator and Android builds on a remote hc machine, shown with scrcpy (`android-emu start`) |
 
 ## Installation
 

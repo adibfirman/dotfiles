@@ -94,6 +94,10 @@ TOOLS=(
     "Bend|bend|"
     "Fast-check|fast-check|"
     "Forge CLI|forge|"
+    "scrcpy|scrcpy|--version"
+    "ADB|adb|--version"
+    "Java 17|java|-version"
+    "Android SDK Tools|sdkmanager|--version"
 )
 
 TOTAL_CHECKS=0
@@ -540,6 +544,29 @@ check_tool() {
         return 1
     fi
 
+    # Special handling for Java 17: the Android build on the emulator host needs this major version.
+    if [ "$display_name" = "Java 17" ]; then
+        if java -version 2>&1 | grep -q 'version "17'; then
+            print_success "Found"
+            ((PASSED++))
+            return 0
+        fi
+        print_error "Missing"
+        return 1
+    fi
+
+    # Special handling for Android SDK Tools: android-emu keeps the SDK in ~/Android/Sdk,
+    # which may not be on the PATH.
+    if [ "$display_name" = "Android SDK Tools" ]; then
+        if [ -x "$HOME/Android/Sdk/cmdline-tools/latest/bin/sdkmanager" ]; then
+            print_success "Found (~/Android/Sdk)"
+            ((PASSED++))
+            return 0
+        fi
+        print_error "Missing"
+        return 1
+    fi
+
     # Check if command exists
     if ! command -v "$command_name" >/dev/null 2>&1; then
         print_error "Missing"
@@ -834,6 +861,27 @@ get_install_command() {
         "Playwright CLI")
             echo "npm install -g @playwright/cli@0.1.23"
             ;;
+        "scrcpy")
+            case "$OS" in
+                macos) echo "brew install scrcpy" ;;
+            esac
+            ;;
+        "ADB")
+            case "$OS" in
+                macos) echo "brew install --cask android-platform-tools" ;;
+            esac
+            ;;
+        "Java 17")
+            case "$OS" in
+                arch) echo "yay -S --noconfirm jdk17-openjdk" ;;
+                debian) echo "sudo apt install -y openjdk-17-jdk" ;;
+            esac
+            ;;
+        "Android SDK Tools")
+            case "$OS" in
+                arch|debian) echo "\"$SCRIPT_DIR/android-emu/.local/bin/android-emu\" install-tools" ;;
+            esac
+            ;;
         *)
             echo ""
             ;;
@@ -956,6 +1004,16 @@ step_additional_tools() {
     
     if [ "$OS" != "macos" ]; then
         run_check "xclip"
+    fi
+
+    # android-emu: the viewer (macOS) needs scrcpy and adb. The emulator host (Linux)
+    # needs Java 17 and the Android command-line tools.
+    if [ "$OS" = "macos" ]; then
+        run_check "scrcpy"
+        run_check "ADB"
+    else
+        run_check "Java 17"
+        run_check "Android SDK Tools"
     fi
     
     echo ""

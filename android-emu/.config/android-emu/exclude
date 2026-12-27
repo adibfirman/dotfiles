@@ -1,0 +1,9 @@
+# Paths that "android-emu build" does not copy to the emulator host.
+# These are rsync patterns. A leading slash means the project root.
+# node_modules holds packages for this computer only; the host runs its own install.
+# /android and /ios come from "expo prebuild". Remove those two lines for a
+# project that keeps its native folders in git.
+.git
+node_modules
+/android
+/ios
