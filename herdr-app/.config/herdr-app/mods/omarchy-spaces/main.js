@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions, keys as keyBindings } from "herdr";
 import { runOmarchy } from "./ui-actions.js";
 import { ScrollRail } from "./scroll-rail.js";
 
@@ -52,6 +52,16 @@ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
+// The machines' connection: asked for this often, and not believed once the last answer is this old.
+const MACHINES_EVERY = 3000;
+const STALE = 10000;
+
+// The tree drawn before each row's name. A space hangs off its machine, a repo (or the space's own worktrees)
+// off its space, a repo's worktrees off that repo. `last`: nothing follows on that level.
+const arm = (last) => (last ? "└─" : "├─");
+const bar = (last) => (last ? "\u00a0\u00a0\u00a0" : "│\u00a0\u00a0");
+// One text size on every row, so the lines of a row and the next one meet.
+const twig = (prefix, t) => div().flex_none().text_size(11.5).text_color(t.dim).child(prefix);
 
 // `git worktree list --porcelain` -> its linked worktrees (the first entry is the main checkout; missing and
 // bare ones are left out). A detached one is named by its short commit.
@@ -102,8 +112,17 @@ export default class Spaces extends View {
     for (const state of Object.values(this.reconnecting)) state.busy = false;
     this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]"));
     this.treeFolded = new Set(JSON.parse(localStorage.getItem("spaces.treeFolded") ?? "[]")); // folded repo headers
+    this.machinesAt = 0; // when `hc machine ls` last answered
+    this.wasStale = true; // the labels show "unknown": no answer yet, or an old one
+    this.wasActive = true; // the window was in front at the last look
     this.refreshMachines(cx);
-    cx.timer.every(15000, cx => this.refreshMachines(cx));
+    // Asks only while the window is in front. A label that turns to "unknown" (or back) draws without waiting
+    // for another reason to.
+    cx.timer.every(MACHINES_EVERY, cx => {
+      if (window()?.active) this.refreshMachines(cx);
+      const stale = this.stale();
+      if (stale !== this.wasStale) { this.wasStale = stale; cx.notify(); }
+    });
     // `git status` walks the whole tree, on another machine a process there:
     // only when its answer could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
@@ -111,6 +130,10 @@ export default class Spaces extends View {
 
   checkNew(cx) {
     const now = Date.now();
+    // Back in front: the machines are asked for now, not at the next tick.
+    const active = Boolean(window()?.active);
+    if (active && !this.wasActive) this.refreshMachines(cx);
+    this.wasActive = active;
     const sp = spaces();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes());
@@ -167,11 +190,31 @@ export default class Spaces extends View {
     return [key, ...(repo ? [...keys].filter((k) => this.git[k]?.repo === repo) : [])];
   }
 
+  // One look at a time: a slow `hc` is not asked again before it answered. Draws only when the answer changed.
   refreshMachines(cx) {
+    if (this.machinesBusy) return;
+    this.machinesBusy = true;
     cx.spawn(async cx => {
-      try { const r = await hc(["machine", "ls", "--json"]); if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary); } catch {}
-      cx.notify();
+      let changed = false;
+      try {
+        const r = await hc(["machine", "ls", "--json"]);
+        if (r.code === 0) {
+          const next = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary);
+          // A fresh answer ends an "unknown" label now, also when it says the same as before.
+          changed = this.wasStale || JSON.stringify(next) !== JSON.stringify(this.machines);
+          this.machines = next;
+          this.machinesAt = Date.now();
+          this.wasStale = false;
+        }
+      } catch {}
+      this.machinesBusy = false;
+      if (changed) cx.notify();
     });
+  }
+
+  // The last answer about the machines is too old to believe.
+  stale() {
+    return Date.now() - this.machinesAt > STALE;
   }
 
   rebuilt(machine) {
@@ -362,6 +405,9 @@ export default class Spaces extends View {
       };
       topList.sort((a, b) => block(a) - block(b) || score(b) - score(a));
     }
+    // The key bound to each position ("ctrl-3"): a row's tooltip names it.
+    const bound = new Map(keyBindings().filter((k) => k.action.startsWith("space.select:")).map((k) => [k.action.slice(13), k.keys]));
+    const keyAt = (i) => bound.get(String(i + 1)) ?? null;
     const rows = [];
     const order = [];
     for (const r of topList) {
@@ -369,19 +415,32 @@ export default class Spaces extends View {
       for (const [id, o] of listedBy) if (o === r) order.push(id);
       if (!this.shown.has(r.w.id)) continue;
       const machine = machineOf(r.w);
-      rows.push({ kind: "space", ...r, machine, tree: null });
+      rows.push({ kind: "space", ...r, machine, tree: null, hotkey: keyAt(r.i) });
       if (!owners.includes(r)) continue;
-      for (const g of this.trees[r.tkey]) {
+      const groups = this.trees[r.tkey];
+      groups.forEach((g, gi) => {
+        const lastGroup = gi === groups.length - 1;
         const fkey = JSON.stringify([r.tkey, g.repo]);
         const folded = g.repo !== null && this.treeFolded.has(fkey);
-        if (g.repo !== null) rows.push({ kind: "repo", machine, fkey, name: g.repo, count: g.items.length, folded });
-        if (folded) continue;
+        if (g.repo !== null) rows.push({ kind: "repo", machine, fkey, name: g.repo, count: g.items.length, folded, lastGroup });
+        if (folded) return;
         g.items.forEach((it, n) => {
           const open = list.find((x) => listedBy.get(x.w.id) === r && inside(x.at, it.path));
-          rows.push({ kind: "worktree", machine, item: it, deep: g.repo !== null, glyph: n === g.items.length - 1 ? "└─" : "├─", w: open?.w ?? null, i: open?.i ?? -1 });
+          rows.push({ kind: "worktree", machine, item: it, deep: g.repo !== null, lastGroup, lastItem: n === g.items.length - 1, w: open?.w ?? null, i: open?.i ?? -1, hotkey: open ? keyAt(open.i) : null });
         });
-      }
+      });
     }
+    // Each row's tree text. The last space of a machine closes its line; the rows under a space carry that on.
+    const lastSpaceAt = new Map();
+    rows.forEach((r, n) => { if (r.kind === "space") lastSpaceAt.set(r.machine, n); });
+    let lastSpace = false;
+    rows.forEach((r, n) => {
+      if (r.kind === "space") {
+        lastSpace = lastSpaceAt.get(r.machine) === n;
+        r.prefix = arm(lastSpace);
+      } else if (r.kind === "repo") r.prefix = bar(lastSpace) + arm(r.lastGroup);
+      else r.prefix = bar(lastSpace) + (r.deep ? bar(r.lastGroup) : "") + arm(r.lastItem);
+    });
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const now = sp.map((w) => w.id);
@@ -406,13 +465,14 @@ export default class Spaces extends View {
 
   // A repo inside a folder of repos: its name and how many worktrees it has. Click folds it.
   repoRow(r, t) {
-    return h_flex().id(`wt-repo-${r.fkey}`).h(22).flex_none().pl(22).pr(8).gap(6).items_center().text_size(11.5).text_color(t.muted)
+    return h_flex().id(`wt-repo-${r.fkey}`).h(22).flex_none().pl(9).pr(8).gap(6).items_center().text_size(11.5).text_color(t.muted)
       .cursor_pointer().hover((s) => s.bg(t.foreground + "14").text_color(t.foreground))
       .on_click((_e, cx) => {
         r.folded ? this.treeFolded.delete(r.fkey) : this.treeFolded.add(r.fkey);
         localStorage.setItem("spaces.treeFolded", JSON.stringify([...this.treeFolded]));
         cx.notify();
       })
+      .child(twig(r.prefix, t))
       .child(div().flex_none().w(10).text_color(t.dim).child(r.folded ? "▸" : "▾"))
       .child(div().flex_1().min_w(0).truncate().child(r.name))
       .child(div().flex_none().text_size(10.5).text_color(t.dim).child(String(r.count)));
@@ -449,11 +509,11 @@ export default class Spaces extends View {
     const busy = w && ["working", "blocked", "done"].includes(w.status);
     // The delete button: on hover (or while armed), for this computer's worktrees only.
     const trash = !r.machine && (w ? this.hovered === w.id : this.overTree === item.path);
-    return h_flex().relative().id(`wt-${r.machine ?? ""}-${item.path}`).h(22).flex_none().pl(r.deep ? 36 : 22).pr(8).gap(6).items_center().text_size(11.5)
+    return h_flex().relative().id(`wt-${r.machine ?? ""}-${item.path}`).h(22).flex_none().pl(9).pr(8).gap(6).items_center().text_size(11.5)
       .text_color(on ? t.foreground : w ? t.muted : t.dim)
       .when(on, (el) => el.bg(t.foreground + "2e").child(div().absolute().left(-1).top(0).bottom(0).w(2).bg(t.accent)))
       .cursor_pointer().hover((s) => s.bg(t.foreground + "14").text_color(t.foreground))
-      .tooltip(w ? `${item.path} · space ${w.name}` : `${item.path} · click to open it as a space`)
+      .tooltip(w ? [item.path, `space ${w.name}`, r.hotkey].filter(Boolean).join(" · ") : `${item.path} · click to open it as a space`)
       .on_click(() => (w ? run("space.select", { id: w.id }) : run("space.new", { folder: item.path, machine: r.machine ?? "" })))
       .when(Boolean(w), (el) => el.on_mouse_down("right", () => this.menu(w)).on_hover((over, cx) => {
         if (over) this.hovered = w.id;
@@ -466,11 +526,24 @@ export default class Spaces extends View {
         else if (this.overTree === item.path) this.overTree = null;
         cx.notify();
       }))
-      .child(div().flex_none().text_color(t.dim).child(r.glyph))
+      .child(twig(r.prefix, t))
       .child(div().flex_1().min_w(0).truncate().child(item.branch))
       .when(Boolean(w), (el) => el.child(div().size(6).flex_none().rounded_full().bg(busy ? tone(t, w.status) : t.accent)))
       .when(trash, (el) => el.child(this.trasher(t, r)))
       .when(Boolean(w) && (this.hovered === w.id || this.arming === w.id), (el) => el.child(this.closer(t, w)));
+  }
+
+  // A remote machine's connection, as the core on this computer sees it: online only while connected, anything
+  // else offline, with the core's own word for it (and its reason) on hover. An answer older than STALE is not
+  // believed: unknown.
+  link(m, machine, t) {
+    const state = this.stale() ? null : machine?.state ?? "asleep";
+    const label = state === null ? "unknown" : state === "connected" ? "online" : "offline";
+    const icon = { online: "circle-dot", offline: "circle-slash", unknown: "circle" }[label];
+    const why = state === null ? "hc has not answered for a while" : [state.replace(/_/g, " "), machine?.why].filter(Boolean).join(" · ");
+    return h_flex().id(`machine-link-${m}`).flex_none().gap(4).items_center().tooltip(why)
+      .child(svg(`mods/omarchy-chrome/${icon}.svg`).size(11).flex_none().text_color(label === "online" ? t.ansi2 : t.dim))
+      .child(label);
   }
 
   // The rows, under a header per machine once one isn't this computer.
@@ -505,7 +578,7 @@ export default class Spaces extends View {
         })
         .child(svg(`mods/omarchy-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none())
         .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))
-          .when(!connected && !rebuilt, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
+          .when(Boolean(m) && !rebuilt, el => el.child(this.link(m, machine, t)))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
             .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
             .child(div().id(`machine-connect-${m}`).text_color(repair?.error ? t.blocked : t.muted)
@@ -515,7 +588,6 @@ export default class Spaces extends View {
               .child(repair?.busy ? "Connecting…" : "Connect"))))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(0).hover(s => s.bg(t.foreground + "14").text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
-          .child(div().size(6).rounded(0).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/omarchy-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(26).flex_none().px(8).gap(7).items_center().rounded(0)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.foreground + "14").text_color(t.foreground))
@@ -580,12 +652,13 @@ export default class Spaces extends View {
       .child(svg("mods/omarchy-chrome/x.svg").size(13));
   }
 
-  row({ w, i, g, tree }, t) {
+  row({ w, i, g, tree, prefix, hotkey }, t) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
+      .when(Boolean(hotkey), (el) => el.tooltip(hotkey))
       .px(8)
       .h(rowHeight({ tree }))
       .flex_none()
@@ -636,10 +709,7 @@ export default class Spaces extends View {
           .gap(8)
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/omarchy-chrome/branch.svg").size(13).text_color(t.dim)))
-          .when(!tree, el => el.child(h_flex().size(16).flex_none().rounded(0).items_center().justify_center().text_size(10.5).font_bold()
-            .when(on, el => el.bg(t.accent).text_color(t.accent_foreground))
-            .when(!on, el => el.border(1).border_color(t.border).text_color(t.dim))
-            .child(String(i + 1))))
+          .when(!tree, el => el.child(twig(prefix, t)))
           .child(div().flex_shrink(0).max_w(room() * 7).truncate().text_color(t.foreground).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
           // A space with an agent working, waiting on you, or finished gets a square in that status color.

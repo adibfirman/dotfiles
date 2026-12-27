@@ -14,6 +14,7 @@ Changes from upstream:
 - `omarchy-close`: closing the last tab or pane of a space opens the `omarchy-dialog` "Close space?" confirmation instead of creating a replacement shell tab; `keys.json` binds `cmd-w` and `cmd-shift-w` to `omarchy-close`.
 - `omarchy-tabs`: no reopen scan on macOS.
 - `omarchy-spaces` and `omarchy-agents`: keep forge run/worktree integration and flat sidebar fold.
+- `omarchy-spaces`: tree rows in place of the number badge; the machine header shows online/offline, polled every 3 s.
 - `omarchy-settings` and `omarchy-themes`: keep `omarchy-bar.match-wallpaper` on theme change and macOS desktop wallpaper note.
 - `omarchy-picker`: keeps shared `frame.js`/`frame-math.js` (synced with `forge-picker`).
 - `layouts/omarchy.json`: keeps `agent-notify` toast, `copy-toast`, `agent-usage` (`usage-side`) and `machine-stats` from `powertools/` in the sidebar, `runs` (`forge-runs`), flat sidebar (no `sidebar-lists`), merged single `options` object (fixing upstream duplicate `"options"` key), and `starship` theme.
