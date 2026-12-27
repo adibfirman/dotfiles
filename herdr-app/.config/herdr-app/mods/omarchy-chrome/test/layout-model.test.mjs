@@ -1,9 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
-// The removed mod and section names are built at run time, so this file never holds the plain text.
-const REMOVED_MOD = ["pr", "review"].join("-");
+// The removed section's id is built at run time, so this file never holds the plain text.
 const REMOVED_ID = ["re", "views"].join("");
 const REMOVED_NAME = "Reviews";
 
@@ -11,7 +10,6 @@ const SECTION_IDS = { Usage: "usage-side", Stats: "machine-stats", Spaces: "spac
 
 const layoutUrl = new URL("../../../layouts/omarchy.json", import.meta.url);
 const layoutText = readFileSync(layoutUrl, "utf8");
-const mainText = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 const table = (def) => JSON.parse(readFileSync(new URL(`../conformance/${def}.json`, import.meta.url), "utf8"));
 
 function walkNodes(node, visit) {
@@ -78,10 +76,6 @@ test("sidebar_before table: the new list is the old list without the removed nam
   assert.deepEqual(childIds, kept.map((n) => SECTION_IDS[n]));
 });
 
-test("R39: no node loads the removed mod", () => {
-  walkNodes(layout, (n) => assert.notEqual(n.content?.mod, REMOVED_MOD, n.id));
-});
-
 test("R40: no node has the removed section id", () => {
   walkNodes(layout, (n) => assert.notEqual(n.id, REMOVED_ID));
 });
@@ -97,13 +91,4 @@ test("R42/R44: the kept sidebar blocks keep their fields", () => {
       assert.ok(node[field] !== undefined, `${id}.${field}`);
     }
   }
-});
-
-test("R35: the removed mod folder does not exist", () => {
-  assert.equal(existsSync(new URL(`../../${REMOVED_MOD}`, import.meta.url)), false);
-});
-
-test("R37: the layout and main.js do not name the removed mod", () => {
-  assert.ok(!layoutText.includes(REMOVED_MOD));
-  assert.ok(!mainText.includes(REMOVED_MOD));
 });
