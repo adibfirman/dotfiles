@@ -761,7 +761,7 @@ get_install_command() {
             echo "curl -fsSL https://pi.dev/install.sh | sh"
             ;;
         "Antigravity CLI")
-            echo "curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --skip-path"
+            echo "curl -fsSL https://antigravity.google/cli/install.sh | bash"
             ;;
         "Herdr")
             case "$OS" in
