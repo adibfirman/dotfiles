@@ -1,0 +1,22 @@
+{
+  "requireConnectDeviceApproval": true,
+  "projectSettingsFolded": true,
+  "providerDisplayNamesMigrated": true,
+  "githubStarPromptDismissed": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "antigravity": {
+      "driver": "antigravity",
+      "enabled": true,
+      "usageAccess": "allowed"
+    },
+    "codex": {
+      "driver": "codex",
+      "enabled": false
+    },
+    "claudeAgent": {
+      "driver": "claudeAgent",
+      "usageAccess": "allowed"
+    }
+  }
+}

@@ -25,7 +25,7 @@ This repository contains system configurations managed with [GNU Stow](https://w
 | **Prompt** | Starship |
 | **Multiplexer** | Tmux + TPM |
 | **Agent Multiplexer** | Herdr |
-| **AI Assistant** | Pi (unified harness migration), OpenCode (with RTK integration), Claude skills |
+| **AI Assistant** | Pi (unified harness migration), OpenCode (with RTK integration), Claude skills, T3 Code |
 
 ## Prerequisites
 
@@ -83,6 +83,7 @@ This repository contains system configurations managed with [GNU Stow](https://w
 | [OpenCode](https://opencode.ai/) | See website | AI coding assistant |
 | [Pi](https://pi.dev/) | `curl -fsSL https://pi.dev/install.sh \| sh` | Target unified AI coding harness |
 | [Antigravity CLI](https://antigravity.google/) | `curl -fsSL https://antigravity.google/cli/install.sh \| bash -s -- --skip-path` | Google Antigravity terminal agent CLI (`agy`) |
+| T3 Code | Manual install (desktop app) | Desktop coding workspace for AI agents (`stow t3code`) |
 | [Herdr](https://herdr.dev/) | `brew install herdr` / `curl -fsSL https://herdr.dev/install.sh \| sh` | Terminal-native multi-repo/worktree agent workspace manager |
 | [Herdr App](https://herdr.dev/) | `brew install --cask herdr-app` / `curl -fsSL https://releases.herdr.dev/app/install.sh \| sh` | Herdr desktop app, keyboard-driven with a `ctrl-s` which-key popup |
 | Herdr Notify | built by `check-prerequisites.sh` (macOS, needs `xcode-select --install`) / `yay -S libnotify` (Linux) | System notifications for Herdr App agent alerts |
@@ -261,6 +262,18 @@ stow claude agy
 - `config/hooks.json` wires `rtk hook antigravity` plus the dual-format `bash-guard.sh` and `repo-context.sh` hooks from `claude/.claude/hooks/`.
 - `antigravity-cli/settings.json` syncs CLI preferences (`trustedWorkspaces` is kept empty in git).
 
+### T3 Code
+
+Global T3 Code settings and keybindings live in `t3code/.t3/userdata/`:
+
+```bash
+stow t3code
+```
+
+- Tracks `settings.json` (`projectSettingsOverrides` is kept empty in git), `client-settings.json`, and `keybindings.json`.
+- Leaves `secrets/`, `statev2.sqlite`, caches, logs, `desktop-settings.json`, and `providers/` untouched.
+- If T3 Code replaces a symlink on save, run `stow --adopt t3code` and review `git diff`.
+
 ## Directory Structure
 
 ```
@@ -275,6 +288,7 @@ stow claude agy
 ├── opencode/       # OpenCode configuration
 ├── pi/             # Pi global agent configuration
 ├── starship/       # Starship prompt config
+├── t3code/         # T3 Code global config (~/.t3/userdata)
 ├── tmux/           # Tmux configuration + plugin installer
 └── zshrc/          # Zsh configuration + aliases
 ```
