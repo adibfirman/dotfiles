@@ -5,6 +5,7 @@
 # Viewer commands (the computer you sit at):
 #   start | stop | status | build [dir] [--env FILE] | clean [dir|name|--all] | adb <args...>
 #   Run "android-emu help" for the full text.
+#   Agents: run "android-emu --skill" for the agent manual.
 # Host commands (the machine that runs the emulator):
 #   install-tools | setup | host-start | host-wait | host-stop | host-status
 #   host-build | host-clean <project|--all>
@@ -97,6 +98,7 @@ Viewer commands (run them on the computer you sit at):
                              work folder on the host (source copy and all caches).
   adb <args...>              Run adb against the emulator through the tunnel.
   help                       Show this text.
+  --skill                    Show the manual for agents.
 
 Host commands (run them on the machine that runs the emulator):
   install-tools              Download the Android command-line tools into the SDK folder.
@@ -131,6 +133,71 @@ Settings (environment variables):
 Files:
   ~/.config/android-emu/exclude   paths that "build" does not copy (rsync patterns)
   ~/android-emu-work/<project>/   work folder on the host; "clean" deletes it
+EOF
+}
+
+skill() {
+  cat <<'EOF'
+android-emu: manual for agents
+
+The Android emulator and the Android builds run on another hc machine (the host).
+You work on the viewer computer. Every command below runs there.
+
+Before you act
+  android-emu status
+    emulator=stopped   Ask the user, then run: android-emu start
+    booted=no          Android still starts. Wait, then read the status again.
+    tunnel=closed or view=closed
+                       Run: android-emu start (it opens only what is missing)
+    work=<project>     A copy of that project is on the host.
+
+See and control the emulator (always through "android-emu adb", never plain "adb")
+  android-emu adb exec-out screencap -p > <file>.png    screenshot (1080x2400 by default)
+  android-emu adb shell input tap <x> <y>               tap; x and y are screenshot pixels
+  android-emu adb shell input swipe <x1> <y1> <x2> <y2> <ms>
+  android-emu adb shell input text <text>
+  android-emu adb shell input keyevent KEYCODE_BACK
+  android-emu adb logcat -d | tail -n 200               app and system log
+  android-emu adb shell pm list packages                installed apps
+  android-emu adb install <file>.apk                    install an APK
+
+Build and install a project
+  cd <project folder> && android-emu build --env <env file>
+    The host gets a copy of the folder without .git, builds it, and installs the app.
+    --env: a file in the project that the host loads with "source" (repeat for more files).
+    Leave --env out when the project needs no env file.
+    The first build of a project downloads all dependencies: it takes several minutes.
+  The app loads its JavaScript from Metro on the viewer computer (port 8081).
+  Ask the user to start Metro. Never start it yourself.
+
+Rules
+  - Never start, stop, or restart Metro (the dev server). Only the user does that.
+  - Never run "git clone" of a project on the host. "build" copies the folder.
+  - Never print the content of env files or other secret files. Names are fine.
+  - Ask the user first: android-emu stop, android-emu clean.
+    "stop" closes the window, the tunnel, the emulator, and a build that still runs.
+    "clean" uninstalls the app and deletes the copy and all caches on the host.
+
+Known problems
+  - "the SSH tunnel did not open" with a Tailscale login link above it:
+    the user opens the link and approves. Then run "android-emu start" again.
+  - "the emulator is not ready": run "android-emu status", then "android-emu start".
+  - After "clean", the next build downloads all dependencies again.
+  - A dependency is not found in any Maven repository. Example: an app with
+    airbridge-react-native-sdk fails on io.airbridge:sdk-android, because its build
+    files do not name the Airbridge repository. "clean" also removes the fix.
+    Put a Gradle init file back on the host before the next build:
+      ~/android-emu-work/<project>/gradle-home/init.d/airbridge-repo.gradle
+        allprojects {
+          repositories {
+            maven { url 'https://sdk-download.airbridge.io/maven' }
+          }
+        }
+    Make the folder, then write the file:
+      hc exec --on <machine> -- sh -c 'mkdir -p "$HOME/android-emu-work/<project>/gradle-home/init.d"'
+      hc file write --on <machine> android-emu-work/<project>/gradle-home/init.d/airbridge-repo.gradle < <local file>
+
+More: android-emu help
 EOF
 }
 
@@ -696,6 +763,7 @@ main() {
     host-build) cmd_host_build "$@" ;;
     host-clean) cmd_host_clean "$@" ;;
     help | -h | --help) usage ;;
+    skill | --skill) skill ;;
     *)
       usage >&2
       die "unknown command: $cmd"

@@ -18,6 +18,11 @@
 - `$HC_TERMINAL_ID` is your own address.
 - Levels: `hc ls`, `hc get`, and `hc read` are Level 1. Run `hc send` and `hc keys` only when I ask to message a pane. `hc kill`, `hc rm`, and `hc run` are Level 3: ask first.
 
+### Android emulator (`android-emu`)
+
+- The Android emulator and the Android builds run on another `hc` machine. The CLI is `android-emu`.
+- Before the first `android-emu` call in a session, run `android-emu --skill` and follow that manual.
+
 ## MCP Tool Usage
 
 ### GitHub
