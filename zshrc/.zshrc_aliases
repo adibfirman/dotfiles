@@ -1,5 +1,4 @@
 
-alias emulator="~/Library/Android/sdk/emulator/emulator"
 alias git-lock-remove-branch="rm -rf .git/logs/refs/**/*.lock"
 alias nvim-clean-swap="rm -rf ~/.local/state/nvim/swap"
 alias rm="rm -i"

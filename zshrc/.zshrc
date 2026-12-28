@@ -75,13 +75,6 @@ if [[ $(uname) == 'Darwin' ]]; then
   eval "$(/opt/homebrew/bin/brew shellenv)"
   export CPLUS_INCLUDE_PATH=/opt/homebrew/include
 
-  # export related android path
-  export ANDROID_HOME=/Users/$USER/Library/Android/sdk
-  export PATH="$PATH:$ANDROID_HOME/tools:$ANDROID_HOME/platform-tools"
-
-  export CPPFLAGS="-I/opt/homebrew/opt/openjdk@17/include"
-  export PATH="/opt/homebrew/opt/openjdk@17/bin:$PATH"
-
   # gcloud cli
   export PATH="/opt/homebrew/share/google-cloud-sdk/bin:$PATH"
 
