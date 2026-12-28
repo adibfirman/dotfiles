@@ -33,14 +33,14 @@
       "words": "emulator gradle apk homelab mobile"
     },
     {
-      "title": "Android: clean",
+      "title": "Android: clean all",
       "command": "terminal.open",
       "args": {
         "name": "android clean",
-        "argv": ["sh", "-c", "PATH=\"$HOME/.local/bin:$PATH\"; android-emu clean; echo; echo '[android-emu] done. Press Enter to close.'; read _"]
+        "argv": ["sh", "-c", "PATH=\"$HOME/.local/bin:$PATH\"; android-emu clean --all; echo; echo '[android-emu] done. Press Enter to close.'; read _"]
       },
       "group": "Android",
-      "words": "emulator remove copy homelab mobile"
+      "words": "emulator remove copy all work folder homelab mobile"
     }
   ]
 }
