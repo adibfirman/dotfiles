@@ -343,8 +343,10 @@ cmd_start() {
     # --max-size: Android makes the video with the CPU, because the emulator has no hardware
     # encoder. At the full 1080x2400 that took 160 to 184% CPU in Android, at 1024 it took
     # 32 to 44%. 0 means the full size.
+    # --no-mouse-hover: a mouse pointer that moves over the window without a click sends
+    # nothing to Android. Clicks, drags, and the scroll wheel still work.
     hc run --bg --no-parent --name "$T_VIEW" -- env "ADB_SERVER_SOCKET=tcp:localhost:$ADB_TUNNEL_PORT" \
-      scrcpy --force-adb-forward --no-audio "--max-size=$VIEW_SIZE" "--window-title=$VIEW_TITLE" >/dev/null
+      scrcpy --force-adb-forward --no-audio --no-mouse-hover "--max-size=$VIEW_SIZE" "--window-title=$VIEW_TITLE" >/dev/null
     sleep 3
     view_open || die "the scrcpy window closed again. Read its log with: hc read $T_VIEW"
   fi
