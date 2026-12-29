@@ -190,6 +190,7 @@ export default class ForgeRuns extends View {
     this.nodePrev = new Map(); // per run folder: the last node statuses
     this.primed = false; // false until the first poll: that poll only records what is there
     this.openAt = shared("forge.open")?.at ?? null; // a request from before this mod loaded is not acted on
+    this.openScheduledAt = this.openAt;
     this.startRunChatAt = shared("forge.startRunChat")?.at ?? null;
     this.handoffRunAt = shared("forge.handoffRun")?.at ?? null;
     this.rightAsked = null; // "<window id>:<right shown>" of the last reopen that followRight asked for
@@ -249,12 +250,14 @@ export default class ForgeRuns extends View {
       } catch {
         return; // a bad list: keep the last one and show nothing new
       }
+      if (!Array.isArray(next)) return;
+      this.forge = next;
+      this.openRequested(cx);
       this.killOrphans(next);
       this.announce(next);
       await this.notices(next);
       await this.chatAlerts(next);
       this.primed = true;
-      this.forge = next;
       this.publish();
       const key = JSON.stringify(next.map((f) => [f.dir, f.title, f.status, f.step, f.round, f.needsUser, f.branch, !!shared("forge.unread")?.[f.dir], this.working.has(f.dir)]));
       if (key === this.forgeKey) return;
@@ -312,6 +315,7 @@ export default class ForgeRuns extends View {
   openRequested(cx) {
     const o = shared("forge.open");
     if (!o?.at || o.at === this.openAt) return;
+    if (!this.openWaiting && o.at === this.openScheduledAt && Date.now() - o.at < 200) return;
     const f = this.forge.find((x) => x.dir === o.dir);
     // A run started a moment ago is not in the list until the next poll: keep the request for up to 30 s.
     if (!f && Date.now() - o.at < 30_000) {
@@ -324,6 +328,30 @@ export default class ForgeRuns extends View {
     this.openAt = o.at;
     this.openWaiting = false;
     if (f) openRunWindow(f, o.tab ?? "graph");
+  }
+
+  // Runs from render(cx): starts a short task owned by this view so a closing picker/toggle popup finishes
+  // closing before the modal dialog opens. If the run is not in this.forge yet, reloads right away.
+  scheduleOpen(cx) {
+    const o = shared("forge.open");
+    if (!o?.at || o.at === this.openAt || o.at === this.openScheduledAt) return;
+    this.openScheduledAt = o.at;
+    const f = this.forge.find((x) => x.dir === o.dir);
+    if (!f) {
+      if (!this.openWaiting && Date.now() - o.at < 30_000) {
+        this.openWaiting = true;
+        this.loadForge(cx);
+      }
+      return;
+    }
+    cx.spawn(async (cx) => {
+      await cx.sleep(60);
+      const cur = shared("forge.open");
+      if (cur?.at !== o.at || this.openAt === o.at) return;
+      const picked = this.forge.find((x) => x.dir === cur.dir) ?? f;
+      this.openAt = o.at;
+      openRunWindow(picked, o.tab ?? "graph");
+    });
   }
 
   // shared "forge.startRunChat" = { run, args, at }: forge-window's "Start a chat" button asks to run
@@ -363,23 +391,11 @@ export default class ForgeRuns extends View {
     });
   }
 
-  // setShared re-renders every mod, so render calls this: a request in "forge.open" (the agents list,
-  // the Start dialog, cmd-escape) or a tab change in "forge.window" (the window's tabs) acts at once, not on the
-  // next 2 s tick. It runs after the frame, not inside it. A run not in the list yet is left to openRequested
-  // on the timer, which loads the list first.
+  // setShared re-renders every mod, so render calls this after the frame for chat, handoff, and right-panel updates.
   sharedChanged() {
     if (checking()) return;
     this.startRunChatRequested();
     this.handoffRequested();
-    const o = shared("forge.open");
-    if (o?.at && o.at !== this.openAt) {
-      const f = this.forge.find((x) => x.dir === o.dir);
-      if (f) {
-        this.openAt = o.at;
-        openRunWindow(f, o.tab ?? "graph");
-      }
-      return;
-    }
     this.followRight();
   }
 
@@ -600,7 +616,8 @@ export default class ForgeRuns extends View {
     return [];
   }
 
-  render() {
+  render(cx) {
+    if (!checking()) this.scheduleOpen(cx);
     Promise.resolve().then(() => this.sharedChanged());
     const t = theme();
     const collapsed = narrow();

@@ -32,3 +32,20 @@ test("R112 R113 close does not write forge.open", () => {
 test("R101 the late input focus is skipped after a pick", () => {
   assert.ok(src.includes("if (!this.closed) this.input.focus()"));
 });
+
+test("go writes forge.open before closing and ignores repeat calls", () => {
+  const m = src.match(/\n  go\(f, _cx\) \{([\s\S]*?)\n  \}/);
+  assert.ok(m, "go() body found");
+  const body = m[1];
+  assert.ok(body.includes("if (!f || this.closed) return;"), "go guards repeat calls");
+  const writeAt = body.indexOf('setShared("forge.open"');
+  const closeAt = body.indexOf("this.close()");
+  assert.ok(writeAt >= 0 && closeAt >= 0 && writeAt < closeAt, "setShared runs before this.close()");
+});
+
+test("onKey handles enter so Enter works before input focus settles", () => {
+  const m = src.match(/const onKey = \(e, cx\) => \{([\s\S]*?)\n    \};/);
+  assert.ok(m, "onKey body found");
+  assert.ok(m[1].includes('if (e.key === "enter")'));
+  assert.ok(m[1].includes("this.go(rows[this.at], cx)"));
+});

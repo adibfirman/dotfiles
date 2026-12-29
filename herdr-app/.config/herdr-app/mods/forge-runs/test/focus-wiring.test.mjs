@@ -50,3 +50,22 @@ test("R175 R177 R178 both rows turn the spinner", () => {
   assert.ok(main.includes(`ico(mark, 12)${turn}`));
   assert.equal(main.split(turn).length - 1, 2);
 });
+
+test("loadForge updates this.forge before awaiting notices and checks pending opens", () => {
+  const m = main.match(/\n  loadForge\(cx\) \{([\s\S]*?)\n  \}/);
+  assert.ok(m, "loadForge body found");
+  const body = m[1];
+  const setAt = body.indexOf("this.forge = next;");
+  const openAt = body.indexOf("this.openRequested(cx);");
+  const noticesAt = body.indexOf("await this.notices(next);");
+  assert.ok(setAt >= 0 && openAt > setAt && noticesAt > openAt);
+});
+
+test("scheduleOpen waits 60 ms on this view before opening the modal dialog", () => {
+  const m = main.match(/\n  scheduleOpen\(cx\) \{([\s\S]*?)\n  \}/);
+  assert.ok(m, "scheduleOpen body found");
+  const body = m[1];
+  assert.ok(body.includes("cx.spawn(async (cx) =>"));
+  assert.ok(body.includes("await cx.sleep(60);"));
+  assert.ok(main.includes("if (!checking()) this.scheduleOpen(cx);"));
+});

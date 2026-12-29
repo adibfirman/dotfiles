@@ -45,10 +45,11 @@ export default class ForgePicker extends View {
   }
 
   go(f, _cx) {
-    if (!f) return;
+    if (!f || this.closed) return;
     this.closed = true;
-    this.close();
+    // Write before close: closing the popup can cancel the code after it.
     setShared("forge.open", { dir: f.dir, at: Date.now() });
+    this.close();
   }
 
   render() {
@@ -83,6 +84,10 @@ export default class ForgePicker extends View {
 
     const onKey = (e, cx) => {
       if (e.key === "escape") return this.close();
+      if (e.key === "enter") {
+        cx.stop_propagation();
+        return this.go(rows[this.at], cx);
+      }
       const next = moveAt(e.key, this.at, rows.length);
       if (next === null) return;
       this.at = next;
