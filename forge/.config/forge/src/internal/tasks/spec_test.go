@@ -31,3 +31,21 @@ func TestSpecTaskAndTitle(t *testing.T) {
 		}
 	}
 }
+
+// TestSpecVaultBlock checks that the spec task asks for the vault note only when the vault is on.
+func TestSpecVaultBlock(t *testing.T) {
+	in := SpecInput{RequestPath: "/tmp/req.md", SpecPath: "/tmp/SPEC.md", OutputPath: "/tmp/out/spec.md"}
+	if got := Spec(in); strings.Contains(got, "Vault note") {
+		t.Errorf("the task names the vault note with the vault off:\n%s", got)
+	}
+	in.Vault = &VaultRef{Folders: []string{"__WORK__/payment"}}
+	got := Spec(in)
+	for _, want := range []string{"Vault note: write the section `## Vault note` in the spec.", "Folders that exist in the vault:\n- __WORK__/payment\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Spec() missing %q:\n%s", want, got)
+		}
+	}
+	if !strings.HasSuffix(got, endRule+"\n") {
+		t.Errorf("the end rule is not the last line:\n%s", got)
+	}
+}

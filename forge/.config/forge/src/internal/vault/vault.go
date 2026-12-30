@@ -1,0 +1,308 @@
+// Package vault sends the vault note of a run to the decision vault: an Obsidian vault on another hc machine.
+// The note holds the decisions of the run that the code cannot show. The agents that write SPEC.md put them in
+// the section "Vault note". The program adds the frontmatter and writes the file.
+package vault
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"forge/internal/judge"
+	"forge/internal/store"
+)
+
+const (
+	// FileName is the name of the vault setting file in the forge home.
+	FileName = "vault.json"
+	// SectionTitle is the title of the spec section that holds the vault note.
+	SectionTitle = "Vault note"
+	// stateFile is the file in the run folder that keeps the path of the note after the first send.
+	stateFile = "vault-note.json"
+)
+
+// tops lists the top folders of the vault that a note can go in.
+var tops = []string{"__WORK__", "__PERSONAL__"}
+
+// ErrNoNote says that a spec has no vault note: the section is missing, or it has no text after the folder line.
+var ErrNoNote = errors.New("the spec has no text under ## " + SectionTitle)
+
+var (
+	// machineRe is the form of an hc machine name.
+	machineRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	// folderLine is the first line of the section: the folder of the note.
+	folderLine = regexp.MustCompile(`(?i)^folder:\s*(.*)$`)
+	// ticketRe is the form of a branch name that is a ticket code, with the number of a follow-up branch or not.
+	ticketRe = regexp.MustCompile(`(?i)^([a-z][a-z0-9]*-[0-9]+)(-[0-9]+)?$`)
+)
+
+// Config is the vault setting file.
+type Config struct {
+	// Machine is the hc machine that holds the vault.
+	Machine string `json:"machine"`
+	// Dir is the vault folder on that machine. A relative path starts in the home folder there.
+	Dir string `json:"dir"`
+}
+
+// Remote is the set of hc calls on another machine that the vault needs. hc.Remote satisfies it.
+type Remote interface {
+	// WriteFile writes content as the file on the machine, and makes the missing folders.
+	WriteFile(machine, file, content string) error
+	// Exec runs one program on the machine, without a shell, and returns what it wrote to stdout.
+	Exec(machine string, argv ...string) (string, error)
+}
+
+// Note is the vault note of a spec.
+type Note struct {
+	// Folder is the folder of the note in the vault, for example __WORK__/payment.
+	Folder string
+	// Body is the text of the note, without the folder line.
+	Body string
+}
+
+// Result says what Send did.
+type Result struct {
+	// Text is the text of the note file. It is empty when the run has no note.
+	Text string
+	// Sent is true when the note file was written to the vault.
+	Sent bool
+	// Machine is the machine of the written file. It is set when Sent is true.
+	Machine string
+	// Path is the path of the written file on the machine. It is set when Sent is true.
+	Path string
+	// Why says why nothing was sent, when Sent is false and Send returned no error.
+	Why string
+}
+
+// state is the content of the state file of a run.
+type state struct {
+	// Path is the path of the note file, from the vault folder.
+	Path string `json:"path"`
+}
+
+// ConfigPath returns the path of the vault setting file of a forge home.
+func ConfigPath(home string) string { return filepath.Join(home, FileName) }
+
+// ReadConfig reads the vault setting file of a forge home. on is false when the file is missing: the vault is
+// then off. A file that is no JSON, that has an unknown key, or that has a bad machine or folder is an error.
+func ReadConfig(home string) (cfg Config, on bool, err error) {
+	file := ConfigPath(home)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Config{}, false, nil
+	}
+	if err != nil {
+		return Config{}, false, fmt.Errorf("read the vault file: %w", err)
+	}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, false, fmt.Errorf("the vault file %s is not valid: %w", file, err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return Config{}, false, fmt.Errorf("the vault file %s is not valid: it has text after the JSON object", file)
+	}
+	if !machineRe.MatchString(cfg.Machine) {
+		return Config{}, false, fmt.Errorf("the vault file %s is not valid: machine must be the name of an hc machine", file)
+	}
+	if !validDir(cfg.Dir) {
+		return Config{}, false, fmt.Errorf("the vault file %s is not valid: dir must be a folder path with no step up", file)
+	}
+	return cfg, true, nil
+}
+
+// validDir reports whether dir can be the vault folder: it has text, it cannot be read as a flag, and it has no
+// step up.
+func validDir(dir string) bool {
+	if dir == "" || strings.HasPrefix(dir, "-") || strings.ContainsAny(dir, "\\\n\r\t\x00") {
+		return false
+	}
+	return !slices.Contains(strings.Split(dir, "/"), "..")
+}
+
+// ParseNote reads the vault note of a spec: the section "Vault note". The first line with text is
+// `Folder: <top>/<module>`, and the rest is the body. It returns ErrNoNote when the section is missing or has no
+// body, and another error when the folder line is missing or names a folder that is not allowed.
+func ParseNote(spec string) (Note, error) {
+	text, ok := judge.Section(spec, SectionTitle)
+	if !ok || text == "" {
+		return Note{}, ErrNoNote
+	}
+	first, rest, _ := strings.Cut(text, "\n")
+	m := folderLine.FindStringSubmatch(strings.TrimSpace(first))
+	if m == nil {
+		return Note{}, fmt.Errorf("the first line under ## %s must be `Folder: <top>/<module>`", SectionTitle)
+	}
+	body := strings.TrimSpace(rest)
+	if body == "" {
+		return Note{}, ErrNoNote
+	}
+	folder := strings.Trim(strings.TrimSpace(m[1]), "`")
+	if err := CheckFolder(folder); err != nil {
+		return Note{}, err
+	}
+	return Note{Folder: folder, Body: body}, nil
+}
+
+// CheckFolder reports why a folder of a vault note is not allowed. The folder is `<top>/<module>`, with more
+// levels when needed. The top is __WORK__ or __PERSONAL__, and no part is empty, hidden, or a step up.
+func CheckFolder(folder string) error {
+	parts := strings.Split(folder, "/")
+	if len(parts) < 2 {
+		return fmt.Errorf("the vault folder %q must be `<top>/<module>`", folder)
+	}
+	if !slices.Contains(tops, parts[0]) {
+		return fmt.Errorf("the vault folder %q must start with %s", folder, strings.Join(tops, " or "))
+	}
+	for _, p := range parts {
+		if p == "" || p != strings.TrimSpace(p) || strings.HasPrefix(p, ".") || strings.ContainsAny(p, "\\\n\r\t\x00") {
+			return fmt.Errorf("the vault folder %q has a part that is not allowed", folder)
+		}
+	}
+	return nil
+}
+
+// Ticket returns the ticket code of a branch name, in upper case: the part after the last "/", when it has the
+// form of a ticket code. `fix/INT-571` gives `INT-571`. It returns "" for a branch with no ticket code.
+func Ticket(branch string) string {
+	m := ticketRe.FindStringSubmatch(branch[strings.LastIndex(branch, "/")+1:])
+	if m == nil {
+		return ""
+	}
+	return strings.ToUpper(m[1])
+}
+
+// Render returns the text of the note file: the frontmatter, the title, and the body.
+func Render(date, ticket, title, body string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "---\ndate: %s\nsource: forge\n", date)
+	if ticket != "" {
+		fmt.Fprintf(&b, "ticket: %s\n", ticket)
+	}
+	fmt.Fprintf(&b, "tags: []\n---\n\n# %s\n\n%s\n", title, body)
+	return b.String()
+}
+
+// Send builds the vault note of the run and writes it to the vault. It writes nothing, and says why in
+// Result.Why, when the run has no note or the vault is off. An error means a fault: a setting file or a folder
+// that is not valid, or a write that failed. Result.Text has the note file also when it was not sent.
+func Send(home string, remote Remote, run store.Run, now time.Time) (Result, error) {
+	data, err := os.ReadFile(run.SpecPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return Result{Why: "the run has no SPEC.md"}, nil
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("read the spec: %w", err)
+	}
+	note, err := ParseNote(string(data))
+	if errors.Is(err, ErrNoNote) {
+		return Result{Why: ErrNoNote.Error()}, nil
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	date := noteDate(run.Created, now)
+	res := Result{Text: Render(date, Ticket(run.Branch), noteTitle(run), note.Body)}
+	cfg, on, err := ReadConfig(home)
+	if err != nil {
+		return res, err
+	}
+	if !on || remote == nil {
+		res.Why = "the vault is off: no " + FileName + " in the forge home"
+		return res, nil
+	}
+	rel, err := notePath(run, note.Folder, date)
+	if err != nil {
+		return res, err
+	}
+	file := path.Join(cfg.Dir, rel)
+	if err := remote.WriteFile(cfg.Machine, file, res.Text); err != nil {
+		return res, err
+	}
+	res.Sent, res.Machine, res.Path = true, cfg.Machine, file
+	if err := saveNotePath(run, rel); err != nil {
+		return res, fmt.Errorf("the note is written, but its path was not saved in the run folder: %w", err)
+	}
+	return res, nil
+}
+
+// Folders lists the folders of the vault that a note can go in, from the vault folder, in order. on is false
+// when the vault is off. It runs find on the machine, and it leaves the hidden folders out.
+func Folders(home string, remote Remote) (folders []string, on bool, err error) {
+	cfg, on, err := ReadConfig(home)
+	if err != nil || !on || remote == nil {
+		return nil, false, err
+	}
+	out, err := remote.Exec(cfg.Machine, "find", cfg.Dir, "-type", "d", "-not", "-path", "*/.*")
+	if err != nil {
+		return nil, true, err
+	}
+	root := strings.TrimRight(cfg.Dir, "/") + "/"
+	for _, line := range strings.Split(out, "\n") {
+		rel, ok := strings.CutPrefix(strings.TrimSpace(line), root)
+		if ok && CheckFolder(rel) == nil {
+			folders = append(folders, rel)
+		}
+	}
+	sort.Strings(folders)
+	return folders, true, nil
+}
+
+// noteDate returns the day that the run started, as YYYY-MM-DD in the time zone of its start time. It takes the
+// day of now when the run has no start time that can be read.
+func noteDate(created string, now time.Time) string {
+	if t, err := time.Parse(time.RFC3339, created); err == nil {
+		return t.Format("2006-01-02")
+	}
+	return now.Format("2006-01-02")
+}
+
+// noteTitle returns the title of the note: the title of the run on one line, or the run id when it has no title.
+func noteTitle(run store.Run) string {
+	if title := strings.Join(strings.Fields(run.Title), " "); title != "" {
+		return title
+	}
+	return run.ID
+}
+
+// notePath returns the path of the note file of the run, from the vault folder. The first send fixes it: a later
+// spec with another folder writes the same file, so a run never has two notes.
+func notePath(run store.Run, folder, date string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(run.Dir, stateFile))
+	if err == nil {
+		var s state
+		if err := json.Unmarshal(data, &s); err != nil {
+			return "", fmt.Errorf("the file %s of the run is not valid: %w", stateFile, err)
+		}
+		if CheckFolder(path.Dir(s.Path)) != nil || !strings.HasSuffix(s.Path, ".md") {
+			return "", fmt.Errorf("the file %s of the run is not valid: bad path %q", stateFile, s.Path)
+		}
+		return s.Path, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("read the file %s of the run: %w", stateFile, err)
+	}
+	if run.ID == "" || strings.HasPrefix(run.ID, ".") || strings.ContainsAny(run.ID, "/\\") {
+		return "", fmt.Errorf("the run id %q cannot name a note file", run.ID)
+	}
+	return path.Join(folder, date+"-"+run.ID+".md"), nil
+}
+
+// saveNotePath writes the path of the note file in the state file of the run.
+func saveNotePath(run store.Run, rel string) error {
+	data, err := json.MarshalIndent(state{Path: rel}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(run.Dir, stateFile), append(data, '\n'), 0o644)
+}

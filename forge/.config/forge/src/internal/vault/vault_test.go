@@ -1,0 +1,300 @@
+package vault
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"forge/internal/store"
+)
+
+// sent is one file write that the fake remote got.
+type sent struct{ machine, file, content string }
+
+// fakeRemote records the file writes and the programs, and answers with fixed values.
+type fakeRemote struct {
+	writes   []sent
+	writeErr error
+	execOut  string
+	execErr  error
+	execArgv [][]string
+}
+
+// WriteFile records the write, or returns the fixed error.
+func (f *fakeRemote) WriteFile(machine, file, content string) error {
+	if f.writeErr != nil {
+		return f.writeErr
+	}
+	f.writes = append(f.writes, sent{machine, file, content})
+	return nil
+}
+
+// Exec records the machine and the argv, and returns the fixed answer.
+func (f *fakeRemote) Exec(machine string, argv ...string) (string, error) {
+	f.execArgv = append(f.execArgv, append([]string{machine}, argv...))
+	return f.execOut, f.execErr
+}
+
+// onFile is a vault setting file that turns the vault on.
+const onFile = `{"machine":"homelab","dir":"vault"}`
+
+// noteBody is the body of the note in noteSpec.
+const noteBody = "- One charge per order, because a double tap made two.\n- Open risk: the bank can still send two callbacks."
+
+// noteSpec is a spec with a vault note between two other sections.
+const noteSpec = "# Pay once\n\n## Decisions\nD1: one charge per order. (user)\n\n## Vault note\nFolder: __WORK__/payment\n" + noteBody + "\n\n## Out of scope\n- refunds\n"
+
+// noteFile is the note file that newRun and noteSpec give.
+const noteFile = "---\ndate: 2026-12-29\nsource: forge\nticket: INT-571\ntags: []\n---\n\n# [INT-571] Pay once\n\n" + noteBody + "\n"
+
+// notePathWant is the path of that note file on the machine.
+const notePathWant = "vault/__WORK__/payment/2026-12-29-fix-int-571.md"
+
+// testNow is a day after the start of the test run, so a test can tell the two days apart.
+var testNow = time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+
+// writeFile writes text to file and fails the test on an error.
+func writeFile(t *testing.T, file, text string) {
+	t.Helper()
+	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newRun returns a run with its own folder. A spec that is not empty is written as its SPEC.md.
+func newRun(t *testing.T, spec string) store.Run {
+	t.Helper()
+	run := store.Run{ID: "fix-int-571", Title: "[INT-571]  Pay once", Branch: "fix/INT-571", Created: "2026-12-29T12:27:35+07:00", Dir: t.TempDir()}
+	if spec != "" {
+		writeFile(t, run.SpecPath(), spec)
+	}
+	return run
+}
+
+// newHome returns a forge home. A vault file that is not empty is written as its vault.json.
+func newHome(t *testing.T, vaultFile string) string {
+	t.Helper()
+	home := t.TempDir()
+	if vaultFile != "" {
+		writeFile(t, ConfigPath(home), vaultFile)
+	}
+	return home
+}
+
+// TestTicket checks the ticket code that a branch name gives.
+func TestTicket(t *testing.T) {
+	cases := map[string]string{
+		"fix/INT-571":               "INT-571",
+		"feat/int-84":               "INT-84",
+		"fix/INT-571-2":             "INT-571",
+		"INT-9":                     "INT-9",
+		"feat/auth0-and-bi-and-mcp": "",
+		"main":                      "",
+		"":                          "",
+	}
+	for branch, want := range cases {
+		if got := Ticket(branch); got != want {
+			t.Errorf("Ticket(%q) = %q, want %q", branch, got, want)
+		}
+	}
+}
+
+// TestParseNote checks the folder and the body that a spec gives, and the specs that have no note.
+func TestParseNote(t *testing.T) {
+	note, err := ParseNote(noteSpec)
+	if err != nil {
+		t.Fatalf("ParseNote: %v", err)
+	}
+	if note.Folder != "__WORK__/payment" || note.Body != noteBody {
+		t.Errorf("note = %+v, want folder __WORK__/payment and the body of the section", note)
+	}
+	note, err = ParseNote("## Vault note\n\nFolder: `__PERSONAL__/home/lab`\n- Keep the lab on one machine.\n")
+	if err != nil || note.Folder != "__PERSONAL__/home/lab" {
+		t.Errorf("a folder in backticks with 3 levels: got %+v, %v", note, err)
+	}
+	for name, spec := range map[string]string{
+		"no section":       "# T\n\n## Rules\nR1: x.\n",
+		"heading only":     "## Vault note\n\n## Rules\nR1: x.\n",
+		"folder line only": "## Vault note\nFolder: __WORK__/payment\n\n## Rules\nR1: x.\n",
+	} {
+		if _, err := ParseNote(spec); !errors.Is(err, ErrNoNote) {
+			t.Errorf("%s: err = %v, want ErrNoNote", name, err)
+		}
+	}
+	for _, folder := range []string{"", "payment", "notes/payment", "__WORK__/", "__WORK__/../x", "__WORK__/.obsidian", "/__WORK__/x", "__WORK__/ x"} {
+		_, err := ParseNote("## Vault note\nFolder: " + folder + "\n- A decision.\n")
+		if err == nil || errors.Is(err, ErrNoNote) {
+			t.Errorf("folder %q: err = %v, want a folder fault", folder, err)
+		}
+	}
+	if _, err := ParseNote("## Vault note\n- A decision with no folder line.\n- A second one.\n"); err == nil || errors.Is(err, ErrNoNote) {
+		t.Errorf("a missing folder line: err = %v, want a fault", err)
+	}
+}
+
+// TestRender checks the note file text, with a ticket and with none.
+func TestRender(t *testing.T) {
+	if got := Render("2026-12-29", "INT-571", "[INT-571] Pay once", noteBody); got != noteFile {
+		t.Errorf("Render with a ticket =\n%s\nwant\n%s", got, noteFile)
+	}
+	want := "---\ndate: 2026-12-29\nsource: forge\ntags: []\n---\n\n# Pay once\n\n- A decision.\n"
+	if got := Render("2026-12-29", "", "Pay once", "- A decision."); got != want {
+		t.Errorf("Render with no ticket =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestReadConfig checks the setting file: missing, good, and each fault.
+func TestReadConfig(t *testing.T) {
+	if _, on, err := ReadConfig(newHome(t, "")); on || err != nil {
+		t.Errorf("a missing file: on = %v, err = %v, want off and no error", on, err)
+	}
+	cfg, on, err := ReadConfig(newHome(t, onFile))
+	if err != nil || !on || cfg != (Config{Machine: "homelab", Dir: "vault"}) {
+		t.Errorf("a good file: cfg = %+v, on = %v, err = %v", cfg, on, err)
+	}
+	for name, text := range map[string]string{
+		"no JSON":       "machine: homelab",
+		"unknown key":   `{"machine":"homelab","dir":"vault","login":"x"}`,
+		"second object": onFile + onFile,
+		"empty machine": `{"machine":"","dir":"vault"}`,
+		"flag machine":  `{"machine":"--on","dir":"vault"}`,
+		"empty dir":     `{"machine":"homelab","dir":""}`,
+		"flag dir":      `{"machine":"homelab","dir":"-rf"}`,
+		"step up":       `{"machine":"homelab","dir":"vault/../x"}`,
+	} {
+		if _, on, err := ReadConfig(newHome(t, text)); err == nil || on {
+			t.Errorf("%s: on = %v, err = %v, want a fault", name, on, err)
+		}
+	}
+}
+
+// TestSendWritesTheNote checks the machine, the path, and the text of the note file, and the result.
+func TestSendWritesTheNote(t *testing.T) {
+	remote := &fakeRemote{}
+	res, err := Send(newHome(t, onFile), remote, newRun(t, noteSpec), testNow)
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	want := []sent{{"homelab", notePathWant, noteFile}}
+	if !slices.Equal(remote.writes, want) {
+		t.Fatalf("writes = %+v, want %+v", remote.writes, want)
+	}
+	if !res.Sent || res.Machine != "homelab" || res.Path != notePathWant || res.Text != noteFile || res.Why != "" {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+// TestSendKeepsTheFirstFolder checks that a later spec with another folder writes the same file.
+func TestSendKeepsTheFirstFolder(t *testing.T) {
+	remote := &fakeRemote{}
+	home, run := newHome(t, onFile), newRun(t, noteSpec)
+	if _, err := Send(home, remote, run, testNow); err != nil {
+		t.Fatalf("first Send: %v", err)
+	}
+	writeFile(t, run.SpecPath(), strings.Replace(noteSpec, "__WORK__/payment", "__WORK__/checkout", 1))
+	res, err := Send(home, remote, run, testNow)
+	if err != nil {
+		t.Fatalf("second Send: %v", err)
+	}
+	if len(remote.writes) != 2 || remote.writes[1].file != notePathWant || res.Path != notePathWant {
+		t.Errorf("second write = %+v, result path %q, want the first path %q", remote.writes, res.Path, notePathWant)
+	}
+}
+
+// TestSendWithTheVaultOff checks that the note text comes back and nothing is written, with no setting file and
+// with no remote.
+func TestSendWithTheVaultOff(t *testing.T) {
+	remote := &fakeRemote{}
+	res, err := Send(newHome(t, ""), remote, newRun(t, noteSpec), testNow)
+	if err != nil || res.Sent || res.Text != noteFile || !strings.Contains(res.Why, FileName) || len(remote.writes) != 0 {
+		t.Errorf("no setting file: result = %+v, err = %v, writes = %d", res, err, len(remote.writes))
+	}
+	res, err = Send(newHome(t, onFile), nil, newRun(t, noteSpec), testNow)
+	if err != nil || res.Sent || res.Text != noteFile || res.Why == "" {
+		t.Errorf("no remote: result = %+v, err = %v", res, err)
+	}
+}
+
+// TestSendWithNoNote checks that a run with no spec, and a spec with no note, send nothing and give no text.
+func TestSendWithNoNote(t *testing.T) {
+	for name, spec := range map[string]string{
+		"no spec":          "",
+		"no section":       "# T\n\n## Rules\nR1: x.\n",
+		"folder line only": "## Vault note\nFolder: __WORK__/payment\n",
+	} {
+		remote := &fakeRemote{}
+		res, err := Send(newHome(t, onFile), remote, newRun(t, spec), testNow)
+		if err != nil || res.Sent || res.Text != "" || res.Why == "" || len(remote.writes) != 0 {
+			t.Errorf("%s: result = %+v, err = %v, writes = %d", name, res, err, len(remote.writes))
+		}
+	}
+}
+
+// TestSendWithABadFolder checks that a folder outside the allowed tops is a fault and writes nothing.
+func TestSendWithABadFolder(t *testing.T) {
+	remote := &fakeRemote{}
+	spec := strings.Replace(noteSpec, "__WORK__/payment", "notes/payment", 1)
+	res, err := Send(newHome(t, onFile), remote, newRun(t, spec), testNow)
+	if err == nil || res.Sent || len(remote.writes) != 0 {
+		t.Errorf("result = %+v, err = %v, writes = %d, want a fault and no write", res, err, len(remote.writes))
+	}
+}
+
+// TestSendAfterAFailedWrite checks that a failed write is an error with the note text, and that it does not fix
+// the folder: the next send takes the folder of the spec.
+func TestSendAfterAFailedWrite(t *testing.T) {
+	remote := &fakeRemote{writeErr: errors.New("unknown machine")}
+	home, run := newHome(t, onFile), newRun(t, noteSpec)
+	res, err := Send(home, remote, run, testNow)
+	if err == nil || res.Sent || res.Text != noteFile {
+		t.Fatalf("failed write: result = %+v, err = %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(run.Dir, stateFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the state file exists after a failed write: %v", err)
+	}
+	remote.writeErr = nil
+	writeFile(t, run.SpecPath(), strings.Replace(noteSpec, "__WORK__/payment", "__WORK__/checkout", 1))
+	res, err = Send(home, remote, run, testNow)
+	want := "vault/__WORK__/checkout/2026-12-29-fix-int-571.md"
+	if err != nil || res.Path != want {
+		t.Errorf("send after the fault: path = %q, err = %v, want %q", res.Path, err, want)
+	}
+}
+
+// TestSendTakesTheDayOfNow checks that a run with no start time gets the day of now.
+func TestSendTakesTheDayOfNow(t *testing.T) {
+	remote := &fakeRemote{}
+	run := newRun(t, noteSpec)
+	run.Created = ""
+	res, err := Send(newHome(t, onFile), remote, run, testNow)
+	want := "vault/__WORK__/payment/2026-12-30-fix-int-571.md"
+	if err != nil || res.Path != want || !strings.Contains(res.Text, "date: 2026-12-30\n") {
+		t.Errorf("path = %q, err = %v, text =\n%s", res.Path, err, res.Text)
+	}
+}
+
+// TestFolders checks the find command, and that only the folders under the allowed tops come back, in order.
+func TestFolders(t *testing.T) {
+	remote := &fakeRemote{execOut: "vault\nvault/notes\nvault/__WORK__\nvault/__WORK__/payment\nvault/__PERSONAL__/home\nvault/__WORK__/auth\n"}
+	folders, on, err := Folders(newHome(t, onFile), remote)
+	want := []string{"__PERSONAL__/home", "__WORK__/auth", "__WORK__/payment"}
+	if err != nil || !on || !slices.Equal(folders, want) {
+		t.Errorf("folders = %v, on = %v, err = %v, want %v", folders, on, err, want)
+	}
+	argv := []string{"homelab", "find", "vault", "-type", "d", "-not", "-path", "*/.*"}
+	if len(remote.execArgv) != 1 || !slices.Equal(remote.execArgv[0], argv) {
+		t.Errorf("argv = %q, want %q", remote.execArgv, argv)
+	}
+
+	off := &fakeRemote{}
+	if folders, on, err := Folders(newHome(t, ""), off); on || err != nil || folders != nil || len(off.execArgv) != 0 {
+		t.Errorf("the vault off: folders = %v, on = %v, err = %v, calls = %d", folders, on, err, len(off.execArgv))
+	}
+	if _, on, err := Folders(newHome(t, onFile), &fakeRemote{execErr: errors.New("no answer")}); !on || err == nil {
+		t.Errorf("a failed find: on = %v, err = %v, want on and a fault", on, err)
+	}
+}

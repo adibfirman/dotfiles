@@ -20,6 +20,7 @@ import (
 	"forge/internal/judge"
 	"forge/internal/rules"
 	"forge/internal/store"
+	"forge/internal/vault"
 )
 
 const (
@@ -93,6 +94,9 @@ type Deps struct {
 	Live io.Writer
 	// TableRows builds the rows of the conformance tables. Nil compiles the model with Bend and runs it with node.
 	TableRows func(lawsDir string, defs []bendx.TableDef) (map[string][]bendx.Row, error)
+	// Vault writes the vault note of a run and lists the folders of the vault, on another hc machine. Nil turns
+	// the vault off.
+	Vault vault.Remote
 
 	// idle holds when the current idle wait of each agent started. The key is the node try.
 	// A wait starts at the reminder, or at the first idle state after the agent worked again.
@@ -146,6 +150,7 @@ func Defaults(home string) Deps {
 		PmOnPath:    rules.OnPath("pm", agentPath),
 		TestTimeout: defaultTestTimeout,
 		Fetch:       true,
+		Vault:       hc.NewRemote(nil),
 	}
 }
 

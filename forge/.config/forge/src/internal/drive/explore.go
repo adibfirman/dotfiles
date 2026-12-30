@@ -331,7 +331,8 @@ func buildFact(run store.Run, r store.Round, node store.Node) (string, error) {
 
 // buildExplore builds the explore task. It names the questions of every fact round so far, and the fact files.
 // factRounds is the limit of the fact rounds: the task of the last fact round says that the spec must be written.
-func buildExplore(run store.Run, r store.Round, node store.Node, factRounds int) (string, error) {
+// vaultNote asks for the vault note of the spec. It is nil when the vault is off.
+func buildExplore(run store.Run, r store.Round, node store.Node, factRounds int, vaultNote *tasks.VaultRef) (string, error) {
 	k := factRound(r)
 	var folders []string
 	if run.Mode == "workspace" {
@@ -360,6 +361,7 @@ func buildExplore(run store.Run, r store.Round, node store.Node, factRounds int)
 		FactRound:         k,
 		LastRound:         k >= factRounds,
 		NextQuestionsPath: run.QuestionsPath(k + 1),
+		Vault:             vaultNote,
 	}
 	for j := 1; j <= k; j++ {
 		qs, err := questionsOf(run, j)
@@ -374,8 +376,9 @@ func buildExplore(run store.Run, r store.Round, node store.Node, factRounds int)
 	return tasks.Explore(in), nil
 }
 
-// buildSpec builds the direct spec-writer task for --explore skip.
-func buildSpec(run store.Run, r store.Round, node store.Node) (string, error) {
+// buildSpec builds the direct spec-writer task for --explore skip. vaultNote asks for the vault note of the spec.
+// It is nil when the vault is off.
+func buildSpec(run store.Run, r store.Round, node store.Node, vaultNote *tasks.VaultRef) (string, error) {
 	var folders []string
 	if run.Mode == "workspace" {
 		folders = gitx.WorkspaceRepos(run.Main)
@@ -398,5 +401,6 @@ func buildSpec(run store.Run, r store.Round, node store.Node) (string, error) {
 		Workspace:     run.Mode == "workspace",
 		Root:          run.Main,
 		RepoFolders:   folders,
+		Vault:         vaultNote,
 	}), nil
 }

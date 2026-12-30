@@ -101,6 +101,7 @@ Write the spec with these sections, in this order:
 ## Facts
 ## Rules
 ## Decisions
+## Vault note
 ## Out of scope
 ## Assumptions
 ## Follow-ups
@@ -111,11 +112,23 @@ Write the spec with these sections, in this order:
 - `## Facts`: each fact, with its source: copy the `REF:` line of its facts file.
 - `## Rules`: `R1`, `R2`, and so on. Each rule is one testable sentence.
 - `## Decisions`: `D1`, `D2`, and so on. Each decision has its reason.
+- `## Vault note`: write it only when your task has a `Vault note:` block. See "The vault note".
 - `## Out of scope`: a list of what the work does not change.
 - `## Assumptions`: each open point, with the careful reading that you chose.
 - `## Follow-ups`: write the heading only. The program adds dated notes here.
 
 The program checks three things. The file exists. `## Rules` has at least one line that starts with `R<n>`. Every `(user)` decision of the earlier spec is still there, with the same text.
+
+## The vault note
+
+Write `## Vault note` only when your task has a `Vault note:` block. The program copies this section to the decision vault of the user. No agent reads it as a rule.
+
+- The first line is `Folder: __WORK__/<module>`. `<module>` is the business area of the request, for example `payment`. Use a folder from the list in your task when one fits. When none fits, write a new short name in lower case. Use `__PERSONAL__/<module>` only when the request is not work.
+- Below it, list the decisions that the code cannot show: what was decided, why, and what was rejected. Take them from the request, the answers of the user, and `## Decisions`.
+- Add one line `- Open risk: <risk>` for each open risk.
+- Never write a file path, a function name, a commit, or a line number there. Never write a secret or personal data.
+- When the request has no such decision, write the heading and the `Folder:` line only. The program then sends nothing.
+- In a follow-up round, keep the `Folder:` line as it is, and add the new decisions.
 
 ## How to write a rule
 

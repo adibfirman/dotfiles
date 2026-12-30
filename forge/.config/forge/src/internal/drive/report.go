@@ -387,7 +387,7 @@ var planBlockedWords = map[string]bool{
 	"curl": true, "wget": true, "sudo": true, "rm": true, "env": true,
 }
 
-// runReport writes report.md, marks the report done, and ends the round.
+// runReport writes report.md, marks the report done, sends the vault note, and ends the round.
 func runReport(run *store.Run, d *Deps, r *store.Round) error {
 	if err := writeText(run.ReportPath(r.N), buildReport(*run, *r)); err != nil {
 		return err
@@ -397,6 +397,9 @@ func runReport(run *store.Run, d *Deps, r *store.Round) error {
 	node.Summary = "the report is written"
 	node.Ended = d.stamp()
 	if err := logLine(run, d, r.N, "report", "done", node.Title); err != nil {
+		return err
+	}
+	if err := sendVaultNote(run, d, r.N); err != nil {
 		return err
 	}
 	r.Status = store.RoundDone

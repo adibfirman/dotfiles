@@ -20,6 +20,7 @@ This file describes the flow as it is now. It holds no history.
 ~/.config/forge/                 forge home ($FORGE_HOME)
   SPEC.md                        this file
   models.json                    the model and the effort of each role, for every run
+  vault.json                     the hc machine and the folder of the decision vault. With no file, the vault is off
   deny-floor.json                commands and tools that no agent can use
   SOURCES.md                     extra deny lines
   roles/                         one prompt file for each role, and _common.md
@@ -195,6 +196,7 @@ Output: `<run>/SPEC.md` with these sections, in this order:
 ## Facts            each fact with its source (file:line, ticket, link)
 ## Rules            R1, R2, ...: one testable sentence each
 ## Decisions        D1, D2, ...: the decision and its reason. A decision of the user has the mark (user).
+## Vault note       only when the vault is on: a Folder line, then the decisions that the code cannot show
 ## Out of scope
 ## Assumptions
 ## Follow-ups       the program adds a dated note here for each follow-up
@@ -524,6 +526,21 @@ A folder `<main>/.forge/tickets/<ticket>/` is a run of the earlier program. forg
 - `forge status --run <old folder>` shows its history: each cycle as a round, and each old node placed in a step: grill → EXPLORE, verify → PROVE, plan and brief → PLAN, the other exec nodes → EXECUTE.
 - An old run cannot continue. `forge followup` on an old run creates a new run with `from` set. Its request is the follow-up text, and the newest old spec is copied to `old-SPEC.md` as input. The new run starts at EXPLORE in `auto`.
 
+## The vault note
+
+The decision vault is an Obsidian vault on another hc machine. It keeps the decisions of a run that the code cannot show.
+
+- The setting is `vault.json` in the forge home: `{"machine": "homelab", "dir": "vault"}`. `machine` is the hc machine, and `dir` is the vault folder there. A relative `dir` starts in the home folder of that machine. With no file, the vault is off. A file that is no JSON, that has an unknown key, or that has a bad machine or folder has a fault.
+- When the vault is on, the task of the `explore` node and of the `spec` node asks for the section `## Vault note` in `SPEC.md`. The task lists the folders of the vault under `__WORK__` and `__PERSONAL__`. The program reads them with `hc exec --on <machine> -- find <dir> -type d`, without the hidden folders.
+- The first line of the section is `Folder: <top>/<module>`. `<top>` is `__WORK__` or `__PERSONAL__`. The lines below it are the note. A folder with a hidden part, a step up, or another top is a fault.
+- The program builds the note file. It has the frontmatter, the title of the run, and the text of the section. The frontmatter has `date` (the day the run started), `source: forge`, `ticket` (from the branch name: `fix/INT-571` gives `INT-571`, and a branch with no ticket code gives no line), and `tags: []`.
+- The program writes the file `<dir>/<Folder>/<date>-<run id>.md` with `hc file write --on <machine>`. A run has one note file, and each send writes it again.
+- The first send saves the path of the file in `vault-note.json` in the run folder. A later spec with another folder writes the same file.
+- When: after the report of a round that is done, and with `forge recap`.
+- A send never fails a round. A spec with no note, a vault that is off, and a machine that does not answer each give one line of kind `vault` in the log of the round.
+- `forge recap [--run <dir>]` prints the note file, then sends it. With the vault off, it prints the note and says that it was not sent. It is refused when the spec has no note, and for an agent.
+- An agent never writes to the vault. Only the program does.
+
 ## Commands
 
 ```
@@ -540,6 +557,7 @@ forge ask [--run <dir>] "<question>"      the coordinator answers from the state
 forge chat [--run <dir>] [--open] [--focus] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
 forge chat-session [--dir <dir>] [--from-env]   the SessionStart hook of the chat: saves the session of the agent in chat.json. --from-env reads FORGE_CHAT_DIR and FORGE_CHAT_PROMPT, and does nothing outside a forge chat
 forge handoff [--run <dir>] [--reset] [--json] [focus text]   ask the chat agent for a handoff recap, save it in the references of the run, then clear the chat session so the next forge chat can use another agent. --reset clears the chat state with no recap
+forge recap [--run <dir>]          print the vault note of the run (the section "Vault note" of SPEC.md, with its frontmatter), and send it to the decision vault when vault.json is in the forge home
 forge rename [--run <dir>] "<title>"   change the title of a run
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"] [--until explore|prove|plan|execute]   start the driver again. A stopped round continues, or a round finished early at --until continues to the next step. With --note, the model node and the laws node run again with the note.

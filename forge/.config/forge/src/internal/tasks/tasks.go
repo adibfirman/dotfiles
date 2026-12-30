@@ -42,6 +42,14 @@ type FollowupText struct {
 	Targets []string
 }
 
+// VaultRef asks a spec task for the section "Vault note" of the spec. A nil VaultRef means that the vault is off.
+type VaultRef struct {
+	// Folders lists the folders that exist in the vault, for example __WORK__/payment.
+	Folders []string
+	// Unknown is true when the program could not read the folders of the vault.
+	Unknown bool
+}
+
 // RepoRef names one repo of a run with its main checkout and its worktree. Branch and PR tell two entries of one
 // repo apart: an entry of the run, and an entry of a pull request that the user added. PR is 0 when the entry has
 // no number.
@@ -102,6 +110,9 @@ type ExploreInput struct {
 	Workspace   bool
 	Root        string   // the workspace root, used in a workspace
 	RepoFolders []string // repo folder names of the workspace, used in a workspace
+
+	// Vault asks for the section "Vault note" of the spec. It is nil when the vault is off.
+	Vault *VaultRef
 
 	// The fields below are used by the fact flow. When QuestionsPaths is empty, the task is the
 	// explore task of the run with no fact nodes, and the text does not change.
@@ -357,6 +368,7 @@ func Explore(in ExploreInput) string {
 	if len(in.QuestionsPaths) > 0 {
 		exploreFacts(&b, in)
 	}
+	writeVault(&b, in.Vault)
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
 }
@@ -819,6 +831,24 @@ func writeAfterClosed(b *strings.Builder, n int) {
 		return
 	}
 	fmt.Fprintf(b, "Round %d was stopped and is closed. Its uncommitted changes, if any, are still in the worktree: read the real state of the branches and the worktree first, and say in the spec what this round keeps and what it replaces.\n", n)
+}
+
+// writeVault asks for the section "Vault note" of the spec, and lists the folders of the vault. With nil it
+// writes nothing: the vault is off.
+func writeVault(b *strings.Builder, v *VaultRef) {
+	if v == nil {
+		return
+	}
+	b.WriteString("\nVault note: write the section `## Vault note` in the spec. Your role file says how.\n")
+	switch {
+	case v.Unknown:
+		b.WriteString("The program could not read the folders of the vault. Pick a short folder name from the request.\n")
+	case len(v.Folders) == 0:
+		b.WriteString("The vault has no module folder yet. Pick a short folder name from the request.\n")
+	default:
+		b.WriteString("Folders that exist in the vault:\n")
+		bullets(b, v.Folders)
+	}
 }
 
 // repoLines writes one line for each repo with its worktree and main checkout.

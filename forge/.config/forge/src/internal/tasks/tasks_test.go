@@ -604,3 +604,40 @@ func TestBranchNoteNamesTheBranchAndThePullRequest(t *testing.T) {
 		}
 	}
 }
+
+// TestExploreVaultBlock checks that the explore task asks for the vault note only when the vault is on, and that
+// the block names the folders of the vault.
+func TestExploreVaultBlock(t *testing.T) {
+	base := ExploreInput{
+		Mode: "auto", RequestPath: "/run/request.md", SpecPath: "/run/SPEC.md",
+		OutputPath: "/run/out.md", Worktree: "/ws/wt/app",
+	}
+	if got := Explore(base); strings.Contains(got, "Vault note") {
+		t.Errorf("the task names the vault note with the vault off:\n%s", got)
+	}
+	ask := "Vault note: write the section `## Vault note` in the spec."
+	tests := []struct {
+		name   string
+		ref    VaultRef
+		want   string
+		unwant string
+	}{
+		{"folders", VaultRef{Folders: []string{"__WORK__/auth", "__WORK__/payment"}}, "Folders that exist in the vault:\n- __WORK__/auth\n- __WORK__/payment\n", "could not read"},
+		{"no folder yet", VaultRef{}, "The vault has no module folder yet.", "Folders that exist"},
+		{"folders not read", VaultRef{Unknown: true}, "The program could not read the folders of the vault.", "has no module folder"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := base
+			in.Vault = &tt.ref
+			got := Explore(in)
+			assertContains(t, got, []string{ask, tt.want})
+			if strings.Contains(got, tt.unwant) {
+				t.Errorf("the task has %q:\n%s", tt.unwant, got)
+			}
+			if !strings.HasSuffix(got, endRule+"\n") {
+				t.Errorf("the end rule is not the last line:\n%s", got)
+			}
+		})
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"forge/internal/refs"
 	"forge/internal/rules"
 	"forge/internal/store"
+	"forge/internal/vault"
 	"forge/internal/view"
 )
 
@@ -69,6 +70,8 @@ type Env struct {
 	Stdin io.Reader
 	// IsTerminal tells if Stdin is a terminal. Nil means it is not.
 	IsTerminal func() bool
+	// Vault writes the vault note of a run on another hc machine, for forge recap. Nil uses the real hc binary.
+	Vault vault.Remote
 }
 
 // exitError ends a command with an exit code. An empty message prints nothing.
@@ -108,6 +111,7 @@ func init() {
 		"chat":         cmdChat,
 		"chat-session": cmdChatSession,
 		"handoff":      cmdHandoff,
+		"recap":        cmdRecap,
 		"rename":       cmdRename,
 		"stop":         cmdStop,
 		"resume":       cmdResume,
@@ -131,7 +135,7 @@ func init() {
 
 // agentDenied lists the commands that only the user may run. An agent gets a refusal for them.
 var agentDenied = map[string]bool{
-	"start": true, "spec": true, "followup": true, "chat": true, "chat-session": true, "handoff": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true,
+	"start": true, "spec": true, "followup": true, "chat": true, "chat-session": true, "handoff": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true, "recap": true,
 }
 
 // usage is the command list. It is the command list of SPEC.md.
@@ -148,6 +152,7 @@ forge ask [--run <dir>] "<question>"      the coordinator answers from the state
 forge chat [--run <dir>] [--open] [--focus] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
 forge chat-session [--dir <dir>] [--from-env]   the SessionStart hook of the chat: it saves the session of the agent in chat.json. Agents call it, not you. --from-env reads FORGE_CHAT_DIR and FORGE_CHAT_PROMPT, and does nothing outside a forge chat
 forge handoff [--run <dir>] [--reset] [--json] [focus text]   ask the chat agent for a handoff recap, save it in the references of the run, then clear the chat session so the next forge chat can use another agent. --reset clears the chat state with no recap
+forge recap [--run <dir>]          print the vault note of the run (the section "Vault note" of SPEC.md, with its frontmatter), and send it to the decision vault when vault.json is in the forge home
 forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"] [--until explore|prove|plan|execute]   start the driver again. A stopped round continues, or a round finished early at --until continues to the next step. With --note, the model node and the laws node run again with the note.

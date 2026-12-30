@@ -26,6 +26,7 @@ Write `SPEC.md` with these sections, in this order:
 ## Facts
 ## Rules
 ## Decisions
+## Vault note
 ## Out of scope
 ## Assumptions
 ## Follow-ups
@@ -36,11 +37,23 @@ Write `SPEC.md` with these sections, in this order:
 - `## Facts`: concrete facts from the request, references, or files named in the request, each with its source (`path:line`, reference file, or `request`).
 - `## Rules`: `R1`, `R2`, and so on. Each rule is one testable sentence stating a result for the user or the data. Never put two checks in one rule.
 - `## Decisions`: `D1`, `D2`, and so on. Mark every decision stated by the user or request with `(user)` using the user's words. Mark your own careful defaults with their reason and no `(user)` mark.
+- `## Vault note`: write it only when your task has a `Vault note:` block. See "The vault note".
 - `## Out of scope`: what the work does not change.
 - `## Assumptions`: open points and the careful reading chosen.
 - `## Follow-ups`: heading only. The program appends dated notes here.
 
 The program checks that `SPEC.md` exists, has `## Rules` with at least one `R<n>` line, and keeps every earlier `(user)` decision unchanged.
+
+## The vault note
+
+Write `## Vault note` only when your task has a `Vault note:` block. The program copies this section to the decision vault of the user. No agent reads it as a rule.
+
+- The first line is `Folder: __WORK__/<module>`. `<module>` is the business area of the request, for example `payment`. Use a folder from the list in your task when one fits. When none fits, write a new short name in lower case. Use `__PERSONAL__/<module>` only when the request is not work.
+- Below it, list the decisions that the code cannot show: what was decided, why, and what was rejected. Take them from the request, the answers of the user, and `## Decisions`.
+- Add one line `- Open risk: <risk>` for each open risk.
+- Never write a file path, a function name, a commit, or a line number there. Never write a secret or personal data.
+- When the request has no such decision, write the heading and the `Folder:` line only. The program then sends nothing.
+- In a follow-up round, keep the `Folder:` line as it is, and add the new decisions.
 
 ## Follow-up rounds
 

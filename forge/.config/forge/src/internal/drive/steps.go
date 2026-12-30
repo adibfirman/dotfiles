@@ -2155,9 +2155,9 @@ func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string,
 	case store.KindFact:
 		return buildFact(*run, r, node)
 	case store.KindExplore:
-		return buildExplore(*run, r, node, d.loops().Explore.FactRounds)
+		return buildExplore(*run, r, node, d.loops().Explore.FactRounds, vaultRef(d))
 	case store.KindSpec:
-		return buildSpec(*run, r, node)
+		return buildSpec(*run, r, node, vaultRef(d))
 	case store.KindModel:
 		return buildModel(*run, r, node)
 	case store.KindAudit:
