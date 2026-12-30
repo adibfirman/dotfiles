@@ -12,7 +12,7 @@ import {
   normalizeConfig, pathsOf,
 } from "./config.js";
 import { createGitHubHost } from "./hosts/github.js";
-import { startReview, pollReviewCard, approveDraftCard, runSources, pollFetchJob, cleanupCardAgent } from "./runner.js";
+import { startReview, pollReviewCard, approveDraftCard, loadSavedState, runSources, pollFetchJob, cleanupCardAgent } from "./runner.js";
 
 export const SHARED_STATE = "pr-review.state";
 export const SHARED_COUNTS = "pr-review.counts";
@@ -55,6 +55,7 @@ function makeDeps(paths) {
     exec: (cmd, args, opts) => exec(cmd, args, opts).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) })),
     hc: (args) => hc(args).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) })),
     readFile: readText,
+    readFileStrict: (file) => readTextFile(file),
     writeFile: writeAtomic,
     mkdir: (dir) => fs.mkdir(dir, { recursive: true }),
     rm: makeRmPath(paths.stateDir),
@@ -82,52 +83,52 @@ export default class DaemonView extends View {
     this.fetchTickAt = 0;
     this.autoReviewTickAt = 0;
     this.inFlight = false;
+    this.ready = false;
     this.saveChain = Promise.resolve();
 
-    cx.spawn(async () => {
-      await this.bootstrap();
-      this.publish();
-    });
+    cx.spawn(async () => { await this.start(); });
 
     cx.timer.every(1000, (cx) => this.tick(cx));
   }
 
+  async start() {
+    try {
+      await this.bootstrap();
+    } catch (e) {
+      // ready stays false, so nothing can save over board.json. The last published cards stay on screen.
+      this.error = `Could not load the saved board: ${String(e?.message ?? e)}. Restart Herdr to try again.`;
+      setShared(SHARED_STATE, {
+        cards: [],
+        config: this.config,
+        paths: this.paths,
+        ...shared(SHARED_STATE),
+        busy: null,
+        fetchRunning: false,
+        error: this.error,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+    this.publish();
+    await this.ensureDefaultBriefs();
+    const me = await this.host.me().catch(() => null);
+    this.me = this.me || me;
+    this.publish();
+  }
+
+  // The saved state loads before anything else. A daemon without it would save an empty board over board.json.
   async bootstrap() {
-    await fs.mkdir(this.paths.briefsDir, { recursive: true });
-    const defaultBriefs = [
-      ["fetch-slack.md", DEFAULT_FETCH_SLACK_BRIEF],
-      ["stage-review.md", DEFAULT_STAGE_REVIEW],
-      ["stage-submit.md", DEFAULT_STAGE_SUBMIT],
-      ["stage-publish.md", DEFAULT_STAGE_PUBLISH],
-    ];
-    for (const [name, content] of defaultBriefs) {
-      if ((await readText(`${this.paths.briefsDir}/${name}`)) === null) {
-        await writeAtomic(`${this.paths.briefsDir}/${name}`, content);
-      }
-    }
-    const rawCfg = await readText(this.paths.configFile);
-    if (rawCfg === null) {
-      this.config = normalizeConfig(null);
+    const saved = await loadSavedState(this.paths, this.deps);
+    this.config = saved.config;
+    this.cards = saved.cards;
+    this.pendingFetches = saved.pendingFetches;
+    this.lastFetchAt = saved.lastFetchAt;
+    this.lastCheckAt = saved.lastCheckAt;
+    this.error = saved.warning;
+    if (saved.configMissing) {
       await writeAtomic(this.paths.configFile, JSON.stringify(this.config, null, 2));
-    } else {
-      try { this.config = normalizeConfig(JSON.parse(rawCfg)); } catch { this.config = normalizeConfig(null); }
     }
-    const rawBoard = await readText(this.paths.boardFile);
-    if (rawBoard) {
-      try {
-        const b = JSON.parse(rawBoard);
-        if (Array.isArray(b.cards)) this.cards = b.cards;
-        this.lastFetchAt = b.lastFetchAt ?? null;
-        this.lastCheckAt = b.lastCheckAt ?? null;
-      } catch {
-        // corrupt board file starts empty
-      }
-      const recovered = recoverInterruptedCards(this.cards, this.deps.now());
-      if (recovered.changed) {
-        this.cards = recovered.cards;
-        await this.saveBoard();
-      }
-    } else {
+    if (saved.boardMissing) {
       const mandorRaw = await readText(`${home()}/.local/state/mandor/boards/this-pc/reviews.json`);
       const migrated = mandorRaw ? migrateMandorBoard(mandorRaw, this.deps.now()) : null;
       if (migrated && migrated.cards.length) {
@@ -137,7 +138,31 @@ export default class DaemonView extends View {
         await this.saveBoard();
       }
     }
-    this.me = await this.host.me().catch(() => null);
+    const recovered = recoverInterruptedCards(this.cards, this.deps.now());
+    if (recovered.changed) {
+      this.cards = recovered.cards;
+      await this.saveBoard();
+    }
+    this.ready = true;
+  }
+
+  // The briefs folder is in git and is a link out of the app folder, so a problem here only shows a message.
+  async ensureDefaultBriefs() {
+    const defaultBriefs = [
+      ["fetch-slack.md", DEFAULT_FETCH_SLACK_BRIEF],
+      ["stage-review.md", DEFAULT_STAGE_REVIEW],
+      ["stage-submit.md", DEFAULT_STAGE_SUBMIT],
+      ["stage-publish.md", DEFAULT_STAGE_PUBLISH],
+    ];
+    const failed = [];
+    for (const [name, content] of defaultBriefs) {
+      const file = `${this.paths.briefsDir}/${name}`;
+      if ((await readText(file)) !== null) continue;
+      await writeAtomic(file, content).catch(() => { failed.push(name); });
+    }
+    if (failed.length) {
+      this.error = [this.error, `Could not create prompt files: ${failed.join(", ")}`].filter(Boolean).join(" · ");
+    }
   }
 
   saveBoard() {
@@ -145,6 +170,7 @@ export default class DaemonView extends View {
       .catch(() => {})
       .then(() => writeAtomic(this.paths.boardFile, JSON.stringify({
         cards: this.cards,
+        pendingFetches: this.pendingFetches,
         lastFetchAt: this.lastFetchAt,
         lastCheckAt: this.lastCheckAt,
       }, null, 2)));
@@ -176,6 +202,7 @@ export default class DaemonView extends View {
   }
 
   tick(cx) {
+    if (!this.ready) return;
     const cmd = shared(SHARED_CMD);
     if (cmd && cmd.id !== this.lastCmdId) {
       this.lastCmdId = cmd.id;
@@ -257,13 +284,13 @@ export default class DaemonView extends View {
     this.busy = "Fetching sources…";
     this.publish();
     try {
-      const { items, pendingFetches, errors } = await runSources(this.config, this.host, this.paths, this.deps);
+      const { items, pendingFetches, errors } = await runSources(this.config, this.host, this.paths, this.deps, this.pendingFetches);
       if (items.length) {
         const res = mergeSourceItems(this.cards, items, this.deps.now());
         this.cards = res.cards;
         if (res.added.length) this.alert("request", `${res.added.length} new PR${res.added.length > 1 ? "s" : ""}`, res.added.map((c) => `${c.repo} #${c.number}`).join(", "));
       }
-      this.pendingFetches.push(...pendingFetches);
+      this.pendingFetches = pendingFetches;
       this.lastFetchAt = this.deps.now();
       this.fetchTickAt = Date.now();
       if (errors.length) this.error = errors.join(" · ");
@@ -431,6 +458,7 @@ export default class DaemonView extends View {
         const res = await pollFetchJob(job, this.deps);
         if (!res.done) {
           this.pendingFetches = this.pendingFetches.map((j) => (j.terminal === job.terminal ? res.job : j));
+          if (res.job !== job) changed = true;
           continue;
         }
         this.pendingFetches = this.pendingFetches.filter((j) => j.terminal !== job.terminal);

@@ -8,6 +8,7 @@ import {
   renderBrief,
   composeReviewBrief,
   approvalMessageFor,
+  normalizeConfig,
 } from "./config.js";
 
 const REVIEW_PROMPT = "Read ./brief.md and follow it.";
@@ -307,7 +308,54 @@ export async function pollReviewCard(card, deps) {
   return { card, event: null };
 }
 
-export async function runSources(config, host, paths, deps) {
+// Reads config.json and board.json before the daemon may write either of them.
+// Throws when a file exists but cannot be read, so the caller never saves over it.
+export async function loadSavedState(paths, deps) {
+  const rawConfig = await deps.readFileStrict(paths.configFile);
+  let config = normalizeConfig(null);
+  if (rawConfig !== null) {
+    try { config = normalizeConfig(JSON.parse(rawConfig)); } catch {
+      // broken config falls back to the defaults
+    }
+  }
+  const state = {
+    config,
+    configMissing: rawConfig === null,
+    boardMissing: false,
+    cards: [],
+    pendingFetches: [],
+    lastFetchAt: null,
+    lastCheckAt: null,
+    warning: null,
+  };
+
+  const rawBoard = await deps.readFileStrict(paths.boardFile);
+  if (rawBoard === null) return { ...state, boardMissing: true };
+
+  let board = null;
+  try { board = JSON.parse(rawBoard); } catch {
+    // handled below, together with a board that has no card list
+  }
+  if (!Array.isArray(board?.cards)) {
+    const kept = `${paths.boardFile}.corrupt-${deps.now().replace(/[:.]/g, "-")}`;
+    await runCmd(deps, "mv", [paths.boardFile, kept]);
+    return {
+      ...state,
+      warning: `board.json was broken. It is kept as ${kept.slice(kept.lastIndexOf("/") + 1)}. Press Fetch to rebuild the board.`,
+    };
+  }
+  return {
+    ...state,
+    cards: board.cards,
+    pendingFetches: Array.isArray(board.pendingFetches) ? board.pendingFetches : [],
+    lastFetchAt: board.lastFetchAt ?? null,
+    lastCheckAt: board.lastCheckAt ?? null,
+  };
+}
+
+export async function runSources(config, host, paths, deps, running = []) {
+  // Every run of a source uses the same folder, so a new Fetch replaces the ones that still run.
+  for (const job of running) await deps.hc(["kill", job.terminal]);
   const items = [];
   const pendingFetches = [];
   const errors = [];

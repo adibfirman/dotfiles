@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pollReviewCard, pollFetchJob, approveDraftCard, hcStatusOf, isTrustPrompt, trustKeys } from "../runner.js";
+import { pollReviewCard, pollFetchJob, approveDraftCard, loadSavedState, runSources, hcStatusOf, isTrustPrompt, trustKeys } from "../runner.js";
 import { STEPS } from "../model.js";
 
 function makeCard(overrides = {}) {
@@ -171,6 +171,102 @@ test("pollReviewCard in DRAFT skips unchanged draft, updates revised draft silen
   assert.equal(dead.card.step, STEPS.FAILED);
   assert.equal(dead.card.terminal, "");
   assert.equal(dead.card.draft, null);
+});
+
+const SAVED_PATHS = { configFile: "/data/config.json", boardFile: "/data/board.json" };
+
+function savedStateDeps(files, overrides = {}) {
+  const commands = [];
+  return {
+    commands,
+    now: () => "2026-12-30T10:00:00.000Z",
+    readFileStrict: async (p) => files[p] ?? null,
+    exec: async (cmd, args) => { commands.push([cmd, ...args]); return { code: 0, stdout: "", stderr: "" }; },
+    ...overrides,
+  };
+}
+
+test("loadSavedState restores the config, the cards, and a running fetch", async () => {
+  const job = { source: { id: "slack", label: "Slack" }, terminal: "t7", runDir: "/data/state/fetch/slack", promptPending: false };
+  const deps = savedStateDeps({
+    "/data/config.json": JSON.stringify({ intervals: { checkMinutes: 9 } }),
+    "/data/board.json": JSON.stringify({ cards: [{ id: "a" }], pendingFetches: [job], lastFetchAt: "F", lastCheckAt: "C" }),
+  });
+  const saved = await loadSavedState(SAVED_PATHS, deps);
+  assert.equal(saved.config.intervals.checkMinutes, 9);
+  assert.deepEqual(saved.cards, [{ id: "a" }]);
+  assert.deepEqual(saved.pendingFetches, [job]);
+  assert.equal(saved.lastFetchAt, "F");
+  assert.equal(saved.lastCheckAt, "C");
+  assert.equal(saved.warning, null);
+  assert.deepEqual(deps.commands, []);
+
+  const older = await loadSavedState(SAVED_PATHS, savedStateDeps({
+    "/data/board.json": JSON.stringify({ cards: [{ id: "a" }] }),
+  }));
+  assert.deepEqual(older.cards, [{ id: "a" }]);
+  assert.deepEqual(older.pendingFetches, []);
+});
+
+test("loadSavedState rejects when a saved file cannot be read, so the daemon never saves over it", async () => {
+  for (const unreadable of [SAVED_PATHS.configFile, SAVED_PATHS.boardFile]) {
+    const deps = savedStateDeps({}, {
+      readFileStrict: async (p) => {
+        if (p === unreadable) throw new Error("permission denied");
+        return null;
+      },
+    });
+    await assert.rejects(loadSavedState(SAVED_PATHS, deps), /permission denied/);
+    assert.deepEqual(deps.commands, []);
+  }
+});
+
+test("loadSavedState renames a broken board file and starts empty with a warning", async () => {
+  for (const broken of ["", '{"cards": [{"id"', '{"cards": null}']) {
+    const deps = savedStateDeps({ "/data/board.json": broken });
+    const saved = await loadSavedState(SAVED_PATHS, deps);
+    assert.deepEqual(saved.cards, []);
+    assert.equal(saved.boardMissing, false);
+    assert.match(saved.warning, /board\.json\.corrupt-2026-12-30T10-00-00-000Z/);
+    assert.deepEqual(deps.commands, [["mv", "/data/board.json", "/data/board.json.corrupt-2026-12-30T10-00-00-000Z"]]);
+  }
+
+  const failing = savedStateDeps({ "/data/board.json": "broken" }, {
+    exec: async () => ({ code: 1, stdout: "", stderr: "mv: no space left" }),
+  });
+  await assert.rejects(loadSavedState(SAVED_PATHS, failing), /no space left/);
+});
+
+test("loadSavedState reports missing files as a first start, not as an error", async () => {
+  const saved = await loadSavedState(SAVED_PATHS, savedStateDeps({}));
+  assert.equal(saved.configMissing, true);
+  assert.equal(saved.boardMissing, true);
+  assert.equal(saved.warning, null);
+  assert.deepEqual(saved.cards, []);
+});
+
+test("runSources stops a running fetch before it starts a new one in the same folder", async () => {
+  const steps = [];
+  const deps = {
+    now: () => "2026-12-30T10:00:00.000Z",
+    readFile: async () => null,
+    writeFile: async () => {},
+    mkdir: async () => {},
+    rm: async (p) => { steps.push(`rm ${p}`); },
+    hc: async (args) => {
+      steps.push(args[0] === "kill" ? `kill ${args[1]}` : args[0]);
+      return { code: 0, stdout: JSON.stringify({ address: "t2" }) };
+    },
+  };
+  const source = { id: "slack", type: "agent-fetch", label: "Slack", enabled: true, channels: ["#review"], lookBackDays: 3, brief: "fetch-slack.md" };
+  const config = { agent: { command: "claude", args: [] }, sources: [source] };
+  const paths = { fetchDir: "/state/fetch", briefsDir: "/briefs" };
+  const running = [{ source, terminal: "t1", runDir: "/state/fetch/slack" }];
+
+  const { pendingFetches, errors } = await runSources(config, {}, paths, deps, running);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(steps, ["kill t1", "rm /state/fetch/slack", "run"]);
+  assert.deepEqual(pendingFetches.map((j) => j.terminal), ["t2"]);
 });
 
 test("hcStatusOf reads both object and string shapes and isTrustPrompt detects trust dialog", () => {
