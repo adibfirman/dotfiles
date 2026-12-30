@@ -443,7 +443,7 @@ The limits of the loops come from one file, `loops.json` in the forge home. It h
 - `forge loops` prints each number. `forge loops set <key> <number>` changes one number and writes the file. It is refused for an agent, because the file holds for every run. `forge settings --json` gives the numbers to the dialog of herdr-app.
 - A loop with no number in this file has no limit of its own: a failed try, the fix after the tests, and the fix after the review. The coordinator decides there.
 
-The skills of the explore roles: `questions` and `explore` call the user's `brainstorming` skill, and read its 3 files when the call is refused. A fact about what the system does comes from the code, and a doc or an ADR of the repo is never proof. Forge differs from a normal session: no recap file, no file under `~/.claude/plans`, no "say yes" step, the result is the questions file or `SPEC.md`, and no agent starts a subagent.
+The skills of the explore roles: `questions` and `explore` call the user's `brainstorming` skill, and read its 3 files when the call is refused. A fact about what the system does comes from the code, and a doc or an ADR of the repo is never proof. Forge differs from a normal session: no recap file, no "say yes" step, the result is the questions file or `SPEC.md`, and no agent starts a subagent.
 
 ## References
 
@@ -533,7 +533,7 @@ The decision vault is an Obsidian vault on another hc machine. It keeps the deci
 - The setting is `vault.json` in the forge home: `{"machine": "homelab", "dir": "vault"}`. `machine` is the hc machine, and `dir` is the vault folder there. A relative `dir` starts in the home folder of that machine. With no file, the vault is off. A file that is no JSON, that has an unknown key, or that has a bad machine or folder has a fault.
 - When the vault is on, the task of the `explore` node and of the `spec` node asks for the section `## Vault note` in `SPEC.md`. The task lists the folders of the vault under `__WORK__` and `__PERSONAL__`. The program reads them with `hc exec --on <machine> -- find <dir> -type d`, without the hidden folders.
 - The first line of the section is `Folder: <top>/<module>`. `<top>` is `__WORK__` or `__PERSONAL__`. The lines below it are the note. A folder with a hidden part, a step up, or another top is a fault.
-- The program builds the note file. It has the frontmatter, the title of the run, and the text of the section. The frontmatter has `date` (the day the run started), `source: forge`, `ticket` (from the branch name: `fix/INT-571` gives `INT-571`, and a branch with no ticket code gives no line), and `tags: []`.
+- The program builds the note file. It has the frontmatter, the title of the run, and the text of the section. The frontmatter has `date` (the day the run started), `source: forge`, `ticket` (from the branch name: `fix/INT-571` gives `INT-571`; when the branch has no ticket code, from the start of the run title: `[INT-84] add the login` gives `INT-84`; with neither, the line is left out), and `tags: []`.
 - The program writes the file `<dir>/<Folder>/<date>-<run id>.md` with `hc file write --on <machine>`. A run has one note file, and each send writes it again.
 - The first send saves the path of the file in `vault-note.json` in the run folder. A later spec with another folder writes the same file.
 - When: after the report of a round that is done, and with `forge recap`.
@@ -570,12 +570,12 @@ forge conform [--run <dir>]        run the conformance tests of the run on the c
 forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
 forge pbt <law-dir>                run laws/<slug>/pbt.mjs with fast-check on compiled MODEL.bend
-forge doctor                       check hc, configured agents, bend, fast-check, git
+forge doctor                       check hc, configured agents, bend, fast-check, git, and whether the decision vault answers
 forge models                       the model and the effort of each role, from models.json in the forge home
 forge models set <role | default> [--model <name | default>] [--effort <level | default>]   change one row of models.json. It holds for every run, from the next agent
 forge loops                        the limit of each loop, from loops.json in the forge home
 forge loops set <key> <number>     change one number of loops.json. It holds for every run, from its next use
-forge settings [--main <dir>] [--json]   the explore default, the models, the loop limits, and the test command
+forge settings [--main <dir>] [--json]   the explore default, the models, the loop limits, the test command, and the vault setting
 forge slot run [--class light|medium|heavy|ci | --tool <name>] [--label <text>] [--max-wait <duration>] -- <command>...   run a heavy command in the machine-wide queue
 forge slot report                  the peak memory of each class, and why jobs waited
 ```

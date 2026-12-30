@@ -44,6 +44,9 @@ var (
 	folderLine = regexp.MustCompile(`(?i)^folder:\s*(.*)$`)
 	// ticketRe is the form of a branch name that is a ticket code, with the number of a follow-up branch or not.
 	ticketRe = regexp.MustCompile(`(?i)^([a-z][a-z0-9]*-[0-9]+)(-[0-9]+)?$`)
+	// titleTicketRe is the form of a run title that starts with a ticket code in upper case, in square brackets
+	// or not.
+	titleTicketRe = regexp.MustCompile(`^\s*\[?([A-Z][A-Z0-9]*-[0-9]+)\b`)
 )
 
 // Config is the vault setting file.
@@ -182,6 +185,18 @@ func Ticket(branch string) string {
 	return strings.ToUpper(m[1])
 }
 
+// runTicket returns the ticket code of a run: the one of its branch name, or else the one that its title starts
+// with. The title `[INT-84] add the login` gives `INT-84`. A code in the middle of a title does not count.
+func runTicket(run store.Run) string {
+	if t := Ticket(run.Branch); t != "" {
+		return t
+	}
+	if m := titleTicketRe.FindStringSubmatch(run.Title); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // Render returns the text of the note file: the frontmatter, the title, and the body.
 func Render(date, ticket, title, body string) string {
 	var b strings.Builder
@@ -212,7 +227,7 @@ func Send(home string, remote Remote, run store.Run, now time.Time) (Result, err
 		return Result{}, err
 	}
 	date := noteDate(run.Created, now)
-	res := Result{Text: Render(date, Ticket(run.Branch), noteTitle(run), note.Body)}
+	res := Result{Text: Render(date, runTicket(run), noteTitle(run), note.Body)}
 	cfg, on, err := ReadConfig(home)
 	if err != nil {
 		return res, err

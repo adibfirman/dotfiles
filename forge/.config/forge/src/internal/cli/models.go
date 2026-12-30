@@ -415,6 +415,7 @@ func cmdSettings(e Env, args []string, out io.Writer) error {
 	fmt.Fprintf(out, "config: %s\n", v.Files.Config)
 	fmt.Fprintf(out, "models file: %s\n", v.Files.Models)
 	fmt.Fprintf(out, "agents file: %s\n", v.Files.Agents)
+	fmt.Fprintf(out, "vault: %s\n", vaultSetting(e.Home))
 	fmt.Fprintf(out, "%s: %s\n", rules.DefaultRole, choiceText(file.Default))
 	for _, role := range v.ModelRoles {
 		fmt.Fprintf(out, "%s: %s\n", role, choiceText(file.For(role)))

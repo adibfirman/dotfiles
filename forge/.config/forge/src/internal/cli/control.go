@@ -18,6 +18,7 @@ import (
 	"forge/internal/hc"
 	"forge/internal/rules"
 	"forge/internal/store"
+	"forge/internal/vault"
 	"forge/internal/view"
 )
 
@@ -630,7 +631,8 @@ func writePBTResult(out io.Writer, res bendx.PBTResult, minRuns int) error {
 	return exitError{code: exitRefused}
 }
 
-// cmdDoctor checks that the tools that agents need are on the agent PATH.
+// cmdDoctor checks that the tools that agents need are on the agent PATH. It also shows whether the decision vault
+// answers.
 func cmdDoctor(e Env, args []string, out io.Writer) error {
 	f, err := parseArgs(args, nil, nil)
 	if err != nil {
@@ -677,6 +679,14 @@ func cmdDoctor(e Env, args []string, out io.Writer) error {
 		fmt.Fprintf(out, "fast-check found %s (v%s)\n", filepath.Join(root, "fast-check"), ver)
 	} else {
 		fmt.Fprintf(out, "fast-check missing (%v)\n", err)
+	}
+	// The decision vault is optional: a vault that does not answer is shown, and it is not a missing tool.
+	if _, on, err := vault.Folders(e.Home, e.vaultRemote()); err != nil {
+		fmt.Fprintf(out, "%-7s fault    %v\n", "vault", err)
+	} else if !on {
+		fmt.Fprintf(out, "%-7s off      no %s in the forge home\n", "vault", vault.FileName)
+	} else {
+		fmt.Fprintf(out, "%-7s found    %s\n", "vault", vaultSetting(e.Home))
 	}
 	if len(missing) > 0 {
 		return exitError{code: exitRefused, msg: "missing: " + strings.Join(missing, ", ")}

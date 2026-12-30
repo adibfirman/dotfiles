@@ -53,3 +53,16 @@ func (e Env) vaultRemote() vault.Remote {
 	}
 	return hc.NewRemote(nil)
 }
+
+// vaultSetting returns the vault setting of a forge home as one text: `<machine>:<dir>`, `off` when the home has
+// no vault file, or the fault of the file.
+func vaultSetting(home string) string {
+	cfg, on, err := vault.ReadConfig(home)
+	switch {
+	case err != nil:
+		return "not valid: " + err.Error()
+	case !on:
+		return "off"
+	}
+	return cfg.Machine + ":" + cfg.Dir
+}

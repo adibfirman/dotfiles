@@ -103,6 +103,24 @@ func TestTicket(t *testing.T) {
 	}
 }
 
+// TestRunTicket checks that the branch gives the ticket code first, and that the start of the title gives it when
+// the branch has none.
+func TestRunTicket(t *testing.T) {
+	cases := []struct{ branch, title, want string }{
+		{"fix/INT-571", "[INT-84] add the login", "INT-571"},
+		{"feat/auth0-and-bi-and-mcp", "[INT-84] add the login", "INT-84"},
+		{"feat/auth0-and-bi-and-mcp", "  INT-84: add the login", "INT-84"},
+		{"feat/auth0-and-bi-and-mcp", "add the login for INT-84", ""},
+		{"feat/auth0-and-bi-and-mcp", "fix the utf-8 names", ""},
+		{"main", "", ""},
+	}
+	for _, c := range cases {
+		if got := runTicket(store.Run{Branch: c.branch, Title: c.title}); got != c.want {
+			t.Errorf("runTicket(branch %q, title %q) = %q, want %q", c.branch, c.title, got, c.want)
+		}
+	}
+}
+
 // TestParseNote checks the folder and the body that a spec gives, and the specs that have no note.
 func TestParseNote(t *testing.T) {
 	note, err := ParseNote(noteSpec)
