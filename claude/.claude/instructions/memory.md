@@ -6,7 +6,8 @@ The vault keeps the decisions that the code cannot show. It is an Obsidian vault
 
 - Only non-code decisions: what we decided, why, what we rejected, and the open risks.
 - No file lists, no commits, no function names, no line numbers. Facts about the code come from the code.
-- The recap file and the plans of a session stay in `~/.claude/plans/`. They do not go in the vault.
+- A recap and a plan are not saved as a file. Their non-code decisions go in the note.
+- A note with the tag `migrated` came from the old plans folder. It can have code detail. When such a note and the code differ, the code is right.
 - Never put a secret, a token, or personal data in a note.
 
 ## Note format
@@ -35,9 +36,10 @@ The vault keeps the decisions that the code cannot show. It is an Obsidian vault
 
 ## When to write
 
-- At the end of a `/brainstorming`, after the recap file is saved. Do not ask first.
-- When the session made no non-code decision, write no note and say so.
-- A new merged recap of the same topic writes the same note file again.
+- As an action of a `/brainstorming` recap. The action list of every recap has the action "write the decision note to the vault", with the path of the note. It runs with the other actions, after my yes.
+- When the session made no non-code decision, the recap has no such action and says so.
+- A new merged recap of the same topic has the same action, and it writes the same note file again.
+- After the work in a plan is done, when a decision changed during the work: write the note again. Show the changed text first, then write after my yes.
 - When I ask to put something in the vault, at any time: write one note in this format. Show the path and the text first, then write after my yes.
 - Write with `hc file write --on homelab vault/<top>/<module>/<file>`. The content comes from stdin. A relative path starts in the home folder of the homelab.
 - This is a shell command, so it runs through `coder` with an inline brief. Give the full note text in the brief.
@@ -46,6 +48,7 @@ The vault keeps the decisions that the code cannot show. It is an Obsidian vault
 ## When to read
 
 - Before the first question round of a `/brainstorming`, and before a plan for a module.
+- After a compact, when the topic has a note.
 - List the folders: `hc exec --on homelab find vault -type d -not -path '*/.*'`.
 - Read the notes of each module that the topic touches: `hc file read --on homelab vault/<top>/<module>/<file>`.
 - Both are Level 1 cheap actions.
@@ -60,8 +63,8 @@ The vault keeps the decisions that the code cannot show. It is an Obsidian vault
 
 ## When the homelab cannot be reached
 
-- Stop and tell me. Keep the note text in the chat.
-- Do not write the note in another place.
+- This holds for a read and for a write. Stop and tell me. I decide what to do next.
+- For a write, keep the note text in the chat. Do not write the note in another place.
 
 ## Never
 

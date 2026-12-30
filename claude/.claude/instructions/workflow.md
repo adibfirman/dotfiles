@@ -11,7 +11,7 @@
 
 ## Before you ask me
 
-- Find the answer yourself before you ask me. Check the code, the git history (`git log -S`, `git blame`), code comments, ADRs, PR threads, `~/.claude/plans/`, and the decision vault (`memory.md`).
+- Find the answer yourself before you ask me. Check the code, the git history (`git log -S`, `git blame`), code comments, ADRs, PR threads, and the decision vault (`memory.md`).
 - A question that a read-only check can answer is not a question. Run the check (Level 1), then report the result.
 - Test each question before you send it: "Can a read-only check answer this in about 2 minutes?" If yes, run the check first.
 - Ask me only in these cases:
@@ -25,7 +25,7 @@
 
 ## General
 
-- After the work in a plan is done, save the plan in `~/.claude/plans/`. Use the saved plans as a reference when you make new plans.
+- After the work in a plan is done, update the decision note of the topic in the vault when a decision changed during the work. Use the notes in the vault as a reference when you make new plans. See `memory.md`.
 - Never, ever, under any circumstances, ever, not once, no matter what, try to start the fucking dev server.
 - Do NOT create any Claude artifacts until I allow it.
 - Do NOT use the AskUserQuestion tool. When you have a question for the user, write the raw question directly in the chat as plain text instead.

@@ -4,7 +4,7 @@ description: Stress-test a plan or idea with grilling and domain modeling.
 ---
 
 - Read [grilling](./grilling/SKILL.md) and [domain-modeling](./domain-modeling/SKILL.md). Follow both, except where this file says otherwise.
-- Never create or write any file, even when `grilling` or `domain-modeling` says to (for example `GLOSSARY.md` or an ADR). This overrides both skills. Show the text in chat first. Exceptions: the recap file, and the decision note in the vault (`~/.claude/instructions/memory.md`).
+- Never create or write any file, even when `grilling` or `domain-modeling` says to (for example `GLOSSARY.md` or an ADR). This overrides both skills. Show the text in chat first. Exception: the decision note in the vault (`~/.claude/instructions/memory.md`), as an action of the recap.
 - Take every fact about what the system does from the code: the source, the tests, the config, and the data. Do not use a doc or an ADR in the repo as proof: it can be out of date. Read one only to find where to look in the code. When a doc and the code differ, the code is right, and you say so. This overrides `domain-modeling` where it tells you to trust `GLOSSARY.md` or an ADR.
 - Before the first question round, read the vault notes of each module that the topic touches. Follow "When to read" in `~/.claude/instructions/memory.md`. A note is a decision, not a fact about the code.
 - Never ask an execution question in a question round. An execution question asks to run an action, for example "apply the drafts?" or "run this query?".
@@ -25,10 +25,11 @@ description: Stress-test a plan or idea with grilling and domain modeling.
   - Show the final design in the `call-graph` skill format.
   - End with one execution statement for all the actions. Write it as a plain statement, not a question, and not in the `grilling` question format. Example: "Say yes and I run actions 1 to 4."
   - Run the actions only after the user says yes.
-  - Save each recap to `~/.claude/plans/<topic>-recap.md`. Do not ask first. After a compact, read this file again.
-  - After the recap file is saved, write the decision note of the topic to the vault. Follow `~/.claude/instructions/memory.md`. Do not ask first. The note holds the non-code decisions only.
+  - Do not save the recap as a file. The recap is in the chat only.
+  - Always add one action to the list: write the decision note of the topic to the vault. Give the path of the note. Follow `~/.claude/instructions/memory.md`. The note holds the non-code decisions only. Leave the action out only when the session made no non-code decision, and say so.
+  - After a compact, read the decision note of the topic in the vault, when it exists.
 - When the user adds a request or a question after a recap, do not treat it as a separate topic.
-  - Load the last recap as context. If it is not in context, read the recap file.
+  - Load the last recap as context. If it is not in context, read the decision note of the topic in the vault.
   - Continue the brainstorming from that recap. Ask a new question round when there are new decisions.
   - Post a new full recap that merges the last recap and the new decisions. Do not post only the difference.
 - Put questions only at the end of the response, never in the middle of a topic or an explanation.
