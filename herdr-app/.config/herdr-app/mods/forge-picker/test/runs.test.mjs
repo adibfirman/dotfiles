@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { statusWord, runTitle, parseRuns, filterRuns, EMPTY_TEXT } from "../runs.js";
+import { statusWord, runTitle, parseRuns, filterRuns, isUnread, EMPTY_TEXT } from "../runs.js";
 
 test("R103 title, else ticket", () => {
   assert.equal(runTitle({ title: "T", ticket: "K" }), "T");
@@ -50,4 +50,20 @@ test("R114 no match gives []", () => {
 test("a run with a ticket but a different title matches only by title", () => {
   assert.deepEqual(filterRuns(runs, "INTR-1"), []);
   assert.deepEqual(filterRuns(runs, "intr-3").map((f) => f.id), ["c"]);
+});
+
+test("isUnread: a run in the unread map is unread", () => {
+  assert.equal(isUnread({ dir: "/a" }, { "/a": true }, null), true);
+  assert.equal(isUnread({ dir: "/a" }, { "/a": true }, "/b"), true);
+});
+
+test("isUnread: a run not in the map, or with no map, is read", () => {
+  assert.equal(isUnread({ dir: "/a" }, { "/b": true }, null), false);
+  assert.equal(isUnread({ dir: "/a" }, {}, null), false);
+  assert.equal(isUnread({ dir: "/a" }, undefined, undefined), false);
+  assert.equal(isUnread({ dir: "/a" }, null, null), false);
+});
+
+test("isUnread: a run whose window is open is read", () => {
+  assert.equal(isUnread({ dir: "/a" }, { "/a": true }, "/a"), false);
 });

@@ -17,6 +17,13 @@ export function runTitle(f) {
   return f.title || f.ticket || f.id || "";
 }
 
+// True when the run is unread: its chat turn ended while its window was not open. `unread` is the shared
+// "forge.unread" map { [run folder]: true }; `openRun` is the folder of the run whose window is open.
+// A mod cannot import another mod, so this rule must match the row in `forge-runs/main.js`.
+export function isUnread(f, unread, openRun) {
+  return openRun !== f.dir && !!unread?.[f.dir];
+}
+
 // The runs from the stdout of `forge runs --json`, in the same order; `[]` when the text is not an array (R102).
 export function parseRuns(stdout) {
   const runs = JSON.parse(stdout);

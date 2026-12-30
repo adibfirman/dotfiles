@@ -49,3 +49,9 @@ test("onKey handles enter so Enter works before input focus settles", () => {
   assert.ok(m[1].includes('if (e.key === "enter")'));
   assert.ok(m[1].includes("this.go(rows[this.at], cx)"));
 });
+
+test("the row title is bright for an unread run and dim for a read run", () => {
+  assert.ok(src.includes('const unread = shared("forge.unread");'));
+  assert.ok(src.includes('const openRun = shared("forge.window")?.run;'));
+  assert.ok(src.includes(".text_color(isUnread(f, unread, openRun) ? t.foreground : t.muted)"));
+});

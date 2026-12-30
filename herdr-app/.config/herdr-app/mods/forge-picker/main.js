@@ -1,12 +1,13 @@
 // Find a forge run. Type to filter, ↑/↓ and Enter to open its window, Esc to leave.
 // The list is `forge runs --json`, the same command and order as the projects list.
 // Enter asks `forge-runs` to open the run window through the shared value "forge.open".
+// An unread run has a bright title and a read run a dim one: the same rule and colors as the `forge-runs` sidebar row.
 
 import { View, div } from "gpui-kit";
 import { h_flex, InputState } from "gpui-base";
 import { shell, titleRow, searchBox, listBox, moveAt, layoutStrip, followWheel, placeRow, rowVisible } from "./frame.js";
-import { parseRuns, filterRuns, runTitle, statusWord, EMPTY_TEXT } from "./runs.js";
-import { exec, home, theme, settings, props, closeOverlay, setShared } from "herdr";
+import { parseRuns, filterRuns, runTitle, statusWord, isUnread, EMPTY_TEXT } from "./runs.js";
+import { exec, home, theme, settings, props, closeOverlay, setShared, shared } from "herdr";
 
 const ROW_H = 32;
 
@@ -54,6 +55,9 @@ export default class ForgePicker extends View {
 
   render() {
     const t = theme();
+    // Read once per draw: the picker does not draw again when these change.
+    const unread = shared("forge.unread");
+    const openRun = shared("forge.window")?.run;
     const rows = this.shown();
     this.at = Math.min(this.at, Math.max(0, rows.length - 1));
     const s = layoutStrip(rows.map(() => ROW_H), this.at, this.scroll, this.listHeight);
@@ -72,7 +76,7 @@ export default class ForgePicker extends View {
         .when(i === this.at, (el) => el.bg(t.hover))
         .hover((st) => st.bg(t.hover))
         .on_click((_e, cx) => this.go(f, cx))
-        .child(div().flex_1().truncate().text_color(t.foreground).child(runTitle(f)))
+        .child(div().flex_1().truncate().text_color(isUnread(f, unread, openRun) ? t.foreground : t.muted).child(runTitle(f)))
         .child(div().text_size(11).text_color(t.dim).child(statusWord(f)));
 
     const children = rows
