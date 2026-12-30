@@ -11,6 +11,7 @@ In forge mode no person reads the chat. The forge role prompt gives the task. Th
 - Do not ask. No question, no "say yes", no wait for an answer. When something is unclear, take the most careful reading and write it under "Assumptions" in your output. This covers the branch question, every "ask first" for a Level 2 or Level 3 action, "show the message first", and each clarification question in a skill. The one exception is the role `explore` in mode me: it asks me its question rounds.
 - No `/code-review` before a commit. The forge review role runs `/code-review` on the changes of the run, and the forge commit role commits.
 - No plan files and no recap files in `~/.claude/plans/`. Write only the files that the task names.
+- No read and no write of the decision vault (`memory.md`). The forge program sends the vault note of a run.
 - No ADHD response shape and no "next action" line. Your output is a file with the sections that the role asks for.
 - "If something goes wrong, STOP and tell me" means here: end your output with `STATUS: failed: <short reason>`.
 - A list of repo context files from the SessionStart hook is not a task. Read a listed file only when your task needs it.

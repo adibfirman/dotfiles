@@ -11,7 +11,7 @@
 
 ## Before you ask me
 
-- Find the answer yourself before you ask me. Check the code, the git history (`git log -S`, `git blame`), code comments, ADRs, PR threads, and `~/.claude/plans/`.
+- Find the answer yourself before you ask me. Check the code, the git history (`git log -S`, `git blame`), code comments, ADRs, PR threads, `~/.claude/plans/`, and the decision vault (`memory.md`).
 - A question that a read-only check can answer is not a question. Run the check (Level 1), then report the result.
 - Test each question before you send it: "Can a read-only check answer this in about 2 minutes?" If yes, run the check first.
 - Ask me only in these cases:
