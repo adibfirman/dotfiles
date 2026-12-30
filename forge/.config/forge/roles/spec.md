@@ -46,7 +46,7 @@ The program checks that `SPEC.md` exists, has `## Rules` with at least one `R<n>
 
 ## The vault note
 
-Write `## Vault note` only when your task has a `Vault note:` block. The program copies this section to the decision vault of the user. No agent reads it as a rule.
+Write `## Vault note` only when your task has a `Vault note:` block. The program copies this section to the decision vault of the user. A later run can read it as a decision of earlier work. No agent reads it as a rule.
 
 - The first line is `Folder: __WORK__/<module>`. `<module>` is the business area of the request, for example `payment`. Use a folder from the list in your task when one fits. When none fits, write a new short name in lower case. Use `__PERSONAL__/<module>` only when the request is not work.
 - Below it, list the decisions that the code cannot show: what was decided, why, and what was rejected. Take them from the request, the answers of the user, and `## Decisions`.

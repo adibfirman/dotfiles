@@ -2151,11 +2151,11 @@ func earlierTasks(run store.Run, n int, node store.Node) ([]tasks.Earlier, error
 func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string, error) {
 	switch node.Kind {
 	case store.KindQuestions:
-		return buildQuestions(*run, r, node)
+		return buildQuestions(*run, r, node, vaultOldNotes(d))
 	case store.KindFact:
 		return buildFact(*run, r, node)
 	case store.KindExplore:
-		return buildExplore(*run, r, node, d.loops().Explore.FactRounds, vaultRef(d))
+		return buildExplore(*run, r, node, d.loops().Explore.FactRounds, vaultRef(d), vaultOldNotes(d))
 	case store.KindSpec:
 		return buildSpec(*run, r, node, vaultRef(d))
 	case store.KindModel:

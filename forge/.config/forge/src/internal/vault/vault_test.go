@@ -316,3 +316,51 @@ func TestFolders(t *testing.T) {
 		t.Errorf("a failed find: on = %v, err = %v, want on and a fault", on, err)
 	}
 }
+
+// TestNotes checks the find command, and that only the .md files in the folders under the allowed tops come back,
+// in order.
+func TestNotes(t *testing.T) {
+	remote := &fakeRemote{execOut: "vault/notes/idea.md\nvault/__WORK__/payment/2026-12-29-pay-once.md\nvault/__WORK__/top.md\n" +
+		"vault/__PERSONAL__/home/lab/2026-12-30-backup.md\nvault/__WORK__/auth/2026-12-01-login.md\nvault/__WORK__/auth/logo.png\n"}
+	notes, on, err := Notes(newHome(t, onFile), remote)
+	want := []string{"__PERSONAL__/home/lab/2026-12-30-backup.md", "__WORK__/auth/2026-12-01-login.md", "__WORK__/payment/2026-12-29-pay-once.md"}
+	if err != nil || !on || !slices.Equal(notes, want) {
+		t.Errorf("notes = %v, on = %v, err = %v, want %v", notes, on, err, want)
+	}
+	argv := []string{"homelab", "find", "vault", "-type", "f", "-name", "*.md", "-not", "-path", "*/.*"}
+	if len(remote.execArgv) != 1 || !slices.Equal(remote.execArgv[0], argv) {
+		t.Errorf("argv = %q, want %q", remote.execArgv, argv)
+	}
+
+	off := &fakeRemote{}
+	if notes, on, err := Notes(newHome(t, ""), off); on || err != nil || notes != nil || len(off.execArgv) != 0 {
+		t.Errorf("the vault off: notes = %v, on = %v, err = %v, calls = %d", notes, on, err, len(off.execArgv))
+	}
+	if _, on, err := Notes(newHome(t, onFile), &fakeRemote{execErr: errors.New("no answer")}); !on || err == nil {
+		t.Errorf("a failed find: on = %v, err = %v, want on and a fault", on, err)
+	}
+}
+
+// TestUnpushed checks the git command, the count that comes back, and the fault for an answer that is no count.
+func TestUnpushed(t *testing.T) {
+	remote := &fakeRemote{execOut: "3\n"}
+	n, on, err := Unpushed(newHome(t, onFile), remote)
+	if err != nil || !on || n != 3 {
+		t.Errorf("n = %d, on = %v, err = %v, want 3", n, on, err)
+	}
+	argv := []string{"homelab", "git", "-C", "vault", "rev-list", "--count", "HEAD", "--not", "--remotes"}
+	if len(remote.execArgv) != 1 || !slices.Equal(remote.execArgv[0], argv) {
+		t.Errorf("argv = %q, want %q", remote.execArgv, argv)
+	}
+
+	off := &fakeRemote{}
+	if n, on, err := Unpushed(newHome(t, ""), off); on || err != nil || n != 0 || len(off.execArgv) != 0 {
+		t.Errorf("the vault off: n = %d, on = %v, err = %v, calls = %d", n, on, err, len(off.execArgv))
+	}
+	if _, on, err := Unpushed(newHome(t, onFile), &fakeRemote{execOut: "fatal: bad revision\n"}); !on || err == nil {
+		t.Errorf("an answer that is no count: on = %v, err = %v, want on and a fault", on, err)
+	}
+	if _, on, err := Unpushed(newHome(t, onFile), &fakeRemote{execErr: errors.New("no answer")}); !on || err == nil {
+		t.Errorf("a failed git: on = %v, err = %v, want on and a fault", on, err)
+	}
+}

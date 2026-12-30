@@ -165,7 +165,7 @@ forge conform [--run <dir>]        run the conformance tests of the run on the c
 forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
 forge pbt <law-dir>                run laws/<slug>/pbt.mjs with fast-check on compiled MODEL.bend
-forge doctor                       check hc, configured agents, bend, fast-check, git, and whether the decision vault answers
+forge doctor                       check hc, configured agents, bend, fast-check, git, whether the decision vault answers, and its backup
 forge models [--run <dir>]         the model and the effort of each role, from models.json in the forge home (or for one run)
 forge models set [--run <dir>] <role | default> [--agent <name | default | global>] [--model <name | default | global>] [--effort <level | default | global>]   change one row of agents.json, models.json, or per-run overrides
 forge models reset --run <dir> [role | default]   remove per-run overrides from a run

@@ -258,8 +258,9 @@ func newestQuestionsRound(run store.Run, n int) (int, error) {
 	return 0, nil
 }
 
-// buildQuestions builds the task of the questions node.
-func buildQuestions(run store.Run, r store.Round, node store.Node) (string, error) {
+// buildQuestions builds the task of the questions node. old tells how to read the old notes of the vault. It is
+// nil when the vault is off.
+func buildQuestions(run store.Run, r store.Round, node store.Node, old *tasks.OldNotes) (string, error) {
 	var folders []string
 	if run.Mode == "workspace" {
 		folders = gitx.WorkspaceRepos(run.Main)
@@ -281,6 +282,7 @@ func buildQuestions(run store.Run, r store.Round, node store.Node) (string, erro
 		AfterClosed:   closed,
 		OldSpecPath:   oldSpecPath(run),
 		OutputPath:    run.OutPath(r.N, node.ID),
+		OldNotes:      old,
 	}), nil
 }
 
@@ -331,8 +333,9 @@ func buildFact(run store.Run, r store.Round, node store.Node) (string, error) {
 
 // buildExplore builds the explore task. It names the questions of every fact round so far, and the fact files.
 // factRounds is the limit of the fact rounds: the task of the last fact round says that the spec must be written.
-// vaultNote asks for the vault note of the spec. It is nil when the vault is off.
-func buildExplore(run store.Run, r store.Round, node store.Node, factRounds int, vaultNote *tasks.VaultRef) (string, error) {
+// vaultNote asks for the vault note of the spec, and old tells how to read the old notes of the vault. Both are
+// nil when the vault is off.
+func buildExplore(run store.Run, r store.Round, node store.Node, factRounds int, vaultNote *tasks.VaultRef, old *tasks.OldNotes) (string, error) {
 	k := factRound(r)
 	var folders []string
 	if run.Mode == "workspace" {
@@ -362,6 +365,7 @@ func buildExplore(run store.Run, r store.Round, node store.Node, factRounds int,
 		LastRound:         k >= factRounds,
 		NextQuestionsPath: run.QuestionsPath(k + 1),
 		Vault:             vaultNote,
+		OldNotes:          old,
 	}
 	for j := 1; j <= k; j++ {
 		qs, err := questionsOf(run, j)

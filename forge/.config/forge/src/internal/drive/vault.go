@@ -39,3 +39,21 @@ func vaultRef(d *Deps) *tasks.VaultRef {
 	}
 	return &tasks.VaultRef{Folders: folders}
 }
+
+// vaultOldNotes returns the block of a task that reads the old notes of the vault: the machine, the folder, and
+// the notes. It is nil when the vault is off. When the notes cannot be read, the block says so, and the agent
+// goes on without them.
+func vaultOldNotes(d *Deps) *tasks.OldNotes {
+	if d.Vault == nil {
+		return nil
+	}
+	cfg, on, err := vault.ReadConfig(d.Home)
+	if err != nil || !on {
+		return nil
+	}
+	notes, _, err := vault.Notes(d.Home, d.Vault)
+	if err != nil {
+		return &tasks.OldNotes{Machine: cfg.Machine, Dir: cfg.Dir, Unknown: true}
+	}
+	return &tasks.OldNotes{Machine: cfg.Machine, Dir: cfg.Dir, Notes: notes}
+}

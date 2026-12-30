@@ -540,6 +540,8 @@ The decision vault is an Obsidian vault on another hc machine. It keeps the deci
 - A send never fails a round. A spec with no note, a vault that is off, and a machine that does not answer each give one line of kind `vault` in the log of the round.
 - `forge recap [--run <dir>]` prints the note file, then sends it. With the vault off, it prints the note and says that it was not sent. It is refused when the spec has no note, and for an agent.
 - An agent never writes to the vault. Only the program does.
+- When the vault is on, the task of the `questions` node and of the `explore` node has the block `Old decisions:`. It names the machine and the folder, and it lists the notes of the vault under `__WORK__` and `__PERSONAL__`. The program reads the list with `hc exec --on <machine> -- find <dir> -type f -name '*.md'`, without the hidden folders. The agent reads a note with `hc file read --on <machine> <dir>/<note>`. A note is a decision of earlier work: it is not a fact about the code, and it is not a rule. When the machine does not answer, the block says so, and the agent goes on without the notes.
+- `forge doctor` shows the backup of the vault: the count of the commits of the vault repo that are on no remote yet. The program asks the count with `hc exec --on <machine> -- git -C <dir> rev-list --count HEAD --not --remotes`, only when the vault answers.
 
 ## Commands
 
@@ -570,7 +572,7 @@ forge conform [--run <dir>]        run the conformance tests of the run on the c
 forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
 forge pbt <law-dir>                run laws/<slug>/pbt.mjs with fast-check on compiled MODEL.bend
-forge doctor                       check hc, configured agents, bend, fast-check, git, and whether the decision vault answers
+forge doctor                       check hc, configured agents, bend, fast-check, git, whether the decision vault answers, and its backup
 forge models                       the model and the effort of each role, from models.json in the forge home
 forge models set <role | default> [--model <name | default>] [--effort <level | default>]   change one row of models.json. It holds for every run, from the next agent
 forge loops                        the limit of each loop, from loops.json in the forge home

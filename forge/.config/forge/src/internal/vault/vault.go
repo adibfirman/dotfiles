@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -271,6 +272,47 @@ func Folders(home string, remote Remote) (folders []string, on bool, err error) 
 	}
 	sort.Strings(folders)
 	return folders, true, nil
+}
+
+// Notes lists the notes of the vault, from the vault folder, in order: the .md files in the folders that a note
+// can go in. on is false when the vault is off. It runs find on the machine, and it leaves the hidden folders out.
+func Notes(home string, remote Remote) (notes []string, on bool, err error) {
+	cfg, on, err := ReadConfig(home)
+	if err != nil || !on || remote == nil {
+		return nil, false, err
+	}
+	out, err := remote.Exec(cfg.Machine, "find", cfg.Dir, "-type", "f", "-name", "*.md", "-not", "-path", "*/.*")
+	if err != nil {
+		return nil, true, err
+	}
+	root := strings.TrimRight(cfg.Dir, "/") + "/"
+	for _, line := range strings.Split(out, "\n") {
+		rel, ok := strings.CutPrefix(strings.TrimSpace(line), root)
+		if ok && strings.HasSuffix(rel, ".md") && CheckFolder(path.Dir(rel)) == nil {
+			notes = append(notes, rel)
+		}
+	}
+	sort.Strings(notes)
+	return notes, true, nil
+}
+
+// Unpushed counts the commits of the vault repo that are on no remote yet. The push of the repo is the backup of
+// the vault, so a count above 0 is a backup that waits. on is false when the vault is off. It runs git on the
+// machine.
+func Unpushed(home string, remote Remote) (n int, on bool, err error) {
+	cfg, on, err := ReadConfig(home)
+	if err != nil || !on || remote == nil {
+		return 0, false, err
+	}
+	out, err := remote.Exec(cfg.Machine, "git", "-C", cfg.Dir, "rev-list", "--count", "HEAD", "--not", "--remotes")
+	if err != nil {
+		return 0, true, err
+	}
+	n, err = strconv.Atoi(strings.TrimSpace(out))
+	if err != nil || n < 0 {
+		return 0, true, fmt.Errorf("the count of the commits that are not pushed cannot be read: %q", strings.TrimSpace(out))
+	}
+	return n, true, nil
 }
 
 // noteDate returns the day that the run started, as YYYY-MM-DD in the time zone of its start time. It takes the

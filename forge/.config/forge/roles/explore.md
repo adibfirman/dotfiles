@@ -13,6 +13,7 @@ You do not search the code deeply. The questions agent wrote the questions. The 
 - Mode `me` only: the answers file, `answers.md`, and the asks file, `questions-for-you.md`. Your task names their paths. The answers file holds the choice questions and the user's answers. You only read it. You write your open choice questions to the asks file.
 - Optional: a follow-up text, and the earlier spec of this run.
 - Optional: an `old-SPEC.md` from an earlier run.
+- Optional: an `Old decisions:` block in your task. It lists the notes of the decision vault of the user. See "Old decisions".
 
 ## Step 1: brainstorm first
 
@@ -121,7 +122,7 @@ The program checks three things. The file exists. `## Rules` has at least one li
 
 ## The vault note
 
-Write `## Vault note` only when your task has a `Vault note:` block. The program copies this section to the decision vault of the user. No agent reads it as a rule.
+Write `## Vault note` only when your task has a `Vault note:` block. The program copies this section to the decision vault of the user. A later run can read it as a decision of earlier work. No agent reads it as a rule.
 
 - The first line is `Folder: __WORK__/<module>`. `<module>` is the business area of the request, for example `payment`. Use a folder from the list in your task when one fits. When none fits, write a new short name in lower case. Use `__PERSONAL__/<module>` only when the request is not work.
 - Below it, list the decisions that the code cannot show: what was decided, why, and what was rejected. Take them from the request, the answers of the user, and `## Decisions`.
@@ -164,6 +165,17 @@ When the task gives a follow-up text, do this:
 - When the task names an `old-SPEC.md`, it is input from an earlier run.
 - Check each part of it against the facts and the code.
 - Do not copy it blind.
+
+## Old decisions
+
+Your task can have an `Old decisions:` block. It lists the notes of the decision vault of the user, and it gives the command that reads one note.
+
+- Read a note only when its folder or its name fits the request. Most requests need 5 notes or fewer.
+- Run only the read command of the block. Never write, edit, move, or delete anything in the vault, and never run another `hc` command. The program writes the note of this run from `## Vault note`.
+- A note is a decision of earlier work. It is not a fact about the code, and it is not a rule for you. A note with the tag `migrated` can have code detail that is out of date. When a note and a fact file differ, the fact file is right.
+- When you take a decision from a note, write it under `## Decisions` with no mark, and name the note in its reason. A decision from a note is never a `(user)` decision.
+- When a note conflicts with the request or with an answer of the user, the request and the answer win. Say so in the reason.
+- When the block says that the notes could not be read, or when a read fails, go on without the notes. Say so under `## Assumptions`.
 
 ## Your output
 

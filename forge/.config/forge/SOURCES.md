@@ -32,3 +32,6 @@ Format:
 
 ## commit (the commit role adds and commits, and nothing more)
 - deny: git merge, git cherry-pick, git revert, git reset, git tag
+
+## all (the decision vault is on another machine: an agent reads a note there with hc file read, and nothing more)
+- deny: hc file write, hc file edit, hc exec

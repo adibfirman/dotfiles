@@ -50,6 +50,18 @@ type VaultRef struct {
 	Unknown bool
 }
 
+// OldNotes tells a task how to read the old notes of the decision vault. A nil OldNotes means that the task reads
+// none: the vault is off.
+type OldNotes struct {
+	// Machine is the hc machine that holds the vault, and Dir is the vault folder there.
+	Machine string
+	Dir     string
+	// Notes lists the notes that exist in the vault, for example __WORK__/payment/2026-12-29-pay-once.md.
+	Notes []string
+	// Unknown is true when the program could not read the notes of the vault.
+	Unknown bool
+}
+
 // RepoRef names one repo of a run with its main checkout and its worktree. Branch and PR tell two entries of one
 // repo apart: an entry of the run, and an entry of a pull request that the user added. PR is 0 when the entry has
 // no number.
@@ -113,6 +125,8 @@ type ExploreInput struct {
 
 	// Vault asks for the section "Vault note" of the spec. It is nil when the vault is off.
 	Vault *VaultRef
+	// OldNotes tells how to read the old notes of the decision vault. It is nil when the vault is off.
+	OldNotes *OldNotes
 
 	// The fields below are used by the fact flow. When QuestionsPaths is empty, the task is the
 	// explore task of the run with no fact nodes, and the text does not change.
@@ -141,6 +155,9 @@ type QuestionsInput struct {
 	AfterClosed   int    // the number of the stopped round that this round follows and closed, 0 when none
 	OldSpecPath   string // empty when the run has no earlier spec
 	OutputPath    string
+
+	// OldNotes tells how to read the old notes of the decision vault. It is nil when the vault is off.
+	OldNotes *OldNotes
 }
 
 // FactInput holds what one fact task needs. Question is the full text of the question.
@@ -368,6 +385,7 @@ func Explore(in ExploreInput) string {
 	if len(in.QuestionsPaths) > 0 {
 		exploreFacts(&b, in)
 	}
+	writeOldNotes(&b, in.OldNotes)
 	writeVault(&b, in.Vault)
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
@@ -848,6 +866,22 @@ func writeVault(b *strings.Builder, v *VaultRef) {
 	default:
 		b.WriteString("Folders that exist in the vault:\n")
 		bullets(b, v.Folders)
+	}
+}
+
+// writeOldNotes tells the agent how to read the old notes of the decision vault, and lists them. With nil, and
+// with a vault that has no note, it writes nothing. When the notes cannot be read, it says so: the agent goes on
+// without them.
+func writeOldNotes(b *strings.Builder, o *OldNotes) {
+	switch {
+	case o == nil:
+	case o.Unknown:
+		b.WriteString("\nOld decisions: the program could not read the notes of the decision vault. Go on without them, and say so under `## Assumptions`.\n")
+	case len(o.Notes) > 0:
+		b.WriteString("\nOld decisions: the decision vault of the user has notes of earlier work. Your role file says how to use them.\n")
+		fmt.Fprintf(b, "Read one note with: hc file read --on %s %s/<note>\n", o.Machine, strings.TrimRight(o.Dir, "/"))
+		b.WriteString("Notes that exist:\n")
+		bullets(b, o.Notes)
 	}
 }
 

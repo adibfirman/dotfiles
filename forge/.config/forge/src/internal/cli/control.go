@@ -687,6 +687,14 @@ func cmdDoctor(e Env, args []string, out io.Writer) error {
 		fmt.Fprintf(out, "%-7s off      no %s in the forge home\n", "vault", vault.FileName)
 	} else {
 		fmt.Fprintf(out, "%-7s found    %s\n", "vault", vaultSetting(e.Home))
+		// The backup of the vault is the push of its repo. It is asked only when the vault answers.
+		if n, _, err := vault.Unpushed(e.Home, e.vaultRemote()); err != nil {
+			fmt.Fprintf(out, "%-7s fault    %v\n", "backup", err)
+		} else if n > 0 {
+			fmt.Fprintf(out, "%-7s behind   commits not pushed: %d\n", "backup", n)
+		} else {
+			fmt.Fprintf(out, "%-7s found    commits not pushed: 0\n", "backup")
+		}
 	}
 	if len(missing) > 0 {
 		return exitError{code: exitRefused, msg: "missing: " + strings.Join(missing, ", ")}
