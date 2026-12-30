@@ -68,6 +68,6 @@ The vault keeps the decisions that the code cannot show. It is an Obsidian vault
 
 ## Never
 
-- Never run a git command that changes files in `~/vault` on the homelab, for example `git checkout`, `git reset`, `git clean`, or `git stash`. The sync records a missing file as a deletion on every device. A container commits the vault every 15 minutes.
+- Never run a git command that changes files in `~/vault` on the homelab, for example `git checkout`, `git reset`, `git clean`, or `git stash`. The sync records a missing file as a deletion on every device. A container commits the vault every 15 minutes, and pushes it to a private GitHub repo.
 - Never delete, move, or rename a note or a folder without my yes.
-- In forge mode, never read or write the vault. See `forge-mode.md`.
+- In forge mode, never write the vault. Read it only as the task of a forge role says. See `forge-mode.md`.
