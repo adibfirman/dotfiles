@@ -222,7 +222,7 @@ func (e *env) deps() *Deps {
 	writeTo(e.t, filepath.Join(home, "deny-floor.json"), testFloor)
 	writeTo(e.t, filepath.Join(home, "SOURCES.md"), "")
 	return &Deps{
-		Agent:       e.ag,
+		Agent: e.ag,
 		Bend: bendx.Checker{
 			Exec: fakeBend,
 			PBT: func(string, string) (bendx.PBTResult, error) {

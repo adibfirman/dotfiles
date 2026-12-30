@@ -41,13 +41,13 @@ func TestReadAgentsMissingReturnsDefault(t *testing.T) {
 func TestReadAgentsValidationErrors(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ text, want string }{
-		"invalid json":         {`{bad`, "is not valid"},
-		"unknown field":        {`{"agents":{"claude":{"command":"claude"}},"default":"claude","extra":1}`, "is not valid"},
-		"missing default":      {`{"agents":{"claude":{"command":"claude"}}}`, "default has no agent"},
-		"unknown default":      {`{"agents":{"claude":{"command":"claude"}},"default":"agy"}`, `default agent "agy" is not in agents`},
-		"empty command":        {`{"agents":{"claude":{"command":""}},"default":"claude"}`, `agent "claude" has no command`},
-		"unknown role":         {`{"agents":{"claude":{"command":"claude"}},"default":"claude","roles":{"plann":"claude"}}`, `"plann" is no role`},
-		"unknown role agent":   {`{"agents":{"claude":{"command":"claude"}},"default":"claude","roles":{"plan":"agy"}}`, `the agent "agy" of plan is not in agents`},
+		"invalid json":       {`{bad`, "is not valid"},
+		"unknown field":      {`{"agents":{"claude":{"command":"claude"}},"default":"claude","extra":1}`, "is not valid"},
+		"missing default":    {`{"agents":{"claude":{"command":"claude"}}}`, "default has no agent"},
+		"unknown default":    {`{"agents":{"claude":{"command":"claude"}},"default":"agy"}`, `default agent "agy" is not in agents`},
+		"empty command":      {`{"agents":{"claude":{"command":""}},"default":"claude"}`, `agent "claude" has no command`},
+		"unknown role":       {`{"agents":{"claude":{"command":"claude"}},"default":"claude","roles":{"plann":"claude"}}`, `"plann" is no role`},
+		"unknown role agent": {`{"agents":{"claude":{"command":"claude"}},"default":"claude","roles":{"plan":"agy"}}`, `the agent "agy" of plan is not in agents`},
 	} {
 		if _, err := ReadAgents(agentsHome(t, c.text)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: ReadAgents error = %v, want %q", name, err, c.want)
