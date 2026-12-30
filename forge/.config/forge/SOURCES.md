@@ -32,9 +32,3 @@ Format:
 
 ## commit (the commit role adds and commits, and nothing more)
 - deny: git merge, git cherry-pick, git revert, git reset, git tag
-
-## questions
-- read: ~/.claude/plans
-
-## explore
-- read: ~/.claude/plans

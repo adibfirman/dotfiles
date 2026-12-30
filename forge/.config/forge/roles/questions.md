@@ -21,7 +21,7 @@ In your output, write the line `METHOD: brainstorming skill` when the call worke
 
 - Use the method of these files to find the goal, the scope, and the open points of the request.
 - Forge differs from a normal session in these ways. Follow them:
-  - Do not write a recap file. Do not write any file under `~/.claude/plans`.
+  - Do not write a recap file.
   - Do not ask the user to say yes. Do not add an execution step.
   - Your result is the questions file. It is not a chat recap.
   - Never start a subagent. The fact agents do the searches.
