@@ -216,8 +216,8 @@ func resolveModelChoice(global ModelsFile, ov RunOverrides, role string) ModelCh
 		return fillChoice(choice, global.For(ChatRole))
 	}
 	if ov.Models != nil {
-		if role == FixRole {
-			choice = fillChoice(choice, ov.Models.Roles["code"])
+		if base := baseRole(role); base != "" {
+			choice = fillChoice(choice, ov.Models.Roles[base])
 		}
 		choice = fillChoice(choice, ov.Models.Default)
 	}
@@ -268,8 +268,8 @@ func ResolveAgent(home, runDir, role string) (string, AgentProfile, error) {
 	var name string
 	if ov.Agents != nil {
 		name = ov.Agents.Roles[role]
-		if name == "" && role == FixRole {
-			name = ov.Agents.Roles["code"]
+		if base := baseRole(role); name == "" && base != "" {
+			name = ov.Agents.Roles[base]
 		}
 		if name == "" {
 			name = ov.Agents.Default

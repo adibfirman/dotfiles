@@ -81,6 +81,15 @@ func TestAgentsFileForResolution(t *testing.T) {
 		t.Errorf("For(fix) with explicit fix=claude = (%q, %+v), want claude", name, p)
 	}
 
+	f.Roles["proof"] = "agy"
+	if name, _ := f.For(ProofRetryRole); name != "agy" {
+		t.Errorf("For(proof-retry) with proof=agy = %q, want agy", name)
+	}
+	f.Roles["proof-retry"] = "claude"
+	if name, _ := f.For(ProofRetryRole); name != "claude" {
+		t.Errorf("For(proof-retry) with its own row = %q, want claude", name)
+	}
+
 	home := t.TempDir()
 	if name, p, err := AgentFor(home, ChatRole); err != nil || name != "claude" || p.Command != "claude" {
 		t.Errorf("AgentFor(missing, chat) = (%q, %+v, %v), want claude", name, p, err)

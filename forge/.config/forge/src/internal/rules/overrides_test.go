@@ -206,6 +206,24 @@ func TestResolveFixFallsBackToRunCodeBeforeRunDefaultAndGlobal(t *testing.T) {
 	}
 }
 
+// TestResolveProofRetryFallsBackToRunProofBeforeRunDefaultAndGlobal checks that the retry of a proof takes the proof
+// row of the run before the default of the run and before the global files, as a fix node does with the code row.
+func TestResolveProofRetryFallsBackToRunProofBeforeRunDefaultAndGlobal(t *testing.T) {
+	t.Parallel()
+	home := modelsHome(t, `{"default":{"model":"haiku","effort":"low"},"roles":{"proof-retry":{"model":"haiku","effort":"high"}}}`)
+	runDir := t.TempDir()
+	writeFile(t, OverridesPath(runDir), `{
+  "models": {"default": {"model": "opus", "effort": "max"}, "roles": {"proof": {"model": "sonnet"}}},
+  "agents": {"default": "claude", "roles": {"proof": "agy"}}
+}`)
+	if got, err := ResolveModel(home, runDir, ProofRetryRole); err != nil || got != (ModelChoice{Model: "sonnet", Effort: "max"}) {
+		t.Errorf("ResolveModel(proof-retry) = (%+v, %v), want sonnet/max", got, err)
+	}
+	if name, _, err := ResolveAgent(home, runDir, ProofRetryRole); err != nil || name != "agy" {
+		t.Errorf("ResolveAgent(proof-retry) = (%q, %v), want agy from run proof", name, err)
+	}
+}
+
 func TestSetAndResetRunOverridesAndPruneDeletesFile(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()

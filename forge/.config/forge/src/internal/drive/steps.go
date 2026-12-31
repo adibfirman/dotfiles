@@ -1002,6 +1002,30 @@ func keptProofGap(run store.Run, gaps map[string]store.ProofGap, slug string) (s
 	return gap, true
 }
 
+// proofGapIsOld reports whether the model or the law of a proof gap changed after the record of the gap. A gap with
+// no record, or a law whose files cannot be hashed, is not old: nothing shows that a new try would differ.
+func proofGapIsOld(run store.Run, gaps map[string]store.ProofGap, slug string) bool {
+	gap, ok := gaps[slug]
+	if !ok {
+		return false
+	}
+	now, err := bendx.Hashes(run.LawsDir(), slug)
+	return err == nil && (now.Model != gap.Model || now.Laws != gap.Laws)
+}
+
+// reopenProofGap sends the proof of a gap back to the queue, because its model or its law changed. The proof starts
+// a new count of its UNVERIFIED results.
+func reopenProofGap(run *store.Run, d *Deps, r *store.Round, id string) error {
+	node := r.Node(id)
+	node.Gap = false
+	node.Unverified = 0
+	node.Summary = ""
+	if err := logLine(run, d, r.N, id, "notice", fmt.Sprintf("law %s is no proof gap any more: the model or the law changed", node.Law)); err != nil {
+		return err
+	}
+	return bump(run, d, r, id)
+}
+
 // cutOverTimeProof closes a running proof whose try has run for the time limit of the loops file. Its law becomes a
 // proof gap at once.
 // This is not a failed try and no coordinator call is made. A proof whose result is already complete is not cut:
@@ -1684,7 +1708,14 @@ func advanceProofs(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		id := "proof-" + slug
 		if n := r.Node(id); n != nil {
 			if n.Status == store.NodeDone && n.Gap {
-				// A proof gap stays a gap for the rest of the round.
+				// A proof gap stays a gap for the rest of the round while the model and the law stay the same.
+				if !proofGapIsOld(*run, gaps, slug) {
+					continue
+				}
+				if err := reopenProofGap(run, d, r, id); err != nil {
+					return false, err
+				}
+				changed = true
 				continue
 			}
 			if n.Status == store.NodeDone {
@@ -2165,8 +2196,7 @@ func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string,
 	case store.KindLaws:
 		return buildLaws(*run, r, node)
 	case store.KindProof:
-		pl := d.loops().Proof
-		return buildProof(*run, node, pl.TimeLimitMinutes, pl.PBTMinRuns)
+		return buildProof(*run, node, d.loops().Proof.PBTMinRuns)
 	case store.KindPlan:
 		return buildPlan(*run, d, r, node)
 	case store.KindCode:
@@ -2339,8 +2369,9 @@ func lawFixes(run store.Run, node store.Node) ([]tasks.LawFix, error) {
 }
 
 // buildProof builds the task of one proof node.
-// minutes is the time limit of one try, and pbtMinRuns is the fast-check minimum before UNVERIFIED.
-func buildProof(run store.Run, node store.Node, minutes, pbtMinRuns int) (string, error) {
+// pbtMinRuns is the fast-check minimum before UNVERIFIED. The task does not name the time limit of a try: an agent
+// that reads it gives it as the reason to stop. cutOverTimeProof keeps the limit.
+func buildProof(run store.Run, node store.Node, pbtMinRuns int) (string, error) {
 	laws, _, err := lawsList(run)
 	if err != nil {
 		return "", err
@@ -2358,9 +2389,8 @@ func buildProof(run store.Run, node store.Node, minutes, pbtMinRuns int) (string
 			filepath.Join(lawDir, "result.md"),
 			filepath.Join(lawDir, "pbt.mjs") + " (optional: only for List<Ev>/Nat/U32/multi-step laws, or before UNVERIFIED)",
 		},
-		CheckCommand:     "bend PROOF.bend --verdict",
-		TimeLimitMinutes: minutes,
-		PBTMinRuns:       pbtMinRuns,
+		CheckCommand: "bend PROOF.bend --verdict",
+		PBTMinRuns:   pbtMinRuns,
 	})
 	return text + "\n" + proofOutputNote + "\n", nil
 }
@@ -2763,10 +2793,14 @@ func roleOf(node store.Node) string {
 }
 
 // modelRoleOf returns the row of the models file of a node, when it is not the row of its role. A fix node reads
-// the prompt of the code role, and it has its own row for the model. Every other node returns "".
+// the prompt of the code role, and it has its own row for the model. A proof node has its own row from its second
+// try on. Every other node returns "".
 func modelRoleOf(node store.Node) string {
-	if node.Kind == store.KindFix {
+	switch {
+	case node.Kind == store.KindFix:
 		return rules.FixRole
+	case node.Kind == store.KindProof && node.Tries > 0:
+		return rules.ProofRetryRole
 	}
 	return ""
 }

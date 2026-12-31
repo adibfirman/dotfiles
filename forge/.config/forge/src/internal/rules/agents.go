@@ -140,12 +140,13 @@ func (f AgentsFile) AgentModels() map[string][]string {
 }
 
 // For resolves the agent name and profile for role.
-// The fix role checks Roles["fix"], then Roles["code"], then Default.
+// The fix role checks Roles["fix"], then Roles["code"], then Default. The proof-retry role does the same with
+// Roles["proof"].
 // Other roles (including chat) check Roles[role], then Default.
 func (f AgentsFile) For(role string) (string, AgentProfile) {
 	name := f.Roles[role]
-	if name == "" && role == FixRole {
-		name = f.Roles["code"]
+	if base := baseRole(role); name == "" && base != "" {
+		name = f.Roles[base]
 	}
 	if name == "" {
 		name = f.Default

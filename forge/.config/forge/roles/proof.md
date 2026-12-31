@@ -203,11 +203,11 @@ How Bend compiles types to `./model.mjs` (Bend 2.0.40):
    - The program makes the copies again and runs the same check. It refuses a mutant with a changed type, and a mutant on which the law file itself has an error.
    - Try up to 3 mutants in all. Stop after 3 tries of each part, then pick the verdict below.
 
-## Time limit
+## When to stop
 
-- One try has a time limit. Your task names it in the line `Time limit of one try: <n> minutes.` After that time the program closes your agent, and the law becomes a proof gap at once.
 - Write `result.md` as soon as you have a verdict. Do not polish it.
-- When two thirds of the time limit have passed and you have no proof, write `VERDICT: UNVERIFIED` with the `## Blocked` text, and end.
+- Stop when you have a verdict, or when the 3 tries of each part are used. Never stop because of time, and never write time as the reason in `## Blocked`. The reason is what stops the proof.
+- The program closes an agent that runs much too long, and the law becomes a proof gap at once.
 - A long hand-written case analysis is a sign to stop. Write the verdict that you have.
 
 ## Verdicts

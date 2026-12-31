@@ -201,6 +201,68 @@ func TestProofGapIsNotOpenedAgainInRound(t *testing.T) {
 	}
 }
 
+// gapThenModelRuns makes draft-keeps-row a proof gap, and name-shown comes back with a counterexample. The round
+// stops for that case, and a note of the user continues it: the model node runs again in the same round.
+func gapThenModelRuns(t *testing.T, e *env) {
+	t.Helper()
+	e.toExplore()
+	e.writeSpec(specText)
+	e.out("explore", "STATUS: done\n")
+	e.tick()
+	e.writeLaws(twoLawsText, "draft-keeps-row", "name-shown")
+	e.out("laws", "STATUS: done\n")
+	e.tick()
+	for range 2 {
+		e.writeProof("draft-keeps-row", unverifiedResult)
+		e.tick()
+	}
+	if p := e.node("proof-draft-keeps-row"); p.Status != store.NodeDone || !p.Gap {
+		t.Fatalf("proof status = %s, gap = %v, want a done gap before the model changes", p.Status, p.Gap)
+	}
+	e.writeProof("name-shown", "VERDICT: COUNTEREXAMPLE\nMUTATION: n/a\n## Use case\nA name with no text.\nSTATUS: done\n")
+	e.tick()
+	if err := ResumeWithNote(e.run, "name-shown: change the law"); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+}
+
+// TestAProofGapRunsAgainWhenTheModelChangesInTheRound checks that a proof gap gets a new proof try in the same round
+// when the model changed after it, and that its UNVERIFIED results count from zero: the first one is no gap yet.
+func TestAProofGapRunsAgainWhenTheModelChangesInTheRound(t *testing.T) {
+	e := newEnv(t, "auto")
+	gapThenModelRuns(t, e)
+	e.modelDoneWith(changedModel, changedModelMap)
+	e.approveLaws("draft-keeps-row", "name-shown")
+	e.out("laws", "STATUS: done\n")
+	e.tick()
+
+	p := e.node("proof-draft-keeps-row")
+	if p.Status != store.NodeRunning || p.Gap || e.proofStarts("proof-draft-keeps-row") != 3 {
+		t.Fatalf("proof status = %s, gap = %v, starts = %d, want a third start on the new model", p.Status, p.Gap, e.proofStarts("proof-draft-keeps-row"))
+	}
+	e.writeProof("draft-keeps-row", unverifiedResult)
+	e.tick()
+	if p := e.node("proof-draft-keeps-row"); p.Status != store.NodeRunning || p.Gap {
+		t.Fatalf("after the first UNVERIFIED on the new model: status = %s, gap = %v, want one more try", p.Status, p.Gap)
+	}
+}
+
+// TestAProofGapStaysWhenTheModelIsTheSame checks that a model node that runs again and changes nothing starts no new
+// try of a proof gap in the round.
+func TestAProofGapStaysWhenTheModelIsTheSame(t *testing.T) {
+	e := newEnv(t, "auto")
+	gapThenModelRuns(t, e)
+	e.modelDone()
+	e.out("laws", "STATUS: done\n")
+	e.tick()
+
+	p := e.node("proof-draft-keeps-row")
+	if p.Status != store.NodeDone || !p.Gap || e.proofStarts("proof-draft-keeps-row") != 2 {
+		t.Fatalf("proof status = %s, gap = %v, starts = %d, want the same gap and no new start", p.Status, p.Gap, e.proofStarts("proof-draft-keeps-row"))
+	}
+}
+
 // TestBrokenTryStaysFailedTry checks that an UNVERIFIED result with PROOF.bend missing is a broken try: it is a
 // failed try, and the coordinator is asked.
 func TestBrokenTryStaysFailedTry(t *testing.T) {

@@ -54,7 +54,7 @@ func ValidModelName(name string) bool { return modelName.MatchString(name) }
 
 // agentRoles returns the roles of the forge agents. Each one has a model in the models file, its own or the default.
 func agentRoles() []string {
-	return []string{"questions", "fact", "explore", "spec", "model", "audit", "laws", "proof", "plan", "code", "fix", "review", "commit", "coordinator"}
+	return []string{"questions", "fact", "explore", "spec", "model", "audit", "laws", "proof", "proof-retry", "plan", "code", "fix", "review", "commit", "coordinator"}
 }
 
 // ModelRoles returns the role names that the models file can have: the agent roles, then the chat.
@@ -124,30 +124,34 @@ func checkChoice(role string, c ModelChoice) error {
 // field that the fix row does not name comes from the code row.
 const FixRole = "fix"
 
+// ProofRetryRole is the role name in the models file of a proof node from its second try on. Such a node reads the
+// prompt of the proof role, so a field that the proof-retry row does not name comes from the proof row.
+const ProofRetryRole = "proof-retry"
+
+// baseRole returns the role whose row fills the fields that the row of role does not name, before the default does.
+// It returns "" for a role that takes such a field from the default at once.
+func baseRole(role string) string {
+	switch role {
+	case FixRole:
+		return "code"
+	case ProofRetryRole:
+		return "proof"
+	}
+	return ""
+}
+
 // For returns the model and the effort of an agent role: its own value, else the default of the file. A field
-// that the fix row does not name comes from the code row first. The chat is no agent: it gets only its own value,
-// and an empty choice when the file has none.
+// that the row of a fix node or of a proof retry does not name comes from the row of its base role first. The chat
+// is no agent: it gets only its own value, and an empty choice when the file has none.
 func (f ModelsFile) For(role string) ModelChoice {
 	own := f.Roles[role]
 	if role == ChatRole {
 		return own
 	}
-	if role == FixRole {
-		code := f.Roles["code"]
-		if own.Model == "" {
-			own.Model = code.Model
-		}
-		if own.Effort == "" {
-			own.Effort = code.Effort
-		}
+	if base := baseRole(role); base != "" {
+		own = fillChoice(own, f.Roles[base])
 	}
-	if own.Model == "" {
-		own.Model = f.Default.Model
-	}
-	if own.Effort == "" {
-		own.Effort = f.Default.Effort
-	}
-	return own
+	return fillChoice(own, f.Default)
 }
 
 // ModelFor returns the model and the effort of one role from the models file of a forge home.

@@ -68,7 +68,8 @@ type Spec struct {
 	// Role is the agent role, which picks the prompt and the rules.
 	Role string
 	// ModelRole is the row of the models and agents files that the node takes its agent, model, and effort from,
-	// when that row is not the row of Role. A fix node has the code role and the model row "fix". Empty means Role.
+	// when that row is not the row of Role. A fix node has the code role and the model row "fix", and a proof node has
+	// the model row "proof-retry" from its second try on. Empty means Role.
 	ModelRole string
 	// Cwd is the folder the terminal starts in.
 	Cwd string

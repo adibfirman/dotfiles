@@ -27,13 +27,13 @@ func TestModelsPrintsEachRoleWithItsModelAndEffort(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	for _, want := range []string{"default: sonnet, effort medium\n", "plan: opus, effort medium\n", "proof: sonnet, effort low\n", "commit: sonnet, effort medium\n", "chat: not set\n"} {
+	for _, want := range []string{"default: sonnet, effort medium\n", "plan: opus, effort medium\n", "proof: sonnet, effort low\n", "proof-retry: sonnet, effort low\n", "commit: sonnet, effort medium\n", "chat: not set\n"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("stdout lacks %q:\n%s", want, out)
 		}
 	}
-	if got := strings.Count(out, "\n"); got != 16 {
-		t.Fatalf("stdout has %d lines, want 16: the default, 14 agent roles, and the chat:\n%s", got, out)
+	if got := strings.Count(out, "\n"); got != 17 {
+		t.Fatalf("stdout has %d lines, want 17: the default, 15 agent roles, and the chat:\n%s", got, out)
 	}
 }
 
@@ -107,8 +107,8 @@ func TestSettingsGivesTheModelsFileToTheDialogs(t *testing.T) {
 	if got := v.ModelsFile.Roles["plan"]; got != (rules.ModelChoice{Model: "opus"}) || v.ModelsFile.Default.Effort != "medium" {
 		t.Fatalf("modelsFile = %+v, want the file as it is written", v.ModelsFile)
 	}
-	if len(v.ModelRoles) != 15 || v.ModelRoles[14] != "chat" || strings.Join(v.Efforts, ",") != "low,medium,high,xhigh,max" {
-		t.Fatalf("modelRoles = %v, efforts = %v, want the 14 agent roles and the chat, and the 5 levels", v.ModelRoles, v.Efforts)
+	if len(v.ModelRoles) != 16 || v.ModelRoles[15] != "chat" || strings.Join(v.Efforts, ",") != "low,medium,high,xhigh,max" {
+		t.Fatalf("modelRoles = %v, efforts = %v, want the 15 agent roles and the chat, and the 5 levels", v.ModelRoles, v.Efforts)
 	}
 	if v.Files.Models != filepath.Join(e.Home, "models.json") {
 		t.Fatalf("files.models = %q, want the models file of the forge home", v.Files.Models)

@@ -67,6 +67,30 @@ func TestModelForAFixNodeTakesTheFixRowThenTheCodeRow(t *testing.T) {
 	}
 }
 
+// TestModelForAProofRetryTakesItsRowThenTheProofRow checks the row of a proof node from its second try on. A field
+// that the proof-retry row does not name comes from the proof row, and then from the default.
+func TestModelForAProofRetryTakesItsRowThenTheProofRow(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		file string
+		want ModelChoice
+	}{
+		{name: "no row of both gives the default", file: `{"default":{"model":"haiku","effort":"medium"}}`, want: ModelChoice{Model: "haiku", Effort: "medium"}},
+		{name: "no proof-retry row gives the proof row", file: `{"default":{"model":"haiku","effort":"medium"},"roles":{"proof":{"model":"sonnet","effort":"low"}}}`, want: ModelChoice{Model: "sonnet", Effort: "low"}},
+		{name: "a row with only a model takes the effort of the proof row", file: `{"default":{"model":"haiku","effort":"medium"},"roles":{"proof":{"effort":"high"},"proof-retry":{"model":"opus"}}}`, want: ModelChoice{Model: "opus", Effort: "high"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ModelFor(modelsHome(t, tt.file), ProofRetryRole)
+			if err != nil || got != tt.want {
+				t.Fatalf("ModelFor(proof-retry) = %+v, %v, want %+v", got, err, tt.want)
+			}
+		})
+	}
+}
+
 // TestModelsListsEveryAgentRole checks that each agent role has a model, and that the chat is no agent role.
 func TestModelsListsEveryAgentRole(t *testing.T) {
 	t.Parallel()
@@ -74,8 +98,8 @@ func TestModelsListsEveryAgentRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 14 || got["questions"].Model != "opus" || got["fact"].Model != "sonnet" || got["spec"].Model != "sonnet" || got["audit"].Model != "sonnet" || got["coordinator"].Model != "sonnet" {
-		t.Errorf("Models = %+v, want the 14 agent roles, with questions on opus and audit on the default", got)
+	if len(got) != 15 || got["questions"].Model != "opus" || got["fact"].Model != "sonnet" || got["spec"].Model != "sonnet" || got["audit"].Model != "sonnet" || got["coordinator"].Model != "sonnet" {
+		t.Errorf("Models = %+v, want the 15 agent roles, with questions on opus and audit on the default", got)
 	}
 	if _, ok := got[ChatRole]; ok {
 		t.Errorf("Models has the chat, which is no agent role")

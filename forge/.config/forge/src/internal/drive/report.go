@@ -440,7 +440,7 @@ func buildReport(run store.Run, r store.Round) string {
 	if lines := publishLines(r); len(lines) > 0 {
 		writeSection(&b, "Published", lines)
 	}
-	writeSection(&b, "Proofs", proofLines(run))
+	writeSection(&b, "Proofs", proofLines(run, r))
 	writeCover(&b, run, r)
 	writeSection(&b, "Coordinator decisions", decisionLines(r))
 	// The Steps for you section is left out when no step is left for the user.
@@ -671,8 +671,9 @@ func splitLines(text string) []string {
 	return out
 }
 
-// proofLines lists each law of the list with its proof result and the round that proved it.
-func proofLines(run store.Run) []string {
+// proofLines lists each law of the list with its proof result. A proof gap of the round is listed as a gap, also
+// when proved.json still has the proof of an older version of the model or the law.
+func proofLines(run store.Run, r store.Round) []string {
 	laws, _, err := lawsList(run)
 	if err != nil {
 		return []string{"could not read laws.md: " + err.Error()}
@@ -681,13 +682,23 @@ func proofLines(run store.Run) []string {
 	if err != nil {
 		return []string{"could not read proved.json: " + err.Error()}
 	}
+	gaps, err := proofGapSlugs(run, r)
+	if err != nil {
+		return []string{"could not read the proof gaps: " + err.Error()}
+	}
 	var out []string
 	for _, l := range laws {
-		if p, ok := proved[l.Slug]; ok {
-			out = append(out, fmt.Sprintf("%s (%s): proved in round %d", l.Slug, l.Title, p.Round))
-		} else {
-			out = append(out, fmt.Sprintf("%s (%s): not proved", l.Slug, l.Title))
+		p, ok := proved[l.Slug]
+		result := "not proved"
+		switch {
+		case contains(gaps, l.Slug) && ok:
+			result = fmt.Sprintf("proof gap (an older version was proved in round %d)", p.Round)
+		case contains(gaps, l.Slug):
+			result = "proof gap"
+		case ok:
+			result = fmt.Sprintf("proved in round %d", p.Round)
 		}
+		out = append(out, fmt.Sprintf("%s (%s): %s", l.Slug, l.Title, result))
 	}
 	return out
 }
