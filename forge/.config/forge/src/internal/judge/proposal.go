@@ -5,14 +5,16 @@ import (
 	"strings"
 )
 
-// LawNote is the plain text of one law for the user: what the law means, and why it matters.
+// LawNote is the note of one law: what the law means, and why it matters, in plain text for the user. Defs lists the
+// defs of the model that keep the law. The program breaks them to check the random test of the law.
 type LawNote struct {
 	Intent string
 	Why    string
+	Defs   []string
 }
 
-// ParseLawNote reads the NOTE.md of a law. It needs a line "Intent: <text>" and a line "Why: <text>".
-// It returns one problem text for each line that is missing or empty.
+// ParseLawNote reads the NOTE.md of a law. It needs a line "Intent: <text>", a line "Why: <text>", and a line
+// "Defs: <def>, <def>". It returns one problem text for each line that is missing or empty.
 func ParseLawNote(text string) (LawNote, []string) {
 	var note LawNote
 	for _, raw := range strings.Split(text, "\n") {
@@ -23,6 +25,13 @@ func ParseLawNote(text string) (LawNote, []string) {
 		if v, ok := strings.CutPrefix(line, "Why:"); ok && note.Why == "" {
 			note.Why = strings.TrimSpace(v)
 		}
+		if v, ok := strings.CutPrefix(line, "Defs:"); ok && len(note.Defs) == 0 {
+			for name := range strings.SplitSeq(v, ",") {
+				if name = strings.TrimPrefix(strings.Trim(name, " \t`."), "M."); name != "" {
+					note.Defs = append(note.Defs, name)
+				}
+			}
+		}
 	}
 	var problems []string
 	if note.Intent == "" {
@@ -30,6 +39,9 @@ func ParseLawNote(text string) (LawNote, []string) {
 	}
 	if note.Why == "" {
 		problems = append(problems, "no Why line")
+	}
+	if len(note.Defs) == 0 {
+		problems = append(problems, "no Defs line")
 	}
 	return note, problems
 }
@@ -115,6 +127,68 @@ func Proposal(laws []ProposalLaw, tests []TestLine, mm ModelMap) string {
 	}
 	writeMapLines(&b, added, false)
 	fmt.Fprintf(&b, "\n## Test lines\n\n%d rules have a test line and no law. They are in `laws/laws.md`.\n", len(tests))
+	return b.String()
+}
+
+// ProposalPBT is the random test of one law. Result is strong, weak, or counterexample. Reason says why a test is weak.
+// UseCase is the story of a counterexample. Accepted is true for a weak test that needs no decision any more.
+type ProposalPBT struct {
+	Law      Law
+	Result   string
+	Reason   string
+	UseCase  string
+	Runs     int
+	Hits     int
+	Accepted bool
+}
+
+// PBTSection writes the part of the proposal about the random tests: how many laws have each result, then each law
+// that is false for an input, then each weak test. It returns "" with no test.
+func PBTSection(tests []ProposalPBT) string {
+	if len(tests) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Random tests of the laws (PBT)\n\n| Result | Count | Laws |\n|---|---|---|\n")
+	of := map[string][]ProposalPBT{}
+	for _, t := range tests {
+		of[t.Result] = append(of[t.Result], t)
+	}
+	for _, row := range []struct{ result, means string }{
+		{"strong", "the law held for every input, and the test fails on a model with a mistake"},
+		{"weak", "the test shows too little"},
+		{"counterexample", "the law is false for an input"},
+	} {
+		slugs := "-"
+		if list := of[row.result]; len(list) > 0 {
+			names := make([]string, 0, len(list))
+			for _, t := range list {
+				names = append(names, t.Law.Slug)
+			}
+			slugs = strings.Join(names, ", ")
+		}
+		fmt.Fprintf(&b, "| %s: %s | %d | %s |\n", row.result, row.means, len(of[row.result]), slugs)
+	}
+	if list := of["counterexample"]; len(list) > 0 {
+		fmt.Fprintf(&b, "\n### Laws that are false for an input: %d\n\nYou cannot approve while one is open. Choose for each one: change the rule in the spec, change the law, change the model, or make the law a test line. Say it in the chat of the run.\n", len(list))
+		for _, t := range list {
+			fmt.Fprintf(&b, "\n#### %s (`%s`)\n\n%s\n", t.Law.Title, t.Law.Slug, strings.TrimSpace(t.UseCase))
+		}
+	}
+	open := 0
+	for _, t := range of["weak"] {
+		if !t.Accepted {
+			open++
+		}
+	}
+	if open > 0 {
+		fmt.Fprintf(&b, "\n### Weak tests that you accept with your approval: %d\n\nThe law can still be right: the proof comes after your approval.\n\n", open)
+		for _, t := range of["weak"] {
+			if !t.Accepted {
+				fmt.Fprintf(&b, "- `%s` | %s. %d inputs, %d reach the condition of the law\n", t.Law.Slug, strings.TrimSuffix(t.Reason, "."), t.Runs, t.Hits)
+			}
+		}
+	}
 	return b.String()
 }
 

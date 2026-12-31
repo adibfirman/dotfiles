@@ -82,7 +82,7 @@ func TestModelCheckRefuses(t *testing.T) {
 		{"no map", testModel, "", "laws/model.md is missing"},
 		{"@unsafe in the model", "@unsafe\n" + testModel, testModelMap, "@unsafe"},
 		{"a float in the model", testModel + "\ntype Order is Data:\n  O{total: F32}\n", "## Defs\n- draft_keeps | model\n\n## States\n- Order.O | R1\n\n## Left out\n", "F32"},
-		{"a def with no map line", testModel + "\ndef extra(s) -> Bool:\n  s.row == 3\n", testModelMap, "no line under Defs for the def extra"},
+		{"a def with no map line", testModel + "\ndef extra(s) -> Bool:\n  Nat.is_ge(s.row, 3n)\n", testModelMap, "no line under Defs for the def extra"},
 		{"a state with no map line", testModel + "\ntype Status is Data:\n  Pending{}\n", testModelMap, "no line under States for the state Status.Pending"},
 		{"a file that is not there", testModel, "## Defs\n- draft_keeps | nofile.go:3\n\n## States\n\n## Left out\n", "model.md: draft_keeps names nofile.go"},
 		{"a line past the end of the file", testModel, "## Defs\n- draft_keeps | README.md:9\n\n## States\n\n## Left out\n", "README.md:9, and that file has only 1 lines"},

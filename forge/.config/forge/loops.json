@@ -5,10 +5,14 @@
   "audit": {
     "rounds": 2
   },
+  "pbt": {
+    "runs": 20000,
+    "minHits": 100,
+    "repairs": 2
+  },
   "proof": {
     "unverifiedTries": 2,
-    "timeLimitMinutes": 20,
-    "pbtMinRuns": 1000
+    "timeLimitMinutes": 20
   },
   "plan": {
     "proveReturns": 1

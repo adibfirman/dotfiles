@@ -112,6 +112,7 @@ func TestResumeWithNoteRunsTheModelAndTheLawsWithTheNote(t *testing.T) {
 		t.Fatalf("the laws task lacks the note:\n%s", task)
 	}
 	writeTo(t, filepath.Join(e.run.LawDir("draft-keeps-row"), "LAWS.bend"), "run:\n  M.draft_keeps\n  M.draft_keeps\n")
+	e.strongTest("draft-keeps-row")
 	e.out("laws", "STATUS: done\n")
 	e.tick()
 	if r := e.latest(); !WaitsForApproval(r) {
@@ -149,6 +150,7 @@ func TestApprovedLawsDoNotStopAgainAndAChangedLawDoes(t *testing.T) {
 	e.tick()
 	e.modelDone()
 	writeTo(t, filepath.Join(e.run.LawDir("draft-keeps-row"), "LAWS.bend"), "run:\n  M.draft_keeps\n  M.draft_keeps\n")
+	e.strongTest("draft-keeps-row")
 	e.out("laws", "STATUS: done\n")
 	e.tick()
 	if r := e.latest(); !WaitsForApproval(r) {
@@ -159,8 +161,8 @@ func TestApprovedLawsDoNotStopAgainAndAChangedLawDoes(t *testing.T) {
 	}
 }
 
-// TestALawNeedsANoteForTheUser checks that the laws check refuses a law whose NOTE.md has no Why line, and accepts
-// the law with a full note.
+// TestALawNeedsANoteForTheUser checks that the laws check refuses a law whose NOTE.md has no Why line, or whose Defs
+// line gives the program nothing to break, and accepts the law with a full note.
 func TestALawNeedsANoteForTheUser(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toExplore()
@@ -170,7 +172,17 @@ func TestALawNeedsANoteForTheUser(t *testing.T) {
 	if problem := checkLawsNow(e); !strings.Contains(problem, "laws/draft-keeps-row/NOTE.md has no Why line") {
 		t.Fatalf("problem = %q, want the missing Why line", problem)
 	}
-	writeTo(t, note, "Intent: the draft file keeps its row.\nWhy: a lost row loses the work of the user.\n")
+	full := "Intent: the draft file keeps its row.\nWhy: a lost row loses the work of the user.\nDefs: "
+	writeTo(t, note, full+"draft_keeps, gone\n")
+	if problem := checkLawsNow(e); !strings.Contains(problem, "a def that is not in MODEL.bend: gone") {
+		t.Fatalf("problem = %q, want the def that the model does not have", problem)
+	}
+	e.setModel(testModel + "\ndef row_of(s: Draft) -> Nat:\n  row(s)\n")
+	writeTo(t, note, full+"row_of\n")
+	if problem := checkLawsNow(e); !strings.Contains(problem, "a Defs line with no def that decides something") {
+		t.Fatalf("problem = %q, want the def with nothing to break", problem)
+	}
+	writeTo(t, note, full+"draft_keeps\n")
 	if problem := checkLawsNow(e); problem != "" {
 		t.Fatalf("problem = %q, want none with a full note", problem)
 	}
@@ -242,6 +254,7 @@ func TestModelOnlyChangeUsesModelChangedSection(t *testing.T) {
 	}
 	e.tick()
 	e.modelDoneWith("# updated model\n"+testModel, testModelMap)
+	e.strongTest("draft-keeps-row")
 	e.out("laws", "STATUS: done\n")
 	e.tick()
 	if r := e.latest(); !WaitsForApproval(r) {

@@ -89,6 +89,8 @@ const (
 	KindAudit NodeKind = "audit"
 	// KindLaws writes the laws.
 	KindLaws NodeKind = "laws"
+	// KindPBT writes the property-based test (PBT) of one law: a script that tries the law on random inputs.
+	KindPBT NodeKind = "pbt"
 	// KindProof proves one law.
 	KindProof NodeKind = "proof"
 	// KindPlan writes the implementation plan.
@@ -272,15 +274,18 @@ type Node struct {
 	Kind NodeKind `json:"kind"`
 	// Title is a plain sentence that people read in the graph.
 	Title string `json:"title"`
-	// Law is the law slug of a proof node. A laws node written before Fixes existed keeps its one fix case here.
+	// Law is the law slug of a proof node or of a PBT node. A laws node written before Fixes existed keeps its one fix case here.
 	Law string `json:"law"`
 	// Fixes lists the slugs of the open fix cases of a laws node, in the order they came. No slug is listed twice.
 	Fixes []string `json:"fixes,omitempty"`
 	// Gap is true for a proof node whose law got no proof and no counterexample. The node is done, and the law has no proof.
+	// It is also true for a PBT node that is done with a weak test.
 	Gap bool `json:"gap,omitempty"`
 	// Unverified counts the unverified results of a proof node in the round. A laws change does not reset it.
 	Unverified int `json:"unverified,omitempty"`
-	// Returns counts how many times the law of a proof node came back with a counterexample or an untestable result in the round.
+	// Weak counts how many times the agent of a PBT node got a weak test back for a repair since the last laws run.
+	Weak int `json:"weak,omitempty"`
+	// Returns counts how many times the law of a proof node or of a PBT node came back with a counterexample or an untestable result in the round.
 	Returns int `json:"returns,omitempty"`
 	// Passes counts the passes of an audit node in the round that wrote their findings.
 	Passes int `json:"passes,omitempty"`
@@ -854,6 +859,8 @@ type Approved struct {
 	Model string `json:"model"`
 	// Laws is the hash of LAWS.bend when the user approved the law.
 	Laws string `json:"laws"`
+	// WeakPBT is true when the user approved the law with a weak random test.
+	WeakPBT bool `json:"weakPbt,omitempty"`
 }
 
 // ApprovedPath returns the path of approved.json: the laws that the user approved, with their hashes.

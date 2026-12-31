@@ -226,6 +226,7 @@ export const MACHINE_KINDS = [
   { kind: "model", step: "prove", name: "Model" },
   { kind: "audit", step: "prove", name: "Audit" },
   { kind: "laws", step: "prove", name: "Laws" },
+  { kind: "pbt", step: "prove", name: "Random tests" },
   { kind: "proof", step: "prove", name: "Proofs" },
   { kind: "plan", step: "plan", name: "Plan" },
   { kind: "setup", step: "execute", name: "Setup" },
@@ -264,6 +265,8 @@ export function machineSubLine(box) {
 const LOOP_WORD = {
   "explore.factRounds": "fact round",
   "audit.rounds": "audit",
+  "pbt.repairs": "weak test",
+  "pbt.returns": "law is false",
   "proof.unverifiedTries": "unverified",
   "proof.returns": "law came back",
   "plan.proveReturns": "plan back to prove",

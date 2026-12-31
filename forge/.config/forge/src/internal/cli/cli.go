@@ -167,7 +167,7 @@ forge answer [--run <dir>]         continue a round that waits for your answers 
 forge conform [--run <dir>]        run the conformance tests of the run on the code as it is now, for example after a rebase. It starts no round and changes no code. Exit code 1 when a repo does not pass.
 forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
-forge pbt <law-dir>                run laws/<slug>/pbt.mjs with fast-check on compiled MODEL.bend
+forge pbt <law-dir>                run laws/<slug>/pbt.mjs on MODEL.bend and on broken copies of it, and say whether the test is strong
 forge doctor                       check hc, configured agents, bend, fast-check, git, whether the decision vault answers, and its backup
 forge models [--run <dir>]         the model and the effort of each role, from models.json in the forge home (or for one run)
 forge models set [--run <dir>] <role | default> [--agent <name | default | global>] [--model <name | default | global>] [--effort <level | default | global>]   change one row of agents.json, models.json, or per-run overrides

@@ -5,6 +5,8 @@ import { MACHINE_KINDS, kindName, groupStatus, groupNote, machineSubLine, loopLa
 const LOOPS = [
   { name: "explore.factRounds", from: "explore", to: "fact", count: 2, limit: 2 },
   { name: "audit.rounds", from: "audit", to: "model", count: 1, limit: 2 },
+  { name: "pbt.repairs", from: "pbt", to: "pbt", count: 1, limit: 2 },
+  { name: "pbt.returns", from: "pbt", to: "model", count: 1, limit: 0 },
   { name: "proof.unverifiedTries", from: "proof", to: "proof", count: 0, limit: 2 },
   { name: "proof.returns", from: "proof", to: "model", count: 3, limit: 0 },
 ];
@@ -21,7 +23,7 @@ test("layoutMachine: one box for each kind, also with no node, in the order of t
   }
   const prove = g.areas.find((a) => a.name === "prove");
   const inProve = g.boxes.filter((b) => b.x === prove.x).map((b) => b.id);
-  assert.deepEqual(inProve, ["model", "audit", "laws", "proof"]);
+  assert.deepEqual(inProve, ["model", "audit", "laws", "pbt", "proof"]);
 });
 
 test("layoutMachine: a kind box holds its nodes, their count in the title, and the status of the group", () => {
@@ -47,7 +49,7 @@ test("layoutMachine: the arrows to the next kind follow the order, down in an ar
   const g = layoutMachine({ nodes: [], loops: [] });
   const forward = g.edges.filter((e) => !e.loop).map((e) => `${e.from}>${e.to}`);
   assert.deepEqual(forward, [
-    "questions>fact", "fact>explore", "explore>model", "model>audit", "audit>laws", "laws>proof", "proof>plan",
+    "questions>fact", "fact>explore", "explore>model", "model>audit", "audit>laws", "laws>pbt", "pbt>proof", "proof>plan",
     "plan>setup", "setup>code", "code>tests", "tests>review", "review>commit", "commit>report", "report>publish",
   ]);
   // The arrow to the next step runs between the heads of the two areas, above every box.
@@ -75,7 +77,8 @@ test("layoutMachine: each loop is an arrow that goes back at the right of its ar
   const g = layoutMachine({ nodes: [], loops: LOOPS });
   const back = g.edges.filter((e) => e.loop);
   assert.deepEqual(back.map((e) => `${e.loop}:${e.from}>${e.to}`), [
-    "explore.factRounds:explore>fact", "audit.rounds:audit>model", "proof.unverifiedTries:proof>proof", "proof.returns:proof>model",
+    "explore.factRounds:explore>fact", "audit.rounds:audit>model", "pbt.repairs:pbt>pbt", "pbt.returns:pbt>model",
+    "proof.unverifiedTries:proof>proof", "proof.returns:proof>model",
   ]);
   const box = (id) => g.boxes.find((b) => b.id === id);
   for (const e of back) {
@@ -86,15 +89,15 @@ test("layoutMachine: each loop is an arrow that goes back at the right of its ar
     assert.ok(e.points[1].x > a.x + a.w && e.points[1].x === e.points[2].x, "runs in a lane at the right");
     assert.ok(e.points[3].y < e.points[0].y, "ends above its start");
   }
-  // Three loops start in the prove area: each has its own lane, and the two that end at the model end at different heights.
-  const lanes = back.filter((e) => ["audit", "proof"].includes(e.from)).map((e) => e.points[1].x);
-  assert.equal(new Set(lanes).size, 3);
+  // Five loops start in the prove area: each has its own lane, and the three that end at the model end at different heights.
+  const lanes = back.filter((e) => ["audit", "pbt", "proof"].includes(e.from)).map((e) => e.points[1].x);
+  assert.equal(new Set(lanes).size, 5);
   const atModel = back.filter((e) => e.to === "model").map((e) => e.points[3].y);
-  assert.ok(atModel[1] < atModel[0]);
-  assert.deepEqual(g.labels.map((l) => l.text), ["fact round: 2 of 2", "audit: 1 of 2", "unverified: 0 of 2", "law came back: 3 times"]);
+  assert.ok(atModel[1] < atModel[0] && atModel[2] < atModel[1]);
+  assert.deepEqual(g.labels.map((l) => l.text), ["fact round: 2 of 2", "audit: 1 of 2", "weak test: 1 of 2", "law is false: 1 time", "unverified: 0 of 2", "law came back: 3 times"]);
   const proveLabels = g.labels.slice(1);
   assert.ok(proveLabels.every((l) => l.x > Math.max(...lanes)), "the labels are at the right of every lane");
-  assert.equal(new Set(proveLabels.map((l) => l.y)).size, 3);
+  assert.equal(new Set(proveLabels.map((l) => l.y)).size, 5);
   // No arrow to the next step is at the height of a loop arrow or of a label.
   const stepYs = g.edges.filter((e) => e.step).map((e) => e.points[0].y);
   assert.equal(stepYs.length, 3);

@@ -28,14 +28,15 @@ type Exec func(dir string, args ...string) (code int, output string)
 // Checker runs the Bend and fast-check PBT checks. A nil Exec runs the real Bend binary.
 type Checker struct {
 	Exec Exec
-	// PBT runs the property-based check of one law. Nil runs the real fast-check runner via RunPBT.
-	PBT func(lawsDir, slug string) (PBTResult, error)
+	// PBT runs the property-based test of one law on a model, as RunPBT does. Nil runs RunPBT.
+	PBT func(lawsDir, slug, model string) (PBTResult, error)
 	// NodePath is the PATH used to locate node and npm for RunPBT.
 	NodePath string
 	// FastCheckRoot overrides the global npm node_modules folder for tests.
 	FastCheckRoot string
-	// PBTMinRuns overrides MinPBTRuns (1000) when positive.
-	PBTMinRuns int
+	// PBTRuns and PBTMinHits override DefaultPBTRuns and DefaultPBTMinHits when positive.
+	PBTRuns    int
+	PBTMinHits int
 }
 
 // Problem is one law that the laws step refuses. Text says why, in plain English.
@@ -50,12 +51,10 @@ const UnverifiedDetail = "Bend could not verify the law"
 
 // Result is the named outcome of one law proof. Kind is proved, counterexample, untestable, unverified, or failed.
 // UseCase holds the text of the "## Use case" section for a counterexample or an untestable law.
-// PBTRuns holds the verified fast-check run count for an unverified result.
 type Result struct {
 	Kind    string
 	Detail  string
 	UseCase string
-	PBTRuns int
 }
 
 // Verdict runs `bend PROOF.bend --verdict` in dir, saves the full output to dir/bend.out, and names the result.
@@ -147,6 +146,15 @@ func Hashes(lawsDir, slug string) (Hash, error) {
 	return Hash{Model: model, Laws: laws, Proof: proof}, nil
 }
 
+// ScriptHash returns the sha256 of the pbt.mjs of a law, or "" when the law has no script.
+func ScriptHash(lawsDir, slug string) (string, error) {
+	sum, err := optionalSHA(filepath.Join(lawsDir, slug, "pbt.mjs"))
+	if err != nil {
+		return "", fmt.Errorf("hash %s/pbt.mjs: %w", slug, err)
+	}
+	return sum, nil
+}
+
 // NeedsProof returns the slugs whose law needs a proof run. That is a law that is not stored, a law whose model or
 // laws changed, and a law whose PROOF.bend is missing or changed.
 func NeedsProof(lawsDir string, slugs []string, proved map[string]Hash) []string {
@@ -187,31 +195,11 @@ func (c Checker) JudgeProof(lawsDir, slug string, atLaws Hash) Result {
 	}
 	switch verdict {
 	case "UNVERIFIED":
-		// The agent says Bend could not verify the law. Require PROOF.bend and a verified fast-check run
-		// of at least MinPBTRuns passing inputs on the compiled model before accepting UNVERIFIED.
+		// The agent says that Bend could not verify the law. The PBT of the law ran before its proof.
 		if !exists(filepath.Join(lawDir, "PROOF.bend")) {
 			return failed("PROOF.bend is missing")
 		}
-		pbt, err := c.runPBT(lawsDir, slug)
-		if err != nil {
-			return failed("pbt check failed before UNVERIFIED: " + err.Error())
-		}
-		if !pbt.Passed {
-			for _, r := range pbt.Runs {
-				if r.Failed {
-					return failed(fmt.Sprintf("pbt.mjs found a counterexample (seed %d, path %s): encode it in cex/LAWS.bend and cex/PROOF.bend and end with VERDICT: COUNTEREXAMPLE", r.Seed, r.CounterexamplePath))
-				}
-			}
-			return failed("pbt.mjs did not pass: " + pbt.Error)
-		}
-		minRuns := c.PBTMinRuns
-		if minRuns <= 0 {
-			minRuns = MinPBTRuns
-		}
-		if pbt.NumRuns < minRuns {
-			return failed(fmt.Sprintf("pbt.mjs ran only %d times, need at least %d passing runs before UNVERIFIED", pbt.NumRuns, minRuns))
-		}
-		return Result{Kind: "unverified", Detail: UnverifiedDetail, PBTRuns: pbt.NumRuns}
+		return Result{Kind: "unverified", Detail: UnverifiedDetail}
 	case "UNTESTABLE":
 		return c.judgeUntestable(lawDir, mutation, text)
 	case "PASS":
@@ -340,11 +328,18 @@ func copyLawToMutant(lawDir, mutantDir string) (string, error) {
 	return checkDir, nil
 }
 
-// judgeCounterexample accepts a counterexample when result.md has a use case and Bend passes the proof in cex/.
+// JudgeCounterexample accepts a counterexample of the PBT of a law, by the same check as one of a proof. text is the
+// output of the agent.
+func (c Checker) JudgeCounterexample(lawsDir, slug, text string) Result {
+	return c.judgeCounterexample(filepath.Join(lawsDir, slug), text)
+}
+
+// judgeCounterexample accepts a counterexample when the text of the agent has a use case and Bend passes the proof in
+// cex/.
 func (c Checker) judgeCounterexample(lawDir, text string) Result {
 	uc, found := useCaseSection(text)
 	if !found {
-		return failed("result.md has no ## Use case section")
+		return failed("the result has no ## Use case section")
 	}
 	if !exists(filepath.Join(lawDir, "cex", "PROOF.bend")) {
 		return failed("cex/ has no PROOF.bend")

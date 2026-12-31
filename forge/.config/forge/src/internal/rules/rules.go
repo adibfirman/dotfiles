@@ -371,6 +371,8 @@ func StateDenies(runDir, main string) []string {
 		filepath.Join(run, "laws", "audit.json"),
 		// The labels of the facts: only the program sets a label, and nobody lowers it.
 		filepath.Join(run, "laws", "facts.json"),
+		// The results of the random tests: an agent that writes one there would make a weak test look strong.
+		run + "/laws/*/pbt.json",
 		// The answers of the user to the questions of mode me: only the chat of the run writes them.
 		filepath.Join(run, "explore", "answers.md"),
 		filepath.Join(run, "followups.jsonl"),
@@ -459,7 +461,7 @@ func MCPRole(role string) bool {
 // Such a role gets the rules of its prompt from roles/_bare.md and roles/<role>.md only.
 func BareRole(role string) bool {
 	switch role {
-	case "model", "audit", "laws", "proof", "commit":
+	case "model", "audit", "laws", "pbt", "proof", "commit":
 		return true
 	}
 	return false

@@ -38,7 +38,7 @@ export function effectiveAgent(row, rows = []) {
 /** The step groups of the Models tab, in flow order, with cross-step roles last. */
 export const ROLE_GROUPS = [
   { id: "explore", title: "EXPLORE", roles: ["questions", "fact", "explore"] },
-  { id: "prove", title: "PROVE", roles: ["model", "audit", "laws", "proof"] },
+  { id: "prove", title: "PROVE", roles: ["model", "audit", "laws", "pbt", "proof", "proof-retry"] },
   { id: "plan", title: "PLAN", roles: ["plan"] },
   { id: "execute", title: "EXECUTE", roles: ["code", "fix", "review", "commit"] },
   { id: "other", title: "OTHER", roles: ["coordinator", "chat"] },
@@ -180,8 +180,9 @@ export function modelText(choice) {
 /** The lowest and the highest number that forge accepts for a loop limit. */
 export const LOOP_MIN = 1;
 export const LOOP_MAX = 1000;
-export const PBT_RUNS_MAX = 10000;
-export const PBT_RUNS_STEP = 100;
+/** The highest number for the two limits that count random inputs, and the size of one step of each. */
+export const PBT_MAX = 100000;
+const PBT_STEPS = { "pbt.runs": 1000, "pbt.minHits": 10 };
 
 /** The loop rows of the dialog, in the order of loopKeys: { key, value } with the number that the loops file has. */
 export function loopRowsOf(settings) {
@@ -189,9 +190,9 @@ export function loopRowsOf(settings) {
   return (settings?.loopKeys ?? []).map((key) => ({ key, value: Number(values[key]) || 0 }));
 }
 
-/** The step size and upper bound of one loop limit key. proof.pbtMinRuns steps by 100 up to 10000. */
+/** The step size and upper bound of one loop limit key. The limits that count random inputs have bigger steps. */
 export function loopBounds(key) {
-  if (key === "proof.pbtMinRuns") return { min: LOOP_MIN, max: PBT_RUNS_MAX, step: PBT_RUNS_STEP };
+  if (PBT_STEPS[key]) return { min: LOOP_MIN, max: PBT_MAX, step: PBT_STEPS[key] };
   return { min: LOOP_MIN, max: LOOP_MAX, step: 1 };
 }
 

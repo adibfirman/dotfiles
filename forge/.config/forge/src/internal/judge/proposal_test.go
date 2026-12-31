@@ -5,16 +5,17 @@ import (
 	"testing"
 )
 
-// TestParseLawNote checks the two lines of a note, and one problem for each line that is missing or empty.
+// TestParseLawNote checks the three lines of a note, and one problem for each line that is missing or empty.
 func TestParseLawNote(t *testing.T) {
-	note, problems := ParseLawNote("Intent: a second cancel changes nothing.\nWhy: a retry or a double click must not change the order again.\n")
-	if len(problems) != 0 || note.Intent != "a second cancel changes nothing." || note.Why != "a retry or a double click must not change the order again." {
+	note, problems := ParseLawNote("Intent: a second cancel changes nothing.\nWhy: a retry or a double click must not change the order again.\nDefs: cancel, `M.confirm`, leave_end.go,\n")
+	if len(problems) != 0 || strings.Join(note.Defs, " ") != "cancel confirm leave_end.go" || note.Intent != "a second cancel changes nothing." || note.Why != "a retry or a double click must not change the order again." {
 		t.Fatalf("note = %+v, problems = %v", note, problems)
 	}
 	cases := []struct{ name, text, want string }{
-		{"no file", "", "no Intent line and no Why line"},
-		{"no why", "Intent: x\n", "no Why line"},
-		{"an empty intent", "Intent:\nWhy: y\n", "no Intent line"},
+		{"no file", "", "no Intent line and no Why line and no Defs line"},
+		{"no why", "Intent: x\nDefs: a\n", "no Why line"},
+		{"an empty intent", "Intent:\nWhy: y\nDefs: a\n", "no Intent line"},
+		{"no name of a def", "Intent: x\nWhy: y\nDefs: ,\n", "no Defs line"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,6 +89,37 @@ func TestProposal(t *testing.T) {
 	}
 	if strings.Contains(text, "- R7 |") {
 		t.Fatalf("the proposal lists a screen text rule as a logic rule with no law:\n%s", text)
+	}
+}
+
+// TestPBTSection checks the table of the random tests, the use case of a law that is false for an input, and that only
+// a weak test with no decision asks for one.
+func TestPBTSection(t *testing.T) {
+	tests := []ProposalPBT{
+		{Law: Law{Slug: "a", Title: "A cancel can run again"}, Result: "strong", Runs: 20000, Hits: 500},
+		{Law: Law{Slug: "b", Title: "One window is open"}, Result: "weak", Reason: "only 3 inputs reach the condition.", Runs: 20000, Hits: 3},
+		{Law: Law{Slug: "c", Title: "A refund runs once"}, Result: "weak", Reason: "old", Accepted: true},
+		{Law: Law{Slug: "d", Title: "The cap holds"}, Result: "counterexample", UseCase: "Rule R2 breaks: two calls pass the cap.\n"},
+	}
+	text := PBTSection(tests)
+	for _, want := range []string{
+		"the test fails on a model with a mistake | 1 | a |\n",
+		"| weak: the test shows too little | 2 | b, c |\n",
+		"| counterexample: the law is false for an input | 1 | d |\n",
+		"### Laws that are false for an input: 1\n",
+		"#### The cap holds (`d`)\n\nRule R2 breaks: two calls pass the cap.\n",
+		"### Weak tests that you accept with your approval: 1\n",
+		"- `b` | only 3 inputs reach the condition. 20000 inputs, 3 reach the condition of the law\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the section lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "- `c` |") {
+		t.Errorf("the section asks again for the accepted weak test c:\n%s", text)
+	}
+	if got := PBTSection(nil); got != "" {
+		t.Errorf("the section with no test = %q, want no text", got)
 	}
 }
 

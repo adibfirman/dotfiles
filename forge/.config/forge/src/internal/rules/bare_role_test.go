@@ -2,10 +2,10 @@ package rules
 
 import "testing"
 
-// TestBareRoles checks that the laws, proof, and commit roles start in safe mode, and that the others do not.
+// TestBareRoles checks that the laws, PBT, proof, and commit roles start in safe mode, and that the others do not.
 func TestBareRoles(t *testing.T) {
 	t.Parallel()
-	for _, role := range []string{"laws", "proof", "commit"} {
+	for _, role := range []string{"laws", "pbt", "proof", "commit"} {
 		if !BareRole(role) {
 			t.Errorf("BareRole(%q) = false, want true", role)
 		}

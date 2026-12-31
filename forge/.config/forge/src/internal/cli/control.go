@@ -16,6 +16,7 @@ import (
 	"forge/internal/drive"
 	"forge/internal/gitx"
 	"forge/internal/hc"
+	"forge/internal/judge"
 	"forge/internal/rules"
 	"forge/internal/store"
 	"forge/internal/vault"
@@ -504,7 +505,7 @@ func waitMessage(run store.Run, r store.Round) string {
 	case drive.WaitsForAnswers(r):
 		return "The explore step of this run has choice questions for me. Read " + run.AsksPath() + " and show me the facts and each question with its options and the recommendation. Then ask me for my answers."
 	case drive.WaitsForApproval(r):
-		return "The laws of this run wait for my approval. Read " + drive.ProposalPath(run) + " and show each new or changed law as its title, state (with class and rules), and a 1-2 sentence user story from its intent and reason — do not paste Bend code unless I ask. Summarize any model-changed or already-approved laws concisely. Then ask me: approve, or what must change."
+		return "The laws of this run wait for my approval. Read " + drive.ProposalPath(run) + " and show each new or changed law as its title, state (with class and rules), and a 1-2 sentence user story from its intent and reason — do not paste Bend code unless I ask. Summarize any model-changed or already-approved laws concisely. Show the results of the random tests, each law that is false for an input with its use case, and each weak test. Then ask me: approve, or what must change."
 	case drive.WaitsForProofCases(r):
 		return "The proofs of this run found a problem with a law. Read " + drive.CasesPath(run) + " and show me each case with its use case. Then ask me for my choice for each case."
 	case drive.WaitsForDecisions(r):
@@ -589,7 +590,8 @@ func writeTail(out io.Writer, tail string) {
 	fmt.Fprintln(out, strings.TrimRight(tail, "\n"))
 }
 
-// cmdPBT compiles MODEL.bend to JavaScript and runs pbt.mjs of one law folder with fast-check.
+// cmdPBT judges the random test (PBT) of one law folder, as the driver does: it runs pbt.mjs on MODEL.bend, and then on
+// broken copies of it.
 func cmdPBT(e Env, args []string, out io.Writer) error {
 	f, err := parseArgs(args, nil, nil)
 	if err != nil {
@@ -599,51 +601,38 @@ func cmdPBT(e Env, args []string, out io.Writer) error {
 		return usagef("forge pbt needs one law folder: forge pbt <law-dir>")
 	}
 	dir := filepath.Clean(e.absPath(f.pos[0]))
-	lawsDir := filepath.Dir(dir)
-	slug := filepath.Base(dir)
-	pathEnv := rules.AgentPath(e.loginPath)
-	c := bendx.Checker{NodePath: pathEnv}
-	res, err := c.RunPBT(lawsDir, slug, pathEnv)
+	note, err := os.ReadFile(filepath.Join(dir, "NOTE.md"))
+	if err != nil {
+		return refusef("pbt: read the note of the law: %v", err)
+	}
+	parsed, _ := judge.ParseLawNote(string(note))
+	if len(parsed.Defs) == 0 {
+		return refusef("pbt: %s has no Defs line", filepath.Join(dir, "NOTE.md"))
+	}
+	limits, err := rules.ReadLoops(e.Home)
 	if err != nil {
 		return refusef("pbt: %v", err)
 	}
-	return writePBTResult(out, res, pbtMinRunsOf(e.Home))
+	c := bendx.Checker{NodePath: rules.AgentPath(e.loginPath), PBTRuns: limits.PBT.Runs, PBTMinHits: limits.PBT.MinHits}
+	v, err := c.JudgePBT(filepath.Dir(dir), filepath.Base(dir), parsed.Defs)
+	if err != nil {
+		return refusef("pbt: %v", err)
+	}
+	writePBTVerdict(out, v)
+	return nil
 }
 
-// pbtMinRunsOf returns proof.pbtMinRuns from loops.json of home, or bendx.MinPBTRuns on error.
-func pbtMinRunsOf(home string) int {
-	if file, err := rules.ReadLoops(home); err == nil && file.Proof.PBTMinRuns > 0 {
-		return file.Proof.PBTMinRuns
+// writePBTVerdict prints the verdict of a `forge pbt` run, one value on each line.
+func writePBTVerdict(out io.Writer, v bendx.PBTVerdict) {
+	fmt.Fprintf(out, "verdict: %s\nruns: %d\nhits: %d\n", v.Result, v.Runs, v.Hits)
+	if v.Result == bendx.PBTCounterexample {
+		fmt.Fprintf(out, "seed: %d\npath: %s\n", v.Seed, v.Path)
 	}
-	return bendx.MinPBTRuns
-}
-
-// writePBTResult prints the verdict of a `forge pbt` run. Passing below minRuns keeps exit 0 and prints a note
-// so an agent knows more runs are needed before VERDICT: UNVERIFIED.
-func writePBTResult(out io.Writer, res bendx.PBTResult, minRuns int) error {
-	if res.Passed {
-		fmt.Fprintf(out, "verdict: PASS (%d runs)\n", res.NumRuns)
-		if minRuns > 0 && res.NumRuns < minRuns {
-			fmt.Fprintf(out, "note: below proof.pbtMinRuns (%d), not enough for UNVERIFIED\n", minRuns)
+	for _, line := range []struct{ name, text string }{{"counterexample", v.Counterexample}, {"fails on", v.Caught}, {"reason", v.Reason}} {
+		if line.text != "" {
+			fmt.Fprintf(out, "%s: %s\n", line.name, line.text)
 		}
-		return nil
 	}
-	for _, r := range res.Runs {
-		if !r.Failed {
-			continue
-		}
-		fmt.Fprintln(out, "verdict: COUNTEREXAMPLE")
-		fmt.Fprintf(out, "seed: %d\n", r.Seed)
-		if r.CounterexamplePath != "" {
-			fmt.Fprintf(out, "path: %s\n", r.CounterexamplePath)
-		}
-		if len(r.Counterexample) > 0 {
-			fmt.Fprintf(out, "counterexample: %s\n", string(r.Counterexample))
-		}
-		return nil
-	}
-	fmt.Fprintf(out, "verdict: ERROR (%s)\n", res.Error)
-	return exitError{code: exitRefused}
 }
 
 // cmdDoctor checks that the tools that agents need are on the agent PATH. It also shows whether the decision vault

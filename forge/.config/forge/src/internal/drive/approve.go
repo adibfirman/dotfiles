@@ -57,25 +57,33 @@ func lawStates(run store.Run, slugs []string) (map[string]string, error) {
 	return states, nil
 }
 
-// lawNoteProblems checks that each law has a NOTE.md with an Intent line and a Why line. The user reads them in
-// the proposal.
+// lawNoteProblems checks that each law has a NOTE.md with an Intent line and a Why line, which the user reads in the
+// proposal, and a Defs line that names defs of the model.
 func lawNoteProblems(run store.Run, slugs []string) ([]string, error) {
+	model, err := readOptional(filepath.Join(run.LawsDir(), "MODEL.bend"))
+	if err != nil {
+		return nil, err
+	}
 	var problems []string
 	for _, slug := range slugs {
 		text, err := readOptional(lawNotePath(run, slug))
 		if err != nil {
 			return nil, err
 		}
-		if _, missing := judge.ParseLawNote(text); len(missing) > 0 {
+		note, missing := judge.ParseLawNote(text)
+		if problem := lawDefsProblem(model, note.Defs); problem != "" && len(note.Defs) > 0 {
+			missing = append(missing, problem)
+		}
+		if len(missing) > 0 {
 			problems = append(problems, fmt.Sprintf("laws/%s/NOTE.md has %s", slug, strings.Join(missing, " and ")))
 		}
 	}
 	return problems, nil
 }
 
-// writeProposal writes laws/proposal.md from the laws, their notes, the map of the model, the labels of the facts, the
-// risks that the user did not accept yet, and the open findings of the audit.
-func writeProposal(run store.Run, laws []judge.Law, tests []judge.TestLine, states map[string]string, risks []judge.Item) error {
+// writeProposal writes laws/proposal.md from the laws, their notes, the map of the model, the results of the random
+// tests, the labels of the facts, the risks that the user did not accept yet, and the open findings of the audit.
+func writeProposal(run store.Run, laws []judge.Law, tests []judge.TestLine, states map[string]string, pbt []judge.ProposalPBT, risks []judge.Item) error {
 	var list []judge.ProposalLaw
 	for _, l := range laws {
 		note, err := readOptional(lawNotePath(run, l.Slug))
@@ -102,12 +110,12 @@ func writeProposal(run store.Run, laws []judge.Law, tests []judge.TestLine, stat
 	for _, id := range factIDs(labels) {
 		facts = append(facts, judge.ProposalFact{ID: id, Label: labels[id].Label, Raised: labels[id].Raised})
 	}
-	return writeText(ProposalPath(run), judge.Proposal(list, tests, mm)+judge.FactsSection(facts, risks)+judge.AuditSection(audit.Findings))
+	return writeText(ProposalPath(run), judge.Proposal(list, tests, mm)+judge.PBTSection(pbt)+judge.FactsSection(facts, risks)+judge.AuditSection(audit.Findings))
 }
 
-// waitForApproval stops the round when a law is new or changed since the last approval of the user, or when laws.md
-// has a risk that the user did not accept. It writes the proposal first. It returns true when the round stopped. A
-// round with no law and no open risk never waits.
+// waitForApproval stops the round when a law is new or changed since the last approval of the user, when a random test
+// found a counterexample or is weak, or when laws.md has a risk that the user did not accept. It writes the proposal
+// first. It returns true when the round stopped. A round with no law and no open risk never waits.
 func waitForApproval(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	laws, tests, problems, err := lawsAndTests(*run)
 	if err != nil {
@@ -135,24 +143,43 @@ func waitForApproval(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 			pending++
 		}
 	}
-	if pending == 0 && len(open) == 0 {
+	pbt, err := pbtResults(*run, laws)
+	if err != nil {
+		return false, err
+	}
+	weak := 0
+	for _, t := range pbt {
+		if t.Result == bendx.PBTWeak && !t.Accepted {
+			weak++
+		}
+	}
+	cases := openFixes(*r.Node("laws"))
+	if pending == 0 && len(open) == 0 && weak == 0 && len(cases) == 0 {
 		// Every risk is accepted. A risk that left laws.md leaves the spec too.
 		return false, writeAcceptedRisks(*run, risks)
 	}
-	if err := writeProposal(*run, laws, tests, states, open); err != nil {
+	if err := writeProposal(*run, laws, tests, states, pbt, open); err != nil {
 		return false, err
 	}
 	what := fmt.Sprintf("%d of %d laws are new or changed", pending, len(laws))
 	if len(open) > 0 {
 		what += fmt.Sprintf(", and %d risks are not accepted yet", len(open))
 	}
+	if weak > 0 {
+		what += fmt.Sprintf(", and %d laws have a weak random test", weak)
+	}
+	if len(cases) > 0 {
+		reason := fmt.Sprintf("%s: %s, and %d laws are false for an input. Read %s. Then run forge resume --note \"<your choice for each of these laws>\"", approvalStop, what, len(cases), ProposalPath(*run))
+		return true, stopRound(run, d, r, reason)
+	}
 	reason := fmt.Sprintf("%s: %s. Read %s. Then run forge approve, or forge resume --note \"<what must change>\"", approvalStop, what, ProposalPath(*run))
 	return true, stopRound(run, d, r, reason)
 }
 
-// Approve stores the hashes of every law as approved by the user, writes the risks of laws.md into the spec as
-// accepted, and makes the round run again. It works only on a round that waits for the approval. It returns the count
-// of the laws. It does not start a driver.
+// Approve stores the hashes of every law as approved by the user, with a mark for a weak random test, writes the risks
+// of laws.md into the spec as accepted, and makes the round run again. It works only on a round that waits for the
+// approval, and it refuses a law with an open counterexample. It returns the count of the laws. It does not start a
+// driver.
 func Approve(run store.Run) (int, error) {
 	r, ok, err := store.LatestRound(run)
 	if err != nil {
@@ -160,6 +187,9 @@ func Approve(run store.Run) (int, error) {
 	}
 	if !ok || !WaitsForApproval(r) {
 		return 0, fmt.Errorf("the run has no round that waits for the approval of its laws")
+	}
+	if n := r.Node("laws"); n != nil && len(openFixes(*n)) > 0 {
+		return 0, fmt.Errorf("these laws are false for an input: %s. Choose a fix for each one with forge resume --note", strings.Join(openFixes(*n), ", "))
 	}
 	laws, _, _, err := lawsAndTests(run)
 	if err != nil {
@@ -171,7 +201,11 @@ func Approve(run store.Run) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		approved[l.Slug] = store.Approved{Model: h.Model, Laws: h.Laws}
+		rec, err := currentPBT(run, l.Slug)
+		if err != nil {
+			return 0, err
+		}
+		approved[l.Slug] = store.Approved{Model: h.Model, Laws: h.Laws, WeakPBT: rec.Result == bendx.PBTWeak}
 	}
 	if err := store.SaveApproved(run, approved); err != nil {
 		return 0, err

@@ -84,15 +84,17 @@ Before you answer a question about the run, read these files:
 
 ## Approve the laws
 
-- A round stops after the laws node when a law is new or changed. `forge status` then says that the laws wait for the approval.
+- A round stops after the random tests of the laws when a law is new or changed, when a test found an input that breaks a law, or when a test is weak. `forge status` then says that the laws wait for the approval.
 - Read `laws/proposal.md` in the run folder. Keep the message compact:
   - For each `new` or `changed` law, show only its title, its state (with class and rule ids), and a 1-2 sentence user story written from its `Intent` and `Why it matters`. Do not paste Bend code or repeat separate `Intent:` and `Why:` bullets unless the user asks.
   - For laws whose file did not change (`model-changed`) or laws already approved, show a compact count or 1-line summary.
   - Show the list "Rules about logic that have no law", the parts that the model leaves out, and any open audit findings.
+  - Show the table of the random tests. Then show each law under "Laws that are false for an input", with its use case, and each line under "Weak tests that you accept with your approval". Say what a weak test means: random inputs do not show that the law holds, and only the proof can. The proof runs after the approval.
   - Show the count of the facts for each label, and each risk under "Risks that you accept with your approval" with the sentence of its fact from `SPEC.md`. Say that the approval accepts these risks.
 - Read `laws/<slug>/LAWS.bend` on demand when the user asks to see a law's Bend code, or when the user asks what you think.
 - When the user asks what you think, name each weak point: a law that is weaker than its rule, a rule about logic that has no law, and a state of the code that the model left out.
 - When the user approves, run `forge approve --run <run dir>`. Run it only after the user says yes to these laws.
+- A law that is false for an input cannot be approved: `forge approve` refuses it. Ask the user for one choice for each such law: change the rule in the spec, change the law, change the model, or make the law a test line. Send the choices with `forge resume --run <run dir> --note "<the choice for each law>"`.
 - When the user says that a fact with the label `own` is about something outside the code of the run, run `forge resume --run <run dir> --raise <F1,F2>`. Add `--note` when the user asks for a change too. The label goes to `outside`, and the laws node gives the fact a law line, a test line, or a risk line. Nobody can lower a label.
 - When the user asks for a change, run `forge resume --run <run dir> --note "<what must change>"`. Write the note as plain statements, with the slug of each law that it names. The model node and the laws node run again, and the laws are proposed again.
 - Never edit a law file, `laws/laws.md`, `laws/facts.json`, `laws/approved.json`, or `laws/proposal.md` by hand.

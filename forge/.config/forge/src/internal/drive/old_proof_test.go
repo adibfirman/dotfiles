@@ -49,7 +49,7 @@ func proveThenCounterexample(t *testing.T, e *env) {
 }
 
 // changedModel is the model of the tests with one more def. The def of draft_keeps stays the same.
-const changedModel = "def draft_keeps(s) -> Bool:\n  s.row == 1\n\ndef extra(s) -> Bool:\n  s.row == 3\n"
+const changedModel = "def draft_keeps(s) -> Bool:\n  Nat.is_ge(s.row, 1n)\n\ndef extra(s) -> Bool:\n  Nat.is_ge(s.row, 3n)\n"
 
 // changedModelMap is the map of changedModel.
 const changedModelMap = "## Defs\n- draft_keeps | model\n- extra | model\n\n## States\n\n## Left out\n"

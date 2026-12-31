@@ -162,6 +162,9 @@ func judgeDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	if node.Kind == store.KindProof {
 		return judgeProof(run, d, r, id, text)
 	}
+	if node.Kind == store.KindPBT {
+		return judgePBT(run, d, r, id, text)
+	}
 	if node.Kind == store.KindExplore && judge.WantsAnswers(text) {
 		return askUser(run, d, r, id)
 	}
@@ -846,9 +849,7 @@ func judgeProof(run *store.Run, d *Deps, r *store.Round, id, text string) error 
 	if !ok {
 		return failTry(run, d, r, id, "the laws node has no hashes for law "+law)
 	}
-	checker := d.Bend
-	checker.PBTMinRuns = d.loops().Proof.PBTMinRuns
-	res := checker.JudgeProof(run.LawsDir(), law, atLaws)
+	res := d.Bend.JudgeProof(run.LawsDir(), law, atLaws)
 	switch res.Kind {
 	case "proved":
 		h, err := bendx.Hashes(run.LawsDir(), law)
@@ -867,14 +868,14 @@ func judgeProof(run *store.Run, d *Deps, r *store.Round, id, text string) error 
 	case "counterexample", "untestable":
 		return keepProofCase(run, d, r, id, law, res.Kind)
 	case "unverified":
-		return unverifiedTry(run, d, r, id, res.Detail, text, res.PBTRuns)
+		return unverifiedTry(run, d, r, id, res.Detail, text)
 	}
 	return failTry(run, d, r, id, res.Detail)
 }
 
-// keepProofCase closes a proof that found a counterexample or an untestable law, and keeps the law as an open fix
-// case of the laws node. The proof node stops, and nothing runs again by itself: the user chooses the fix. This is
-// not a failed try. The other proofs go on.
+// keepProofCase closes a proof that found a counterexample or an untestable law, or a random test that found a
+// counterexample, and keeps the law as an open fix case of the laws node. The node stops, and nothing runs again by
+// itself: the user chooses the fix. This is not a failed try. The other nodes go on.
 func keepProofCase(run *store.Run, d *Deps, r *store.Round, proofID, slug, kind string) error {
 	proof := r.Node(proofID)
 	proof.Returns++
@@ -945,8 +946,8 @@ func queueModelAndLaws(run *store.Run, d *Deps, r *store.Round) error {
 
 // unverifiedTry handles a proof that Bend could not verify. A result below the limit of the loops file runs the
 // proof again, with the reason and the Blocked text in the task, and no coordinator call. The result that reaches
-// the limit makes the law a proof gap, recording the verified PBT pass count when present. Neither is a failed try.
-func unverifiedTry(run *store.Run, d *Deps, r *store.Round, id, detail, text string, pbtRuns int) error {
+// the limit makes the law a proof gap, with the result of its random test. Neither is a failed try.
+func unverifiedTry(run *store.Run, d *Deps, r *store.Round, id, detail, text string) error {
 	node := r.Node(id)
 	blocked, _ := judge.Section(text, "Blocked")
 	earlier := node.Unverified
@@ -962,10 +963,11 @@ func unverifiedTry(run *store.Run, d *Deps, r *store.Round, id, detail, text str
 	if gapReason == "" {
 		gapReason = "the agent gave no reason"
 	}
-	if pbtRuns > 0 {
-		gapReason = fmt.Sprintf("%s (PBT passed: %d runs)", gapReason, pbtRuns)
+	test, err := pbtGapNote(*run, node.Law)
+	if err != nil {
+		return err
 	}
-	return makeProofGap(run, d, r, id, gapReason)
+	return makeProofGap(run, d, r, id, gapReason+test)
 }
 
 // makeProofGap ends a proof node with no proof and no counterexample. The node is done, and nothing goes to
@@ -1144,6 +1146,11 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 		// The laws run has handled every open fix case, so the list is cleared.
 		node.Law = ""
 		node.Fixes = nil
+		if err := queuePBT(run, d, r); err != nil {
+			return err
+		}
+		// The new nodes can move the node list.
+		node = r.Node(id)
 		if strings.EqualFold(lastValue(text, "CODE"), "wrong") {
 			return codeWrong(run, d, r)
 		}
@@ -1630,6 +1637,10 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 		changed = true
 	}
 	if l := r.Node("laws"); l != nil && l.Status == store.NodeDone {
+		if r.ApprovalDue && openPBT(*r) {
+			// The user reads the result of every random test together with the laws.
+			return changed, nil
+		}
 		if r.ApprovalDue {
 			// Nothing is proved before the user approved the laws: a new or changed law stops the round here.
 			waits, err := waitForApproval(run, d, r)
@@ -1689,17 +1700,21 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	return changed, nil
 }
 
-// closeProofsOfRemovedLaws marks a proof node done when its law is not in laws.md any more, for example because
+// closeNodesOfRemovedLaws marks a node of the kind done when its law is not in laws.md any more, for example because
 // the user made the law a test line. Such a node needs no agent. It returns true when a node changed.
-func closeProofsOfRemovedLaws(r *store.Round, slugs []string) bool {
+func closeNodesOfRemovedLaws(r *store.Round, kind store.NodeKind, slugs []string) bool {
+	what := "proof"
+	if kind == store.KindPBT {
+		what = "random test"
+	}
 	changed := false
 	for i := range r.Nodes {
 		n := &r.Nodes[i]
-		if n.Kind != store.KindProof || n.Status == store.NodeDone || n.Status == store.NodeRunning || contains(slugs, n.Law) {
+		if n.Kind != kind || n.Status == store.NodeDone || n.Status == store.NodeRunning || contains(slugs, n.Law) {
 			continue
 		}
 		n.Status = store.NodeDone
-		n.Summary = "the law is not in laws.md any more, so it needs no proof"
+		n.Summary = "the law is not in laws.md any more, so it needs no " + what
 		changed = true
 	}
 	return changed
@@ -1725,7 +1740,7 @@ func advanceProofs(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	changed := closeProofsOfRemovedLaws(r, slugs)
+	changed := closeNodesOfRemovedLaws(r, store.KindProof, slugs)
 	for _, slug := range bendx.NeedsProof(run.LawsDir(), slugs, hashes) {
 		id := "proof-" + slug
 		if n := r.Node(id); n != nil {
@@ -1979,14 +1994,16 @@ func startWaiting(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 }
 
 // parallelKind reports whether a node kind may run at the same time as other nodes of its kind.
-// Proofs, fact searches, and code tasks run in parallel. Every other kind runs alone.
+// Random tests, proofs, fact searches, and code tasks run in parallel. Every other kind runs alone.
 func parallelKind(kind store.NodeKind) bool {
-	return kind == store.KindProof || kind == store.KindFact || kind == store.KindCode
+	return kind == store.KindPBT || kind == store.KindProof || kind == store.KindFact || kind == store.KindCode
 }
 
 // nextStartable returns the first waiting node that may start now. A parallel node starts when every running
-// agent is a parallel node too, and the limit is not reached. A code node also waits for the laws and proofs.
-// Every other node waits for the running agents to end, and for the model, the audit, the laws, and the proofs to be done.
+// agent is a parallel node too, and the limit is not reached. A code node also waits for the laws and proofs, and a
+// proof also waits for the random tests: the user reads their results first.
+// Every other node waits for the running agents to end, and for the model, the audit, the laws, the random tests, and
+// the proofs to be done.
 func nextStartable(r store.Round, attempted map[string]bool, limit int) (string, bool) {
 	agents, parallel := 0, 0
 	blocked := false
@@ -1997,7 +2014,7 @@ func nextStartable(r store.Round, attempted map[string]bool, limit int) (string,
 				parallel++
 			}
 		}
-		if (n.Kind == store.KindProof || n.Kind == store.KindLaws || n.Kind == store.KindModel || n.Kind == store.KindAudit) &&
+		if (n.Kind == store.KindProof || n.Kind == store.KindPBT || n.Kind == store.KindLaws || n.Kind == store.KindModel || n.Kind == store.KindAudit) &&
 			(n.Status == store.NodeWaiting || n.Status == store.NodeRunning) {
 			blocked = true
 		}
@@ -2010,7 +2027,7 @@ func nextStartable(r store.Round, attempted map[string]bool, limit int) (string,
 			if agents-parallel > 0 || parallel >= limit {
 				continue
 			}
-			if n.Kind == store.KindCode && blocked {
+			if n.Kind == store.KindCode && blocked || n.Kind == store.KindProof && openPBT(r) {
 				continue
 			}
 			return n.ID, true
@@ -2035,6 +2052,13 @@ func startAgentNode(run *store.Run, d *Deps, r *store.Round, id string) error {
 		}
 		// A proof that starts again has no open case any more: its next result decides.
 		dropFixCase(r, node.Law)
+	}
+	if node.Kind == store.KindPBT {
+		// A test that starts again has no open case any more: its next result decides.
+		dropFixCase(r, node.Law)
+		if done, err := pbtAgain(run, d, r, id); done || err != nil {
+			return err
+		}
 	}
 	if node.Kind == store.KindPlan {
 		if err := archivePlan(*run, r.N, node.Tries); err != nil {
@@ -2217,8 +2241,10 @@ func buildTask(run *store.Run, d *Deps, r store.Round, node store.Node) (string,
 		return buildAudit(*run, r, node, d.loops().Audit.Rounds)
 	case store.KindLaws:
 		return buildLaws(*run, r, node)
+	case store.KindPBT:
+		return buildPBT(*run, d, r, node)
 	case store.KindProof:
-		return buildProof(*run, node, d.loops().Proof.PBTMinRuns)
+		return buildProof(*run, node)
 	case store.KindPlan:
 		return buildPlan(*run, d, r, node)
 	case store.KindCode:
@@ -2386,6 +2412,15 @@ func mismatchText(run store.Run, r store.Round) (string, error) {
 func lawFixes(run store.Run, node store.Node) ([]tasks.LawFix, error) {
 	var out []tasks.LawFix
 	for _, slug := range openFixes(node) {
+		// A random test runs before the proof of its law, so a counterexample in its record is the open case.
+		rec, err := loadPBT(run, slug)
+		if err != nil {
+			return nil, err
+		}
+		if rec.Result == bendx.PBTCounterexample {
+			out = append(out, tasks.LawFix{Slug: slug, Kind: rec.Result, UseCase: rec.UseCase})
+			continue
+		}
 		text, err := readOptional(filepath.Join(run.LawDir(slug), "result.md"))
 		if err != nil {
 			return nil, err
@@ -2400,10 +2435,9 @@ func lawFixes(run store.Run, node store.Node) ([]tasks.LawFix, error) {
 	return out, nil
 }
 
-// buildProof builds the task of one proof node.
-// pbtMinRuns is the fast-check minimum before UNVERIFIED. The task does not name the time limit of a try: an agent
+// buildProof builds the task of one proof node. The task does not name the time limit of a try: an agent
 // that reads it gives it as the reason to stop. cutOverTimeProof keeps the limit.
-func buildProof(run store.Run, node store.Node, pbtMinRuns int) (string, error) {
+func buildProof(run store.Run, node store.Node) (string, error) {
 	laws, _, err := lawsList(run)
 	if err != nil {
 		return "", err
@@ -2419,10 +2453,8 @@ func buildProof(run store.Run, node store.Node, pbtMinRuns int) (string, error) 
 			filepath.Join(lawDir, "mutant"),
 			filepath.Join(lawDir, "cex"),
 			filepath.Join(lawDir, "result.md"),
-			filepath.Join(lawDir, "pbt.mjs") + " (optional: only for List<Ev>/Nat/U32/multi-step laws, or before UNVERIFIED)",
 		},
 		CheckCommand: "bend PROOF.bend --verdict",
-		PBTMinRuns:   pbtMinRuns,
 	})
 	return text + "\n" + proofOutputNote + "\n", nil
 }
@@ -2754,7 +2786,7 @@ func folderFor(run store.Run, r store.Round, node store.Node) (string, []string,
 	var err error
 	switch {
 	case node.Kind == store.KindQuestions, node.Kind == store.KindFact, node.Kind == store.KindExplore, node.Kind == store.KindSpec,
-		node.Kind == store.KindPlan, node.Kind == store.KindModel, node.Kind == store.KindAudit, node.Kind == store.KindLaws, node.Kind == store.KindProof:
+		node.Kind == store.KindPlan, node.Kind == store.KindModel, node.Kind == store.KindAudit, node.Kind == store.KindLaws, node.Kind == store.KindPBT, node.Kind == store.KindProof:
 		return run.Worktree, nil, nil
 	case node.Kind == store.KindCommit, node.Kind == store.KindCode && node.ID != "code-followup":
 		names = []string{node.Repo}
@@ -2812,6 +2844,8 @@ func roleOf(node store.Node) string {
 		return "audit"
 	case store.KindLaws:
 		return "laws"
+	case store.KindPBT:
+		return "pbt"
 	case store.KindProof:
 		return "proof"
 	case store.KindPlan:

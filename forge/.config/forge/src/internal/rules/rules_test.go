@@ -332,6 +332,18 @@ func TestStateDeniesCoversTheFactLabels(t *testing.T) {
 	}
 }
 
+// TestStateDeniesCoversTheRandomTests checks that an agent cannot edit the result of the random test of a law: a
+// result that says strong would hide a weak test, or a false law, from the user.
+func TestStateDeniesCoversTheRandomTests(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	got := StateDenies(runDir, t.TempDir())
+	want := "Edit(//" + strings.TrimPrefix(filepath.Join(absPath(runDir), "laws", "*", "pbt.json"), "/") + ")"
+	if !slices.Contains(got, want) {
+		t.Errorf("StateDenies lacks %q: %q", want, got)
+	}
+}
+
 // TestStateDeniesCoversTheConformanceCopies checks that an agent cannot edit a copy of a conformance test in the
 // run folder: the program puts that copy back into the worktree, so a changed copy would pass as the test.
 func TestStateDeniesCoversTheConformanceCopies(t *testing.T) {

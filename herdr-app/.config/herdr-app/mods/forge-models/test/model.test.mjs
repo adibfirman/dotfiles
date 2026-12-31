@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MODEL_CHOICES, rowsOf, runRowsOf, hasRunOverride, hasAnyRunOverride, effectiveRunAgent, cellTextRun, optionsOfRun, stepRunRow, setRunArgs, resetRunArgs, groupRows, effectiveAgent, optionsOf, nextOption, stepRow, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, PBT_RUNS_MAX, loopRowsOf, stepLoop, tabLabel, changedLoops, loopArgs } from "../model.js";
+import { MODEL_CHOICES, rowsOf, runRowsOf, hasRunOverride, hasAnyRunOverride, effectiveRunAgent, cellTextRun, optionsOfRun, stepRunRow, setRunArgs, resetRunArgs, groupRows, effectiveAgent, optionsOf, nextOption, stepRow, cellText, changedRows, setArgs, modelText, LOOP_MIN, LOOP_MAX, PBT_MAX, loopRowsOf, stepLoop, tabLabel, changedLoops, loopArgs } from "../model.js";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const settings = () => ({
@@ -31,7 +31,7 @@ test("rowsOf: the default row first, then each role with the values of its own",
 test("groupRows: pins default and groups all forge roles by step, putting unknown roles in OTHER", () => {
   const allRoles = [
     "questions", "fact", "explore",
-    "model", "audit", "laws", "proof",
+    "model", "audit", "laws", "pbt", "proof", "proof-retry",
     "plan",
     "code", "fix", "review", "commit",
     "coordinator", "chat", "custom",
@@ -43,7 +43,7 @@ test("groupRows: pins default and groups all forge roles by step, putting unknow
     groups.map((g) => [g.id, g.title, g.rows.map((r) => r.role)]),
     [
       ["explore", "EXPLORE", ["questions", "fact", "explore"]],
-      ["prove", "PROVE", ["model", "audit", "laws", "proof"]],
+      ["prove", "PROVE", ["model", "audit", "laws", "pbt", "proof", "proof-retry"]],
       ["plan", "PLAN", ["plan"]],
       ["execute", "EXECUTE", ["code", "fix", "review", "commit"]],
       ["other", "OTHER", ["coordinator", "chat", "custom"]],
@@ -278,15 +278,15 @@ test("loopRowsOf: one row for each key of loopKeys, in that order, with the numb
   assert.deepEqual(loopRowsOf(null), []);
 });
 
-test("stepLoop: one up or one down, and proof.pbtMinRuns steps by 100 up to 10000", () => {
+test("stepLoop: one up or one down, and the two limits of the random tests have bigger steps and a higher maximum", () => {
   assert.equal(stepLoop(2, 1), 3);
   assert.equal(stepLoop(2, -1), 1);
   assert.equal(stepLoop(LOOP_MIN, -1), LOOP_MIN);
   assert.equal(stepLoop(LOOP_MAX, 1), LOOP_MAX);
-  assert.equal(stepLoop(1000, 1, "proof.pbtMinRuns"), 1100);
-  assert.equal(stepLoop(1000, -1, "proof.pbtMinRuns"), 900);
-  assert.equal(stepLoop(50, -1, "proof.pbtMinRuns"), LOOP_MIN);
-  assert.equal(stepLoop(PBT_RUNS_MAX, 1, "proof.pbtMinRuns"), PBT_RUNS_MAX);
+  assert.equal(stepLoop(20000, 1, "pbt.runs"), 21000);
+  assert.equal(stepLoop(500, -1, "pbt.runs"), LOOP_MIN);
+  assert.equal(stepLoop(PBT_MAX, 1, "pbt.runs"), PBT_MAX);
+  assert.equal(stepLoop(100, -1, "pbt.minHits"), 90);
 });
 
 test("tabLabel: shows unsaved change count only when positive", () => {

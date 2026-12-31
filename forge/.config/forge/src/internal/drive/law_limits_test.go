@@ -106,8 +106,8 @@ func TestLawsAndModelHaveNoLimit(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.toExplore()
 	e.snapshotLaws()
+	e.setModel(testModel + "\n" + modelText(20, 400))
 	e.writeLaws(lawsN(10), slugsN(10)...)
-	e.setModel(modelText(20, 400))
 	if problem := checkLawsNow(e); problem != "" {
 		t.Fatalf("problem = %q, want none: the laws and the model have no limit", problem)
 	}

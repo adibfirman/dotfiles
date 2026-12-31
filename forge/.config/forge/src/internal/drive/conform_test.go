@@ -17,7 +17,7 @@ import (
 
 // conformModel has the operation cancel, with one enum parameter, and the operation add_fee, with a number
 // parameter. It also has the def that the laws of the other tests use.
-const conformModel = "type Status is Data:\n  Pending{}\n  Cancelled{}\n\ndef draft_keeps(s) -> Bool:\n  s.row == 1\n\ndef cancel(s: Status) -> Status:\n  Cancelled{}\n\ndef add_fee(total: Nat) -> Nat:\n  total\n"
+const conformModel = "type Status is Data:\n  Pending{}\n  Cancelled{}\n\ndef draft_keeps(s) -> Bool:\n  Nat.is_ge(s.row, 1n)\n\ndef cancel(s: Status) -> Status:\n  Cancelled{}\n\ndef add_fee(total: Nat) -> Nat:\n  total\n"
 
 // conformMap is the map of conformModel: cancel and add_fee come from a rule, and draft_keeps is a helper. The map
 // names no values for add_fee, so add_fee gets no table.

@@ -236,8 +236,20 @@ type ProofInput struct {
 	ModelPath    string
 	Files        []string
 	CheckCommand string
-	// PBTMinRuns is the minimum fast-check runs required before UNVERIFIED. Zero writes no line.
-	PBTMinRuns int
+}
+
+// PBTInput holds what the task of the random test (PBT) of one law needs.
+type PBTInput struct {
+	Slug       string
+	LawTitle   string
+	LawDir     string
+	ModelPath  string
+	SpecPath   string
+	OutputPath string
+	Defs       []string // the defs that keep the law: the program breaks them to check the test
+	Runs       int      // how many random inputs the test must try
+	MinHits    int      // how many of them must reach the condition of the law
+	Note       string   // the note of the user, or ""
 }
 
 // PlanInput holds what the plan task needs.
@@ -515,6 +527,29 @@ func Laws(in LawsInput) string {
 	return b.String()
 }
 
+// PBT writes the task text of the PBT node of one law.
+func PBT(in PBTInput) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Task: test the law %s with random inputs: %s\n\n", in.Slug, in.LawTitle)
+	fmt.Fprintf(&b, "Law slug: %s\n", in.Slug)
+	fmt.Fprintf(&b, "Law folder: %s\n", in.LawDir)
+	fmt.Fprintf(&b, "Law file, fixed: %s/LAWS.bend\n", in.LawDir)
+	fmt.Fprintf(&b, "Note of the law, fixed: %s/NOTE.md\n", in.LawDir)
+	fmt.Fprintf(&b, "Shared model, fixed: %s\n", in.ModelPath)
+	fmt.Fprintf(&b, "Spec: %s\n", in.SpecPath)
+	fmt.Fprintf(&b, "Script to write: %s/pbt.mjs\n", in.LawDir)
+	fmt.Fprintf(&b, "Your output file: %s\n\n", in.OutputPath)
+	fmt.Fprintf(&b, "Defs that the program breaks to check your script: %s\n", joinOrNone(in.Defs))
+	fmt.Fprintf(&b, "Inputs to try: %d. Inputs that must reach the condition of the law: %d.\n", in.Runs, in.MinHits)
+	fmt.Fprintf(&b, "Check command: `forge pbt %s`\n", in.LawDir)
+	if in.Note != "" {
+		fmt.Fprintf(&b, "\n## Note from the user\n%s\n", in.Note)
+		b.WriteString("The laws agent did what the note asks of the laws. Use only the parts of the note that are about this test.\n")
+	}
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}
+
 // Proof writes the task text of the proof node of one law.
 func Proof(in ProofInput) string {
 	var b strings.Builder
@@ -527,9 +562,6 @@ func Proof(in ProofInput) string {
 	b.WriteString("Files to write:\n")
 	bullets(&b, in.Files)
 	fmt.Fprintf(&b, "\nCheck command, run it in the folder that the role file names: %s\n", in.CheckCommand)
-	if in.PBTMinRuns > 0 {
-		fmt.Fprintf(&b, "PBT command: `forge pbt %s` (fast-check minimum before UNVERIFIED: %d runs).\n", in.LawDir, in.PBTMinRuns)
-	}
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
 }
@@ -760,10 +792,13 @@ func Title(kind string, law string, lawTitle string, taskID string, taskTitle st
 		return "Audit the model"
 	case "laws":
 		return "Write the laws"
-	case "proof":
+	case "pbt", "proof":
 		name := lawTitle
 		if name == "" {
 			name = strings.ReplaceAll(law, "-", " ")
+		}
+		if kind == "pbt" {
+			return "Test: " + name
 		}
 		return "Prove: " + name
 	case "plan":

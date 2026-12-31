@@ -48,7 +48,7 @@ This file describes the flow as it is now. It holds no history.
     MODEL.bend        the shared model
     proved.json       for each proved law: the hashes of MODEL.bend, LAWS.bend, PROOF.bend, and the round
     gaps.json         for each proof gap: the hashes of MODEL.bend and LAWS.bend, the reason, and the round
-    <slug>/           LAWS.bend, PROOF.bend, pbt.mjs, result.md, mutant/, cex/, bend.out
+    <slug>/           LAWS.bend, NOTE.md, pbt.mjs, pbt.json, PROOF.bend, result.md, mutant/, cex/, bend.out
     tables/           the conformance tables: index.json, and <def>.json for each operation of the model with a table
   followups.jsonl     follow-ups, one JSON object per line
   refs/               the references: tickets, pages, and files, fetched once and read-only
@@ -119,7 +119,7 @@ A node:
 {
   "id": "proof-draft-file-keeps-row",
   "step": "prove",
-  "kind": "questions | fact | explore | laws | proof | plan | code | tests | fix | review | commit | report",
+  "kind": "questions | fact | explore | laws | pbt | proof | plan | code | tests | fix | review | commit | report",
   "title": "Prove: a draft file keeps its row",
   "law": "draft-file-keeps-row",
   "task": "T1",
@@ -150,6 +150,8 @@ A node:
 2. PROVE     model                               laws/MODEL.bend, laws/model.md
              audit                               the findings, kept in laws/audit.json
              laws                                laws/laws.md, <slug>/LAWS.bend
+             pbt-<slug>, one per law             pbt.mjs, and pbt.json with the result
+             the approval of the user            laws/proposal.md, laws/approved.json
              proof-<slug>, one per law           PROOF.bend, mutant/, result.md
 3. PLAN      plan                                plan.impl.md
 4. EXECUTE   code-<task>, in the order of the deps (see below)
@@ -161,7 +163,7 @@ A node:
 
 A step ends when every node of the step is done. Then the next step starts. After `report`, the round is `done`.
 
-At most `parallel` agent nodes run at the same time: the number comes from `loops.json`, and it is 4 when the file does not change it. The proof nodes run in parallel. The code nodes run in parallel when neither needs the other (see "3. PLAN" and "4. EXECUTE"). Every other node runs alone.
+At most `parallel` agent nodes run at the same time: the number comes from `loops.json`, and it is 4 when the file does not change it. The PBT nodes run in parallel, and so do the proof nodes. The code nodes run in parallel when neither needs the other (see "3. PLAN" and "4. EXECUTE"). Every other node runs alone.
 
 ### 1. EXPLORE
 
@@ -239,7 +241,7 @@ The program checks, with no model involved: no `@unsafe` (also not as `def name?
 - `laws/laws.md`: a section `## Laws` with one line per law, `- <slug> | <title> | R1, R3 | <CLASS>`, a section `## Tests` with one line per rule that has no law, `- R2 | <what the test must show>`, and a section `## Risks` with one line per fact that no law and no test shows, `- F7 | <what goes wrong when the fact is wrong>`. A law line and a test line can name facts next to rules: `R2, F4`. Every new law requires a 4th-field class tag: `SEC`, `RACE`, `SYNC`, `STATE`, or `USER` (old 3-field laws from earlier rounds stay readable and pass when unchanged). Any other 4th field is a problem.
 - `laws/<slug>/LAWS.bend` for each law. It uses the model as `M.<name>`. A law is an equation on defs of the model, or an invariant def of the law file over `M.run`.
 
-The model, audit, laws, proof, and commit nodes, and the coordinator, start claude with `--safe-mode`. They load no CLAUDE.md, skills, hooks, or user settings. The model, audit, laws, proof, and commit nodes get the rules of `roles/_bare.md` in their prompt. The other nodes start with the user settings.
+The model, audit, laws, PBT, proof, and commit nodes, and the coordinator, start claude with `--safe-mode`. They load no CLAUDE.md, skills, hooks, or user settings. The model, audit, laws, PBT, proof, and commit nodes get the rules of `roles/_bare.md` in their prompt. The other nodes start with the user settings.
 
 Rules default to `## Tests`. A rule gets a formal law only when it belongs to one of 5 classes: `SEC` (access, auth, tenant isolation, privilege boundaries, secret/error redaction, untrusted/external data checks), `RACE` (async races, retries, cancellations, stale reloads, multi-actor order, idempotence), `SYNC` (one fact kept in 2+ copies), `STATE` (money, hard quotas/caps, irreversible transitions, persist-only-when-valid), or `USER` (explicit user ask). Single-step UI state, animations, scroll thresholds, formatting, screen text, layout, view readers, log formats, and calls to an outside service become test lines with the reason. The number of laws has no limit.
 
@@ -255,9 +257,29 @@ The program checks, with no model involved:
 4. No proved law of an earlier round is deleted. An unproved law may leave `## Laws` when each of its rules has a line under `## Tests`. A law can change.
 5. Each fact with the label `outside` or `unknown` has its line, and each fact id in `laws.md` is in the spec.
 
-**The approval of the laws.** Nothing is proved before the user approved the laws. Each law has a file `laws/<slug>/NOTE.md` with a line `Intent:` and a line `Why:`, in plain words, and the program refuses a law with no note. After each run of the laws node, the program compares the hash of `MODEL.bend` and of each `LAWS.bend` with `laws/approved.json`. When a law is new or changed, the program writes `laws/proposal.md` and stops the round. The proposal gives each new or changed law its state, its intent, its reason, and the path to its `LAWS.bend` (no inline Bend code), and collapses laws whose own file did not change (`model-changed` or already approved) into compact 1-line lists. Then it has the rules about logic that have no law, and the parts that the model leaves out or takes from a rule and not from the code. `forge approve` stores the hashes of every law in `approved.json` and continues the round. `forge resume --note "<text>"` runs the model node and the laws node again with the note, and the laws are proposed again. A plain `forge resume` stops at the approval again. The proposal also has the count of the facts for each label, and each risk line that the user did not accept yet. A new or changed risk line stops the round for the approval too, also when the spec has no law. `forge approve` writes the risks into `## Accepted risks` of the spec. A spec with no law and no open risk never waits. A round whose laws node ended before the approval existed does not stop. When the chat of the run is live, the driver tells it that the laws wait. Mode `auto` and mode `me` have the same stop. No agent can edit `approved.json` or `proposal.md`.
+Each law has a file `laws/<slug>/NOTE.md` with 3 lines. `Intent:` and `Why:` are for the user, in plain words. `Defs:` names the defs of the model that keep the law. The program refuses a law with no note, a note that lacks a line, a def that is not in the model, and defs that have nothing to break.
 
-**proof-<slug>**: one node for each law whose hashes differ from `proved.json`, or that is not in it. For `List<Ev>`, `Nat`, `U32`, or multi-step laws, the agent first writes `pbt.mjs` and runs `forge pbt laws/<slug>` (`fast-check@5.0.1` against the compiled `MODEL.bend`) to catch and shrink broken laws in seconds. If `forge pbt` finds a counterexample, the agent encodes the shrunk case into `cex/LAWS.bend` and `cex/PROOF.bend` so Bend confirms it, writes `result.md` with `VERDICT: COUNTEREXAMPLE` (including `seed`, `path`, and `## Use case`), and stops. Otherwise the agent writes `PROOF.bend`, the mutant model `mutant/MODEL.bend` (the model with one rule of one def changed, and every type kept), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`. Before accepting `VERDICT: UNVERIFIED`, the program compiles `MODEL.bend` itself and verifies that `pbt.mjs` calls the model and passes at least `proof.pbtMinRuns` `fast-check` runs (default 1000); the proof gap summary records the verified PBT pass count.
+**pbt-<slug>**: the property-based test (PBT) of one law, on random inputs. Each law has one after each laws run, before the approval. So the user sees a law that is false before anyone tries to prove it. The agent writes `laws/<slug>/pbt.mjs`, a script for `fast-check`. Its imports are `./model.mjs` (the defs of `MODEL.bend`), `./law.mjs` (the defs of `LAWS.bend`), and `./forge.mjs` (`RUNS`, the number of inputs, and `hit()`, which the script calls for each input that reaches the condition of the law). The program compiles these files itself from the Bend files. It refuses a script that does not call each def that the statement of the law names: a script with its own copy of the law can differ from the law.
+
+The program judges the script. The agent's word does not count:
+
+| The program checks | Result |
+|---|---|
+| The script passes on `pbt.runs` inputs, at least `pbt.minHits` of them reach the condition, and the script fails on at least one broken copy of the model | strong |
+| The script fails for an input, and Bend accepts the proof of that input in `cex/`. The output has `## Use case` | counterexample |
+| Anything else: too few inputs, too few hits, a script that passes on every broken copy, or a failing input that Bend does not confirm | weak |
+
+A broken copy has one change in one def of the line `Defs:`: an operation does nothing, a condition is inverted, one condition of a pair is dropped, the edge of a compare moves, `and` and `or` are swapped, or `True` and `False` are swapped. The program makes at most 40 copies, and it stops at the first one that the script catches. The random numbers of a test come from the hash of the model, the law, and the script, so the same files give the same result.
+
+- A **strong** test ends the node.
+- A **weak** test goes back to the agent with the reason, up to `pbt.repairs` times. This is not a failed try, and no coordinator call is made. After that the node is done with a mark, and the round stops for the approval, also when the law did not change. The approval of the user accepts the weak test for this law on this model. A weak test of a law with a proof that holds needs no decision.
+- A **counterexample** stops the node, and its law becomes an open fix case of the `laws` node, as a counterexample of a proof does. The proposal shows the use case. `forge approve` refuses while a case is open: the user sends a choice with `forge resume --note`. A plain `forge resume` runs the stopped test again with no change of the law. A law with a proof that holds cannot be false, so a script that fails there is weak.
+
+`laws/<slug>/pbt.json` has the result with the hashes of the model, the law, the script, and the defs. While these are the same, a strong test and an accepted weak test stay, and no agent runs. When only the model or the defs changed, the program runs a strong script again itself. An agent runs only when the script is not strong any more. A round whose laws node ended before the PBT nodes existed gets none.
+
+**The approval of the laws.** Nothing is proved before the user approved the laws. After the laws node and the PBT nodes, the program compares the hash of `MODEL.bend` and of each `LAWS.bend` with `laws/approved.json`. When a law is new or changed, the program writes `laws/proposal.md` and stops the round. The proposal gives each new or changed law its state, its intent, its reason, and the path to its `LAWS.bend` (no inline Bend code), and collapses laws whose own file did not change (`model-changed` or already approved) into compact 1-line lists. Then it has the results of the random tests: a table, each law that is false for an input with its use case and the choices, and each weak test. Then it has the rules about logic that have no law, and the parts that the model leaves out or takes from a rule and not from the code. `forge approve` stores the hashes of every law in `approved.json` and continues the round. `forge resume --note "<text>"` runs the model node and the laws node again with the note, and the laws are proposed again. A plain `forge resume` stops at the approval again. The proposal also has the count of the facts for each label, and each risk line that the user did not accept yet. A new or changed risk line stops the round for the approval too, also when the spec has no law. `forge approve` writes the risks into `## Accepted risks` of the spec. A spec with no law and no open risk never waits. A round whose laws node ended before the approval existed does not stop. When the chat of the run is live, the driver tells it that the laws wait. Mode `auto` and mode `me` have the same stop. No agent can edit `approved.json` or `proposal.md`.
+
+**proof-<slug>**: one node for each law whose hashes differ from `proved.json`, or that is not in it. It starts after the approval, when no PBT node waits or runs. The agent writes `PROOF.bend`, the mutant model `mutant/MODEL.bend` (the model with one rule of one def changed, and every type kept), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`. With a counterexample, the agent writes `cex/LAWS.bend` and `cex/PROOF.bend` instead, and the story under `## Use case` of `result.md`. The summary of a proof gap says what the random test of the law found.
 
 A proof try has a time limit: `proof.timeLimitMinutes` of `loops.json`, 8 minutes when the file does not change it. The task and the role file do not name the number: only the program keeps the limit. When a proof has no complete result after that time, the program closes its agent, and its law becomes a proof gap at once. This is not a failed try, and no coordinator call is made. A proof whose result is complete at that moment is judged as usual.
 
@@ -409,7 +431,7 @@ hc run --bg --json --name <name> --cwd <folder> --label forge=<run-id>/<round>/<
 - The system prompt file is `roles/_common.md`, then `roles/<role>.md`. `_common.md` has the line `FORGE MODE: on`.
 - The settings file sets `FORGE_RUN`, `FORGE_NODE`, and `PATH`. The PATH is `~/.bun/bin`, then the PATH of the login shell, then the PATH of the program.
 - MCP servers load only for `questions`, `fact`, `explore`, `plan`, `code`, and `fix`.
-- The deny rules are: `deny-floor.json`, the hard rules (`git push --force` and its forms), every `- deny:` line of the two `SOURCES.md` files, the repo scripts whose name has a word for an outside effect (deploy, release, publish, push, migrate, and so on) for each package manager and for `pm`, the tools `Agent`, `Task`, `AskUserQuestion`, and edits of `run.json`, `round.json`, `proved.json`, `facts.json`, `followups.jsonl`, `<main>/.forge/config.json`, the references in `refs/`, and the copies of the conformance tests in `conform/`. Each `Bash(x:*)` rule also exists as `Bash(rtk x:*)` and `Bash(rtk proxy x:*)`.
+- The deny rules are: `deny-floor.json`, the hard rules (`git push --force` and its forms), every `- deny:` line of the two `SOURCES.md` files, the repo scripts whose name has a word for an outside effect (deploy, release, publish, push, migrate, and so on) for each package manager and for `pm`, the tools `Agent`, `Task`, `AskUserQuestion`, and edits of `run.json`, `round.json`, `proved.json`, `facts.json`, `pbt.json`, `followups.jsonl`, `<main>/.forge/config.json`, the references in `refs/`, and the copies of the conformance tests in `conform/`. Each `Bash(x:*)` rule also exists as `Bash(rtk x:*)` and `Bash(rtk proxy x:*)`.
 - At start, the program answers the trust dialogs of Claude Code for the folders it passed, and for no other folder.
 - When a node ends, the program saves the screen and closes the terminal.
 
@@ -425,7 +447,7 @@ The model and the effort of each role come from one file, `models.json` in the f
 }
 ```
 
-- The rows are the agent roles (`questions`, `fact`, `explore`, `model`, `laws`, `proof`, `proof-retry`, `plan`, `code`, `fix`, `review`, `commit`, `coordinator`) and `chat`. A role takes its own `model` and its own `effort`, and the value of `default` for a field that it does not have. `default` always has a model.
+- The rows are the agent roles (`questions`, `fact`, `explore`, `model`, `laws`, `pbt`, `proof`, `proof-retry`, `plan`, `code`, `fix`, `review`, `commit`, `coordinator`) and `chat`. A role takes its own `model` and its own `effort`, and the value of `default` for a field that it does not have. `default` always has a model.
 - `fix` is the row of every fix node (`fix-tests`, `fix-review`, `fix-code`, `fix-conformance`). A fix node reads the prompt of the code role, so a field that the `fix` row does not have comes from the `code` row first, and then from `default`.
 - `proof-retry` is the row of a proof node from its second try in a round on, whatever the reason of the new try. A proof node reads the prompt of the proof role in each try, so a field that the `proof-retry` row does not have comes from the `proof` row first, and then from `default`. So each proof can start with one model, and only a law that needs more than one try gets another model.
 - `effort` is one of `low`, `medium`, `high`, `xhigh`, `max`. The program passes it to claude with `--effort`. With no effort for a role and none in `default`, the program sends no `--effort`, and claude takes its own level.
@@ -440,7 +462,8 @@ The limits of the loops come from one file, `loops.json` in the forge home. It h
 {
   "explore": { "factRounds": 2 },
   "audit": { "rounds": 2 },
-  "proof": { "unverifiedTries": 2, "timeLimitMinutes": 8, "pbtMinRuns": 1000 },
+  "pbt": { "runs": 20000, "minHits": 100, "repairs": 2 },
+  "proof": { "unverifiedTries": 2, "timeLimitMinutes": 8 },
   "plan": { "proveReturns": 1 },
   "conformance": { "repairs": 2 },
   "review": { "proveReturns": 1 },
@@ -451,15 +474,17 @@ The limits of the loops come from one file, `loops.json` in the forge home. It h
 
 - `explore.factRounds`: how many fact rounds one round can have.
 - `audit.rounds`: how many times the audit can send the model back in one round.
+- `pbt.runs`: how many random inputs the test of a law must pass.
+- `pbt.minHits`: how many of these inputs must reach the condition of the law.
+- `pbt.repairs`: how many times a weak test goes back to its agent before the user decides.
 - `proof.unverifiedTries`: how many `UNVERIFIED` results a proof can have. The result that reaches the number makes the law a proof gap.
 - `proof.timeLimitMinutes`: how long one try of a proof agent can run.
-- `proof.pbtMinRuns`: minimum passing `fast-check` runs required before `UNVERIFIED` becomes a proof gap (1 to 10000, default 1000).
 - `plan.proveReturns`: how many times the plan node of a round that started at the plan can send the round back to the model and the laws. See "Follow-ups".
 - `conformance.repairs`: how many times one round can repair the code of a conformance test that the fix node for failing tests names as wrong. See "4. EXECUTE".
 - `review.proveReturns`: how many times a mismatch of the review can run the model and the laws again in one round. See "4. EXECUTE".
 - `coordinator.sendBacks`: how many times the coordinator can send one cause of a stop back in a round.
-- `parallel`: how many parallel agent nodes (proofs, fact searches, code tasks) run at once.
-- Each number is from 1 to 1000 (`proof.pbtMinRuns`: 1 to 10000). A file with an unknown key, a number out of range, or text that is no JSON has a fault.
+- `parallel`: how many parallel agent nodes (random tests, proofs, fact searches, code tasks) run at once.
+- Each number is from 1 to 1000 (`pbt.runs` and `pbt.minHits`: 1 to 100000). A file with an unknown key, a number out of range, or text that is no JSON has a fault.
 - The driver reads the file at each use of a number, so a change holds for a running round. The driver does not start on a file with a fault. When a fault comes while the driver runs, it keeps the numbers of the last good read.
 - `forge loops` prints each number. `forge loops set <key> <number>` changes one number and writes the file. It is refused for an agent, because the file holds for every run. `forge settings --json` gives the numbers to the dialog of herdr-app.
 - A loop with no number in this file has no limit of its own: a failed try, the fix after the tests, and the fix after the review. The coordinator decides there.
@@ -480,7 +505,7 @@ forge followup <run> "<text>" [--target <repo>]... [--explore me] [--ref <refere
 1. The follow-up is added to `followups.jsonl`, with its start step: `explore`, or `plan` with `--start plan`. Any other value is refused, and `--source` is refused. When a round is running, the follow-up waits until that round ends or stops.
 2. The program adds a dated note with the text to `SPEC.md` under `## Follow-ups`, when the run has a spec.
 3. A follow-up starts a new round at `explore`: the explore step reads the real state. No coordinator call is made for a follow-up. The round log gives the reason. The later steps do again only what changed: a law that did not change keeps its approval and its proof, and a task of the plan that did not change gets no code agent (see "4. EXECUTE"). A run with no round, and a follow-up that waits, starts round 1 with the oldest waiting follow-up at `explore`. The request stays the context of that round.
-   - **A start at the plan.** A follow-up with `--start plan` is for a change of the plan only: no rule, no behaviour of the model, and no law changes. Its round starts at PLAN, with the plan node as its first node, and it has no explore, model, audit, laws, or proof node. The program starts a round at the plan only when all of these hold: the run has a spec and a laws list with no problem, each law has the approval of the user, and the newest round is done, or it is stopped in the execute step. A round that stopped before execute can leave the spec, the model, or the laws in a half state. In every other case the round starts at `explore`, and the round log says which condition failed.
+   - **A start at the plan.** A follow-up with `--start plan` is for a change of the plan only: no rule, no behaviour of the model, and no law changes. Its round starts at PLAN, with the plan node as its first node, and it has no explore, model, audit, laws, PBT, or proof node. The program starts a round at the plan only when all of these hold: the run has a spec and a laws list with no problem, each law has the approval of the user, and the newest round is done, or it is stopped in the execute step. A round that stopped before execute can leave the spec, the model, or the laws in a half state. In every other case the round starts at `explore`, and the round log says which condition failed.
    - The plan task of such a round has the follow-up and the last plan. The tables are built from the model as it is. The plan, the review, and the report need the proof gaps, and the round has no proof node: there, a proof gap is each law with no proof that holds for the model and the law as they are now. The report gives the reason of a gap that `laws/gaps.json` has.
    - **Back to prove.** When the plan agent of such a round finds that the follow-up needs a change of the model or the laws, it writes no plan. It writes `## Model change` and ends with `MODEL: change`. The program adds that text to `SPEC.md` as a dated note, then the model, the audit, and the laws run again, with the follow-up in their tasks. A law that changed waits for the approval of the user, and only a law that needs a proof gets a proof node. The plan node runs again after them. This happens at most `plan.proveReturns` times in a round (`loops.json`, 1 when the file does not change it; the count is `planReturns` in `round.json`). The next `MODEL: change` stops the round, and the reason tells the user to send the follow-up again with no `--start plan`: then the follow-up needs a new rule, and only explore writes a rule. `MODEL: change` in a round that started at `explore`, or with no `## Model change` section, is a failed try.
 4. A new round starts at that step, on the same branch. EXPLORE runs in `auto`, or in `me` with `--explore me`. A decision that the follow-up text states is a `(user)` decision.
@@ -596,7 +621,7 @@ forge answer [--run <dir>]         continue a round that waits for your answers 
 forge conform [--run <dir>]        run the conformance tests of the run on the code as it is now, for example after a rebase. It starts no round and changes no code. Exit code 1 when a repo does not pass.
 forge remove [--run <dir>] [--yes] [--force] [--plan]   stop the run, delete the worktrees forge made for it and the worktrees of its added pull requests, then delete the run folder. A worktree that stays loses its conformance tests. Branches stay. Asks y/N on a terminal; --yes skips the question; --force also deletes worktrees with uncommitted changes; --plan prints the plan as JSON and changes nothing.
 forge bend <dir> | forge bend --laws <dir>
-forge pbt <law-dir>                run laws/<slug>/pbt.mjs with fast-check on compiled MODEL.bend
+forge pbt <law-dir>                run laws/<slug>/pbt.mjs on MODEL.bend and on broken copies of it, and say whether the test is strong
 forge doctor                       check hc, configured agents, bend, fast-check, git, whether the decision vault answers, and its backup
 forge models                       the model and the effort of each role, from models.json in the forge home
 forge models set <role | default> [--model <name | default>] [--effort <level | default>]   change one row of models.json. It holds for every run, from the next agent
@@ -631,6 +656,8 @@ The driver terminal shows a live log. It has a header with the run and the log f
 `loops` lists the arrows that go back in the graph, always in this order. `from` and `to` are node kinds. `limit` is the number of `loops.json` for the key with the same name, and 0 for a loop with no limit. An old run has `null`.
 - `explore.factRounds`: from `explore` to `fact`. The count is the number of the newest fact round.
 - `audit.rounds`: from `audit` to `model`. The count is the number of audit passes that wrote their findings.
+- `pbt.repairs`: from `pbt` to `pbt`. The count is the highest number of repairs of one weak test.
+- `pbt.returns`: from `pbt` to `model`. The count is how many times a law came back with a counterexample of its random test, over all laws. It has no limit.
 - `proof.unverifiedTries`: from `proof` to `proof`. The count is the highest number of UNVERIFIED results of one proof.
 - `proof.returns`: from `proof` to `model`. The count is how many times a law came back with a counterexample or an untestable result, over all proofs. It has no limit.
 - `plan.proveReturns`: from `plan` to `model`. The count is how many times the plan node sent the round back to the model and the laws.
@@ -648,7 +675,7 @@ The driver terminal shows a live log. It has a header with the run and the log f
 
 A click on a finished node in the graph shows its `output` file. Old runs have `""` for every node.
 
-The graph order of the nodes is: `questions`, the fact nodes (by round, then by number), `explore`, `model`, `audit`, `laws`, the proofs, `plan`, `setup`, the code nodes (in the order of the plan), `tests`, `review`, the commits, `report`. The arrows: `questions` to each fact node; each fact node to `explore`; `explore` to `model`; `model` to `audit`; `audit` to `laws`. `plan` to `setup`; `setup` to each code node with no code dep; each code dep to its node; each code node that no other code node depends on to `tests`. Without any fact node, `questions` goes to `explore`.
+The graph order of the nodes is: `questions`, the fact nodes (by round, then by number), `explore`, `model`, `audit`, `laws`, the PBT nodes, the proofs, `plan`, `setup`, the code nodes (in the order of the plan), `tests`, `review`, the commits, `report`. The arrows: `questions` to each fact node; each fact node to `explore`; `explore` to `model`; `model` to `audit`; `audit` to `laws`; `laws` to each PBT node; each PBT node to the proof of its law, or to `plan` when the law has no proof node in the round; each proof to `plan`. `plan` to `setup`; `setup` to each code node with no code dep; each code dep to its node; each code node that no other code node depends on to `tests`. Without any fact node, `questions` goes to `explore`.
 
 The Graph tab of the forge window does not draw the arrows of `edges`. It draws a state machine: one box for each node kind in the graph order, also for a kind with no node in the round, an arrow from each kind to the next one, and one arrow that goes back for each entry of `loops`, with its count and its limit. A click on a box with more than one node lists its nodes.
 
@@ -682,7 +709,9 @@ The graph has 4 areas from left to right, one per step. A node shows its title a
 - A deny rule matches the start of a command. A form such as `git -C <dir> push` or `gh -R <repo> pr create` is not caught.
 - The program checks that the mutant proof passes. It cannot check that the mutant law states the break of the law.
 - After a model change, the program check of an old proof reuses the mutant model of the earlier model. That mutant can differ from the new model in more than one rule.
-- The deny list covers the Edit tool for `run.json`, `round.json`, `proved.json`, `refs/`, and `conform/` (the copies of the conformance tests). A shell command can still write them.
+- A strong random test says that random inputs did not break the law, and that the script notices at least one broken def. It does not say that the law is true.
+- The program cannot check that a script calls `hit()` only for an input that reaches the condition of the law.
+- The deny list covers the Edit tool for `run.json`, `round.json`, `proved.json`, `pbt.json`, `refs/`, and `conform/` (the copies of the conformance tests). A shell command can still write them.
 - The program checks that a decision named by `none, kept by D<n>` exists in `SPEC.md`. It does not check that the decision really keeps the law.
 - A fix node that only creates an untracked file counts as a change, so the review loop does not stop on it.
 - A command for the user is refused for an agent by the variable `FORGE_NODE`. An agent that clears the variable inside a shell wrapper is not refused.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,8 +76,8 @@ type NodeInfo struct {
 
 // kindOrder is the order of the node kinds in the picture. Kinds not listed go last.
 var kindOrder = map[string]int{
-	"questions": 0, "fact": 1, "explore": 2, "spec": 2, "model": 3, "audit": 4, "laws": 5, "proof": 6, "plan": 7, "setup": 8, "code": 9,
-	"tests": 10, "review": 11, "commit": 12, "report": 13,
+	"questions": 0, "fact": 1, "explore": 2, "spec": 2, "model": 3, "audit": 4, "laws": 5, "pbt": 6, "proof": 7, "plan": 8, "setup": 9, "code": 10,
+	"tests": 11, "review": 12, "commit": 13, "report": 14,
 }
 
 // factIDRe reads the round and the number of a fact node id, such as fact-r1-q3.
@@ -387,6 +388,9 @@ func foldOne(n store.Node, fixes []store.Node) NodeInfo {
 	info.Note = noteOf(info, fixing, decisions, errSource.LastError)
 	if n.Gap {
 		info.Note = "proof gap"
+		if n.Kind == store.KindPBT {
+			info.Note = "weak test"
+		}
 	}
 	return info
 }
@@ -437,7 +441,7 @@ func truncate(s string, limit int) string {
 	return string([]rune(s)[:limit])
 }
 
-// sortNodes puts the nodes in the picture order: by kind, and proofs by title.
+// sortNodes puts the nodes in the picture order: by kind, and random tests and proofs by title.
 // Fact nodes are by round, then by number. Other nodes of one kind keep their order, which is the plan order for code.
 func sortNodes(nodes []NodeInfo) {
 	sort.SliceStable(nodes, func(i, j int) bool {
@@ -445,7 +449,7 @@ func sortNodes(nodes []NodeInfo) {
 		if ri != rj {
 			return ri < rj
 		}
-		if nodes[i].Kind == string(store.KindProof) {
+		if nodes[i].Kind == string(store.KindPBT) || nodes[i].Kind == string(store.KindProof) {
 			return nodes[i].Title < nodes[j].Title
 		}
 		if nodes[i].Kind == string(store.KindFact) {
@@ -563,6 +567,7 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 	}
 	questions, facts := group("questions"), group("fact")
 	explore, models, laws, proofs := append(group("explore"), group("spec")...), group("model"), group("laws"), group("proof")
+	tested := group("pbt")
 	audits := group("audit")
 	plan, setup, code, tests := group("plan"), group("setup"), group("code"), group("tests")
 	reviews, commits, report := group("review"), group("commit"), group("report")
@@ -594,11 +599,28 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 	} else {
 		pairs(explore, laws)
 	}
-	pairs(laws, proofs)
-	if len(proofs) > 0 {
-		pairs(proofs, plan)
-	} else {
-		pairs(laws, plan)
+	// The random test of a law comes before its proof, or before the plan when the law needs no proof in this round. A
+	// law with no random test goes from the laws to its proof. A round that ends before the plan goes to its report.
+	afterProve := plan
+	if len(plan) == 0 {
+		afterProve = report
+	}
+	pairs(laws, tested)
+	for _, t := range tested {
+		next := afterProve
+		if i := slices.IndexFunc(proofs, func(p NodeInfo) bool { return lawOf(p.ID) == lawOf(t.ID) }); i >= 0 {
+			next = proofs[i : i+1]
+		}
+		pairs([]NodeInfo{t}, next)
+	}
+	for _, p := range proofs {
+		if !slices.ContainsFunc(tested, func(t NodeInfo) bool { return lawOf(t.ID) == lawOf(p.ID) }) {
+			pairs(laws, []NodeInfo{p})
+		}
+	}
+	pairs(proofs, afterProve)
+	if len(tested)+len(proofs) == 0 {
+		pairs(laws, afterProve)
 	}
 
 	// The code nodes follow their deps. A code node with no code dep comes after the plan.
@@ -653,10 +675,6 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 		pairs(reviews, report)
 	case len(plan) > 0 && len(code) == 0 && len(setup) == 0:
 		pairs(plan, report)
-	case len(proofs) > 0 && len(plan) == 0:
-		pairs(proofs, report)
-	case len(laws) > 0 && len(plan) == 0:
-		pairs(laws, report)
 	case len(explore) > 0 && len(models) == 0 && len(laws) == 0:
 		pairs(explore, report)
 	}
@@ -679,11 +697,13 @@ type LoopInfo struct {
 
 // loopsOf returns the loops of a round, always in the same order and with no limit set. The fact loop counts the
 // newest fact round. The audit loop counts the passes of the audit node. The unverified loop counts the highest
-// number of one proof. The returns loop counts the laws that came back, over all proofs. The repairs loop counts
+// number of one proof, and the loop of weak tests the highest number of one test. The two returns loops count the laws
+// that came back, over all random tests and over all proofs. The conformance loop counts
 // the repairs of a conformance test. The two prove returns count how many times the plan, and a mismatch of the
 // review, sent the round back to the model and the laws.
 func loopsOf(r store.Round) []LoopInfo {
 	facts, passes, unverified, returns, repairs := 0, 0, 0, 0, 0
+	weak, broken := 0, 0
 	for _, n := range r.Nodes {
 		if k, _, ok := factKey(n.ID); ok && k > facts {
 			facts = k
@@ -694,12 +714,19 @@ func loopsOf(r store.Round) []LoopInfo {
 		if n.Unverified > unverified {
 			unverified = n.Unverified
 		}
-		returns += n.Returns
+		weak = max(weak, n.Weak)
+		if n.Kind == store.KindPBT {
+			broken += n.Returns
+		} else {
+			returns += n.Returns
+		}
 		repairs += n.Repairs
 	}
 	return []LoopInfo{
 		{Name: "explore.factRounds", From: "explore", To: "fact", Count: facts},
 		{Name: "audit.rounds", From: "audit", To: "model", Count: passes},
+		{Name: "pbt.repairs", From: "pbt", To: "pbt", Count: weak},
+		{Name: "pbt.returns", From: "pbt", To: "model", Count: broken},
 		{Name: "proof.unverifiedTries", From: "proof", To: "proof", Count: unverified},
 		{Name: "proof.returns", From: "proof", To: "model", Count: returns},
 		{Name: "plan.proveReturns", From: "plan", To: "model", Count: r.PlanReturns},
@@ -714,4 +741,9 @@ func (s *Status) SetLimits(limits map[string]int) {
 	for i := range s.Loops {
 		s.Loops[i].Limit = limits[s.Loops[i].Name]
 	}
+}
+
+// lawOf returns the law slug of the id of a PBT node or a proof node.
+func lawOf(id string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(id, "pbt-"), "proof-")
 }

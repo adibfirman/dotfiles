@@ -369,12 +369,7 @@ func TestJudgeProof(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(t, root)
 			}
-			c := Checker{
-				Exec: fakeBend(tc.verdicts, tc.laws),
-				PBT: func(string, string) (PBTResult, error) {
-					return PBTResult{Passed: true, NumRuns: MinPBTRuns, Runs: []PBTRun{{NumRuns: MinPBTRuns}}}, nil
-				},
-			}
+			c := Checker{Exec: fakeBend(tc.verdicts, tc.laws)}
 			got := c.JudgeProof(root, "no-loss", atLaws)
 			if got.Kind != tc.wantKind {
 				t.Fatalf("kind = %q (detail %q), want %q", got.Kind, got.Detail, tc.wantKind)

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -213,6 +214,29 @@ func TestBuildRoundStartedAtExecuteMarksEarlierStepsDone(t *testing.T) {
 	}
 	if got := statusOfStep(t, st, "execute"); got != "running" {
 		t.Errorf("execute step = %q, want running", got)
+	}
+}
+
+// TestBuildLinksARandomTestToTheProofOfItsLaw checks the arrows of the random tests: to the proof of the same law, to
+// the plan for a law with no proof in the round, and to the report in a round with no plan.
+func TestBuildLinksARandomTestToTheProofOfItsLaw(t *testing.T) {
+	nodes := []store.Node{
+		mkNode("laws", store.StepProve, store.KindLaws, store.NodeDone, 1),
+		mkNode("pbt-a", store.StepProve, store.KindPBT, store.NodeDone, 1),
+		mkNode("pbt-b", store.StepProve, store.KindPBT, store.NodeDone, 1),
+		mkNode("proof-b", store.StepProve, store.KindProof, store.NodeDone, 1),
+		mkNode("proof-c", store.StepProve, store.KindProof, store.NodeDone, 1),
+	}
+	for _, last := range []store.Node{
+		mkNode("plan", store.StepPlan, store.KindPlan, store.NodeDone, 1),
+		mkNode("report", store.StepProve, store.KindReport, store.NodeDone, 1),
+	} {
+		round := store.Round{N: 1, Start: store.StepProve, Status: store.RoundRunning, Nodes: append(slices.Clone(nodes), last)}
+		st := Build(store.Run{ID: "run-1"}, []store.Round{round}, 0, "")
+		want := [][2]string{{"laws", "pbt-a"}, {"laws", "pbt-b"}, {"pbt-a", last.ID}, {"pbt-b", "proof-b"}, {"laws", "proof-c"}, {"proof-b", last.ID}, {"proof-c", last.ID}}
+		if !reflect.DeepEqual(st.Edges, want) {
+			t.Errorf("edges to %s = %v, want %v", last.ID, st.Edges, want)
+		}
 	}
 }
 

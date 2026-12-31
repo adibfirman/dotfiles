@@ -2,6 +2,7 @@ package drive
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -185,6 +186,8 @@ type env struct {
 	clock time.Time
 	// noApprove makes writeLaws leave the laws with no approval, so that a test can see the stop for the approval.
 	noApprove bool
+	// noPBT makes writeLaws leave the laws with no random test, so that a test can see the PBT nodes run.
+	noPBT bool
 	// testFile, when set, is a test file that writeCode writes too, so that the round has a test to run.
 	testFile string
 }
@@ -215,6 +218,19 @@ func newEnv(t *testing.T, explore string) *env {
 // testFloor is a small deny floor for the tests. It has no rule for the test commands that the tests run.
 const testFloor = `{"permissions":{"deny":["Bash(forge remove:*)","Bash(curl:*)"]}}`
 
+// strongPBT is the run of a good script: it passes on the model, and it fails on each broken model.
+func strongPBT(_, _, model string) (bendx.PBTResult, error) {
+	if model == "" {
+		return bendx.PBTResult{Passed: true, NumRuns: bendx.DefaultPBTRuns, Hits: 500, Runs: []bendx.PBTRun{{NumRuns: bendx.DefaultPBTRuns}}}, nil
+	}
+	return failedPBT("[5]"), nil
+}
+
+// failedPBT is a run that found this input.
+func failedPBT(input string) bendx.PBTResult {
+	return bendx.PBTResult{NumRuns: 3, Runs: []bendx.PBTRun{{Failed: true, NumRuns: 3, Counterexample: json.RawMessage(input), Message: "Property failed"}}}
+}
+
 // deps returns Deps with the current fakes of the env and the clock of the env.
 // The home folder has the deny floor and an empty SOURCES.md, as the real forge home has.
 func (e *env) deps() *Deps {
@@ -225,9 +241,7 @@ func (e *env) deps() *Deps {
 		Agent: e.ag,
 		Bend: bendx.Checker{
 			Exec: fakeBend,
-			PBT: func(string, string) (bendx.PBTResult, error) {
-				return bendx.PBTResult{Passed: true, NumRuns: bendx.MinPBTRuns, Runs: []bendx.PBTRun{{NumRuns: bendx.MinPBTRuns}}}, nil
-			},
+			PBT:  strongPBT,
 		},
 		Coord:       e.co,
 		Now:         func() time.Time { return e.clock },
@@ -286,7 +300,7 @@ func (e *env) writeSpec(text string) {
 }
 
 // testModel is the model that the model agent of the tests writes. The laws of the tests use its one def.
-const testModel = "def draft_keeps(s) -> Bool:\n  s.row == 1\n"
+const testModel = "def draft_keeps(s) -> Bool:\n  Nat.is_ge(s.row, 1n)\n"
 
 // testModelMap is the map of testModel.
 const testModelMap = "## Defs\n- draft_keeps | model\n\n## States\n\n## Left out\n"
@@ -333,7 +347,8 @@ func (e *env) modelDone() {
 // writeLaws writes laws.md and the law files of the given slugs, as the laws agent does. When the model node runs,
 // it finishes the model node first, so the laws node has started when the test writes the laws output.
 // A run with no model yet gets the model of the tests, because the laws check reads it.
-// It also writes the note of each law, and it records the approval of the laws unless noApprove is set.
+// It also writes the note of each law. It records the approval of the laws unless noApprove is set, and a strong random
+// test of each law unless noPBT is set.
 func (e *env) writeLaws(text string, slugs ...string) {
 	if e.modelRuns() {
 		e.modelDone()
@@ -344,15 +359,41 @@ func (e *env) writeLaws(text string, slugs ...string) {
 	}
 	for _, s := range slugs {
 		writeTo(e.t, filepath.Join(e.run.LawDir(s), "LAWS.bend"), "run:\n  M.draft_keeps\n")
-		writeTo(e.t, filepath.Join(e.run.LawDir(s), "NOTE.md"), "Intent: the draft file keeps its row.\nWhy: a lost row loses the work of the user.\n")
+		writeTo(e.t, filepath.Join(e.run.LawDir(s), "NOTE.md"), "Intent: the draft file keeps its row.\nWhy: a lost row loses the work of the user.\nDefs: "+e.firstDef()+"\n")
+		if !e.noPBT {
+			e.strongTest(s)
+		}
 	}
 	if !e.noApprove {
 		e.approveLaws(slugs...)
 	}
 }
 
+// firstDef returns the first def of the model.
+func (e *env) firstDef() string {
+	e.t.Helper()
+	names := bendx.DefNames(readFile(e.t, filepath.Join(e.run.LawsDir(), "MODEL.bend")))
+	if len(names) == 0 {
+		e.t.Fatal("the model has no def")
+	}
+	return names[0]
+}
+
+// strongTest records a strong random test of a law for its files as they are now.
+func (e *env) strongTest(slug string) {
+	e.t.Helper()
+	rec, err := pbtNow(e.run, slug)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	rec.PBTVerdict = bendx.PBTVerdict{Result: bendx.PBTStrong, Runs: bendx.DefaultPBTRuns, Hits: 500}
+	if err := savePBT(e.run, 1, slug, rec); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 // approveLaws records the hashes that the given laws have now as approved by the user, so that a test flow does
-// not stop for the approval.
+// not stop for the approval. Each law gets a strong random test first, unless noPBT is set.
 func (e *env) approveLaws(slugs ...string) {
 	e.t.Helper()
 	approved, err := store.LoadApproved(e.run)
@@ -360,6 +401,9 @@ func (e *env) approveLaws(slugs ...string) {
 		e.t.Fatal(err)
 	}
 	for _, s := range slugs {
+		if !e.noPBT {
+			e.strongTest(s)
+		}
 		h, err := bendx.Hashes(e.run.LawsDir(), s)
 		if err != nil {
 			e.t.Fatal(err)
@@ -376,7 +420,7 @@ func (e *env) writeProof(slug, result string) {
 	lawDir := e.run.LawDir(slug)
 	writeTo(e.t, filepath.Join(lawDir, "PROOF.bend"), "run:\n  M.draft_keeps\n")
 	writeTo(e.t, filepath.Join(lawDir, "cex", "PROOF.bend"), "run:\n  M.draft_keeps\n")
-	writeTo(e.t, filepath.Join(lawDir, "mutant", "MODEL.bend"), "def draft_keeps(s) -> Bool:\n  s.row == 1\n\ndef other(s) -> Bool:\n  s.row == 2\n")
+	writeTo(e.t, filepath.Join(lawDir, "mutant", "MODEL.bend"), "def draft_keeps(s) -> Bool:\n  Nat.is_ge(s.row, 1n)\n\ndef other(s) -> Bool:\n  Nat.is_ge(s.row, 2n)\n")
 	writeTo(e.t, filepath.Join(lawDir, "result.md"), result)
 }
 
@@ -1083,7 +1127,7 @@ func TestFollowupCommitTaskCoversTheWholeBranch(t *testing.T) {
 // TestProofTaskEndsWithOutputNote checks that the proof task ends with the note about result.md.
 func TestProofTaskEndsWithOutputNote(t *testing.T) {
 	e := newEnv(t, "auto")
-	text, err := buildProof(e.run, store.Node{ID: "proof-draft-keeps-row", Kind: store.KindProof, Law: "draft-keeps-row"}, 1000)
+	text, err := buildProof(e.run, store.Node{ID: "proof-draft-keeps-row", Kind: store.KindProof, Law: "draft-keeps-row"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1092,14 +1136,6 @@ func TestProofTaskEndsWithOutputNote(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(text), "time limit") {
 		t.Fatalf("proof task names the time limit, which an agent then gives as its reason to stop:\n%s", text)
-	}
-	if want := "fast-check minimum before UNVERIFIED: 1000 runs"; !strings.Contains(text, want) {
-		t.Fatalf("proof task lacks %q:\n%s", want, text)
-	}
-	proofIdx := strings.Index(text, "/PROOF.bend")
-	pbtIdx := strings.Index(text, "/pbt.mjs (optional:")
-	if proofIdx < 0 || pbtIdx < 0 || proofIdx > pbtIdx {
-		t.Fatalf("proof task should list PROOF.bend before optional pbt.mjs:\n%s", text)
 	}
 }
 

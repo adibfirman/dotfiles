@@ -232,6 +232,34 @@ func TestLaws(t *testing.T) {
 	}
 }
 
+// TestPBT checks the numbers, the defs, and the paths of the task of a random test, and that the note of the user is in
+// it only when there is one.
+func TestPBT(t *testing.T) {
+	in := PBTInput{
+		Slug: "one-window", LawTitle: "At most one window is open", LawDir: "/run/laws/one-window",
+		ModelPath: "/run/laws/MODEL.bend", SpecPath: "/run/SPEC.md", OutputPath: "/run/rounds/001/out/pbt-one-window.md",
+		Defs: []string{"open", "close"}, Runs: 15000, MinHits: 70,
+	}
+	got := PBT(in)
+	assertContains(t, got, []string{
+		"test the law one-window with random inputs: At most one window is open",
+		"/run/laws/one-window/LAWS.bend",
+		"/run/laws/one-window/NOTE.md",
+		"/run/laws/one-window/pbt.mjs",
+		"/run/laws/MODEL.bend",
+		"/run/SPEC.md",
+		"/run/rounds/001/out/pbt-one-window.md",
+		"check your script: open, close\n",
+		"Inputs to try: 15000. Inputs that must reach the condition of the law: 70.",
+		"`forge pbt /run/laws/one-window`",
+	})
+	if strings.Contains(got, "Note from the user") {
+		t.Errorf("the task has a note of the user with no note:\n%s", got)
+	}
+	in.Note = "one-window: test long lists"
+	assertContains(t, PBT(in), []string{"## Note from the user\none-window: test long lists\n"})
+}
+
 func TestProof(t *testing.T) {
 	in := ProofInput{
 		Slug: "one-window", LawTitle: "At most one window is open", LawDir: "/run/laws/one-window",

@@ -23,12 +23,13 @@ const maxLoopValue = 1000
 type LoopsFile struct {
 	Explore     ExploreLoops     `json:"explore"`
 	Audit       AuditLoops       `json:"audit"`
+	PBT         PBTLoops         `json:"pbt"`
 	Proof       ProofLoops       `json:"proof"`
 	Plan        PlanLoops        `json:"plan"`
 	Conformance ConformanceLoops `json:"conformance"`
 	Review      ReviewLoops      `json:"review"`
 	Coordinator CoordinatorLoops `json:"coordinator"`
-	// Parallel is how many parallel agent nodes (proofs, fact searches, code tasks) run at once.
+	// Parallel is how many parallel agent nodes (random tests, proofs, fact searches, code tasks) run at once.
 	Parallel int `json:"parallel"`
 }
 
@@ -44,14 +45,22 @@ type AuditLoops struct {
 	Rounds int `json:"rounds"`
 }
 
+// PBTLoops holds the limits of the property-based test (PBT) of one law.
+type PBTLoops struct {
+	// Runs is how many random inputs a test must try.
+	Runs int `json:"runs"`
+	// MinHits is how many of these inputs must reach the condition of the law.
+	MinHits int `json:"minHits"`
+	// Repairs is how many times the agent of a weak test can repair it. After that the user decides.
+	Repairs int `json:"repairs"`
+}
+
 // ProofLoops holds the limits of one proof node.
 type ProofLoops struct {
 	// UnverifiedTries is how many UNVERIFIED results a proof can have. The result that reaches it makes a proof gap.
 	UnverifiedTries int `json:"unverifiedTries"`
 	// TimeLimitMinutes is how long one try of a proof agent can run.
 	TimeLimitMinutes int `json:"timeLimitMinutes"`
-	// PBTMinRuns is the minimum number of passing fast-check runs required before UNVERIFIED becomes a proof gap.
-	PBTMinRuns int `json:"pbtMinRuns"`
 }
 
 // PlanLoops holds the limits of the plan node.
@@ -81,8 +90,8 @@ type CoordinatorLoops struct {
 	SendBacks int `json:"sendBacks"`
 }
 
-// maxPBTRuns is the highest value allowed for proof.pbtMinRuns.
-const maxPBTRuns = 10000
+// maxPBTRuns is the highest value allowed for pbt.runs and pbt.minHits.
+const maxPBTRuns = 100000
 
 // loopKey is one number of the loops file: its name for `forge loops set`, its upper bound (0 uses maxLoopValue),
 // and its place in the file.
@@ -96,9 +105,11 @@ type loopKey struct {
 var loopKeys = []loopKey{
 	{"explore.factRounds", 0, func(f *LoopsFile) *int { return &f.Explore.FactRounds }},
 	{"audit.rounds", 0, func(f *LoopsFile) *int { return &f.Audit.Rounds }},
+	{"pbt.runs", maxPBTRuns, func(f *LoopsFile) *int { return &f.PBT.Runs }},
+	{"pbt.minHits", maxPBTRuns, func(f *LoopsFile) *int { return &f.PBT.MinHits }},
+	{"pbt.repairs", 0, func(f *LoopsFile) *int { return &f.PBT.Repairs }},
 	{"proof.unverifiedTries", 0, func(f *LoopsFile) *int { return &f.Proof.UnverifiedTries }},
 	{"proof.timeLimitMinutes", 0, func(f *LoopsFile) *int { return &f.Proof.TimeLimitMinutes }},
-	{"proof.pbtMinRuns", maxPBTRuns, func(f *LoopsFile) *int { return &f.Proof.PBTMinRuns }},
 	{"plan.proveReturns", 0, func(f *LoopsFile) *int { return &f.Plan.ProveReturns }},
 	{"conformance.repairs", 0, func(f *LoopsFile) *int { return &f.Conformance.Repairs }},
 	{"review.proveReturns", 0, func(f *LoopsFile) *int { return &f.Review.ProveReturns }},
@@ -111,7 +122,8 @@ func DefaultLoops() LoopsFile {
 	return LoopsFile{
 		Explore:     ExploreLoops{FactRounds: 2},
 		Audit:       AuditLoops{Rounds: 2},
-		Proof:       ProofLoops{UnverifiedTries: 2, TimeLimitMinutes: 8, PBTMinRuns: 1000},
+		PBT:         PBTLoops{Runs: 20000, MinHits: 100, Repairs: 2},
+		Proof:       ProofLoops{UnverifiedTries: 2, TimeLimitMinutes: 8},
 		Plan:        PlanLoops{ProveReturns: 1},
 		Conformance: ConformanceLoops{Repairs: 2},
 		Review:      ReviewLoops{ProveReturns: 1},
