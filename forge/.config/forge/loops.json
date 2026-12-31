@@ -7,7 +7,7 @@
   },
   "proof": {
     "unverifiedTries": 2,
-    "timeLimitMinutes": 8,
+    "timeLimitMinutes": 20,
     "pbtMinRuns": 1000
   },
   "plan": {

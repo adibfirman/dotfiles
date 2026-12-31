@@ -1,6 +1,6 @@
 {
   "default": {
-    "model": "haiku",
+    "model": "sonnet",
     "effort": "medium"
   },
   "roles": {
@@ -27,10 +27,8 @@
       "model": "opus"
     },
     "plan": {
-      "model": "opus"
-    },
-    "proof": {
-      "model": "sonnet"
+      "model": "opus",
+      "effort": "high"
     },
     "questions": {
       "model": "opus",
