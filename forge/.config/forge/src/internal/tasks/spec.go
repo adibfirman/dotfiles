@@ -58,3 +58,36 @@ func Spec(in SpecInput) string {
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
 }
+
+// VaultNoteInput holds what the task "vault note only" needs. The spec role then writes the vault note of a spec
+// that was made before the section "Vault note" existed, and nothing more.
+type VaultNoteInput struct {
+	// SpecPath is the spec to read. It is a copy of the spec of the run: the agent never writes the real one.
+	SpecPath string
+	// NotePath is the file where the agent writes the lines of the note.
+	NotePath string
+	// OutputPath is the output file of the agent.
+	OutputPath string
+	// Folders lists the folders that exist in the vault, for example __WORK__/payment.
+	Folders []string
+}
+
+// VaultNoteOnly writes the task text for the spec role: write the vault note of a spec that has none, in a file
+// of its own. The program adds the note to the spec.
+func VaultNoteOnly(in VaultNoteInput) string {
+	var b strings.Builder
+	b.WriteString("# Task: write the vault note of a spec\n\n")
+	b.WriteString("Vault note only: this spec has no section `## Vault note`. Write only the lines of that section, in the note file. Your role file says how, under \"A task with `Vault note only:`\".\n")
+	b.WriteString("Do not write `SPEC.md`. The spec below is a copy, and the program adds the section itself.\n\n")
+	fmt.Fprintf(&b, "Spec to read: %s\n", in.SpecPath)
+	fmt.Fprintf(&b, "Note file to write: %s\n", in.NotePath)
+	fmt.Fprintf(&b, "Your output file: %s\n", in.OutputPath)
+	if len(in.Folders) == 0 {
+		b.WriteString("\nThe vault has no module folder yet. Pick a short folder name from the spec.\n")
+	} else {
+		b.WriteString("\nFolders that exist in the vault:\n")
+		bullets(&b, in.Folders)
+	}
+	b.WriteString("\n" + endRule + "\n")
+	return b.String()
+}

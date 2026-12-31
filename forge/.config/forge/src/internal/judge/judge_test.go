@@ -206,6 +206,50 @@ func TestAddFollowupNote(t *testing.T) {
 	}
 }
 
+// TestAddSectionAfter checks where a new section goes: directly after the named section, with one empty line
+// around it, or at the end of the spec when the named section is missing.
+func TestAddSectionAfter(t *testing.T) {
+	tests := []struct {
+		name string
+		spec string
+		want string
+	}{
+		{
+			name: "between two sections",
+			spec: "# S\n## Decisions\nD1: a\n\n## Out of scope\nx\n",
+			want: "# S\n## Decisions\nD1: a\n\n## Vault note\n\nFolder: __WORK__/pay\n- one\n\n## Out of scope\nx\n",
+		},
+		{
+			name: "no empty line before the next section",
+			spec: "# S\n## Decisions\nD1: a\n## Out of scope\nx\n",
+			want: "# S\n## Decisions\nD1: a\n\n## Vault note\n\nFolder: __WORK__/pay\n- one\n\n## Out of scope\nx\n",
+		},
+		{
+			name: "a deeper heading stays in the named section",
+			spec: "# S\n## Decisions\nD1: a\n### Detail\nmore\n\n## Out of scope\nx\n",
+			want: "# S\n## Decisions\nD1: a\n### Detail\nmore\n\n## Vault note\n\nFolder: __WORK__/pay\n- one\n\n## Out of scope\nx\n",
+		},
+		{
+			name: "the named section is the last one",
+			spec: "# S\n## Decisions\nD1: a\n",
+			want: "# S\n## Decisions\nD1: a\n\n## Vault note\n\nFolder: __WORK__/pay\n- one\n",
+		},
+		{
+			name: "the named section is missing",
+			spec: "# S\n## Rules\nR1: a\n",
+			want: "# S\n## Rules\nR1: a\n\n## Vault note\n\nFolder: __WORK__/pay\n- one\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := AddSectionAfter(tt.spec, "Decisions", "Vault note", "\nFolder: __WORK__/pay\n- one\n\n")
+			if got != tt.want {
+				t.Errorf("AddSectionAfter() =\n%q\nwant\n%q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseLaws(t *testing.T) {
 	var seven strings.Builder
 	seven.WriteString("## Laws\n")

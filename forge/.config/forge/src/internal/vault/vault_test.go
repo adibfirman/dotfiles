@@ -154,14 +154,19 @@ func TestParseNote(t *testing.T) {
 	}
 }
 
-// TestRender checks the note file text, with a ticket and with none.
+// TestRender checks the note file text: with a ticket and with none, and with repos and tags.
 func TestRender(t *testing.T) {
-	if got := Render("2026-12-29", "INT-571", "[INT-571] Pay once", noteBody); got != noteFile {
+	if got := Render(File{Date: "2026-12-29", Ticket: "INT-571", Title: "[INT-571] Pay once", Body: noteBody}); got != noteFile {
 		t.Errorf("Render with a ticket =\n%s\nwant\n%s", got, noteFile)
 	}
 	want := "---\ndate: 2026-12-29\nsource: forge\ntags: []\n---\n\n# Pay once\n\n- A decision.\n"
-	if got := Render("2026-12-29", "", "Pay once", "- A decision."); got != want {
+	if got := Render(File{Date: "2026-12-29", Title: "Pay once", Body: "- A decision."}); got != want {
 		t.Errorf("Render with no ticket =\n%s\nwant\n%s", got, want)
+	}
+	want = "---\ndate: 2026-12-29\nsource: forge\nticket: INT-571\nrepos: [shop-app, pay-service]\ntags: [payment/midtrans, mobile-app]\n---\n\n# Pay once\n\n- A decision.\n"
+	got := Render(File{Date: "2026-12-29", Ticket: "INT-571", Title: "Pay once", Repos: []string{"shop-app", "pay-service"}, Tags: []string{"payment/midtrans", "mobile-app"}, Body: "- A decision."})
+	if got != want {
+		t.Errorf("Render with repos and tags =\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -362,5 +367,178 @@ func TestUnpushed(t *testing.T) {
 	}
 	if _, on, err := Unpushed(newHome(t, onFile), &fakeRemote{execErr: errors.New("no answer")}); !on || err == nil {
 		t.Errorf("a failed git: on = %v, err = %v, want on and a fault", on, err)
+	}
+}
+
+// TestHasSection checks that a spec has the section when its heading is there, with a note or with none.
+func TestHasSection(t *testing.T) {
+	cases := map[string]bool{
+		noteSpec:                              true,
+		"## Vault note\n\n## Rules\nR1: x.\n": true,
+		"# T\n\n## Rules\nR1: x.\n":           false,
+		"":                                    false,
+	}
+	for spec, want := range cases {
+		if got := HasSection(spec); got != want {
+			t.Errorf("HasSection(%q) = %v, want %v", spec, got, want)
+		}
+	}
+}
+
+// oldSpec is a spec that was written before the section "Vault note" existed.
+const oldSpec = "# Pay once\n\n## Decisions\nD1: one charge per order. (user)\n\n## Out of scope\n- refunds\n"
+
+// TestAddSection checks that the note of an old spec goes into a new section after the decisions, that ParseNote
+// reads it back, and that a note with the folder line only gives a section with no note.
+func TestAddSection(t *testing.T) {
+	got, err := AddSection(oldSpec, "\nFolder: __WORK__/payment\n"+noteBody+"\n\n")
+	if err != nil {
+		t.Fatalf("AddSection: %v", err)
+	}
+	want := "# Pay once\n\n## Decisions\nD1: one charge per order. (user)\n\n## Vault note\n\nFolder: __WORK__/payment\n" + noteBody + "\n\n## Out of scope\n- refunds\n"
+	if got != want {
+		t.Errorf("AddSection =\n%q\nwant\n%q", got, want)
+	}
+	if note, err := ParseNote(got); err != nil || note.Folder != "__WORK__/payment" || note.Body != noteBody {
+		t.Errorf("ParseNote of the new spec = %+v, %v, want the folder and the body of the note", note, err)
+	}
+	got, err = AddSection(oldSpec, "Folder: __WORK__/payment\n")
+	if err != nil || !HasSection(got) {
+		t.Fatalf("a note with the folder line only: err = %v, section = %v, want no fault and the section", err, HasSection(got))
+	}
+	if _, err := ParseNote(got); !errors.Is(err, ErrNoNote) {
+		t.Errorf("ParseNote of a section with the folder line only: err = %v, want ErrNoNote", err)
+	}
+}
+
+// TestAddSectionRefusesABadNote checks the notes that must not go into a spec, and that a heading of level 3 in a
+// note is allowed.
+func TestAddSectionRefusesABadNote(t *testing.T) {
+	for name, note := range map[string]string{
+		"no text":              "",
+		"no folder line":       "- A decision with no folder line.\n",
+		"the section title":    "## Vault note\nFolder: __WORK__/payment\n- A decision.\n",
+		"a folder not allowed": "Folder: notes/payment\n- A decision.\n",
+		"a hidden folder":      "Folder: __WORK__/.obsidian\n- A decision.\n",
+		"a heading of level 2": "Folder: __WORK__/payment\n- A decision.\n\n## Rules\nR9: more.\n",
+		"a heading of level 1": "Folder: __WORK__/payment\n# New title\n- A decision.\n",
+		"an indented heading":  "Folder: __WORK__/payment\n- A decision.\n\n  ## Rules\nR9: more.\n",
+	} {
+		if got, err := AddSection(oldSpec, note); err == nil {
+			t.Errorf("%s: no fault, and the spec is\n%s", name, got)
+		}
+	}
+	if _, err := AddSection(oldSpec, "Folder: __WORK__/payment\n### Why\n- A decision.\n"); err != nil {
+		t.Errorf("a heading of level 3 in the note: err = %v, want no fault", err)
+	}
+}
+
+// TestParseNoteTags checks the tags line below the folder line: the tags that come back, the tags that are left
+// out, and the body with no tags line in it.
+func TestParseNoteTags(t *testing.T) {
+	spec := "## Vault note\nFolder: __WORK__/payment\n\nTags: payment/midtrans, #mobile-app, 1984, true, Payment/Midtrans, bad!tag, a//b\n\n### Context\n- Two taps made two charges.\n"
+	note, err := ParseNote(spec)
+	if err != nil {
+		t.Fatalf("ParseNote: %v", err)
+	}
+	if want := []string{"payment/midtrans", "mobile-app"}; !slices.Equal(note.Tags, want) {
+		t.Errorf("tags = %q, want %q", note.Tags, want)
+	}
+	if want := "### Context\n- Two taps made two charges."; note.Body != want {
+		t.Errorf("body = %q, want %q", note.Body, want)
+	}
+	note, err = ParseNote("## Vault note\nFolder: __WORK__/payment\nTags: [`auth`, \"login\"]\n- A decision.\n")
+	if want := []string{"auth", "login"}; err != nil || !slices.Equal(note.Tags, want) || note.Body != "- A decision." {
+		t.Errorf("tags in brackets: note = %+v, err = %v, want the tags %q", note, err, want)
+	}
+	note, err = ParseNote(noteSpec)
+	if err != nil || len(note.Tags) != 0 || note.Body != noteBody {
+		t.Errorf("no tags line: note = %+v, err = %v, want no tags and the whole body", note, err)
+	}
+	if _, err := ParseNote("## Vault note\nFolder: __WORK__/payment\nTags: payment\n\n## Rules\nR1: x.\n"); !errors.Is(err, ErrNoNote) {
+		t.Errorf("a folder line and a tags line only: err = %v, want ErrNoNote", err)
+	}
+}
+
+// TestRunRepos checks the repo names of a run: the folder name of each repo, each one time, and no name that
+// cannot stand in the frontmatter as plain text.
+func TestRunRepos(t *testing.T) {
+	run := store.Run{Repos: []store.Repo{
+		{Name: "shop-app", Path: "/work/shop-app"},
+		{Name: "pay-service"},
+		{Name: "shop-app-pr-7", Path: "/work/shop-app"},
+		{Name: "001", Path: "/tmp/001"},
+		{Name: "true"},
+		{Name: "a b"},
+	}}
+	if got, want := runRepos(run), []string{"shop-app", "pay-service"}; !slices.Equal(got, want) {
+		t.Errorf("runRepos = %q, want %q", got, want)
+	}
+	if got := runRepos(store.Run{}); len(got) != 0 {
+		t.Errorf("runRepos of a run with no repo = %q, want none", got)
+	}
+}
+
+// TestSendWritesTheTagsAndTheRepos checks that the tags of the spec and the repos of the run go into the
+// frontmatter of the note file, and that the tags line is not in the body.
+func TestSendWritesTheTagsAndTheRepos(t *testing.T) {
+	remote := &fakeRemote{}
+	spec := strings.Replace(noteSpec, "Folder: __WORK__/payment\n", "Folder: __WORK__/payment\nTags: payment/midtrans, mobile-app\n", 1)
+	run := newRun(t, spec)
+	run.Repos = []store.Repo{{Name: "shop-app", Path: "/work/shop-app"}}
+	res, err := Send(newHome(t, onFile), remote, run, testNow)
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	want := "---\ndate: 2026-12-29\nsource: forge\nticket: INT-571\nrepos: [shop-app]\ntags: [payment/midtrans, mobile-app]\n---\n\n# [INT-571] Pay once\n\n" + noteBody + "\n"
+	if len(remote.writes) != 1 || remote.writes[0].content != want || res.Text != want {
+		t.Errorf("note file =\n%s\nwant\n%s", res.Text, want)
+	}
+}
+
+// TestRelated checks which notes of the vault the note of a run links to: the ones with the ticket code in the
+// file name, in any folder, without the note itself.
+func TestRelated(t *testing.T) {
+	notes := []string{
+		"__WORK__/analytics/2026-11-01-INT-571-plan.md",
+		"__WORK__/payment/2026-12-29-fix-int-571.md",
+		"__WORK__/payment/2026-12-29-int-571-double-tap-recap.md",
+		"__WORK__/payment/2026-12-29-int-5710-other.md",
+		"__WORK__/payment/2026-12-29-print-571.md",
+		"__WORK__/payment/2026-12-29-int-571-a|b.md",
+		"__PERSONAL__/home/2026-12-29-int-571-double-tap-recap.md",
+		"__WORK__/payment/2026-12-30-fix-int-571-2.md",
+	}
+	got := related(notes, "INT-571", "__WORK__/payment/2026-12-29-fix-int-571.md")
+	want := []string{"2026-11-01-INT-571-plan", "2026-12-29-int-571-double-tap-recap", "2026-12-30-fix-int-571-2"}
+	if !slices.Equal(got, want) {
+		t.Errorf("related = %q, want %q", got, want)
+	}
+	if got := related(notes, "", "x.md"); len(got) != 0 {
+		t.Errorf("related with no ticket = %q, want none", got)
+	}
+}
+
+// TestSendAddsTheRelatedNotes checks that the note file links to the other notes of the same ticket, that the
+// program reads the note list with one find, and that a list that cannot be read still sends the note.
+func TestSendAddsTheRelatedNotes(t *testing.T) {
+	remote := &fakeRemote{execOut: "vault/__WORK__/payment/2026-12-29-int-571-double-tap-recap.md\nvault/__WORK__/payment/2026-12-29-fix-int-571.md\nvault/__WORK__/auth/2026-12-01-login.md\n"}
+	res, err := Send(newHome(t, onFile), remote, newRun(t, noteSpec), testNow)
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	want := strings.Replace(noteFile, "# [INT-571] Pay once\n\n", "# [INT-571] Pay once\n\nRelated: [[2026-12-29-int-571-double-tap-recap]]\n\n", 1)
+	if len(remote.writes) != 1 || remote.writes[0].content != want || res.Text != want {
+		t.Errorf("note file =\n%s\nwant\n%s", res.Text, want)
+	}
+	argv := []string{"homelab", "find", "vault", "-type", "f", "-name", "*.md", "-not", "-path", "*/.*"}
+	if len(remote.execArgv) != 1 || !slices.Equal(remote.execArgv[0], argv) {
+		t.Errorf("argv = %q, want %q", remote.execArgv, argv)
+	}
+
+	failed := &fakeRemote{execErr: errors.New("no answer")}
+	res, err = Send(newHome(t, onFile), failed, newRun(t, noteSpec), testNow)
+	if err != nil || !res.Sent || len(failed.writes) != 1 || failed.writes[0].content != noteFile {
+		t.Errorf("a note list that cannot be read: result = %+v, err = %v, want the note with no related line", res, err)
 	}
 }

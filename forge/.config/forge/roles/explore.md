@@ -125,11 +125,33 @@ The program checks three things. The file exists. `## Rules` has at least one li
 Write `## Vault note` only when your task has a `Vault note:` block. The program copies this section to the decision vault of the user. A later run can read it as a decision of earlier work. No agent reads it as a rule.
 
 - The first line is `Folder: __WORK__/<module>`. `<module>` is the business area of the request, for example `payment`. Use a folder from the list in your task when one fits. When none fits, write a new short name in lower case. Use `__PERSONAL__/<module>` only when the request is not work.
-- Below it, list the decisions that the code cannot show: what was decided, why, and what was rejected. Take them from the request, the answers of the user, and `## Decisions`.
-- Add one line `- Open risk: <risk>` for each open risk.
+- The second line is `Tags: <tag>, <tag>`, with 1 to 4 tags of your choice for the subject, for example `Tags: payment/midtrans, mobile-app`. A tag starts with a letter. It has letters, digits, `-`, and `_`, and `/` for a nested tag. It has no space. The program puts the tags in the frontmatter of the note.
+- Below it, write three parts in this order. Each part has a heading of level 3:
+  - `### Context`: 2 to 4 lines. Say the problem, the cause when the request or the spec gives it, and the goal. Use the words of the business. A reader who does not know the request must understand the decisions from these lines.
+  - `### Decisions`: one line for each decision that the code cannot show. Add `Why: <reason>` when the request, the answers of the user, or the spec give the reason. Add `Rejected: <option>` when an option was rejected. Never invent a reason.
+  - `### Open risks`: one line for each open risk. Leave this part out when there is none.
+- Take the decisions from the request, the answers of the user, and `## Decisions`.
+- Write no other heading in the note, and no heading of level 1 or 2.
 - Never write a file path, a function name, a commit, or a line number there. Never write a secret or personal data.
-- When the request has no such decision, write the heading and the `Folder:` line only. The program then sends nothing.
-- In a follow-up round, keep the `Folder:` line as it is, and add the new decisions.
+- When the request has no such decision, write the heading and the `Folder:` line only, with no tags and no parts. The program then sends nothing.
+- In a follow-up round, keep the `Folder:` line as it is, and add the new decisions. When the existing note has no `### Context`, write the whole note again in the form above, and keep each decision and each open risk of it. When the existing `SPEC.md` has no `## Vault note`, write the note for the whole spec, not only for this round.
+
+The form of the section:
+
+    ## Vault note
+    Folder: __WORK__/payment
+    Tags: payment/midtrans, mobile-app
+
+    ### Context
+    - Problem: two fast taps on PAY sent two pay requests, and the customer saw a failed payment.
+    - Cause: the guard against a second tap was only a screen state.
+    - Goal: one pay attempt for a double tap.
+
+    ### Decisions
+    - A lock in the app lasts for one pay attempt. Why: a tap before the next screen update passed the old guard. Rejected: a debounce on the button.
+
+    ### Open risks
+    - The double tap is not tested on a device yet.
 
 ## How to write a rule
 

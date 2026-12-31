@@ -13,12 +13,16 @@ import (
 	"forge/internal/judge"
 	"forge/internal/refs"
 	"forge/internal/rules"
+	"forge/internal/store"
 	"forge/internal/tasks"
 )
 
 const (
 	specTimeout = 5 * time.Minute
 	specPoll    = 500 * time.Millisecond
+	// noteTimeout is the wait limit of the agent that writes the vault note of a spec with no note. The spec of a
+	// run with many rounds is long, so the limit is above the one of forge spec.
+	noteTimeout = 10 * time.Minute
 )
 
 // cmdSpec generates a standalone SPEC.md directly from a request file or text without creating a run or worktree.
@@ -90,6 +94,53 @@ func cmdSpec(e Env, args []string, out io.Writer) error {
 
 // runSpecAgent launches one spec agent through hc, waits for its output file, and closes its terminal.
 func (e Env) runSpecAgent(cwd, requestPath, specPath, refsIndexPath string) error {
+	tmpDir := filepath.Dir(specPath)
+	task := tasks.Spec(tasks.SpecInput{
+		RequestPath:   requestPath,
+		SpecPath:      specPath,
+		OutputPath:    filepath.Join(tmpDir, "out.md"),
+		Worktree:      cwd,
+		RefsIndexPath: refsIndexPath,
+	})
+	return e.runSpecRole(cwd, tmpDir, task, specTimeout)
+}
+
+// runNoteAgent launches one agent with the spec role that writes only the vault note of a spec, and returns the
+// note. The agent gets a copy of the spec in a temp folder, so only the program changes SPEC.md of the run.
+func (e Env) runNoteAgent(run store.Run, spec string, folders []string) (string, error) {
+	tmpDir, err := os.MkdirTemp("", "forge-note-*")
+	if err != nil {
+		return "", fmt.Errorf("create note temp folder: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	specCopy := filepath.Join(tmpDir, "SPEC.md")
+	if err := os.WriteFile(specCopy, []byte(spec), 0o644); err != nil {
+		return "", fmt.Errorf("write the copy of the spec: %w", err)
+	}
+	notePath := filepath.Join(tmpDir, "note.md")
+	task := tasks.VaultNoteOnly(tasks.VaultNoteInput{
+		SpecPath:   specCopy,
+		NotePath:   notePath,
+		OutputPath: filepath.Join(tmpDir, "out.md"),
+		Folders:    folders,
+	})
+	cwd := run.Main
+	if !isDir(cwd) {
+		cwd = e.Cwd
+	}
+	if err := e.runSpecRole(cwd, tmpDir, task, noteTimeout); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(notePath)
+	if err != nil {
+		return "", refusef("spec agent did not write the note file: %v", err)
+	}
+	return string(data), nil
+}
+
+// runSpecRole launches one agent with the spec role and the task through hc, waits for the file out.md in tmpDir,
+// and closes the terminal of the agent. The brief of the agent goes in tmpDir too.
+func (e Env) runSpecRole(cwd, tmpDir, task string, timeout time.Duration) error {
 	roleFile := filepath.Join(e.Home, "roles", "spec.md")
 	roleBytes, err := os.ReadFile(roleFile)
 	if err != nil {
@@ -103,16 +154,8 @@ func (e Env) runSpecAgent(cwd, requestPath, specPath, refsIndexPath string) erro
 	if err != nil || profile.Command == "" {
 		profile = rules.DefaultAgents().Agents[rules.DefaultAgentName]
 	}
-	tmpDir := filepath.Dir(specPath)
 	outPath := filepath.Join(tmpDir, "out.md")
 	briefPath := filepath.Join(tmpDir, "brief.md")
-	task := tasks.Spec(tasks.SpecInput{
-		RequestPath:   requestPath,
-		SpecPath:      specPath,
-		OutputPath:    outPath,
-		Worktree:      cwd,
-		RefsIndexPath: refsIndexPath,
-	})
 	brief := strings.TrimSpace(string(roleBytes)) + "\n\n---\n\n" + task
 	if err := os.WriteFile(briefPath, []byte(brief), 0o644); err != nil {
 		return fmt.Errorf("write spec brief: %w", err)
@@ -134,7 +177,7 @@ func (e Env) runSpecAgent(cwd, requestPath, specPath, refsIndexPath string) erro
 	if err := agent.New(e.Hc).DeliverBrief(term, briefPath); err != nil {
 		return fmt.Errorf("send spec brief: %w", err)
 	}
-	deadline := time.Now().Add(specTimeout)
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(outPath); err == nil {
 			if done, reason, ok := judge.Status(string(data)); ok {
@@ -149,7 +192,7 @@ func (e Env) runSpecAgent(cwd, requestPath, specPath, refsIndexPath string) erro
 		}
 		time.Sleep(specPoll)
 	}
-	return refusef("spec agent timed out after %s", specTimeout)
+	return refusef("spec agent timed out after %s", timeout)
 }
 
 // specArgv builds the argv for the standalone spec agent with FORGE_NODE=spec so guardAgent applies.

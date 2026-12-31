@@ -276,6 +276,29 @@ func AddFollowupNote(spec, date, text string) string {
 	return base + "\n\n" + section
 }
 
+// AddSectionAfter adds the section ## <title> with the body to the spec, directly after the section with the
+// title after. It adds the section at the end of the spec when that section is missing.
+func AddSectionAfter(spec, after, title, body string) string {
+	section := []string{"## " + title, "", strings.TrimSpace(body), ""}
+	lines := strings.Split(spec, "\n")
+	if start := findHeading(lines, after); start >= 0 {
+		level, _, _ := heading(lines[start])
+		end := sectionEnd(lines, start, level)
+		out := append([]string{}, lines[:end]...)
+		if strings.TrimSpace(lines[end-1]) != "" {
+			out = append(out, "")
+		}
+		out = append(out, section...)
+		return strings.Join(append(out, lines[end:]...), "\n")
+	}
+	base := strings.TrimRight(spec, "\n")
+	text := strings.Join(section, "\n")
+	if base == "" {
+		return text
+	}
+	return base + "\n\n" + text
+}
+
 // ParseLaws reads the laws and the test lines of a laws.md file.
 // It returns a problem for each bad line, a bad slug, a duplicate slug, a bad 4th-field class tag, and a law
 // with no title.

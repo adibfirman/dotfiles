@@ -53,6 +53,9 @@ type Env struct {
 	Hc hc.Client
 	// SpecRunner generates SPEC.md for `forge spec`. Nil runs the configured spec agent through hc.
 	SpecRunner func(cwd, requestPath, specPath, refsIndexPath string) error
+	// NoteRunner writes the vault note of a spec that has none, for `forge recap`: it gets the run, the text of its
+	// spec, and the folders of the vault, and it returns the note. Nil runs the configured spec agent through hc.
+	NoteRunner func(run store.Run, spec string, folders []string) (string, error)
 	// HandoffRunner runs the chat agent headless for `forge handoff`: it resumes session in cwd with prompt and
 	// returns what the agent printed. Nil runs the real agent command.
 	HandoffRunner func(cwd string, profile rules.AgentProfile, session, prompt string) (string, error)
@@ -152,7 +155,7 @@ forge ask [--run <dir>] "<question>"      the coordinator answers from the state
 forge chat [--run <dir>] [--open] [--focus] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
 forge chat-session [--dir <dir>] [--from-env]   the SessionStart hook of the chat: it saves the session of the agent in chat.json. Agents call it, not you. --from-env reads FORGE_CHAT_DIR and FORGE_CHAT_PROMPT, and does nothing outside a forge chat
 forge handoff [--run <dir>] [--reset] [--json] [focus text]   ask the chat agent for a handoff recap, save it in the references of the run, then clear the chat session so the next forge chat can use another agent. --reset clears the chat state with no recap
-forge recap [--run <dir>]          print the vault note of the run (the section "Vault note" of SPEC.md, with its frontmatter), and send it to the decision vault when vault.json is in the forge home
+forge recap [--run <dir>]          print the vault note of the run (the section "Vault note" of SPEC.md, with its frontmatter), and send it to the decision vault when vault.json is in the forge home. When the spec has no such section and the vault is on, one agent writes the section first
 forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
 forge resume [--run <dir>] [--note "<text>"] [--until explore|prove|plan|execute]   start the driver again. A stopped round continues, or a round finished early at --until continues to the next step. With --note, the model node and the laws node run again with the note.

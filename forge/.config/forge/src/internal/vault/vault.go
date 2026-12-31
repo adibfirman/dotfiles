@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"forge/internal/judge"
 	"forge/internal/store"
@@ -48,7 +49,19 @@ var (
 	// titleTicketRe is the form of a run title that starts with a ticket code in upper case, in square brackets
 	// or not.
 	titleTicketRe = regexp.MustCompile(`^\s*\[?([A-Z][A-Z0-9]*-[0-9]+)\b`)
+	// topHeading is the form of a heading of level 1 or 2. Such a line in a note would end the section of the note.
+	topHeading = regexp.MustCompile(`^#{1,2}\s`)
+	// tagsLine is the optional line below the folder line: the tags of the note.
+	tagsLine = regexp.MustCompile(`(?i)^tags:\s*(.*)$`)
+	// tagRe is the form of a tag in the frontmatter: letters, digits, "_" and "-", in parts with "/" between them.
+	// It starts with a letter, so it is never a number.
+	tagRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*(/[A-Za-z0-9_-]+)*$`)
+	// repoRe is the form of a repo name in the frontmatter. It starts with a letter, so it is never a number.
+	repoRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]*$`)
 )
+
+// yamlWords lists the plain words that YAML reads as a value that is not text.
+var yamlWords = []string{"true", "false", "null", "yes", "no", "on", "off", "y", "n"}
 
 // Config is the vault setting file.
 type Config struct {
@@ -70,7 +83,9 @@ type Remote interface {
 type Note struct {
 	// Folder is the folder of the note in the vault, for example __WORK__/payment.
 	Folder string
-	// Body is the text of the note, without the folder line.
+	// Tags lists the tags of the note, from the line `Tags:` below the folder line. It is empty with no such line.
+	Tags []string
+	// Body is the text of the note, without the folder line and the tags line.
 	Body string
 }
 
@@ -135,8 +150,9 @@ func validDir(dir string) bool {
 }
 
 // ParseNote reads the vault note of a spec: the section "Vault note". The first line with text is
-// `Folder: <top>/<module>`, and the rest is the body. It returns ErrNoNote when the section is missing or has no
-// body, and another error when the folder line is missing or names a folder that is not allowed.
+// `Folder: <top>/<module>`. The next line with text can be `Tags: <tag>, <tag>`. The rest is the body. It returns
+// ErrNoNote when the section is missing or has no body, and another error when the folder line is missing or
+// names a folder that is not allowed.
 func ParseNote(spec string) (Note, error) {
 	text, ok := judge.Section(spec, SectionTitle)
 	if !ok || text == "" {
@@ -147,7 +163,7 @@ func ParseNote(spec string) (Note, error) {
 	if m == nil {
 		return Note{}, fmt.Errorf("the first line under ## %s must be `Folder: <top>/<module>`", SectionTitle)
 	}
-	body := strings.TrimSpace(rest)
+	tags, body := cutTags(rest)
 	if body == "" {
 		return Note{}, ErrNoNote
 	}
@@ -155,7 +171,64 @@ func ParseNote(spec string) (Note, error) {
 	if err := CheckFolder(folder); err != nil {
 		return Note{}, err
 	}
-	return Note{Folder: folder, Body: body}, nil
+	return Note{Folder: folder, Tags: tags, Body: body}, nil
+}
+
+// cutTags takes the optional line `Tags: <tag>, <tag>` from the start of the text below the folder line. It
+// returns the tags that have the form of a tag, each one time, and the rest of the text as the body. A "#" in
+// front of a tag, and brackets, quotes, and backticks around it, are left out.
+func cutTags(rest string) (tags []string, body string) {
+	body = strings.TrimSpace(rest)
+	first, after, _ := strings.Cut(body, "\n")
+	m := tagsLine.FindStringSubmatch(strings.TrimSpace(first))
+	if m == nil {
+		return nil, body
+	}
+	isSep := func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(",[]`\"'", r) }
+	for _, word := range strings.FieldsFunc(m[1], isSep) {
+		tag := strings.TrimPrefix(word, "#")
+		same := func(t string) bool { return strings.EqualFold(t, tag) }
+		if plainWord(tagRe, tag) && !slices.ContainsFunc(tags, same) {
+			tags = append(tags, tag)
+		}
+	}
+	return tags, strings.TrimSpace(after)
+}
+
+// plainWord reports whether s can stand in a YAML list with no quotes and stay text: it has the form of re, and
+// it is not a word that YAML reads as another value.
+func plainWord(re *regexp.Regexp, s string) bool {
+	return re.MatchString(s) && !slices.Contains(yamlWords, strings.ToLower(s))
+}
+
+// HasSection reports whether the spec has the section "Vault note", with a note or with none. A spec that was
+// written before the section existed has none.
+func HasSection(spec string) bool {
+	_, ok := judge.Section(spec, SectionTitle)
+	return ok
+}
+
+// AddSection returns the spec with a new section "Vault note" that holds the note, directly after the section
+// "Decisions". The first line of the note is `Folder: <top>/<module>`, with a folder that is allowed. A note with
+// the folder line only is valid: the spec then has the section, and Send sends nothing. A note with a heading of
+// level 1 or 2 is a fault, because that line would start another section of the spec.
+func AddSection(spec, note string) (string, error) {
+	text := strings.TrimSpace(note)
+	first, rest, _ := strings.Cut(text, "\n")
+	m := folderLine.FindStringSubmatch(strings.TrimSpace(first))
+	if m == nil {
+		return "", errors.New("the first line of the note must be `Folder: <top>/<module>`")
+	}
+	if err := CheckFolder(strings.Trim(strings.TrimSpace(m[1]), "`")); err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(rest, "\n") {
+		// The spec reader trims a line before it looks for a heading, so a heading with spaces in front counts too.
+		if topHeading.MatchString(strings.TrimSpace(line)) {
+			return "", fmt.Errorf("the note has the heading %q: a note has no heading of level 1 or 2", strings.TrimSpace(line))
+		}
+	}
+	return judge.AddSectionAfter(spec, "Decisions", SectionTitle, text), nil
 }
 
 // CheckFolder reports why a folder of a vault note is not allowed. The folder is `<top>/<module>`, with more
@@ -198,15 +271,73 @@ func runTicket(run store.Run) string {
 	return ""
 }
 
-// Render returns the text of the note file: the frontmatter, the title, and the body.
-func Render(date, ticket, title, body string) string {
+// File is what the note file of a run holds.
+type File struct {
+	// Date is the day of the note, as YYYY-MM-DD.
+	Date string
+	// Ticket is the ticket code of the run. It is empty for a run with no ticket.
+	Ticket string
+	// Title is the title of the note.
+	Title string
+	// Repos lists the repos that the run changes, by folder name.
+	Repos []string
+	// Tags lists the tags of the note.
+	Tags []string
+	// Related lists the other notes of the vault that the note links to, by file name without ".md".
+	Related []string
+	// Body is the text of the note.
+	Body string
+}
+
+// Render returns the text of the note file: the frontmatter, the title, the line with the related notes, and the
+// body. The frontmatter has no ticket line and no repos line when the run has none. The line with the related
+// notes is left out when there is none.
+func Render(f File) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "---\ndate: %s\nsource: forge\n", date)
-	if ticket != "" {
-		fmt.Fprintf(&b, "ticket: %s\n", ticket)
+	fmt.Fprintf(&b, "---\ndate: %s\nsource: forge\n", f.Date)
+	if f.Ticket != "" {
+		fmt.Fprintf(&b, "ticket: %s\n", f.Ticket)
 	}
-	fmt.Fprintf(&b, "tags: []\n---\n\n# %s\n\n%s\n", title, body)
+	if len(f.Repos) > 0 {
+		fmt.Fprintf(&b, "repos: [%s]\n", strings.Join(f.Repos, ", "))
+	}
+	fmt.Fprintf(&b, "tags: [%s]\n---\n\n# %s\n\n", strings.Join(f.Tags, ", "), f.Title)
+	if len(f.Related) > 0 {
+		fmt.Fprintf(&b, "Related: [[%s]]\n\n", strings.Join(f.Related, "]], [["))
+	}
+	b.WriteString(f.Body + "\n")
 	return b.String()
+}
+
+// related returns the names of the notes that the note of a run links to: the notes of the vault whose file name
+// has the ticket code of the run, without the note itself. A name is the file name without ".md". The names keep
+// the order of notes, each one time. A name that would break a link is left out.
+func related(notes []string, ticket, self string) []string {
+	if ticket == "" {
+		return nil
+	}
+	re := regexp.MustCompile(`(^|[^a-z0-9])` + regexp.QuoteMeta(strings.ToLower(ticket)) + `($|[^0-9])`)
+	var out []string
+	for _, n := range notes {
+		name := strings.TrimSuffix(path.Base(n), ".md")
+		if n == self || !re.MatchString(strings.ToLower(name)) || strings.ContainsAny(name, "[]|#^") || slices.Contains(out, name) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// runRepos returns the folder names of the repos that the run changes, in order, each one time. A name that
+// cannot stand in the frontmatter as plain text is left out.
+func runRepos(run store.Run) []string {
+	var out []string
+	for _, r := range run.Repos {
+		if name := r.Folder(); plainWord(repoRe, name) && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // Send builds the vault note of the run and writes it to the vault. It writes nothing, and says why in
@@ -228,7 +359,8 @@ func Send(home string, remote Remote, run store.Run, now time.Time) (Result, err
 		return Result{}, err
 	}
 	date := noteDate(run.Created, now)
-	res := Result{Text: Render(date, runTicket(run), noteTitle(run), note.Body)}
+	doc := File{Date: date, Ticket: runTicket(run), Title: noteTitle(run), Repos: runRepos(run), Tags: note.Tags, Body: note.Body}
+	res := Result{Text: Render(doc)}
 	cfg, on, err := ReadConfig(home)
 	if err != nil {
 		return res, err
@@ -240,6 +372,13 @@ func Send(home string, remote Remote, run store.Run, now time.Time) (Result, err
 	rel, err := notePath(run, note.Folder, date)
 	if err != nil {
 		return res, err
+	}
+	// A list of notes that cannot be read is no fault of the send: the note then has no line with related notes.
+	if doc.Ticket != "" {
+		if notes, _, err := Notes(home, remote); err == nil {
+			doc.Related = related(notes, doc.Ticket, rel)
+			res.Text = Render(doc)
+		}
 	}
 	file := path.Join(cfg.Dir, rel)
 	if err := remote.WriteFile(cfg.Machine, file, res.Text); err != nil {
