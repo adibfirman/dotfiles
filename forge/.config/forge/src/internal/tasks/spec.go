@@ -19,6 +19,8 @@ type SpecInput struct {
 	Workspace     bool
 	Root          string
 	RepoFolders   []string
+	// FactProblems lists the facts of the spec whose sources the program cannot read or find.
+	FactProblems []string
 
 	// Vault asks for the section "Vault note" of the spec. It is nil when the vault is off.
 	Vault *VaultRef
@@ -54,9 +56,21 @@ func Spec(in SpecInput) string {
 		b.WriteString("The program already added this note under `## Follow-ups` in the spec. Read the notes there first and keep every earlier `(user)` decision unchanged.\n")
 	}
 	writeAfterClosed(&b, in.AfterClosed)
+	writeFactRepairs(&b, in.FactProblems)
 	writeVault(&b, in.Vault)
 	b.WriteString("\n" + endRule + "\n")
 	return b.String()
+}
+
+// writeFactRepairs writes the part of an explore or a spec task that names the facts to repair. A spec from before
+// the sources had a fixed form has such facts.
+func writeFactRepairs(b *strings.Builder, problems []string) {
+	if len(problems) == 0 {
+		return
+	}
+	b.WriteString("\n## Facts to repair\n")
+	b.WriteString("The program cannot read or find the sources of these facts of the spec. For each one, keep the id and write the line again with a source in the right form. Remove a fact that no rule and no decision needs. The program refuses the spec while one is left.\n")
+	bullets(b, problems)
 }
 
 // VaultNoteInput holds what the task "vault note only" needs. The spec role then writes the vault note of a spec

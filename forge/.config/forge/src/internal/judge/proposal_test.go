@@ -90,3 +90,30 @@ func TestProposal(t *testing.T) {
 		t.Fatalf("the proposal lists a screen text rule as a logic rule with no law:\n%s", text)
 	}
 }
+
+// TestFactsSection checks the count and the ids for each label, a raised fact, and the risks of the approval.
+func TestFactsSection(t *testing.T) {
+	facts := []ProposalFact{
+		{ID: "F1", Label: LabelOwn},
+		{ID: "F2", Label: LabelOutside, Raised: "the audit: it is about the push server"},
+		{ID: "F3", Label: LabelOwn},
+	}
+	text := FactsSection(facts, []Item{{ID: "F2", Text: "The list shows the older status"}})
+	for _, want := range []string{
+		"| own: the code of the run shows it | 2 | F1, F3 |\n",
+		"| outside: the code of the run cannot show it | 1 | F2 |\n",
+		"| unknown: it has no source | 0 | - |\n",
+		"- F2 was raised to outside by the audit: it is about the push server\n",
+		"## Risks that you accept with your approval: 1\n\n- F2 | The list shows the older status\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the section lacks %q:\n%s", want, text)
+		}
+	}
+	if got := FactsSection(facts, nil); strings.Contains(got, "Risks that you accept") {
+		t.Errorf("the section has a risk part with no risk:\n%s", got)
+	}
+	if got := FactsSection(nil, nil); got != "" {
+		t.Errorf("the section of a run with no fact = %q, want no text", got)
+	}
+}

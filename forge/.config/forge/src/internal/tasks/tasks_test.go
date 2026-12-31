@@ -641,3 +641,21 @@ func TestExploreVaultBlock(t *testing.T) {
 		})
 	}
 }
+
+// TestTasksNameTheFacts checks that each task names the facts that its agent must judge, cover, or repair, and that a
+// run with no such fact has no such part.
+func TestTasksNameTheFacts(t *testing.T) {
+	audit := Audit(AuditInput{OwnFacts: []string{"F1", "F4"}})
+	assertContains(t, audit, []string{"## Facts with the label own\nF1, F4\n", "`## Raised facts`"})
+	assertNotContains(t, Audit(AuditInput{}), []string{"Raised facts"})
+
+	laws := Laws(LawsInput{OutsideFacts: []string{"F2", "F3"}, UnknownFacts: []string{"F5"}})
+	assertContains(t, laws, []string{"- Label outside: F2, F3. ", "- Label unknown: F5. Name each one in a test line or in a line under `## Risks`."})
+	assertNotContains(t, Laws(LawsInput{}), []string{"Facts that need a line"})
+
+	problems := []string{"fact F1 has no REF"}
+	want := []string{"## Facts to repair\n", "- fact F1 has no REF\n"}
+	assertContains(t, Explore(ExploreInput{Mode: "auto", FactProblems: problems}), want)
+	assertContains(t, Spec(SpecInput{FactProblems: problems}), want)
+	assertNotContains(t, Explore(ExploreInput{Mode: "auto"}), []string{"Facts to repair"})
+}

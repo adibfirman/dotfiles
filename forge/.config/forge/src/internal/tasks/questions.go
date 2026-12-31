@@ -63,7 +63,7 @@ func Fact(in FactInput) string {
 	b.WriteString("Read only. Never change a file of a repo.\n\n")
 	b.WriteString("Write the facts file in this form:\n")
 	b.WriteString("- `ANSWER: <one or two sentences: what the code does today>`\n")
-	b.WriteString("- `REF: <file:line, commit, link, or reference file>`, one line for each source. Use `REF: none: <why>` only when nothing can show the answer.\n")
+	b.WriteString("- `REF: <source>`, one line for each source. A source is `<full path of a file>:<line>`, `commit <hash>`, a link, a ticket id, `request`, or `outside: <what it is>`. Write a path from the root of its repo, and start it with the name of the repo when the run has more than one. Use `REF: none: <why>` only when nothing can show the answer.\n")
 	b.WriteString("- `## Detail` (optional): the short facts behind the answer.\n")
 	b.WriteString("An answer says what the code does today. It is never a wish or a guess. When the code and a reference disagree, say both, with a REF for each.\n")
 	b.WriteString("\n" + endRule + "\n")

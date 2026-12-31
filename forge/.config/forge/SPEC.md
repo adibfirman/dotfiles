@@ -43,7 +43,8 @@ This file describes the flow as it is now. It holds no history.
     answers.md          mode me: each choice question and the user's answer. The chat of the run writes it
     questions-for-you.md  mode me: the open choice questions of the explore node, for the user
   laws/
-    laws.md           the list of laws: slug, title, rule ids
+    laws.md           the list of laws (slug, title, rule ids), the test lines, and the risks
+    facts.json        the label of each fact of the spec: own, outside, or unknown
     MODEL.bend        the shared model
     proved.json       for each proved law: the hashes of MODEL.bend, LAWS.bend, PROOF.bend, and the round
     gaps.json         for each proof gap: the hashes of MODEL.bend and LAWS.bend, the reason, and the round
@@ -173,10 +174,10 @@ Each file of this step is in the run folder under `explore/`. The working folder
    It answers none of them. Its check: the file exists and parses, with no problem. Zero fact questions is allowed.
 2. **fact-r<k>-q<n>**, one node for each fact question, up to 4 at a time. It finds the answer and writes `explore/facts/r<k>-q<n>.md`:
    - a line `ANSWER: <one or two sentences>`;
-   - a line `REF: <file:line, commit, link, or reference file>`, one for each source. `REF: none: <why>` when nothing can show it;
+   - a line `REF: <source>`, one for each source, in the forms of "The label of a fact" below. `REF: none: <why>` when nothing can show it;
    - a section `## Detail` (optional), then `SUMMARY:` and `STATUS:`.
 
-   Its check: the file has an `ANSWER:` line and at least one `REF:` line. Its deps are `questions`.
+   Its check: the file has an `ANSWER:` line and at least one `REF:` line, and the program can read and find each source. Its deps are `questions`.
 3. **explore**. Its deps are every fact node of round 1, or `questions` when there is none. Its task names the questions file and the facts folder. It does no deep code search of its own. Its output ends in one of two ways:
    - `SPEC.md` is written. The old spec check below applies.
    - `explore/questions-r2.md` holds only new `[fact]` questions, and the output has the line `MORE: facts`.
@@ -193,16 +194,34 @@ Output: `<run>/SPEC.md` with these sections, in this order:
 ```
 # <title>
 ## Goal
-## Facts            each fact with its source (file:line, ticket, link)
+## Facts            F1, F2, ...: each fact with its sources (see "The label of a fact" below)
 ## Rules            R1, R2, ...: one testable sentence each
 ## Decisions        D1, D2, ...: the decision and its reason. A decision of the user has the mark (user).
+## Accepted risks   written by the program: F<n>: a risk about a fact that the user accepted with the approval
 ## Vault note       only when the vault is on: a Folder line, then the decisions that the code cannot show
 ## Out of scope
 ## Assumptions
 ## Follow-ups       the program adds a dated note here for each follow-up
 ```
 
-The program checks: the file exists, `## Rules` has at least one `R<n>` line, and every `(user)` decision of the earlier spec is still there with the same text.
+The program checks: the file exists, `## Rules` has at least one `R<n>` line, every `(user)` decision of the earlier spec is still there with the same text, and each fact has sources that the program can read and find. It keeps the lines of `## Accepted risks` for each fact that is still in the spec. A laws try cannot change that section: the program puts it back.
+
+**The label of a fact.** A fact is one list line: `- F3: <fact>. REF: <source>; <source>`. A source is the full path of a file with its lines, `commit <hash>`, a link, a ticket id, `request`, or `outside: <what it is>`. `REF: none: <reason>` says that no source exists. A path starts at the root of its repo, and with the name of the repo when the run has more than one. A path with no repo name that is in more than one repo gets the most strict label of them. A note in parentheses is not read. No agent chooses a label. The program takes the first line of this table that fits, and it saves the labels in `laws/facts.json`:
+
+| The sources of the fact | Result |
+|---|---|
+| no `REF`, a source with another form, a file that is not there, or a commit that is in no repo of the run | the spec is refused |
+| `none` with a reason | `unknown` |
+| at least one source from outside: a link, a ticket, the request, a reference of the run, `outside:`, a file that git does not track, a file that is in no repo of the run, or a file in a folder that `outside` of `<main>/.forge/config.json` names | `outside` |
+| only files that git tracks in the repos of the run, and commits of these repos | `own` |
+
+A workspace run can have no repo at the explore step. Then each repo folder of the workspace counts as a repo of the run. `outside` of the config is a list of folders, for example `["vendor", "app/lib/copied"]`: code from outside that git tracks.
+
+A label looks only at the source, never at the sentence. So the **audit** reads each `own` fact, and raises it to `outside` when the fact is about something that the code of the run cannot show. The user can raise a fact too, with `forge resume --raise F3,F5`. Nobody lowers a label: a raised fact stays `outside` for as long as its id is in the spec.
+
+Each `outside` fact must end in a law line, a test line, or a risk line of `laws/laws.md`. Each `unknown` fact must end in a test line or a risk line, because a law would take it as true. The laws try fails when one of them has no line. A run whose spec was written before the labels has no `facts.json`, and its facts are not checked until the next explore step. The same holds for a finished spec that `forge start --explore skip` takes as it is.
+
+When a follow-up starts at EXPLORE, the explore task lists each fact of the spec that the program refuses, so that the agent repairs it. A spec from before the labels has such facts.
 
 ### 2. PROVE
 
@@ -213,11 +232,11 @@ The program checks: the file exists, `## Rules` has at least one `R<n>` line, an
 
 The program checks, with no model involved: no `@unsafe` (also not as `def name?(`), no `F32`, and no import other than `import Base` in the model, each def and each constructor has a map line, each `path:line` exists in a worktree of the run, each rule id is in `SPEC.md`, and `bend MODEL.bend --check-only` prints `ALL PROOFS CHECK`. Then it keeps a copy of the model in the round folder. Only the model node writes the model: when a laws try changes `MODEL.bend`, the program puts the copy back, and the try fails. Each time the laws node is queued again (a note of the user, or a mismatch from the review), the model node runs first with the same input, and the laws node waits for it.
 
-**audit** reads `laws/MODEL.bend`, `laws/model.md`, and the code: each place that writes or reads a value of the state of the model. It writes `## Findings` in its output: one line `- kind | name | path:line | value of the model` for each part of the code that the model lacks, or the one line `- none`. The kind is `copy`, `writer`, `reader`, `state`, or `other`. A `reader` finding is a deciding reader that the model lacks. The audit also judges each `view:` reason under `## Left out`: a reason that does not hold is a finding of the kind `other`, and the model node then adds the def. The program checks, with no model involved, that each line has this form and that each `path:line` exists in a worktree of the run. It keeps the findings in `laws/audit.json`, with a hash of the model and its map. With a finding, the model node runs again with the findings in its task, and then the audit node runs again. `audit.rounds` in `loops.json` is the limit of audit passes in one round. At the limit the round goes on, and `laws/proposal.md` lists the open findings under `## Open findings of the audit`. The audit node starts no agent when the model and its map did not change since the last audit. The laws node starts when the audit node is done.
+**audit** reads `laws/MODEL.bend`, `laws/model.md`, and the code: each place that writes or reads a value of the state of the model. It writes `## Findings` in its output: one line `- kind | name | path:line | value of the model` for each part of the code that the model lacks, or the one line `- none`. The kind is `copy`, `writer`, `reader`, `state`, or `other`. A `reader` finding is a deciding reader that the model lacks. The audit also judges each `view:` reason under `## Left out`: a reason that does not hold is a finding of the kind `other`, and the model node then adds the def. It also writes `## Raised facts`, one line `- F<n> | <why>` or the one line `- none`, when the spec has `own` facts (see "The label of a fact"). The program checks, with no model involved, that each line has this form and that each `path:line` exists in a worktree of the run. It keeps the findings in `laws/audit.json`, with a hash of the model and its map. With a finding, the model node runs again with the findings in its task, and then the audit node runs again. `audit.rounds` in `loops.json` is the limit of audit passes in one round. At the limit the round goes on, and `laws/proposal.md` lists the open findings under `## Open findings of the audit`. The audit node starts no agent when the model and its map did not change since the last audit. The laws node starts when the audit node is done.
 
 **laws** reads `SPEC.md` and writes:
 
-- `laws/laws.md`: a section `## Laws` with one line per law, `- <slug> | <title> | R1, R3 | <CLASS>`, and a section `## Tests` with one line per rule that has no law, `- R2 | <what the test must show>`. Every new law requires a 4th-field class tag: `SEC`, `RACE`, `SYNC`, `STATE`, or `USER` (old 3-field laws from earlier rounds stay readable and pass when unchanged). Any other 4th field is a problem.
+- `laws/laws.md`: a section `## Laws` with one line per law, `- <slug> | <title> | R1, R3 | <CLASS>`, a section `## Tests` with one line per rule that has no law, `- R2 | <what the test must show>`, and a section `## Risks` with one line per fact that no law and no test shows, `- F7 | <what goes wrong when the fact is wrong>`. A law line and a test line can name facts next to rules: `R2, F4`. Every new law requires a 4th-field class tag: `SEC`, `RACE`, `SYNC`, `STATE`, or `USER` (old 3-field laws from earlier rounds stay readable and pass when unchanged). Any other 4th field is a problem.
 - `laws/<slug>/LAWS.bend` for each law. It uses the model as `M.<name>`. A law is an equation on defs of the model, or an invariant def of the law file over `M.run`.
 
 The model, audit, laws, proof, and commit nodes, and the coordinator, start claude with `--safe-mode`. They load no CLAUDE.md, skills, hooks, or user settings. The model, audit, laws, proof, and commit nodes get the rules of `roles/_bare.md` in their prompt. The other nodes start with the user settings.
@@ -234,8 +253,9 @@ The program checks, with no model involved:
 2. Each law uses at least one `M.<name>`, comments not counted.
 3. No used invariant is always true: a `def ... -> Bool:` whose body is only `True{}` is refused.
 4. No proved law of an earlier round is deleted. An unproved law may leave `## Laws` when each of its rules has a line under `## Tests`. A law can change.
+5. Each fact with the label `outside` or `unknown` has its line, and each fact id in `laws.md` is in the spec.
 
-**The approval of the laws.** Nothing is proved before the user approved the laws. Each law has a file `laws/<slug>/NOTE.md` with a line `Intent:` and a line `Why:`, in plain words, and the program refuses a law with no note. After each run of the laws node, the program compares the hash of `MODEL.bend` and of each `LAWS.bend` with `laws/approved.json`. When a law is new or changed, the program writes `laws/proposal.md` and stops the round. The proposal gives each new or changed law its state, its intent, its reason, and the path to its `LAWS.bend` (no inline Bend code), and collapses laws whose own file did not change (`model-changed` or already approved) into compact 1-line lists. Then it has the rules about logic that have no law, and the parts that the model leaves out or takes from a rule and not from the code. `forge approve` stores the hashes of every law in `approved.json` and continues the round. `forge resume --note "<text>"` runs the model node and the laws node again with the note, and the laws are proposed again. A plain `forge resume` stops at the approval again. A spec with no law never waits. A round whose laws node ended before the approval existed does not stop. When the chat of the run is live, the driver tells it that the laws wait. Mode `auto` and mode `me` have the same stop. No agent can edit `approved.json` or `proposal.md`.
+**The approval of the laws.** Nothing is proved before the user approved the laws. Each law has a file `laws/<slug>/NOTE.md` with a line `Intent:` and a line `Why:`, in plain words, and the program refuses a law with no note. After each run of the laws node, the program compares the hash of `MODEL.bend` and of each `LAWS.bend` with `laws/approved.json`. When a law is new or changed, the program writes `laws/proposal.md` and stops the round. The proposal gives each new or changed law its state, its intent, its reason, and the path to its `LAWS.bend` (no inline Bend code), and collapses laws whose own file did not change (`model-changed` or already approved) into compact 1-line lists. Then it has the rules about logic that have no law, and the parts that the model leaves out or takes from a rule and not from the code. `forge approve` stores the hashes of every law in `approved.json` and continues the round. `forge resume --note "<text>"` runs the model node and the laws node again with the note, and the laws are proposed again. A plain `forge resume` stops at the approval again. The proposal also has the count of the facts for each label, and each risk line that the user did not accept yet. A new or changed risk line stops the round for the approval too, also when the spec has no law. `forge approve` writes the risks into `## Accepted risks` of the spec. A spec with no law and no open risk never waits. A round whose laws node ended before the approval existed does not stop. When the chat of the run is live, the driver tells it that the laws wait. Mode `auto` and mode `me` have the same stop. No agent can edit `approved.json` or `proposal.md`.
 
 **proof-<slug>**: one node for each law whose hashes differ from `proved.json`, or that is not in it. For `List<Ev>`, `Nat`, `U32`, or multi-step laws, the agent first writes `pbt.mjs` and runs `forge pbt laws/<slug>` (`fast-check@5.0.1` against the compiled `MODEL.bend`) to catch and shrink broken laws in seconds. If `forge pbt` finds a counterexample, the agent encodes the shrunk case into `cex/LAWS.bend` and `cex/PROOF.bend` so Bend confirms it, writes `result.md` with `VERDICT: COUNTEREXAMPLE` (including `seed`, `path`, and `## Use case`), and stops. Otherwise the agent writes `PROOF.bend`, the mutant model `mutant/MODEL.bend` (the model with one rule of one def changed, and every type kept), and `result.md` with the lines `VERDICT: PASS | COUNTEREXAMPLE | UNVERIFIED | UNTESTABLE` and `MUTATION: caught | not caught | n/a`. Before accepting `VERDICT: UNVERIFIED`, the program compiles `MODEL.bend` itself and verifies that `pbt.mjs` calls the model and passes at least `proof.pbtMinRuns` `fast-check` runs (default 1000); the proof gap summary records the verified PBT pass count.
 
@@ -389,7 +409,7 @@ hc run --bg --json --name <name> --cwd <folder> --label forge=<run-id>/<round>/<
 - The system prompt file is `roles/_common.md`, then `roles/<role>.md`. `_common.md` has the line `FORGE MODE: on`.
 - The settings file sets `FORGE_RUN`, `FORGE_NODE`, and `PATH`. The PATH is `~/.bun/bin`, then the PATH of the login shell, then the PATH of the program.
 - MCP servers load only for `questions`, `fact`, `explore`, `plan`, `code`, and `fix`.
-- The deny rules are: `deny-floor.json`, the hard rules (`git push --force` and its forms), every `- deny:` line of the two `SOURCES.md` files, the repo scripts whose name has a word for an outside effect (deploy, release, publish, push, migrate, and so on) for each package manager and for `pm`, the tools `Agent`, `Task`, `AskUserQuestion`, and edits of `run.json`, `round.json`, `proved.json`, `followups.jsonl`, `<main>/.forge/config.json`, the references in `refs/`, and the copies of the conformance tests in `conform/`. Each `Bash(x:*)` rule also exists as `Bash(rtk x:*)` and `Bash(rtk proxy x:*)`.
+- The deny rules are: `deny-floor.json`, the hard rules (`git push --force` and its forms), every `- deny:` line of the two `SOURCES.md` files, the repo scripts whose name has a word for an outside effect (deploy, release, publish, push, migrate, and so on) for each package manager and for `pm`, the tools `Agent`, `Task`, `AskUserQuestion`, and edits of `run.json`, `round.json`, `proved.json`, `facts.json`, `followups.jsonl`, `<main>/.forge/config.json`, the references in `refs/`, and the copies of the conformance tests in `conform/`. Each `Bash(x:*)` rule also exists as `Bash(rtk x:*)` and `Bash(rtk proxy x:*)`.
 - At start, the program answers the trust dialogs of Claude Code for the folders it passed, and for no other folder.
 - When a node ends, the program saves the screen and closes the terminal.
 
@@ -567,7 +587,7 @@ forge handoff [--run <dir>] [--reset] [--json] [focus text]   ask the chat agent
 forge recap [--run <dir>]          print the vault note of the run (the section "Vault note" of SPEC.md, with its frontmatter), and send it to the decision vault when vault.json is in the forge home. When the spec has no such section and the vault is on, one agent writes the section first
 forge rename [--run <dir>] "<title>"   change the title of a run
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
-forge resume [--run <dir>] [--note "<text>"] [--until explore|prove|plan|execute]   start the driver again. A stopped round continues, or a round finished early at --until continues to the next step. With --note, the model node and the laws node run again with the note.
+forge resume [--run <dir>] [--note "<text>"] [--raise <F1,F2>] [--until explore|prove|plan|execute]   start the driver again. A stopped round continues, or a round finished early at --until continues to the next step. With --note, the model node and the laws node run again with the note. With --raise, the label of these facts goes from own to outside, and the same nodes run again.
 forge pr add <pull request url>... [--run <dir>]   add a pull request that exists already to a workspace run. The run gets the worktree of its branch, so a later round can commit there and push to that pull request
 forge pr remove <pull request url> [--run <dir>] [--force]   take the pull request out of the run and delete its worktree. The pull request and the branch stay
 forge pr clean [--run <dir>] [--plan] [--yes] [--force]   delete the worktrees of the merged pull requests of the run and take their entries out of it. The run stays, and each one gets a note in the references. --plan prints the plan as JSON; without --yes nothing is deleted; --force also deletes worktrees with uncommitted changes

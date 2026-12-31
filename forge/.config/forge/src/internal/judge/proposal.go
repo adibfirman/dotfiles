@@ -118,6 +118,53 @@ func Proposal(laws []ProposalLaw, tests []TestLine, mm ModelMap) string {
 	return b.String()
 }
 
+// ProposalFact is one fact of the proposal. Raised says who raised its label, or "" when its sources give the label.
+type ProposalFact struct {
+	ID     string
+	Label  string
+	Raised string
+}
+
+// FactsSection writes the part of the proposal about the facts: how many facts each label has, which labels were
+// raised, and the risks that the user accepts with the approval. It returns "" with no fact and no risk.
+func FactsSection(facts []ProposalFact, risks []Item) string {
+	if len(facts) == 0 && len(risks) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Facts\n\n| Label | Count | Facts |\n|---|---|---|\n")
+	for _, row := range []struct{ label, means string }{
+		{LabelOwn, "the code of the run shows it"},
+		{LabelOutside, "the code of the run cannot show it"},
+		{LabelUnknown, "it has no source"},
+	} {
+		var ids []string
+		for _, f := range facts {
+			if f.Label == row.label {
+				ids = append(ids, f.ID)
+			}
+		}
+		list := strings.Join(ids, ", ")
+		if list == "" {
+			list = "-"
+		}
+		fmt.Fprintf(&b, "| %s: %s | %d | %s |\n", row.label, row.means, len(ids), list)
+	}
+	b.WriteString("\nEach `outside` and each `unknown` fact has a law, a test line, or a risk. When an `own` fact is about something outside the code of the run, raise it: `forge resume --raise F<n>`.\n")
+	for _, f := range facts {
+		if f.Raised != "" {
+			fmt.Fprintf(&b, "- %s was raised to %s by %s\n", f.ID, f.Label, f.Raised)
+		}
+	}
+	if len(risks) > 0 {
+		fmt.Fprintf(&b, "\n## Risks that you accept with your approval: %d\n\n", len(risks))
+		for _, r := range risks {
+			fmt.Fprintf(&b, "- %s | %s\n", r.ID, r.Text)
+		}
+	}
+	return b.String()
+}
+
 // AuditSection writes the part of the proposal about the audit: the findings that are still open. Each finding is
 // one line "kind | name | path:line | value". It returns "" with no finding.
 func AuditSection(findings []string) string {

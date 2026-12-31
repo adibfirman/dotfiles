@@ -420,3 +420,32 @@ func TestRunTestsHoldsACISlot(t *testing.T) {
 		t.Errorf("slot files left after the run: %q", left)
 	}
 }
+
+// TrackedFilesListsOnlyFilesInGit checks that a file that git does not track is not in the list.
+func TestTrackedFilesListsOnlyFilesInGit(t *testing.T) {
+	dir := repoWith(t, map[string]string{"app/a.go": "package app\n"})
+	writeFile(t, dir, "lib/gen.go", "package lib\n")
+	files, err := TrackedFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !files["app/a.go"] || files["lib/gen.go"] {
+		t.Fatalf("files = %v, want app/a.go and not lib/gen.go", files)
+	}
+}
+
+// TestConfigOutside checks the key next to other keys, a missing file, and a value that is no list.
+func TestConfigOutside(t *testing.T) {
+	dir := t.TempDir()
+	if got, err := ConfigOutside(dir); err != nil || len(got) != 0 {
+		t.Fatalf("no config: %v, %v; want none", got, err)
+	}
+	writeFile(t, dir, ".forge/config.json", `{"test":{"command":"true"},"outside":["vendor","site/lib"]}`)
+	if got, err := ConfigOutside(dir); err != nil || !slices.Equal(got, []string{"vendor", "site/lib"}) {
+		t.Fatalf("outside = %v, %v; want vendor and site/lib", got, err)
+	}
+	writeFile(t, dir, ".forge/config.json", `{"outside":"vendor"}`)
+	if _, err := ConfigOutside(dir); err == nil {
+		t.Fatal("a value that is no list gives no error")
+	}
+}

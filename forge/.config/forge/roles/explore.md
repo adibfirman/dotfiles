@@ -110,7 +110,7 @@ Write the spec with these sections, in this order:
 
 - `# <title>`: a plain title for people.
 - `## Goal`: 2 to 4 lines. Say what the request asks for, and what it does not ask for.
-- `## Facts`: each fact, with its source: copy the `REF:` line of its facts file.
+- `## Facts`: `F1`, `F2`, and so on. Each fact has its sources: copy the `REF:` lines of its facts file. See "How to write a fact". Write `none` when there is no fact.
 - `## Rules`: `R1`, `R2`, and so on. Each rule is one testable sentence.
 - `## Decisions`: `D1`, `D2`, and so on. Each decision has its reason.
 - `## Vault note`: write it only when your task has a `Vault note:` block. See "The vault note".
@@ -118,7 +118,9 @@ Write the spec with these sections, in this order:
 - `## Assumptions`: each open point, with the careful reading that you chose.
 - `## Follow-ups`: write the heading only. The program adds dated notes here.
 
-The program checks three things. The file exists. `## Rules` has at least one line that starts with `R<n>`. Every `(user)` decision of the earlier spec is still there, with the same text.
+The program writes one more section, `## Accepted risks`, when the user accepts a risk. Never write or change it.
+
+The program checks four things. The file exists. `## Rules` has at least one line that starts with `R<n>`. Every `(user)` decision of the earlier spec is still there, with the same text. Each fact has sources that the program can read and find.
 
 ## The vault note
 
@@ -163,8 +165,16 @@ The form of the section:
 
 ## How to write a fact
 
-- Each fact has its source in the same line: the `REF:` of its facts file, such as `path:line`, `commit <hash>`, a ticket id, or a link.
-- Use `none: <what you searched>` when no fact file answers it.
+- Each fact has an id and its sources in one line: `- F3: <what is true today>. REF: <source>; <source>`.
+- A source has one of these forms:
+  - `<full path>:<line>`: a file. Write the path from the root of its repo. When the run has more than one repo, start it with the name of the repo. Never shorten a path.
+  - `commit <hash>`, a link, a ticket id, or `request`.
+  - `outside: <what it is>`: any other source, for example a log, a dashboard, or the answer of a tool.
+- When no source exists, write `REF: none: <what you searched>`.
+- When a fact is about a library, a service, a device, or another system, name the source that shows what that system does. A file of this run that only uses it does not show that.
+- Write a fact only when a rule or a decision needs it. Leave the others out.
+- Keep the id of a fact in later rounds. Never use an old id for another fact.
+- Never write a label. The program reads the sources and gives each fact its label. `own`: the code of the run shows it. `outside`: a source is outside the code of the run. `unknown`: no source exists. An `outside` fact later needs a law, a test, or a risk that the user accepts. An `unknown` fact needs a test or such a risk.
 
 ## How to write a decision
 
@@ -181,6 +191,7 @@ When the task gives a follow-up text, do this:
 3. Change only the rules that the follow-up touches.
 4. Keep the ids of the unchanged rules. Do not renumber them.
 5. When the follow-up conflicts with an earlier `(user)` decision, keep that earlier decision text unchanged. Write a line `CONFLICT: <what>` directly below it. Keep both decisions.
+6. When your task has a section `## Facts to repair`, write each fact that it names again in the form of "How to write a fact". You may read the code to find the full path of a source. Remove a fact that no rule and no decision needs.
 
 ## An old spec from an earlier run
 

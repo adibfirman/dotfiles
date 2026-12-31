@@ -22,7 +22,7 @@ const specText = `# Test run
 ## Goal
 Show the request.
 ## Facts
-- The app has a draft file (app/draft.go:1)
+- F1: The app has a readme. REF: README.md:1
 ## Rules
 R1: the draft file keeps its row.
 R2: the name is shown.
@@ -302,7 +302,7 @@ func (e *env) modelRuns() bool {
 }
 
 // auditNone is the output of an audit with no finding.
-const auditNone = "## Findings\n- none\n\nSUMMARY: no finding\nSTATUS: done\n"
+const auditNone = "## Findings\n- none\n\n## Raised facts\n- none\n\nSUMMARY: no finding\nSTATUS: done\n"
 
 // modelDoneWith writes the model, its map, and the output of the model node, as the model agent does. Then it runs
 // one tick: the model node is done. When the audit node runs after it, it writes an audit with no finding and runs
@@ -439,7 +439,7 @@ func (e *env) toExploreWith(questionsText string) {
 // factDone writes the facts file and the output of one fact node of fact round k.
 func (e *env) factDone(k, n int) {
 	e.t.Helper()
-	writeTo(e.t, e.run.FactPath(k, n), "ANSWER: the draft file holds the row.\nREF: app/draft.go:1\n")
+	writeTo(e.t, e.run.FactPath(k, n), "ANSWER: the readme says hello.\nREF: README.md:1\n")
 	e.out(fmt.Sprintf("fact-r%d-q%d", k, n), "SUMMARY: found\nSTATUS: done\n")
 }
 

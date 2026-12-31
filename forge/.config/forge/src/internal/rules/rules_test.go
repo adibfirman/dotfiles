@@ -320,6 +320,18 @@ func TestStateDeniesCoversTheProofGaps(t *testing.T) {
 	}
 }
 
+// TestStateDeniesCoversTheFactLabels checks that an agent cannot edit the labels of the facts: a lower label would
+// let a fact from outside pass with no law, no test, and no risk.
+func TestStateDeniesCoversTheFactLabels(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	got := StateDenies(runDir, t.TempDir())
+	want := "Edit(//" + strings.TrimPrefix(filepath.Join(absPath(runDir), "laws", "facts.json"), "/") + ")"
+	if !slices.Contains(got, want) {
+		t.Errorf("StateDenies lacks %q: %q", want, got)
+	}
+}
+
 // TestStateDeniesCoversTheConformanceCopies checks that an agent cannot edit a copy of a conformance test in the
 // run folder: the program puts that copy back into the worktree, so a changed copy would pass as the test.
 func TestStateDeniesCoversTheConformanceCopies(t *testing.T) {

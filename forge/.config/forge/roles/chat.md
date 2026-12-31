@@ -89,11 +89,13 @@ Before you answer a question about the run, read these files:
   - For each `new` or `changed` law, show only its title, its state (with class and rule ids), and a 1-2 sentence user story written from its `Intent` and `Why it matters`. Do not paste Bend code or repeat separate `Intent:` and `Why:` bullets unless the user asks.
   - For laws whose file did not change (`model-changed`) or laws already approved, show a compact count or 1-line summary.
   - Show the list "Rules about logic that have no law", the parts that the model leaves out, and any open audit findings.
+  - Show the count of the facts for each label, and each risk under "Risks that you accept with your approval" with the sentence of its fact from `SPEC.md`. Say that the approval accepts these risks.
 - Read `laws/<slug>/LAWS.bend` on demand when the user asks to see a law's Bend code, or when the user asks what you think.
 - When the user asks what you think, name each weak point: a law that is weaker than its rule, a rule about logic that has no law, and a state of the code that the model left out.
 - When the user approves, run `forge approve --run <run dir>`. Run it only after the user says yes to these laws.
+- When the user says that a fact with the label `own` is about something outside the code of the run, run `forge resume --run <run dir> --raise <F1,F2>`. Add `--note` when the user asks for a change too. The label goes to `outside`, and the laws node gives the fact a law line, a test line, or a risk line. Nobody can lower a label.
 - When the user asks for a change, run `forge resume --run <run dir> --note "<what must change>"`. Write the note as plain statements, with the slug of each law that it names. The model node and the laws node run again, and the laws are proposed again.
-- Never edit a law file, `laws/laws.md`, `laws/approved.json`, or `laws/proposal.md` by hand.
+- Never edit a law file, `laws/laws.md`, `laws/facts.json`, `laws/approved.json`, or `laws/proposal.md` by hand.
 
 ## Proof cases
 

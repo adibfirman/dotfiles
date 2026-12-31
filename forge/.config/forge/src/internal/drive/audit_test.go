@@ -9,7 +9,7 @@ import (
 )
 
 // auditOneFinding is the output of an audit with one finding. README.md has one line in the repo of the tests.
-const auditOneFinding = "## Findings\n- copy | stored profile | README.md:1 | draft_keeps\n\nSUMMARY: one finding\nSTATUS: done\n"
+const auditOneFinding = "## Findings\n- copy | stored profile | README.md:1 | draft_keeps\n\n## Raised facts\n- none\n\nSUMMARY: one finding\nSTATUS: done\n"
 
 // toAudit runs round 1 up to the audit node: the model node is done, and the audit node runs.
 func (e *env) toAudit() {

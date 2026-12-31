@@ -402,6 +402,21 @@ func Tracked(worktree, file string) bool {
 	return err == nil
 }
 
+// TrackedFiles returns the files under dir that git tracks, as paths from dir.
+func TrackedFiles(dir string) (map[string]bool, error) {
+	out, err := gitRaw(dir, "ls-files", "-z")
+	if err != nil {
+		return nil, err
+	}
+	files := map[string]bool{}
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
+			files[f] = true
+		}
+	}
+	return files, nil
+}
+
 // lockfiles lists the lock files in the order that picks the package manager.
 var lockfiles = []struct{ file, manager string }{
 	{"bun.lock", "bun"},
@@ -504,6 +519,26 @@ func ConfigTestCommand(main, repo string) string {
 		}
 	}
 	return cfg.Test.Command
+}
+
+// ConfigOutside reads the folders under "outside" of <main>/.forge/config.json. Git tracks these folders, but their
+// code comes from outside, for example a copied library. A missing file or a missing key gives none. A bad value is an
+// error: a folder that the program cannot read must not count as own code in silence.
+func ConfigOutside(main string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(main, ".forge", "config.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read config.json: %w", err)
+	}
+	var cfg struct {
+		Outside []string `json:"outside"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("read the key outside of config.json: %w", err)
+	}
+	return cfg.Outside, nil
 }
 
 // Ignored reports whether git ignores the path rel of the worktree. The path does not have to exist.

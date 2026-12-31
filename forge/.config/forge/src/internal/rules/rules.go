@@ -369,6 +369,8 @@ func StateDenies(runDir, main string) []string {
 		filepath.Join(run, "laws", "approved.json"),
 		filepath.Join(run, "laws", "proposal.md"),
 		filepath.Join(run, "laws", "audit.json"),
+		// The labels of the facts: only the program sets a label, and nobody lowers it.
+		filepath.Join(run, "laws", "facts.json"),
 		// The answers of the user to the questions of mode me: only the chat of the run writes them.
 		filepath.Join(run, "explore", "answers.md"),
 		filepath.Join(run, "followups.jsonl"),

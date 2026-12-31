@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,6 +62,9 @@ func checkNode(run *store.Run, d *Deps, r *store.Round, id string) (bool, error)
 		}
 		if problem != "" {
 			return true, stopRound(run, d, r, "the proof needs a change of a decision of the user: "+problem)
+		}
+		if err := restoreAcceptedRisks(*run, r.N); err != nil {
+			return true, err
 		}
 	}
 	if !done {
@@ -479,7 +483,8 @@ func lineCount(data []byte) int {
 	return n
 }
 
-// checkExplore compares the new spec with the spec from the start of the node.
+// checkExplore compares the new spec with the spec from the start of the node, and gives each fact its label. A fact
+// with a source that the program cannot read or find refuses the spec.
 func checkExplore(run store.Run, r store.Round) (string, error) {
 	if !exists(run.SpecPath()) {
 		return "the spec file is missing: " + run.SpecPath(), nil
@@ -492,7 +497,21 @@ func checkExplore(run store.Run, r store.Round) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.Join(judge.CheckSpec(before, spec), "; "), nil
+	problems := judge.CheckSpec(before, spec)
+	labels, bad, err := labelFacts(run, spec)
+	if err != nil {
+		return "", err
+	}
+	if len(bad) > 0 {
+		problems = append(problems, factProblemText(bad))
+	}
+	if len(problems) > 0 {
+		return strings.Join(problems, "; "), nil
+	}
+	if err := keepAcceptedRisks(run, before, labels); err != nil {
+		return "", err
+	}
+	return "", saveFactLabels(run, labels)
 }
 
 // checkLaws checks the laws file, the Bend files, and the laws that must stay. It saves the hashes of the laws.
@@ -529,7 +548,10 @@ func checkLaws(run store.Run, d *Deps, r store.Round) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var issues []string
+	issues, err := factPlaceProblems(run, laws, tests)
+	if err != nil {
+		return "", err
+	}
 	for _, s := range before {
 		if contains(slugs, s) {
 			continue
@@ -2320,7 +2342,17 @@ func buildLaws(run store.Run, r store.Round, node store.Node) (string, error) {
 	if r.Start != store.StepExplore {
 		followup = followupText(r)
 	}
+	outside, err := factsByLabel(run, judge.LabelOutside)
+	if err != nil {
+		return "", err
+	}
+	unknown, err := factsByLabel(run, judge.LabelUnknown)
+	if err != nil {
+		return "", err
+	}
 	return tasks.Laws(tasks.LawsInput{
+		OutsideFacts:  outside,
+		UnknownFacts:  unknown,
 		SpecPath:      run.SpecPath(),
 		LawsDir:       run.LawsDir(),
 		Files:         files,
@@ -3220,23 +3252,21 @@ func lawsAndTests(run store.Run) ([]judge.Law, []judge.TestLine, []string, error
 		return nil, nil, nil, err
 	}
 	laws, tests, problems := judge.ParseLaws(text)
-	return laws, tests, problems, nil
+	_, bad := judge.ParseRisks(text)
+	return laws, tests, append(problems, bad...), nil
 }
 
-// rulesMoved reports whether every rule of a law has a test line. A law with no rule recorded is not moved.
+// rulesMoved reports whether every rule of a law has a test line. A law with no rule recorded is not moved. A fact of
+// the law is not looked at here: factPlaceProblems checks each fact.
 func rulesMoved(rules []string, tests []judge.TestLine) bool {
 	if len(rules) == 0 {
 		return false
 	}
 	for _, rule := range rules {
-		found := false
-		for _, t := range tests {
-			if t.Rule == rule {
-				found = true
-				break
-			}
+		if judge.IsFactID(rule) {
+			continue
 		}
-		if !found {
+		if !slices.ContainsFunc(tests, func(t judge.TestLine) bool { return contains(t.IDs(), rule) }) {
 			return false
 		}
 	}

@@ -288,6 +288,14 @@ func TestFollowupAndResumeAcceptSkipAndUntil(t *testing.T) {
 	if err := store.SaveRound(run, store.Round{N: 1, Start: store.StepExplore, Until: store.StepPlan, Step: store.StepDone, Status: store.RoundDone}); err != nil {
 		t.Fatal(err)
 	}
+	for flag, want := range map[string]string{
+		"F1": "the facts of the run have no labels yet",
+		" ,": "--raise needs the ids of facts",
+	} {
+		if code, _, errOut := runCmd(e, "resume", "--run", dir, "--raise", flag); code == 0 || !strings.Contains(errOut, want) {
+			t.Fatalf("resume --raise %q: exit %d, err %q, want %q", flag, code, errOut, want)
+		}
+	}
 	code, out, errOut = runCmd(e, "resume", "--run", dir, "--until", "execute")
 	if code != 0 || !strings.Contains(out, "round continued") {
 		t.Fatalf("resume exit %d, out %q, err %q", code, out, errOut)

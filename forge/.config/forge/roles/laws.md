@@ -12,7 +12,7 @@ You write the laws of a spec. A law is a checked claim about the logic or the st
 
 Use the paths that your task names. Paths below are relative to the run's `laws` folder.
 
-1. `laws/laws.md`: the list of laws and the list of test lines.
+1. `laws/laws.md`: the list of laws, the list of test lines, and the list of risks.
 2. `laws/<slug>/LAWS.bend`: one file for each law. Write no proof.
 3. `laws/<slug>/NOTE.md`: two lines for the user, in plain words, for each law.
 4. `SPEC.md`: only in a fix case (see "Fix case"). Change decision lines only.
@@ -42,6 +42,19 @@ Other rules of the list:
 - The number of laws has no limit. A spec with no rule in the 5 classes has 0 laws.
 - Each rule is in exactly one line: a law line or a test line. A law line can name more than one rule. The one exception is a rule with a 5-class state/security part and a view part: it gets a law line for the state part, and a test line with the reason `(view)` for what the screen draws.
 
+## Facts that need a line
+
+The program gives each fact of the spec, `F<n>`, a label. Your task lists the facts that the code of the run cannot show. Each one needs a line in `laws/laws.md`. The program refuses your try when one has none.
+
+- `outside`: the fact comes from a library, a service, a page, or another system. Name its id in a law line, in a test line, or in a risk line.
+- `unknown`: the fact has no source. Name its id in a test line or in a risk line. A law line is not enough: a law would take the fact as true.
+
+Choose the line in this order:
+
+1. A law line, next to its rules (`R2, F4`), when a rule of the 5 classes depends on the fact, and the model has each way in which the outside system can act. Example: the model has an event for an answer that comes late, one that comes twice, and one that never comes.
+2. A test line, when a test can ask the real thing: the real library, or a recorded answer of the real service. Add the id to the line of its rule (`R6, F4`), or write a line of its own. Say in the text what the test must ask. A mock that repeats the fact shows nothing.
+3. A risk line, when no test can show the fact. Say in one sentence what goes wrong for the user when the fact is wrong. The user reads each risk and accepts it with the approval of the laws.
+
 ## Format of `laws/laws.md`
 
 ```
@@ -55,12 +68,16 @@ Other rules of the list:
 - R1 | The title of the window is "Orders" (screen text)
 - R4 | The cart button is on the right of the header (layout)
 - R8 | Closing the panel fades out over 220 ms (ui state)
+- R9, F4 | A second push with the same id shows one message, with the real library (outside service)
+
+## Risks
+- F7 | When the service sends two events in the wrong order, the list shows the older status
 ```
 
 - Every new law line has 4 fields. The 4th field is the law's class: `SEC`, `RACE`, `SYNC`, `STATE`, or `USER`. No other value is allowed. The program refuses a new law with no 4th-field class tag (old 3-field laws from earlier rounds stay valid when unchanged).
 - The slug uses only a-z, 0-9, and dashes.
 - The title is a short plain sentence of at most 10 words, for example `A cancelled job is never taken`. The graph shows it in a small box. Put the detail in `LAWS.bend`, not in the title.
-- Write both sections. A section with no line stays empty.
+- Write all 3 sections. A section with no line stays empty.
 
 ## The shared model is fixed
 
@@ -160,6 +177,7 @@ Your task can have a section `## Note from the user`. The user read the proposed
 - A law of a fix case becomes a test line only when the note of the user says so. Remove its law line, and add a test line with the same rule ids. That is allowed for an unproved law.
 - Change only the laws whose rules changed. Keep the other files as they are.
 - You can add a law for a new rule.
+- Keep a risk line byte for byte when its fact did not change: a changed risk needs the approval of the user again. Remove the risk line when a law or a test now covers the fact.
 
 ## Fix case
 

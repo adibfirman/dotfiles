@@ -73,8 +73,9 @@ func lawNoteProblems(run store.Run, slugs []string) ([]string, error) {
 	return problems, nil
 }
 
-// writeProposal writes laws/proposal.md from the laws, their notes, the map of the model, and the open findings of the audit.
-func writeProposal(run store.Run, laws []judge.Law, tests []judge.TestLine, states map[string]string) error {
+// writeProposal writes laws/proposal.md from the laws, their notes, the map of the model, the labels of the facts, the
+// risks that the user did not accept yet, and the open findings of the audit.
+func writeProposal(run store.Run, laws []judge.Law, tests []judge.TestLine, states map[string]string, risks []judge.Item) error {
 	var list []judge.ProposalLaw
 	for _, l := range laws {
 		note, err := readOptional(lawNotePath(run, l.Slug))
@@ -93,19 +94,37 @@ func writeProposal(run store.Run, laws []judge.Law, tests []judge.TestLine, stat
 	if err != nil {
 		return err
 	}
-	return writeText(ProposalPath(run), judge.Proposal(list, tests, mm)+judge.AuditSection(audit.Findings))
+	labels, _, err := loadFactLabels(run)
+	if err != nil {
+		return err
+	}
+	facts := make([]judge.ProposalFact, 0, len(labels))
+	for _, id := range factIDs(labels) {
+		facts = append(facts, judge.ProposalFact{ID: id, Label: labels[id].Label, Raised: labels[id].Raised})
+	}
+	return writeText(ProposalPath(run), judge.Proposal(list, tests, mm)+judge.FactsSection(facts, risks)+judge.AuditSection(audit.Findings))
 }
 
-// waitForApproval stops the round when a law is new or changed since the last approval of the user. It writes the
-// proposal first. It returns true when the round stopped. A round with no law never waits.
+// waitForApproval stops the round when a law is new or changed since the last approval of the user, or when laws.md
+// has a risk that the user did not accept. It writes the proposal first. It returns true when the round stopped. A
+// round with no law and no open risk never waits.
 func waitForApproval(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	laws, tests, problems, err := lawsAndTests(*run)
 	if err != nil {
 		return false, err
 	}
-	if len(problems) > 0 || len(laws) == 0 {
+	if len(problems) > 0 {
 		return false, nil
 	}
+	risks, err := lawRisks(*run)
+	if err != nil {
+		return false, err
+	}
+	spec, err := readOptional(run.SpecPath())
+	if err != nil {
+		return false, err
+	}
+	open := judge.OpenRisks(spec, risks)
 	states, err := lawStates(*run, slugsOf(laws))
 	if err != nil {
 		return false, err
@@ -116,18 +135,24 @@ func waitForApproval(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 			pending++
 		}
 	}
-	if pending == 0 {
-		return false, nil
+	if pending == 0 && len(open) == 0 {
+		// Every risk is accepted. A risk that left laws.md leaves the spec too.
+		return false, writeAcceptedRisks(*run, risks)
 	}
-	if err := writeProposal(*run, laws, tests, states); err != nil {
+	if err := writeProposal(*run, laws, tests, states, open); err != nil {
 		return false, err
 	}
-	reason := fmt.Sprintf("%s: %d of %d laws are new or changed. Read %s. Then run forge approve, or forge resume --note \"<what must change>\"", approvalStop, pending, len(laws), ProposalPath(*run))
+	what := fmt.Sprintf("%d of %d laws are new or changed", pending, len(laws))
+	if len(open) > 0 {
+		what += fmt.Sprintf(", and %d risks are not accepted yet", len(open))
+	}
+	reason := fmt.Sprintf("%s: %s. Read %s. Then run forge approve, or forge resume --note \"<what must change>\"", approvalStop, what, ProposalPath(*run))
 	return true, stopRound(run, d, r, reason)
 }
 
-// Approve stores the hashes of every law as approved by the user, and makes the round run again. It works only on
-// a round that waits for the approval. It returns the count of the laws. It does not start a driver.
+// Approve stores the hashes of every law as approved by the user, writes the risks of laws.md into the spec as
+// accepted, and makes the round run again. It works only on a round that waits for the approval. It returns the count
+// of the laws. It does not start a driver.
 func Approve(run store.Run) (int, error) {
 	r, ok, err := store.LatestRound(run)
 	if err != nil {
@@ -151,10 +176,17 @@ func Approve(run store.Run) (int, error) {
 	if err := store.SaveApproved(run, approved); err != nil {
 		return 0, err
 	}
+	risks, err := lawRisks(run)
+	if err != nil {
+		return 0, err
+	}
+	if err := writeAcceptedRisks(run, risks); err != nil {
+		return 0, err
+	}
 	r.Status = store.RoundRunning
 	r.StopReason = ""
 	r.Note = ""
-	text := fmt.Sprintf("the user approved %d laws, and the round continues", len(approved))
+	text := fmt.Sprintf("the user approved %d laws and accepted %d risks, and the round continues", len(approved), len(risks))
 	if err := store.AppendLog(run, r.N, store.LogLine{Kind: "notice", Text: text}); err != nil {
 		return 0, err
 	}

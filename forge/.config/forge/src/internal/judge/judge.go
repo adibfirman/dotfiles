@@ -38,10 +38,16 @@ var lawClasses = map[string]bool{
 	"SEC": true, "RACE": true, "SYNC": true, "STATE": true, "USER": true,
 }
 
-// TestLine is one rule that has no law, and what its test must show.
+// TestLine is one line of "## Tests" of laws.md: what a test must show. Rule is the first field as it is written: the
+// id of a rule that has no law, the id of a fact, or a comma list of such ids.
 type TestLine struct {
 	Rule string
 	Text string
+}
+
+// IDs returns the ids of rules and facts that the test line names.
+func (t TestLine) IDs() []string {
+	return splitRules(t.Rule)
 }
 
 // Item is one numbered line of a spec section, such as R1 or D2.

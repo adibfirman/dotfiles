@@ -353,7 +353,7 @@ func cmdStop(e Env, args []string, out io.Writer) error {
 
 // cmdResume continues a stopped round, or opens the next round of a partial done round, and starts its driver.
 func cmdResume(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"run", "note", "until"}, nil)
+	f, err := parseArgs(args, []string{"run", "note", "raise", "until"}, nil)
 	if err != nil {
 		return err
 	}
@@ -378,10 +378,25 @@ func cmdResume(e Env, args []string, out io.Writer) error {
 	if note != "" && until != "" {
 		return refusef("--note cannot be combined with --until")
 	}
+	var raise []string
+	for _, id := range strings.Split(strings.Join(f.all("raise"), ","), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			raise = append(raise, id)
+		}
+	}
+	if len(f.all("raise")) > 0 && len(raise) == 0 {
+		return refusef("--raise needs the ids of facts, for example --raise F3,F5")
+	}
+	if len(raise) > 0 && until != "" {
+		return refusef("--raise cannot be combined with --until")
+	}
 	continued := false
-	if note != "" {
+	switch {
+	case len(raise) > 0:
+		err = drive.RaiseFacts(run, raise, note)
+	case note != "":
 		err = drive.ResumeWithNote(run, note)
-	} else {
+	default:
 		continued, err = drive.ResumeUntil(run, until)
 	}
 	if err != nil {

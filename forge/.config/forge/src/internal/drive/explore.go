@@ -131,7 +131,7 @@ func checkQuestions(run store.Run) (string, error) {
 	return strings.Join(problems, "; "), nil
 }
 
-// checkFact checks the facts file of one fact node. It must have an ANSWER line and a REF line.
+// checkFact checks the facts file of one fact node. It must have an ANSWER line and a REF line. The program must also read and find each source.
 func checkFact(run store.Run, id string) (string, error) {
 	k, n, ok := parseFactID(id)
 	if !ok {
@@ -146,6 +146,15 @@ func checkFact(run store.Run, id string) (string, error) {
 		return "", err
 	}
 	_, problems := judge.ParseFact(text)
+	sources, bad := judge.FactFileSources(text)
+	files, err := newFactFiles(run)
+	if err != nil {
+		return "", err
+	}
+	_, missing := files.label(sources)
+	if bad = append(bad, missing...); len(bad) > 0 {
+		problems = append(problems, factProblemText(bad))
+	}
 	return strings.Join(problems, "; "), nil
 }
 
@@ -345,7 +354,12 @@ func buildExplore(run store.Run, r store.Round, node store.Node, factRounds int,
 	if err != nil {
 		return "", err
 	}
+	repairs, err := factRepairs(run)
+	if err != nil {
+		return "", err
+	}
 	in := tasks.ExploreInput{
+		FactProblems:      repairs,
 		Mode:              exploreMode(run, r),
 		RequestPath:       run.RequestPath(),
 		SpecPath:          run.SpecPath(),
@@ -391,8 +405,13 @@ func buildSpec(run store.Run, r store.Round, node store.Node, vaultNote *tasks.V
 	if err != nil {
 		return "", err
 	}
+	repairs, err := factRepairs(run)
+	if err != nil {
+		return "", err
+	}
 	refsIndex, _ := refs.IndexPath(run.Dir)
 	return tasks.Spec(tasks.SpecInput{
+		FactProblems:  repairs,
 		RequestPath:   run.RequestPath(),
 		SpecPath:      run.SpecPath(),
 		OutputPath:    run.OutPath(r.N, node.ID),

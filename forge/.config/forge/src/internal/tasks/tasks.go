@@ -123,6 +123,9 @@ type ExploreInput struct {
 	Root        string   // the workspace root, used in a workspace
 	RepoFolders []string // repo folder names of the workspace, used in a workspace
 
+	// FactProblems lists the facts of the spec whose sources the program cannot read or find.
+	FactProblems []string
+
 	// Vault asks for the section "Vault note" of the spec. It is nil when the vault is off.
 	Vault *VaultRef
 	// OldNotes tells how to read the old notes of the decision vault. It is nil when the vault is off.
@@ -190,6 +193,9 @@ type LawsInput struct {
 	Fixes         []LawFix // the open fix cases, in the order they came
 	Followup      *FollowupText
 	Note          string // the note of the user from forge resume --note
+	// OutsideFacts and UnknownFacts list the facts that the code of the run cannot show. Each one needs a line.
+	OutsideFacts []string
+	UnknownFacts []string
 }
 
 // ModelInput holds what the model task needs.
@@ -219,6 +225,7 @@ type AuditInput struct {
 	Earlier     []string // the findings of the audit before this one
 	Pass        int      // the number of this audit pass in the round, from 1
 	Limit       int      // the limit of audit passes, from the loops file
+	OwnFacts    []string // the ids of the facts with the label own, which the audit can raise
 }
 
 // ProofInput holds what the proof task of one law needs.
@@ -380,6 +387,7 @@ func Explore(in ExploreInput) string {
 		b.WriteString("The program already added this note under `## Follow-ups` in the spec. Read the notes there first.\n")
 	}
 	writeAfterClosed(&b, in.AfterClosed)
+	writeFactRepairs(&b, in.FactProblems)
 	if len(in.QuestionsPaths) > 0 {
 		exploreFacts(&b, in)
 	}
@@ -403,6 +411,10 @@ func Audit(in AuditInput) string {
 	b.WriteString("\nYour output file has the section `## Findings`. Each line has this form:\n")
 	b.WriteString("- <kind> | <name> | <path:line of the code> | <value of the model, or none>\n")
 	b.WriteString("The kind is copy, writer, reader, state, or other. With no finding, write the one line `- none`.\n")
+	if len(in.OwnFacts) > 0 {
+		fmt.Fprintf(&b, "\n## Facts with the label own\n%s\n", strings.Join(in.OwnFacts, ", "))
+		b.WriteString("Read each of these facts in the spec. Your output file also has the section `## Raised facts`: one line `- F<n> | <why>` for each fact that the code of the run alone cannot show, or the one line `- none`.\n")
+	}
 	if len(in.Earlier) > 0 {
 		b.WriteString("\n## Findings of the audit before this one\n")
 		bullets(&b, in.Earlier)
@@ -471,6 +483,15 @@ func Laws(in LawsInput) string {
 	b.WriteString("Files to write:\n")
 	bullets(&b, in.Files)
 	fmt.Fprintf(&b, "\nExisting law slugs (never delete one of these): %s\n", joinOrNone(in.ExistingSlugs))
+	if len(in.OutsideFacts) > 0 || len(in.UnknownFacts) > 0 {
+		b.WriteString("\n## Facts that need a line\nThe code of the run cannot show these facts of the spec. Each one needs a line in `laws/laws.md`, as your role file says.\n")
+		if len(in.OutsideFacts) > 0 {
+			fmt.Fprintf(&b, "- Label outside: %s. Name each one in a law line, in a test line, or in a line under `## Risks`.\n", strings.Join(in.OutsideFacts, ", "))
+		}
+		if len(in.UnknownFacts) > 0 {
+			fmt.Fprintf(&b, "- Label unknown: %s. Name each one in a test line or in a line under `## Risks`.\n", strings.Join(in.UnknownFacts, ", "))
+		}
+	}
 	if in.Mismatch != "" {
 		fmt.Fprintf(&b, "\n## Mismatch from the review\n%s\n", in.Mismatch)
 		b.WriteString("Decide the case with the most careful reading. When the rule is wrong, change the rule in SPEC.md with a decision line, or change the law. When the code is wrong and the rule is right, change nothing and add the line `CODE: wrong` to your output.\n")

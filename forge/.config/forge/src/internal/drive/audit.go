@@ -30,7 +30,8 @@ func auditRecordPath(run store.Run) string {
 }
 
 // modelHash returns one hash of MODEL.bend and model.md of the run, and of the commit of each repo at the start of
-// the round. A round that starts on other code has another hash, also when the model is the same.
+// the round. A round that starts on other code has another hash, also when the model is the same. The facts of the
+// spec are part of it, because the audit reads them too.
 func modelHash(run store.Run, r store.Round) (string, error) {
 	model, err := readOptional(filepath.Join(run.LawsDir(), "MODEL.bend"))
 	if err != nil {
@@ -48,6 +49,13 @@ func modelHash(run store.Run, r store.Round) (string, error) {
 	text := model + "\x00" + mapText
 	for _, name := range repos {
 		text += "\x00" + name + "=" + r.BaseCommits[name]
+	}
+	facts, err := auditedFacts(run)
+	if err != nil {
+		return "", err
+	}
+	if facts != "" {
+		text += "\x00facts=" + facts
 	}
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:]), nil
@@ -109,7 +117,21 @@ func checkAudit(run store.Run, text string) (string, error) {
 			problems = append(problems, fmt.Sprintf("Findings: %s names %s", f.Name, p))
 		}
 	}
-	return strings.Join(problems, "; "), nil
+	_, bad, err := raisedFacts(run, text)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(append(problems, bad...), "; "), nil
+}
+
+// raisedFacts reads the facts that an audit raises. An audit of a run with no own fact has no such section.
+func raisedFacts(run store.Run, text string) ([]judge.Item, []string, error) {
+	own, err := factsByLabel(run, judge.LabelOwn)
+	if err != nil || len(own) == 0 {
+		return nil, nil, err
+	}
+	raised, problems := judge.ParseRaised(text, own)
+	return raised, problems, nil
 }
 
 // afterAudit runs after an audit pass whose output passed the check. It keeps the findings with the hash of the
@@ -119,6 +141,18 @@ func checkAudit(run store.Run, text string) (string, error) {
 func afterAudit(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return nil
+	}
+	raised, _, err := raisedFacts(*run, text)
+	if err != nil {
+		return err
+	}
+	if err := raiseFactLabels(*run, raised, "the audit"); err != nil {
+		return err
+	}
+	for _, f := range raised {
+		if err := logLine(run, d, r.N, id, "notice", fmt.Sprintf("the audit raised the label of fact %s to %s: %s", f.ID, judge.LabelOutside, f.Text)); err != nil {
+			return err
+		}
 	}
 	findings, _ := judge.ParseAudit(text)
 	hash, err := modelHash(*run, *r)
@@ -161,7 +195,12 @@ func buildAudit(run store.Run, r store.Round, node store.Node, limit int) (strin
 	for _, rp := range run.Repos {
 		folders = append(folders, rp.Worktree)
 	}
+	own, err := factsByLabel(run, judge.LabelOwn)
+	if err != nil {
+		return "", err
+	}
 	return tasks.Audit(tasks.AuditInput{
+		OwnFacts:    own,
 		SpecPath:    run.SpecPath(),
 		ModelPath:   filepath.Join(run.LawsDir(), "MODEL.bend"),
 		MapPath:     modelMapPath(run),
