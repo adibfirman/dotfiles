@@ -147,3 +147,25 @@ func TestAStateWithTheModelSourceIsRefused(t *testing.T) {
 		t.Fatalf("map = %+v, want 1 def and 2 states: the refused line stays in the map", mm)
 	}
 }
+
+// TestDropMapDefs checks the 3 changes of the map: the lines of the def leave, a def of the code gets a line under Left
+// out, and a helper of the model gets none.
+func TestDropMapDefs(t *testing.T) {
+	text := "# Map\n\n## Defs\n- cancel | a.ts:4\n- badge | a.ts:9\n- badge.go | model\n\n## States\n- S.A | R1\n\n## Values\n- cancel.n | 0, 1\n- badge.n | 0, 2\n- badge.go.n | 3\n\n## Left out\n- S.B | a.ts:2 | no rule\n"
+	want := "# Map\n\n## Defs\n- cancel | a.ts:4\n\n## States\n- S.A | R1\n\n## Values\n- cancel.n | 0, 1\n\n## Left out\n- S.B | a.ts:2 | no rule\n- badge | a.ts:9 | " + UnusedReason + "\n"
+	got := DropMapDefs(text, []string{"badge", "badge.go"})
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	mm, problems := ParseModelMap(got)
+	if len(problems) != 0 || len(mm.LeftOut) != 2 || mm.LeftOut[0].Unused() || !mm.LeftOut[1].Unused() {
+		t.Errorf("the new map: problems %q, left out %+v", problems, mm.LeftOut)
+	}
+	values := "## Defs\n- a | a.ts:1\n- a.go | model\n\n## Values\n- a.n | 1\n- a.go.n | 2\n\n## Left out\n"
+	if got := DropMapDefs(values, []string{"a.go"}); got != "## Defs\n- a | a.ts:1\n\n## Values\n- a.n | 1\n\n## Left out\n" {
+		t.Errorf("a helper whose def stays: got\n%s", got)
+	}
+	if got := DropMapDefs("## Defs\n- badge | a.ts:9\n\n## States\n\n## Left out", []string{"badge"}); got != "## Defs\n\n## States\n\n## Left out\n- badge | a.ts:9 | "+UnusedReason {
+		t.Errorf("an empty Left out section at the end: got\n%s", got)
+	}
+}

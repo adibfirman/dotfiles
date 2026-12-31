@@ -33,6 +33,8 @@ A reason under `## Left out` holds when no place in the code uses the left out p
 
 A reason that starts with `view:` is the reason of a view reader: a read that only maps a value of the model to what the screen draws. It holds when the read is no deciding reader: the value has one copy, the result is no guard of an action, the rule is not about access, the read checks no data from outside the app, and the read applies no count or amount of a rule. When it does not hold, write a finding of the kind `other`.
 
+A reason that starts with `unused:` always holds: the program took that def out, because no law uses it. Write no finding for that part, also not of the kind `writer` or `reader`.
+
 These are no findings:
 
 - A side effect that changes no value of the model and no copy: a log line, an analytics call, a metric.

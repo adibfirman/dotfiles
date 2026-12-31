@@ -117,7 +117,19 @@ func Proposal(laws []ProposalLaw, tests []TestLine, mm ModelMap) string {
 	b.WriteString("\n## The model\n\n")
 	fmt.Fprintf(&b, "- The model has %d defs and %d states. Its map is `laws/model.md`.\n", len(mm.Defs), len(mm.States))
 	b.WriteString("- Left out of the model:\n")
-	writeMapLines(&b, mm.LeftOut, true)
+	var left []MapLine
+	var unused []string
+	for _, l := range mm.LeftOut {
+		if l.Unused() {
+			unused = append(unused, l.Name)
+		} else {
+			left = append(left, l)
+		}
+	}
+	writeMapLines(&b, left, true)
+	if len(unused) > 0 {
+		fmt.Fprintf(&b, "- Taken out by the program, because no law uses them (%d): %s\n", len(unused), strings.Join(unused, ", "))
+	}
 	b.WriteString("- In the model from a rule, not from the code:\n")
 	var added []MapLine
 	for _, l := range append(append([]MapLine{}, mm.Defs...), mm.States...) {

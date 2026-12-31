@@ -599,6 +599,9 @@ func checkLaws(run store.Run, d *Deps, r store.Round) (string, error) {
 	if len(issues) > 0 {
 		return strings.Join(issues, "; "), nil
 	}
+	if err := dropUnusedDefs(run, d, r, slugs); err != nil {
+		return "", err
+	}
 	hashes := map[string]bendx.Hash{}
 	for _, slug := range slugs {
 		h, err := bendx.Hashes(run.LawsDir(), slug)

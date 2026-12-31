@@ -58,6 +58,7 @@ func TestProposal(t *testing.T) {
 		{Rule: "R9", Text: "payment_canceled carries the order ref no (not in the model: the payment intent cache)"},
 	}
 	mm, _ := ParseModelMap(goodMap)
+	mm.LeftOut = append(mm.LeftOut, MapLine{Name: "badge", Source: "a.ts:9", Reason: UnusedReason}, MapLine{Name: "logo", Source: "a.ts:12", Reason: UnusedReason})
 	text := Proposal(laws, tests, mm)
 	for _, want := range []string{
 		"# Proposed laws: 3 of 4 wait for your approval",
@@ -74,7 +75,7 @@ func TestProposal(t *testing.T) {
 		"## Already approved (unchanged): 1\n\n- `tenant-isolation` (SEC, R5) — A tenant never reads another tenant's data\n",
 		"## Rules about logic that have no law\n\n- R9 | payment_canceled carries the order ref no (not in the model: the payment intent cache)\n",
 		"- The model has 3 defs and 1 states.",
-		"  - Status.Archived | src/types.ts:15 | no rule of the spec touches it\n",
+		"  - Status.Archived | src/types.ts:15 | no rule of the spec touches it\n- Taken out by the program, because no law uses them (2): badge, logo\n",
 		"- In the model from a rule, not from the code:\n  - refund | R3\n",
 		"2 rules have a test line and no law.",
 	} {

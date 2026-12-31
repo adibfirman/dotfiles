@@ -3,6 +3,7 @@ package judge
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -165,4 +166,60 @@ func MapCoverProblems(mm ModelMap, defs, constructors []string) []string {
 	check("Defs", mm.Defs, defs, "def")
 	check("States", mm.States, constructors, "state")
 	return problems
+}
+
+// UnusedReason is the reason under "## Left out" of a def that the program took out of the model.
+const UnusedReason = "unused: no law uses it, and it has no conformance table"
+
+// Unused reports whether the program took this part out of the model, because no law uses it.
+func (l MapLine) Unused() bool { return strings.HasPrefix(l.Reason, "unused:") }
+
+// DropMapDefs takes these defs out of a map: their lines under Defs, and their lines under Values. A def from the code
+// or from a rule gets a line under "## Left out", so that the audit does not ask for it again. A helper of the model is
+// no part of the code, so it gets no line.
+func DropMapDefs(text string, names []string) string {
+	mm, _ := ParseModelMap(text)
+	var left []string
+	for _, l := range mm.Defs {
+		if kind, _, _ := MapSource(l.Source); slices.Contains(names, l.Name) && kind != "model" {
+			left = append(left, fmt.Sprintf("- %s | %s | %s", l.Name, l.Source, UnusedReason))
+		}
+	}
+	// drop leaves out the lines of a section whose first field is one of the names.
+	drop := func(title string, nameOf func(field string) string) {
+		text = editSection(text, title, func(lines []string) []string {
+			return slices.DeleteFunc(lines, func(line string) bool {
+				field, _, ok := strings.Cut(listMarkRe.ReplaceAllString(strings.TrimSpace(line), ""), "|")
+				return ok && slices.Contains(names, nameOf(strings.TrimSpace(field)))
+			})
+		})
+	}
+	drop("Defs", func(field string) string { return field })
+	drop("Values", func(field string) string {
+		if i := strings.LastIndex(field, "."); i >= 0 {
+			return field[:i]
+		}
+		return field
+	})
+	return editSection(text, "Left out", func(lines []string) []string {
+		end := len(lines)
+		for end > 1 && strings.TrimSpace(lines[end-1]) == "" {
+			end--
+		}
+		return slices.Insert(lines, end, left...)
+	})
+}
+
+// editSection returns the text with other lines for one section. The first line that edit gets is the heading. A text
+// with no such section stays as it is.
+func editSection(text, title string, edit func(lines []string) []string) string {
+	lines := strings.Split(text, "\n")
+	start := findHeading(lines, title)
+	if start < 0 {
+		return text
+	}
+	level, _, _ := heading(lines[start])
+	end := sectionEnd(lines, start, level)
+	section := edit(slices.Clone(lines[start:end]))
+	return strings.Join(slices.Concat(lines[:start], section, lines[end:]), "\n")
 }

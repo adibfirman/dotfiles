@@ -48,11 +48,12 @@ func proveThenCounterexample(t *testing.T, e *env) {
 	}
 }
 
-// changedModel is the model of the tests with one more def. The def of draft_keeps stays the same.
-const changedModel = "def draft_keeps(s) -> Bool:\n  Nat.is_ge(s.row, 1n)\n\ndef extra(s) -> Bool:\n  Nat.is_ge(s.row, 3n)\n"
+// changedModel is the model of the tests with a first state. The def of draft_keeps stays the same. The new def is init,
+// because the program takes any other def that no law uses out of the model.
+const changedModel = testModel + "\ndef init() -> Nat:\n  0n\n"
 
 // changedModelMap is the map of changedModel.
-const changedModelMap = "## Defs\n- draft_keeps | model\n- extra | model\n\n## States\n\n## Left out\n"
+const changedModelMap = "## Defs\n- draft_keeps | model\n- init | model\n\n## States\n\n## Left out\n"
 
 // TestModelChangeKeepsDoneProofWhenCheckPasses checks that a model change by the model node, with an unchanged law file keeps a
 // done proof done when the program check passes. No agent runs for it, and the new hashes are stored.
