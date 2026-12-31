@@ -110,6 +110,7 @@ type StopInput struct {
 	Node       string
 	Title      string
 	About      string   // what the program is about to do, for example "stop the round, because: <reason>"
+	Failure    bool     // true for failing tests or failing checks that the fix node did not repair
 	OutputTail string   // the tail of the output of the node
 	Earlier    []string // the earlier coordinator answers for this cause, each as "retry: <hint>" or "stop: <reason>"
 	SpecPath   string
@@ -625,15 +626,31 @@ func stopPrompt(in StopInput) string {
 		fmt.Fprintf(&b, "- %s\n", e)
 	}
 	b.WriteString("\n")
+	if in.Failure {
+		b.WriteString(failureRules)
+	} else {
+		b.WriteString(resultRules)
+	}
 	b.WriteString(stopFormat)
 	return b.String()
 }
 
-// stopFormat is the rule set and the answer format for a stop that a result causes.
-const stopFormat = `Rules:
+// resultRules tell the coordinator how to answer a stop that a result causes.
+const resultRules = `Rules:
 - retry: the output of the node shows that the result comes from something outside this round, or from a misreading. For example, a review that reports a change of a commit that is not part of the round. Give a hint that says exactly what to ignore or what to check, in one or more lines.
 - stop: the result is a real conflict that needs the user.
-Never answer retry with the same hint as an earlier answer.
+`
+
+// failureRules tell the coordinator how to answer failing tests, lint, or type checks that the fix node did not repair.
+const failureRules = `The fix node worked on this failure, and it is still there. Your answer decides whether the fix node tries once more.
+Rules:
+- retry: the output shows a cause that a change of the code or of a test can repair, and you can name another way than the fixes before. Give a hint that names the cause, the file, and that other way. The hint goes to the fix node. Then the tests, the lint, and the type check run again.
+- stop: the cause is outside the code, for example a missing package, a service, an access, or a wrong command. Or the repair needs a change of the spec, or a decision of the user. Say in the reason what the user must do.
+Never tell the fix node to skip a test, to turn a check off, or to add an ignore comment.
+`
+
+// stopFormat is the answer format for a stop that a result causes.
+const stopFormat = `Never answer retry with the same hint as an earlier answer.
 
 Answer in exactly this format:
 DECISION: retry | stop
@@ -654,7 +671,7 @@ func askPrompt(in AskInput) string {
 type CommandInput struct {
 	// RunDir is the run folder used to resolve per-run overrides (never the target worktree).
 	RunDir string
-	// Kind is "setup" or "test".
+	// Kind is "setup", "test", "lint", or "typecheck".
 	Kind string
 	// Repo is the name of the repo.
 	Repo string
@@ -777,9 +794,16 @@ func commandPrompt(in CommandInput) string {
 	var b strings.Builder
 	b.WriteString("You choose one shell command for a repo of a forge run. You read and answer only. You never edit a file, never run a command, and never ask a person.\n\n")
 	fmt.Fprintf(&b, "Repo: %s\nRepo folder (your working folder): %s\nPlan of the round: %s\n\n", in.Repo, in.Worktree, in.PlanPath)
-	if in.Kind == "setup" {
+	switch in.Kind {
+	case "setup":
 		b.WriteString(setupRules)
-	} else {
+	case "lint":
+		b.WriteString("Task: choose the lint command.")
+		b.WriteString(checkRules)
+	case "typecheck":
+		b.WriteString("Task: choose the type check command. A compiler that only checks the code counts, for example tsc --noEmit, go vet ./..., cargo check, or mypy.")
+		b.WriteString(checkRules)
+	default:
 		b.WriteString(testRules)
 		b.WriteString("Changed files:\n")
 		if len(in.Changed) == 0 {
@@ -807,6 +831,16 @@ const setupRules = `Task: choose the setup command. Setup gets a new git worktre
 - Answer none when the repo needs nothing, for example a Go repo with no generated code. Go fetches its modules on its own.
 - The setup must not change any file that git tracks.
 - Read the repo files to choose: the lock files, package.json, the Makefile, go.mod, the README, CLAUDE.md, and the CI files.
+
+`
+
+// checkRules tell the coordinator how to choose a lint or a type check command.
+const checkRules = ` It runs on the whole repo, one time before the code changes and one time after it. Only the errors that are new count.
+- Use the command that the CI of the repo uses, else the script of the repo. Read package.json, the Makefile, the CI files, the README, and CLAUDE.md.
+- Give only this one check. Leave out the tests, the build, and the other checks: each of them has its own command.
+- The command must not change a file. Leave out every option that fixes or writes, such as --fix or --write. When the script of the repo has such an option, call its tool with no such option.
+- Use a program that is on the PATH, or a tool that the repo has installed, run through its package manager, for example npx --no-install eslint . or uv run ruff check. Never a tool that a run would download.
+- Answer none when the repo has no such check.
 
 `
 

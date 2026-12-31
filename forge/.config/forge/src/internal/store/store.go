@@ -101,6 +101,8 @@ const (
 	KindSetup NodeKind = "setup"
 	// KindTests runs the test command of a repo.
 	KindTests NodeKind = "tests"
+	// KindChecks runs the lint and the type check of each repo with changes, after the tests.
+	KindChecks NodeKind = "checks"
 	// KindFix repairs a failed check.
 	KindFix NodeKind = "fix"
 	// KindReview runs the review of the diff.
@@ -289,7 +291,8 @@ type Node struct {
 	Returns int `json:"returns,omitempty"`
 	// Passes counts the passes of an audit node in the round that wrote their findings.
 	Passes int `json:"passes,omitempty"`
-	// Repairs counts how many times the program asked the fix-conformance node for a repair in the round.
+	// Repairs counts how many times the program asked the fix-conformance node for a repair in the round. For the fix
+	// nodes of failing tests and failing checks, it counts the fixes since the round began or the user resumed it.
 	Repairs int `json:"repairs,omitempty"`
 	// RepoPrint is the fingerprint of the repo files when the program asked the fix-conformance node for a repair.
 	// A repair changes only conformance files, which git ignores, so the fingerprint must be the same when it ends.
@@ -520,6 +523,12 @@ func (r Run) TestsPath(n int, repo string) string {
 	return filepath.Join(r.RoundDir(n), "tests", repo+".txt")
 }
 
+// ChecksPath returns the path of a file of one check of one repo in round n, for example checks/app-lint.txt for its
+// output.
+func (r Run) ChecksPath(n int, repo, name string) string {
+	return filepath.Join(r.RoundDir(n), "checks", repo+"-"+name+".txt")
+}
+
 // PRPath returns the path of the pull request text of round n.
 func (r Run) PRPath(n int) string { return filepath.Join(r.RoundDir(n), "PR.md") }
 
@@ -550,6 +559,11 @@ func (r Run) AsksPath() string { return filepath.Join(r.ExploreDir(), "questions
 // TestsOutPath returns the path of the tests output file of round n, which the tests node writes.
 func (r Run) TestsOutPath(round int) string {
 	return filepath.Join(r.RoundDir(round), "out", "tests.md")
+}
+
+// ChecksOutPath returns the path of the checks output file of round n, which the checks node writes.
+func (r Run) ChecksOutPath(round int) string {
+	return filepath.Join(r.RoundDir(round), "out", "checks.md")
 }
 
 // Node returns the node with the given id, or nil when the round has none.

@@ -10,7 +10,8 @@ Your task names:
 - the base commit of the repo: the round starts there;
 - the list of changed files of the run, with paths from the repo root;
 - the recent commit subjects of the repo;
-- the test result line from the task text;
+- the test result line, and the lines of the lint and the type check;
+- the risks that the user accepted, when the spec has one, and where the review found them in the code;
 - the path of the pull request text (`PR.md`);
 - the commit range of the pull request: every commit of the branch since the start of the run;
 - optional: the pull request text of the earlier round, as input;
@@ -54,7 +55,8 @@ Write no other file.
     - The first line is the title: `# <subject>`, in the commit style. With more than one commit in the range, the title describes the whole pull request, not the newest commit.
     - Then `## What`: 2 or 3 lines, in plain words.
     - Then `## Changes`: at most 6 list items, for the whole range.
-    - Then `## Tested`: 1 or 2 lines, taken from the test result line of your task.
+    - Then `## Tested`: at most 4 lines, taken from the test result line and from the lines of the lint and the type check of your task. A check that did not run says so, with the reason.
+    - Then `## Accepted risks`, only when your task lists an accepted risk that this repo has. One list item for each one: what can go wrong, and when, in plain words for a reviewer. Leave out a risk of another repo, and leave out the ids of the spec. With no such risk, leave the section out.
     - When you made no commit (rule 6), still write `PR.md` for the range. The program uses it only after a commit.
     - Your task can say that nothing is left to commit, and that the commits of the range are on a new branch. Then the program moved them there, because the pull request of the old branch is merged. Make no commit. Write `PR.md` for the commits of the range only: they are the whole new pull request.
 

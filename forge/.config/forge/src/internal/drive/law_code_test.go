@@ -51,7 +51,7 @@ func reviewFailsWith(t *testing.T, e *env, text, want string) {
 	}
 }
 
-const reviewSkills = "SKILLS: technical, code-review\nCOMPARE: match\n"
+const reviewSkills = "SKILLS: technical, code-review\n## Risks\n- none\nCOMPARE: match\n"
 
 // TestLawsInCodeMissingSectionFailsTry checks that a review with a law and no ## Laws in the code section fails.
 func TestLawsInCodeMissingSectionFailsTry(t *testing.T) {

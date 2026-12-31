@@ -19,10 +19,10 @@ const conformRepairID = "fix-conformance"
 // own code is wrong. roles/code.md defines the line: the prefix, the path of the test file, and the cause.
 const conformWrong = "Cannot fix: the conformance test is wrong:"
 
-// isTestsLoopFix reports whether a fix node belongs to the loop of the tests: the fix for failing tests, and the
-// repair of a conformance test. The review loop record does not cover these nodes.
+// isTestsLoopFix reports whether a fix node belongs to the loop of the tests and the checks: the fix for failing tests,
+// the fix for failing checks, and the repair of a conformance test. The review loop record does not cover these nodes.
 func isTestsLoopFix(id string) bool {
-	return id == "fix-tests" || id == conformRepairID
+	return id == "fix-tests" || id == "fix-checks" || id == conformRepairID
 }
 
 // wrongConformTests reads the "Cannot fix:" lines of a fix for failing tests as repairs of conformance tests. It

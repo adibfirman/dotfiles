@@ -11,7 +11,7 @@ import (
 
 // reviewFix is a review output with the verdict fix and one must fix. The run in these tests has no law.
 func reviewFix(must string) string {
-	return "SKILLS: technical, code-review\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- " + must + "\nSTATUS: done\n"
+	return "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- " + must + "\nSTATUS: done\n"
 }
 
 // fixDone writes the output of a fix node. Its file changes are whatever the test wrote before this call.

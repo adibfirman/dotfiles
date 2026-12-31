@@ -50,7 +50,7 @@ test("layoutMachine: the arrows to the next kind follow the order, down in an ar
   const forward = g.edges.filter((e) => !e.loop).map((e) => `${e.from}>${e.to}`);
   assert.deepEqual(forward, [
     "questions>fact", "fact>explore", "explore>model", "model>audit", "audit>laws", "laws>pbt", "pbt>proof", "proof>plan",
-    "plan>setup", "setup>code", "code>tests", "tests>review", "review>commit", "commit>report", "report>publish",
+    "plan>setup", "setup>code", "code>tests", "tests>checks", "checks>review", "review>commit", "commit>report", "report>publish",
   ]);
   // The arrow to the next step runs between the heads of the two areas, above every box.
   const step = g.edges.find((e) => e.from === "explore" && e.to === "model");
@@ -128,6 +128,7 @@ test("groupStatus, groupNote, loopLabel, kindName: the small rules", () => {
   assert.equal(groupNote([{ status: "done" }, { status: "running" }]), "1 of 2 done");
   assert.equal(loopLabel({ name: "proof.returns", count: 1, limit: 0 }), "law came back: 1 time");
   assert.equal(loopLabel({ name: "conformance.repairs", count: 1, limit: 2 }), "test repair: 1 of 2");
+  assert.equal(loopLabel({ name: "fix.tries", count: 2, limit: 2 }), "fix of a failure: 2 of 2");
   assert.equal(loopLabel({ name: "plan.proveReturns", count: 0, limit: 1 }), "plan back to prove: 0 of 1");
   assert.equal(loopLabel({ name: "review.proveReturns", count: 1, limit: 1 }), "review back to prove: 1 of 1");
   assert.equal(loopLabel({ name: "other.loop", count: 2, limit: 5 }), "other.loop: 2 of 5");

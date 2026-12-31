@@ -32,3 +32,16 @@ func TestWaitMessageApproval(t *testing.T) {
 		t.Errorf("waitMessage = %q, must not ask chat for Bend text", got)
 	}
 }
+
+// TestWaitMessageRisks checks that a round stopped for the risks of its review sends the chat to findings.md, with the
+// 2 choices of the user.
+func TestWaitMessageRisks(t *testing.T) {
+	run := store.Run{Dir: t.TempDir()}
+	r := store.Round{N: 3, Status: store.RoundStopped, StopReason: "risks of the review wait for you: the review found 1 risk(s) that the spec does not have"}
+	got := waitMessage(run, r)
+	for _, want := range []string{drive.FindingsPath(run, 3), "accept, or fix"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("waitMessage = %q, want %q", got, want)
+		}
+	}
+}

@@ -641,3 +641,37 @@ func TestCommandPromptTestRunsOnlyListedFiles(t *testing.T) {
 		t.Error("test prompt gives a vitest related example")
 	}
 }
+
+// TestStopPromptOfAFailure checks that a failure that stays after the fixes gets its own rules: the rules for a review
+// result would send the hint to the wrong node.
+func TestStopPromptOfAFailure(t *testing.T) {
+	in := StopInput{Node: "checks", About: "stop the round, because: the checks of app still fail after 2 fixes"}
+	const failure, result = "whether the fix node tries once more", "a review that reports a change of a commit"
+	if p := stopPrompt(in); strings.Contains(p, failure) || !strings.Contains(p, result) {
+		t.Errorf("the prompt of a result has the wrong rules:\n%s", p)
+	}
+	in.Failure = true
+	p := stopPrompt(in)
+	if !strings.Contains(p, failure) || strings.Contains(p, result) {
+		t.Errorf("the prompt of a failure has the wrong rules:\n%s", p)
+	}
+	if !strings.Contains(p, "DECISION: ") {
+		t.Errorf("the prompt has no answer format:\n%s", p)
+	}
+}
+
+// TestCommandPromptOfTheChecks checks that the lint and the type check each get their own question, and that neither
+// gets the rules for a test command, which ask for the changed files only.
+func TestCommandPromptOfTheChecks(t *testing.T) {
+	for kind, task := range map[string]string{"lint": "choose the lint command", "typecheck": "choose the type check command"} {
+		p := commandPrompt(CommandInput{Kind: kind, Repo: "app", Worktree: "/ws/app"})
+		for _, want := range []string{task, "It runs on the whole repo", "The command must not change a file", "COMMAND: <the command, or none>"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s prompt has no %q:\n%s", kind, want, p)
+			}
+		}
+		if strings.Contains(p, "choose the test command") || strings.Contains(p, "choose the setup command") {
+			t.Errorf("%s prompt has the rules of another command:\n%s", kind, p)
+		}
+	}
+}

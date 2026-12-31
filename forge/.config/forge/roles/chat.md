@@ -110,6 +110,16 @@ Before you answer a question about the run, read these files:
 - A choice that needs a change of a decision marked `(user)` cannot go through a note. Send a follow-up for it.
 - Never edit `laws/cases.md`, a law file, or `SPEC.md` by hand.
 
+## Risks of the review
+
+- The review asks what the tests and the laws do not see: a failure that becomes invisible, something that stays wrong when one step fails in the middle, and a guess about an outside system. A round stops when it finds such a risk and the spec does not have it. `forge status` then says that the risks of the review wait for the user.
+- Read `findings.md` in the round folder. Show the user each risk with its id, its place, and its steps, in plain words. Say how likely the steps are in real use, and what you would do.
+- Ask for one choice for each risk:
+  - accept: the code stays as it is. The risk goes into `SPEC.md` and into the pull request text, and no later review reports it again.
+  - fix: the risk becomes a new rule. The model and the laws run again, the user approves the laws, and then the code changes. This takes one more pass of the prove step.
+- Then run `forge resume --run <run dir> --accept <N1,N2> --fix <N3>`. Leave out a flag with no id. Add `--note "<text>"` when the user says how a risk must be fixed. Run it only after the user says yes to each choice.
+- A plain `forge resume` is refused here. Never edit `findings.md` or `risks.json`, and never write a line under `## Accepted risks` by hand.
+
 ## A failed publish
 
 - At the end of a round, the program pushes the branch of each repo and opens a draft pull request when the branch has no open one. It never changes the title or the text of an open pull request. It does this only for a branch that is not the base branch.
@@ -127,6 +137,8 @@ Before you answer a question about the run, read these files:
 - Run it only after the user says yes.
 - A round that waits for the approval of its laws needs `forge approve`, or `forge resume` with `--note`. A plain `forge resume` stops at the approval again.
 - A round that waits for a choice on its proof cases needs `forge resume` with `--note`. See "Proof cases".
+- A round that waits for a decision on the risks of its review needs `forge resume` with `--accept` or `--fix`. See "Risks of the review".
+- A round that stopped because the tests or the checks still fail: read the file that the stop reason names. The checks are the lint and the type check. Fix the cause with the user, or change nothing when the user wants one more try. A plain `forge resume` runs the tests and the checks again, and a failure gets new fixes.
 - A round that waits for the answers of mode me needs `forge answer`. See "Questions for the user (mode me)".
 
 ## Ask the coordinator

@@ -296,6 +296,19 @@ func TestFollowupAndResumeAcceptSkipAndUntil(t *testing.T) {
 			t.Fatalf("resume --raise %q: exit %d, err %q, want %q", flag, code, errOut, want)
 		}
 	}
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--accept", "N1"}, "no round that waits for a decision on the risks"},
+		{[]string{"--fix", ","}, "--fix needs the ids of risks"},
+		{[]string{"--accept", "N1", "--until", "execute"}, "--accept and --fix cannot be combined"},
+		{[]string{"--fix", "N1", "--raise", "F1"}, "--accept and --fix cannot be combined"},
+	} {
+		if code, _, errOut := runCmd(e, append([]string{"resume", "--run", dir}, tt.args...)...); code == 0 || !strings.Contains(errOut, tt.want) {
+			t.Fatalf("resume %q: exit %d, err %q, want %q", tt.args, code, errOut, tt.want)
+		}
+	}
 	code, out, errOut = runCmd(e, "resume", "--run", dir, "--until", "execute")
 	if code != 0 || !strings.Contains(out, "round continued") {
 		t.Fatalf("resume exit %d, out %q, err %q", code, out, errOut)

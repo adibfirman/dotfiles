@@ -527,7 +527,7 @@ func planWithCommand(command string) string {
 // finishSimple runs round 1 with no law to its end: the report is written and the round is done.
 func (e *env) finishSimple() {
 	e.toReview()
-	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	e.commitAll()
 	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
@@ -603,7 +603,7 @@ func TestHappyPath(t *testing.T) {
 	e.writeCode()
 	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
 	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\n"+lawsInCode+"STATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\n"+lawsInCode+"STATUS: done\n")
 	e.tick()
 	e.commitAll()
 	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
@@ -842,7 +842,7 @@ func TestReviewFixRunsTestsAndReviewAgain(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
 	e.tick()
 	fix := e.ag.starts[len(e.ag.starts)-1]
 	if fix.Node != "fix-review" || !strings.Contains(fix.Task, "- x.txt: change it") {
@@ -881,7 +881,7 @@ func TestMismatchReprovesOnceThenStops(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
 	e.tick()
 	spec := readFile(t, e.run.SpecPath())
 	if !strings.Contains(spec, "R9 is not covered by a law") {
@@ -894,7 +894,7 @@ func TestMismatchReprovesOnceThenStops(t *testing.T) {
 	}
 	e.out("laws", "STATUS: done\n")
 	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
 	r := e.latest()
 	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "still differ") {
@@ -910,7 +910,7 @@ func TestCommitLeftFilesFailTry(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	e.out("commit-app", "STATUS: done\n")
 	e.tick()
@@ -1227,7 +1227,7 @@ func TestForeignCommitGivesNoCommitNode(t *testing.T) {
 // TestCommitWithNothingLeftIsDone checks a commit node whose changes are gone before a commit is made, as when a
 // commit hook formats the files back to HEAD. The node is done with no commit, and the log names the files.
 func TestCommitWithNothingLeftIsDone(t *testing.T) {
-	reviewPass := "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n"
+	reviewPass := "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n"
 	commitStarts := func(e *env) int {
 		n := 0
 		for _, id := range e.ag.nodesStarted() {
@@ -1293,12 +1293,12 @@ func TestSecondMismatchResumeRunsReviewAgain(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
 	e.tick()
 	e.modelDone()
 	e.out("laws", "STATUS: done\n")
 	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
 	if r := e.latest(); r.Status != store.RoundStopped {
 		t.Fatalf("round = %s, want stopped", r.Status)
@@ -1313,7 +1313,7 @@ func TestSecondMismatchResumeRunsReviewAgain(t *testing.T) {
 	if got := e.lastStart("review"); got.Node != "review" {
 		t.Fatalf("review did not start again after resume")
 	}
-	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	e.commitAll()
 	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")
@@ -1361,12 +1361,12 @@ func TestChangeTextClearedAfterDone(t *testing.T) {
 	e.config("true")
 	e.toReview()
 	e.co.decisions = []coord.Decision{{Kind: "change", Reason: "unclear", Task: "OLD OVERRIDE"}}
-	e.out("review", "SKILLS: technical, code-review\nSTATUS: failed: x\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSTATUS: failed: x\n")
 	e.tick()
 	if got := e.ag.starts[len(e.ag.starts)-1]; got.Node != "review" || got.Task != "OLD OVERRIDE" {
 		t.Fatalf("after the change, the review task = %q, want the change text", got.Task)
 	}
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
 	e.tick()
 	override := filepath.Join(e.run.RoundDir(1), "tasks", "review-override.md")
 	if _, err := os.Stat(override); !os.IsNotExist(err) {
@@ -1421,12 +1421,12 @@ func TestDoneNodeClearsHintAndLastError(t *testing.T) {
 	e.config("true")
 	e.toReview()
 	e.co.decisions = []coord.Decision{{Kind: "retry", Reason: "again", Hint: "H1"}}
-	e.out("review", "SKILLS: technical, code-review\nSTATUS: failed: x\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSTATUS: failed: x\n")
 	e.tick()
 	if got := e.node("review"); got.LastError != "x" || got.Hint != "H1" {
 		t.Fatalf("before done: lastError = %q, hint = %q", got.LastError, got.Hint)
 	}
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
 	e.tick()
 	fix := e.node("fix-review")
 	if fix.Status != store.NodeRunning && fix.Status != store.NodeWaiting {
@@ -1563,7 +1563,7 @@ func TestReviewWithoutCompareFailsTry(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nSTATUS: done\n")
 	e.tick()
 	if got := e.node("review").LastError; got != "the review has no COMPARE line" {
 		t.Fatalf("last error = %q, want the missing COMPARE line", got)
@@ -1627,12 +1627,12 @@ func TestPlanCommandAllowedRuns(t *testing.T) {
 func (e *env) mismatchToSecond() {
 	e.config("true")
 	e.toReview()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nR9 is not covered by a law\nSTATUS: done\n")
 	e.tick()
 	e.modelDone()
 	e.out("laws", "STATUS: done\n")
 	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 }
 
 // TestSecondMismatchRetryRunsReviewWithHint checks that a coordinator retry for the second mismatch runs the review
@@ -1707,14 +1707,14 @@ func TestResultRetryLimitStopsOnThirdMismatch(t *testing.T) {
 		{Kind: "retry", Hint: "hint two"},
 	}
 	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
 	if got := len(e.co.stopInputs); got != 2 {
 		t.Fatalf("coordinator was asked %d times before the limit, want 2", got)
 	}
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
 	r := e.latest()
 	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "the coordinator already sent it back 2 times") {
@@ -2089,7 +2089,7 @@ func TestReviewWithoutSkillsFailsTry(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "VERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "## Risks\n- none\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	if got := e.node("review").LastError; got != "the review has no SKILLS line" {
 		t.Fatalf("review last error = %q, want the missing SKILLS line", got)
@@ -2101,7 +2101,7 @@ func TestReviewSkillsWithoutCodeReviewFailsTry(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	e.out("review", "SKILLS: technical\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical\n## Risks\n- none\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	if got := e.node("review").LastError; got != "SKILLS must name code-review, got: technical" {
 		t.Fatalf("review last error = %q, want the code-review rule", got)

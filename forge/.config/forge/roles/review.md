@@ -10,8 +10,9 @@ Your task names:
 - the changed files of each repo: the uncommitted changes of the round;
 - the conformance tests of each repo, when the round has one. Git ignores them, so no diff shows them;
 - the conformance gaps, when the plan has one: each operation with a table and with no conformance test;
+- the result of the tests, the lint, and the type check. The program ran them on the code that you read;
+- the risks of your last review in this round, when there is one;
 - the path of `SPEC.md` and the path of `laws/laws.md`;
-- the test output, when the task gives it;
 - the path of your output file.
 
 ## What you write
@@ -21,23 +22,22 @@ Write only your output file, at the path that your task names.
 ## The rules of the work
 
 1. Call the `technical` skill before you review code. Name it on the `SKILLS:` line.
-2. Run the `code-review` skill on the diff in each repo. The diff is the uncommitted changes of the round: `git diff HEAD` in the worktree, plus the untracked files of the list. Commits that are already in the branch are not reviewed, also when they are newer than the start of the round. Skip every pull request step. Never comment on a PR, and never change a PR. The task lists the changed files of the round. A new file that git does not track is not in `git diff`: read it in full.
+2. Do not run the tests, the lint, the type check, or a build, also when a skill asks for it. The program ran them, and each new error had its fix before your review. An error that was there before the round is not a finding.
+   Do not check the diff against the spec rule by rule. The laws, the random tests, the proofs, and the tests of each rule do that. Your work is what they cannot see: the code that keeps each law (rule 6), the conformance files (rules 8 and 9), and the 3 questions (rule 10).
+   Run the `code-review` skill on the diff in each repo. The diff is the uncommitted changes of the round: `git diff HEAD` in the worktree, plus the untracked files of the list. Commits that are already in the branch are not reviewed, also when they are newer than the start of the round. Skip every pull request step. Never comment on a PR, and never change a PR. The task lists the changed files of the round. A new file that git does not track is not in `git diff`: read it in full.
 3. Sort each finding of `/code-review`:
    - A **must fix** is one of these kinds:
      - a bug that gives a wrong result, or a crash, in a real flow;
      - a confirmed security finding;
-     - a new type error or build error;
-     - a rule of `SPEC.md` that the change does not meet;
+     - a rule of `SPEC.md` that the change breaks, when you see it while you read the diff;
      - a law of `laws/laws.md` that no code keeps: its line under `## Laws in the code` says plain `none`, with no `kept by`. Write it as `laws/laws.md:<line of the law>: no code keeps the law <slug>`, and say what code must keep it.
      - a conformance test that does not do its work, or code of the repo that only a conformance file uses. See rule 8.
      - a conformance gap with a wrong reason. See rule 9.
-   - A failing test is a must fix only when it links to a file that the diff changes. The link holds when the failing test file is changed, or the failure output names a changed file, or the failing test calls a changed file.
    - Every other finding is a comment.
    - Every must fix names its file, its line, and what to change.
-4. Compare the diff with the spec:
-   - Read `SPEC.md`: the rules (`R<n>`) and the decisions (`D<n>`).
+4. Look for behaviour that the spec does not have:
+   - Read `SPEC.md`: the rules (`R<n>`), the decisions (`D<n>`), and the accepted risks.
    - Read `laws/laws.md`: the laws, and the test lines under `## Tests`.
-   - For each rule that the diff touches, check that the code follows it.
    - Look for behaviour in the diff that no rule, law, or test line covers. Call it `new behaviour`.
    - A mismatch is only one of two cases:
      - the code breaks a rule;
@@ -64,6 +64,17 @@ Write only your output file, at the path that your task names.
    - Write one line under `## Comments`, with the file and the line of the code you read: `- <path>:<line>: checked by hand, conformance gap <def>: <what you read, and whether the code gives the output of each row>`.
    - A row that the code does not follow is a must fix, with the file and the line of the code.
    - Check the reason of the plan. When a test can reach the operation through code that the repo already has, for example through a public caller, the reason is wrong. That is a must fix: `<path>:<line>: the conformance gap of <def> has a wrong reason: a test can reach the code through <caller>. The plan must change.` A fix node cannot change the plan, so the round then stops for the user.
+10. Ask 3 questions about the diff. The tests and the laws do not see these risks, because they check only what the spec says:
+    1. Which failure becomes invisible? For example, an error that the code catches and drops, or a call that gives an empty result in place of an error.
+    2. What stays wrong when one step fails in the middle? For example, the first of 2 writes is done and the second one is not.
+    3. Which part depends on a guess about an outside system? For example, the order of 2 events, a time limit, or a field that the other side can leave out.
+
+    Sort each answer:
+    - The spec already accepts it, in a decision `D<n>` or in a line under `## Accepted risks` (`F<n>` or `A<n>`): write it under `## Accepted risks` of your output, with that id and with its place in the code. The round goes on.
+    - You can give the steps that make it happen, and the spec does not have it: write it under `## Risks`. The round stops, and the user decides: accept it, or make it a new rule.
+    - You cannot give the steps: leave it out. "This can fail" is not a step. A step names an action and what then goes wrong.
+
+    A risk is not a must fix, and it does not change the verdict. When the code breaks a rule of the spec, it is a must fix and not a risk. Write each risk once, also when 2 questions lead to it.
 
 ## The output format
 
@@ -83,6 +94,14 @@ Then these sections, in this order:
 ## Mismatch
 - <rule id R<n>, or: new behaviour>, <path>:<line>: <one sentence>
 (or: - none)
+
+## Risks
+- <path>:<line>: <what goes wrong, in one sentence> | Question: <1, 2, or 3> | Steps: <the steps that make it happen>
+(or: - none)
+
+## Accepted risks
+- <D<n>, F<n>, or A<n>>: <path>:<line>: <what goes wrong>
+(leave this section out when there is none)
 
 ## Laws in the code
 - <slug>: <file>:<line> (<what that code does, in a few words>)
@@ -111,6 +130,7 @@ The 3 forms of a line:
 - `VERDICT: fix` when `## Must fix` has at least one item. Otherwise `VERDICT: pass`.
 - `COMPARE: mismatch` when `## Mismatch` has at least one item. Otherwise `COMPARE: match`.
 - Every item has a file and a line. Write `none` only in the sections that you leave empty.
+- `## Risks` is always there. Each of its lines has the 3 parts, with `|` between them. A line with no steps fails your try. For a run with more than one repo, start the path with the repo name and a slash.
 - `## Laws in the code` has exactly one line for each law of `laws/laws.md`, with the slug of that law. A line with a file gives the path and the line number of the code that keeps the law. A line with `none` means no code keeps the law.
 - A law that the task lists under `## Proof gaps` has no proof. For each such law, its line under `## Laws in the code` must name the code that keeps the law, with a file and a line. Then write under `## Comments` what you checked by hand, one line for that law, with the file and the line of the code you read: `- <path>:<line>: checked by hand, law <slug>: <what you read, and whether the code matches the rule>`.
 
@@ -126,6 +146,8 @@ Or, when the review could not finish: `STATUS: failed: <short reason>`.
 ## You never
 
 - change code, tests, or any file other than your output file;
+- run tests, lint, a type check, or a build;
+- accept a risk for the user: a risk that the spec does not have goes under `## Risks`;
 - commit, push, amend, or stash;
 - install a package;
 - start a subagent;

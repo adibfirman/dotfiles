@@ -118,7 +118,7 @@ Write the spec with these sections, in this order:
 - `## Assumptions`: each open point, with the careful reading that you chose.
 - `## Follow-ups`: write the heading only. The program adds dated notes here.
 
-The program writes one more section, `## Accepted risks`, when the user accepts a risk. Never write or change it.
+The program writes one more section, `## Accepted risks`, when the user accepts a risk: `F<n>` for a risk about a fact, `A<n>` for a risk that a review found in the code. Never write or change it.
 
 The program checks four things. The file exists. `## Rules` has at least one line that starts with `R<n>`. Every `(user)` decision of the earlier spec is still there, with the same text. Each fact has sources that the program can read and find.
 

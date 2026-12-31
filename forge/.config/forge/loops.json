@@ -20,6 +20,9 @@
   "conformance": {
     "repairs": 2
   },
+  "fix": {
+    "tries": 2
+  },
   "review": {
     "proveReturns": 1
   },

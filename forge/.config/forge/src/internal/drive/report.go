@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -61,7 +62,7 @@ type jobResult struct {
 
 // runTests runs the tests of each repo with changes, and saves tests.json. A repo with no change since its last passing
 // run is not run again. The repos run at the same time, and each test run waits for a ci slot of the machine-wide
-// queue. A failed run adds the fix-tests node, and the tests wait for that fix.
+// queue. A failed run goes to the fix-tests node, and the tests wait for that fix. See fixOrAsk.
 func runTests(run *store.Run, d *Deps, r *store.Round) error {
 	// At each test run the tables and the conformance tests are the ones of the program.
 	if err := prepareConformance(run, d, r); err != nil {
@@ -165,29 +166,24 @@ func runTests(run *store.Run, d *Deps, r *store.Round) error {
 			failing = append(failing, name)
 		}
 	}
-	// A plain resume after a stop for decisions asks for one more run of the fix node. This test run uses the ask up.
+	// A plain resume after a stop for the user asks for one more run of a fix node. The first failure uses the ask up:
+	// it can be the failure of the checks, which run after the tests.
 	fixAgain := r.FixAgain
-	r.FixAgain = false
+	if len(failing) > 0 || r.Node("checks") == nil {
+		r.FixAgain = false
+	}
 	if len(failing) > 0 {
-		// A repo that fails again in the same way, with no file changed since its last failed run, gets no new fix: the
-		// fix changed nothing, and this run already ruled out a flaky test. A fix that changed only ignored files, such as
-		// generated code, can change the failure: then the repo gets a new fix. After a plain resume from a stop for
-		// decisions the fix node runs one more time, so that one resume is enough to go on.
-		for _, name := range failing {
-			if old, ok := prev[name]; ok && !fixAgain && old.failed() && old.Fingerprint != "" && old.Fingerprint == recs[name].Fingerprint && old.OutputPrint == recs[name].OutputPrint {
-				return stopRound(run, d, r, fmt.Sprintf("the tests of %s still fail in the same way, and no file changed since the last failed run. Read %s", name, run.TestsOutPath(r.N)))
-			}
-		}
-		if err := logLine(run, d, r.N, "tests", "failed", "the tests failed in "+strings.Join(failing, ", ")); err != nil {
-			return err
-		}
-		if err := addFix(run, d, r, "fix-tests", "tests", ""); err != nil {
-			return err
-		}
-		node := r.Node("tests")
-		node.Status = store.NodeWaiting
-		addDep(node, "fix-tests")
-		return nil
+		// A repo that fails again in the same way, with no file changed since its last failed run: the fix changed nothing,
+		// and this run already ruled out a flaky test. A fix that changed only ignored files, such as generated code, can
+		// change the failure: then it is another failure.
+		same := slices.ContainsFunc(failing, func(name string) bool {
+			old, now := prev[name], recs[name]
+			return old.failed() && old.Fingerprint != "" && old.Fingerprint == now.Fingerprint && old.OutputPrint == now.OutputPrint
+		})
+		return fixOrAsk(run, d, r, programFailure{
+			node: "tests", fix: "fix-tests", cause: causeTests, what: "the tests of " + strings.Join(failing, ", "),
+			read: run.TestsOutPath(r.N), same: same, fixAgain: fixAgain,
+		})
 	}
 	node := r.Node("tests")
 	node.Status = store.NodeDone
@@ -434,6 +430,14 @@ func buildReport(run store.Run, r store.Round) string {
 	// The tests section appears only when a repo was not run.
 	if notRun := testsNotRun(run, r.N); len(notRun) > 0 {
 		writeSection(&b, "Tests not run", notRun)
+	}
+	// The checks section appears only when a check did not run, or failed with old errors.
+	if checks := checksToReport(run, r); len(checks) > 0 {
+		writeSection(&b, "Lint and type check", checks)
+	}
+	// The risks section appears only when the user accepted a risk.
+	if risks := acceptedRiskLines(run); len(risks) > 0 {
+		writeSection(&b, "Accepted risks", risks)
 	}
 	writeSection(&b, "What changed", whatChanged(run, r))
 	// The published section appears only when the round has a publish node.

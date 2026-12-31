@@ -13,6 +13,9 @@ import (
 // testTailLines is how many lines of a failed test run a fix task shows.
 const testTailLines = 60
 
+// checkLinesLimit is how many new lines of one failed check a fix task shows.
+const checkLinesLimit = 80
+
 // commitSubjectLimit is how many recent commit subjects a commit task shows.
 const commitSubjectLimit = 10
 
@@ -299,9 +302,29 @@ type ConformRepair struct {
 	Cause string `json:"cause"` // the cause that the fix node for failing tests gave
 }
 
-// FixInput holds what a fix task needs. Kind is "tests", "review", "counterexample", or "conformance".
+// FailedCheck is one check with new errors: the lint or the type check of one repo.
+type FailedCheck struct {
+	Repo       string
+	Name       string // "lint" or "type check"
+	Command    string
+	NewLines   string // the lines of the output that are new
+	NewPath    string // the file with all new lines
+	OutputPath string // the file with the whole output
+}
+
+// RiskFix is one risk of the review that the user wants fixed.
+type RiskFix struct {
+	Path  string // <path>:<line>
+	What  string
+	Steps string
+}
+
+// FixInput holds what a fix task needs. Kind is "tests", "checks", "review", "counterexample", "risks", or
+// "conformance".
 type FixInput struct {
 	Kind           string
+	Checks         []FailedCheck // for the kind "checks"
+	Risks          []RiskFix     // for the kind "risks"
 	TestOutputPath string
 	TestOutput     string // the full test output; the task shows its last lines
 	MustFix        string // the ## Must fix text of the review
@@ -322,6 +345,8 @@ type ReviewInput struct {
 	LawsPath   string
 	OutputPath string
 	Tests      TestResult
+	Checks     []string // one line for each lint and type check of the program
+	LastRisks  []string // the risks of the last review of the round
 	Gaps       []string // the slugs of the laws that are a proof gap
 	// ConformGaps lists the operations with a table and with no conformance test.
 	ConformGaps []ConformGap
@@ -344,6 +369,9 @@ type CommitInput struct {
 	ChangedFiles   []string
 	RecentSubjects []string // newest first, as git log prints them
 	TestLine       string
+	CheckLines     []string // one line for each lint and type check of the repo
+	AcceptedRisks  []string // the accepted risks of SPEC.md
+	KnownRisks     []string // the accepted risks that the review found in the code, with their place
 	PRPath         string
 	// RunBaseCommit is the commit of the repo at the start of the run. The pull request holds every commit after it.
 	RunBaseCommit string
@@ -663,6 +691,20 @@ func Fix(in FixInput) string {
 	case "tests":
 		fmt.Fprintf(&b, "## What to fix: failing tests\nThe test run failed. Full output: %s\n", in.TestOutputPath)
 		fmt.Fprintf(&b, "Last %d lines of the output:\n```\n%s\n```\n", testTailLines, judge.Tail(in.TestOutput, testTailLines))
+	case "checks":
+		b.WriteString("## What to fix: lint and type errors\n")
+		b.WriteString("The program ran each command below before the code changed, and again after it. The lines below are the new errors. The number before a line is its line in the output file: read the lines around it when the line does not name the file.\n")
+		for _, c := range in.Checks {
+			fmt.Fprintf(&b, "\n%s, %s: `%s`\nFull output: %s\nAll new lines: %s\n", c.Repo, c.Name, c.Command, c.OutputPath, c.NewPath)
+			fmt.Fprintf(&b, "```\n%s\n```\n", firstLines(c.NewLines, checkLinesLimit))
+		}
+		b.WriteString("\nAn error that is not in these lists is old: leave it as it is. Never turn a check off: no ignore comment, and no change of the lint or type check settings.\n")
+	case "risks":
+		b.WriteString("## What to fix: risks of the review\nThe review found these risks, and the user wants them fixed. SPEC.md has a new rule for each one:\n")
+		for _, risk := range in.Risks {
+			fmt.Fprintf(&b, "- %s: %s Steps: %s\n", risk.Path, risk.What, risk.Steps)
+		}
+		b.WriteString("Change the code so that it keeps the new rules. Write a test for each new test line of laws/laws.md.\n")
 	case "review":
 		fmt.Fprintf(&b, "## What to fix: review findings\nFix exactly these must-fix items:\n%s\n", in.MustFix)
 	case "counterexample":
@@ -723,6 +765,12 @@ func Review(in ReviewInput) string {
 	for _, p := range in.Tests.OutputPaths {
 		fmt.Fprintf(&b, "Test output: %s\n", p)
 	}
+	b.WriteString("\nLint and type check, run by the program:\n")
+	bullets(&b, in.Checks)
+	if len(in.LastRisks) > 0 {
+		b.WriteString("\n## Risks of your last review\nLook at each one again. List it under ## Risks again when it still holds, also when its repo is not in the list above. Leave it out when the code or the spec handles it now.\n")
+		bullets(&b, in.LastRisks)
+	}
 	writeProofGaps(&b, in.Gaps)
 	writeConformGaps(&b, in.ConformGaps)
 	b.WriteString("\n" + endRule + "\n")
@@ -759,6 +807,16 @@ func Commit(in CommitInput) string {
 	b.WriteString("Recent commit subjects of this repo, newest first. Copy their style:\n")
 	bullets(&b, subjects)
 	fmt.Fprintf(&b, "\nTest result for PR.md: %s\n", in.TestLine)
+	b.WriteString("Lint and type check for PR.md:\n")
+	bullets(&b, in.CheckLines)
+	if len(in.AcceptedRisks) > 0 {
+		b.WriteString("Accepted risks of the spec, for `## Accepted risks` of PR.md:\n")
+		bullets(&b, in.AcceptedRisks)
+	}
+	if len(in.KnownRisks) > 0 {
+		b.WriteString("Where the review found accepted risks in the code:\n")
+		bullets(&b, in.KnownRisks)
+	}
 	fmt.Fprintf(&b, "Write the pull request text to: %s\n", in.PRPath)
 	if in.RunBaseCommit != "" {
 		fmt.Fprintf(&b, "The pull request holds every commit of the branch since the start of the run: `git log %s..HEAD`. Write PR.md for all of them, not only for your commit.\n", in.RunBaseCommit)
@@ -813,6 +871,8 @@ func Title(kind string, law string, lawTitle string, taskID string, taskTitle st
 		return "Get the worktrees ready"
 	case "tests":
 		return "Run the tests"
+	case "checks":
+		return "Run lint and type check"
 	case "review":
 		return "Review the changes"
 	case "commit":
@@ -952,6 +1012,15 @@ func bullets(b *strings.Builder, items []string) {
 	for _, it := range items {
 		fmt.Fprintf(b, "- %s\n", it)
 	}
+}
+
+// firstLines returns the first n lines of a text, and says how many more there are.
+func firstLines(text string, n int) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if len(lines) <= n {
+		return strings.Join(lines, "\n")
+	}
+	return fmt.Sprintf("%s\n... and %d more lines", strings.Join(lines[:n], "\n"), len(lines)-n)
 }
 
 // joinOrNone joins the items with ", ", or returns "none" for an empty list.

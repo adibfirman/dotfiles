@@ -27,8 +27,12 @@ func TestSetupRunsBeforeTheCode(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.run.Worktree, ".forge", "setup-test", "ready")); err != nil {
 		t.Errorf("the setup command did not run: %v", err)
 	}
-	if len(e.co.commandInputs) != 1 || e.co.commandInputs[0].Kind != "setup" || e.co.commandInputs[0].Repo != "app" {
-		t.Errorf("command questions = %+v, want one setup question for app", e.co.commandInputs)
+	var kinds []string
+	for _, in := range e.co.commandInputs {
+		kinds = append(kinds, in.Kind+" "+in.Repo)
+	}
+	if want := []string{"setup app", "lint app", "typecheck app"}; !slices.Equal(kinds, want) {
+		t.Errorf("command questions = %q, want %q: the setup, then the checks before the code", kinds, want)
 	}
 	if !slices.Contains(e.ag.nodesStarted(), "code-t1") {
 		t.Errorf("code-t1 did not start after the setup: %q", e.ag.nodesStarted())

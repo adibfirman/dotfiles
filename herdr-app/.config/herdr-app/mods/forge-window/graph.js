@@ -232,6 +232,7 @@ export const MACHINE_KINDS = [
   { kind: "setup", step: "execute", name: "Setup" },
   { kind: "code", step: "execute", name: "Code" },
   { kind: "tests", step: "execute", name: "Tests" },
+  { kind: "checks", step: "execute", name: "Lint and types" },
   { kind: "review", step: "execute", name: "Review" },
   { kind: "commit", step: "execute", name: "Commits" },
   { kind: "report", step: "execute", name: "Report" },
@@ -271,6 +272,7 @@ const LOOP_WORD = {
   "proof.returns": "law came back",
   "plan.proveReturns": "plan back to prove",
   "conformance.repairs": "test repair",
+  "fix.tries": "fix of a failure",
   "review.proveReturns": "review back to prove",
 };
 

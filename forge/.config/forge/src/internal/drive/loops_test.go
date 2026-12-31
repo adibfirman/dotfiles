@@ -114,7 +114,7 @@ func TestSendBackLimitComesFromTheLoopsFile(t *testing.T) {
 	e.mismatchToSecond()
 	e.co.stops = []coord.StopDecision{{Kind: "retry", Hint: "hint one"}}
 	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: pass\nCOMPARE: mismatch\n## Mismatch\nstill different\nSTATUS: done\n")
 	e.tick()
 	r := e.latest()
 	if r.Status != store.RoundStopped || !strings.Contains(r.StopReason, "the coordinator already sent it back 1 time") {

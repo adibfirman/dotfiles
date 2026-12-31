@@ -74,7 +74,7 @@ func publishEnv(t *testing.T) (*env, *fakeGh, string) {
 func (e *env) toPublish() {
 	e.t.Helper()
 	e.toReview()
-	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	e.commitAll()
 	writeTo(e.t, e.run.PRPath(1), "# fix: add the row\n\n## What\nThe row is added.\n")
@@ -193,7 +193,7 @@ func TestPublishSkipsRepoWithNoCommitAndNothingToPush(t *testing.T) {
 	e, gh, _ := publishEnv(t)
 	gitRun(t, e.run.Main, "push", "-q", "-u", "origin", "fix/INT-1")
 	e.toReview()
-	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	if err := os.Remove(filepath.Join(e.run.Worktree, "x.txt")); err != nil {
 		t.Fatal(err)
@@ -513,7 +513,7 @@ func TestPublishAfterAMergeWritesTheTextAlsoWithNoCommitNode(t *testing.T) {
 	gh.lists = map[string]string{"fix/INT-1": "[" + merged + "]"}
 	e.toReview()
 	e.commitAll()
-	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	if rp := e.repoOfRun(); rp.Branch != "fix/INT-1-2" {
 		t.Fatalf("entry = branch %q, want the follow-up branch fix/INT-1-2", rp.Branch)

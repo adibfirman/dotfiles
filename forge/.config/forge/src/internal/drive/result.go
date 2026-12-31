@@ -27,6 +27,8 @@ const (
 	causeMismatch  = "mismatch"
 	causeNeedsUser = "needs-user"
 	causeFixLoop   = "fix-loop"
+	causeTests     = "tests"
+	causeChecks    = "checks"
 )
 
 // resultCause is the retry count and the earlier coordinator answers of one cause in a round.
@@ -104,6 +106,7 @@ func stopFromResultWith(run *store.Run, d *Deps, r *store.Round, id, cause, reas
 	}
 	dec := d.Coord.AskStop(context.Background(), coord.StopInput{
 		RunDir:     run.Dir,
+		Failure:    cause == causeTests || cause == causeChecks,
 		Node:       id,
 		Title:      node.Title,
 		About:      "stop the round, because: " + reason,
@@ -142,6 +145,89 @@ func stopFromResultWith(run *store.Run, d *Deps, r *store.Round, id, cause, reas
 		stopReason += ": " + dec.Reason
 	}
 	return stopRound(run, d, r, stopReason)
+}
+
+// programFailure is a failure that the tests node or the checks node found.
+type programFailure struct {
+	node  string // the node that found it: "tests" or "checks"
+	fix   string // the fix node that works on it
+	cause string // its cause in the count of the coordinator answers
+	what  string // what fails, for example "the tests of app"
+	read  string // the file that shows the failure
+	// same is true when the failure is the one from before the last fix, and no file changed in between.
+	same bool
+	// fixAgain is true when the user asked to go on after a stop: the fix node runs one more time in every case.
+	fixAgain bool
+}
+
+// stillFail is in the reason of each stop about failing tests or failing checks.
+const stillFail = " still fail"
+
+// failureStop returns the node of a stop reason about failing tests or failing checks.
+func failureStop(reason string) (programFailure, bool) {
+	if strings.Contains(reason, stillFail) {
+		if strings.HasPrefix(reason, "the tests of ") {
+			return programFailure{node: "tests", fix: "fix-tests", cause: causeTests}, true
+		}
+		if strings.HasPrefix(reason, "the checks of ") {
+			return programFailure{node: "checks", fix: "fix-checks", cause: causeChecks}, true
+		}
+	}
+	return programFailure{}, false
+}
+
+// fixOrAsk handles failing tests and failing checks. The fix node works on the failure up to fix.tries times. After
+// that, or when the last fix changed nothing, the coordinator decides: one more fix with its hint, or a stop for the
+// user. The tests and the checks run again after each fix.
+func fixOrAsk(run *store.Run, d *Deps, r *store.Round, f programFailure) error {
+	fixWith := func(reason, hint string) error {
+		if err := addFix(run, d, r, f.fix, f.node, ""); err != nil {
+			return err
+		}
+		node := r.Node(f.fix)
+		node.Repairs++
+		if hint != "" {
+			node.LastError, node.Hint = reason, hint
+		}
+		waitForChecks(r, f.fix)
+		return nil
+	}
+	reason := ""
+	if fix := r.Node(f.fix); !f.fixAgain {
+		if f.same {
+			reason = f.what + stillFail + " in the same way, and no file changed since the last failed run"
+		} else if fix != nil && fix.Repairs >= d.loops().Fix.Tries {
+			reason = fmt.Sprintf("%s%s after %d fixes", f.what, stillFail, fix.Repairs)
+		}
+	}
+	if reason == "" {
+		if err := logLine(run, d, r.N, f.node, "failed", f.what+" failed"); err != nil {
+			return err
+		}
+		return fixWith("", "")
+	}
+	reason += ". Read " + f.read
+	return stopFromResultWith(run, d, r, f.node, f.cause, reason, func(hint string) error { return fixWith(reason, hint) })
+}
+
+// goOnAfterFailure makes a round that stopped on failing tests or failing checks run them again. The user asked to go
+// on, so the fix node and the coordinator start their counts again, and the next failure gets a fix in every case.
+func goOnAfterFailure(run store.Run, r *store.Round, f programFailure) error {
+	counts, err := loadResultRetries(run, r.N)
+	if err != nil {
+		return err
+	}
+	delete(counts, f.cause)
+	if err := saveResultRetries(run, r.N, counts); err != nil {
+		return err
+	}
+	if fix := r.Node(f.fix); fix != nil {
+		fix.Repairs = 0
+	}
+	// The user can have changed the code, so the tests come before the checks again. A repo with no change is skipped.
+	waitForChecks(r, "")
+	r.FixAgain = true
+	return nil
 }
 
 // sendBackWithHint closes the terminal of a running node, sets the hint and the error, then runs the node again

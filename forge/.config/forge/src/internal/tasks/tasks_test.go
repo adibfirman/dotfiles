@@ -687,3 +687,21 @@ func TestTasksNameTheFacts(t *testing.T) {
 	assertContains(t, Spec(SpecInput{FactProblems: problems}), want)
 	assertNotContains(t, Explore(ExploreInput{Mode: "auto"}), []string{"Facts to repair"})
 }
+
+// TestFixOfTheChecksShowsTheFirstNewLines checks that a check with many new lines does not fill the task: the task shows
+// the first ones, says how many more there are, and names the file with all of them.
+func TestFixOfTheChecksShowsTheFirstNewLines(t *testing.T) {
+	var lines []string
+	for i := 1; i <= checkLinesLimit+3; i++ {
+		lines = append(lines, fmt.Sprintf("%d: a.ts: error E%d.", i, i))
+	}
+	got := Fix(FixInput{Kind: "checks", Checks: []FailedCheck{{Repo: "app", Name: "lint", Command: "npm run lint", NewLines: strings.Join(lines, "\n"), NewPath: "/r/new.txt", OutputPath: "/r/out.txt"}}})
+	for _, want := range []string{"app, lint: `npm run lint`", fmt.Sprintf("error E%d.\n... and 3 more lines", checkLinesLimit), "/r/new.txt", "/r/out.txt"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the task lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, fmt.Sprintf("error E%d.", checkLinesLimit+1)) {
+		t.Errorf("the task shows more than %d lines", checkLinesLimit)
+	}
+}

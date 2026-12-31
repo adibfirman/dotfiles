@@ -336,10 +336,15 @@ func riskText(s string) string {
 // WithAcceptedRisks returns the spec with exactly these risks as the lines F<n> of "## Accepted risks". Other lines
 // of the section stay. A section with no line is left out.
 func WithAcceptedRisks(spec string, risks []Item) string {
+	return withRisks(spec, factLineRe, risks)
+}
+
+// withRisks returns the spec with these risks in "## Accepted risks", in place of the lines that own matches.
+func withRisks(spec string, own *regexp.Regexp, risks []Item) string {
 	body, had := Section(spec, acceptedRisksTitle)
 	var lines []string
 	for _, line := range strings.Split(body, "\n") {
-		if s := strings.TrimSpace(line); s != "" && !factLineRe.MatchString(s) {
+		if s := strings.TrimSpace(line); s != "" && !own.MatchString(s) {
 			lines = append(lines, s)
 		}
 	}

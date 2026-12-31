@@ -354,7 +354,7 @@ func cmdStop(e Env, args []string, out io.Writer) error {
 
 // cmdResume continues a stopped round, or opens the next round of a partial done round, and starts its driver.
 func cmdResume(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"run", "note", "raise", "until"}, nil)
+	f, err := parseArgs(args, []string{"run", "note", "raise", "until", "accept", "fix"}, nil)
 	if err != nil {
 		return err
 	}
@@ -379,20 +379,28 @@ func cmdResume(e Env, args []string, out io.Writer) error {
 	if note != "" && until != "" {
 		return refusef("--note cannot be combined with --until")
 	}
-	var raise []string
-	for _, id := range strings.Split(strings.Join(f.all("raise"), ","), ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			raise = append(raise, id)
-		}
+	raise, err := idList(f, "raise", "facts, for example --raise F3,F5")
+	if err != nil {
+		return err
 	}
-	if len(f.all("raise")) > 0 && len(raise) == 0 {
-		return refusef("--raise needs the ids of facts, for example --raise F3,F5")
+	accept, err := idList(f, "accept", "risks of the review, for example --accept N1,N2")
+	if err != nil {
+		return err
+	}
+	fix, err := idList(f, "fix", "risks of the review, for example --fix N1,N2")
+	if err != nil {
+		return err
 	}
 	if len(raise) > 0 && until != "" {
 		return refusef("--raise cannot be combined with --until")
 	}
+	if len(accept)+len(fix) > 0 && (len(raise) > 0 || until != "") {
+		return refusef("--accept and --fix cannot be combined with --raise or --until")
+	}
 	continued := false
 	switch {
+	case len(accept)+len(fix) > 0:
+		err = drive.DecideRisks(run, accept, fix, note)
 	case len(raise) > 0:
 		err = drive.RaiseFacts(run, raise, note)
 	case note != "":
@@ -414,6 +422,20 @@ func cmdResume(e Env, args []string, out io.Writer) error {
 	}
 	writeDriverLine(out, started)
 	return nil
+}
+
+// idList returns the ids of a flag that takes a list, such as --raise F3,F5. A flag with no id is refused.
+func idList(f flagSet, name, want string) ([]string, error) {
+	var ids []string
+	for _, id := range strings.Split(strings.Join(f.all(name), ","), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(f.all(name)) > 0 && len(ids) == 0 {
+		return nil, refusef("--%s needs the ids of %s", name, want)
+	}
+	return ids, nil
 }
 
 // cmdApprove records that the user approved the laws of a round that waits for the approval, and starts the driver
@@ -510,6 +532,8 @@ func waitMessage(run store.Run, r store.Round) string {
 		return "The proofs of this run found a problem with a law. Read " + drive.CasesPath(run) + " and show me each case with its use case. Then ask me for my choice for each case."
 	case drive.WaitsForDecisions(r):
 		return "A fix of this run found findings that only I can decide. Read " + drive.DecisionsPath(run, r.N) + " and show me each finding with its cause. Then ask me for my decision on each one."
+	case drive.WaitsForRisks(r):
+		return "The review of this run found risks that the spec does not have. Read " + drive.FindingsPath(run, r.N) + " and show me each risk with its id, its place, and its steps in plain words, and say what you would do. Then ask me for each one: accept, or fix."
 	case drive.WaitsForPublish(r):
 		return "Forge could not push a branch or open its pull request. Read " + strings.Join(drive.PublishErrorPaths(run, r), " and ") + " and show me the command, the error, and the likely cause. Then propose a fix and ask me before you apply it."
 	}
@@ -517,9 +541,9 @@ func waitMessage(run store.Run, r store.Round) string {
 }
 
 // tellChatAboutWait gives the chat of the run one message when the newest round waits for the user: for the
-// answers to the questions of mode me, for the approval of its laws, for a choice on its proof cases, or after a
-// failed publish. So the
-// chat shows the file to the user. A live chat gets the message when it does not work, or after chatBusyWait.
+// answers to the questions of mode me, for the approval of its laws, for a choice on its proof cases, for a decision on
+// the risks of the review, or after a failed publish. So the chat shows the file to the user. A live chat gets the
+// message when it does not work, or after chatBusyWait.
 // With no live chat, a new chat starts in the background with the message as its first prompt.
 func (e Env) tellChatAboutWait(run store.Run, out io.Writer) {
 	r, ok, err := store.LatestRound(run)

@@ -521,6 +521,37 @@ func ConfigTestCommand(main, repo string) string {
 	return cfg.Test.Command
 }
 
+// ConfigCheckCommand reads the command of one check, "lint" or "typecheck", from <main>/.forge/config.json. The key with
+// the name of the check has it, as text or as an object with a command. For a workspace repo, the entry for that repo
+// in the key "lints" or "typechecks" wins.
+func ConfigCheckCommand(main, repo, kind string) string {
+	data, err := os.ReadFile(filepath.Join(main, ".forge", "config.json"))
+	if err != nil {
+		return ""
+	}
+	var cfg map[string]json.RawMessage
+	if json.Unmarshal(data, &cfg) != nil {
+		return ""
+	}
+	var byRepo map[string]string
+	if json.Unmarshal(cfg[kind+"s"], &byRepo) == nil && repo != "" {
+		if command, ok := byRepo[repo]; ok {
+			return command
+		}
+	}
+	var text string
+	if json.Unmarshal(cfg[kind], &text) == nil {
+		return text
+	}
+	var one struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(cfg[kind], &one) != nil {
+		return ""
+	}
+	return one.Command
+}
+
 // ConfigOutside reads the folders under "outside" of <main>/.forge/config.json. Git tracks these folders, but their
 // code comes from outside, for example a copied library. A missing file or a missing key gives none. A bad value is an
 // error: a folder that the program cannot read must not count as own code in silence.
@@ -566,6 +597,9 @@ func RunTests(worktree, command, path, outFile string, timeout time.Duration, en
 	return RunCommand(worktree, command, path, outFile, timeout, slot.ClassCI, "forge tests: "+command, env...)
 }
 
+// TimeoutMark starts the last line of an output whose command took longer than its time limit.
+const TimeoutMark = "forge: the command timed out after"
+
 // RunCommand runs command with /bin/sh in the worktree, with PATH set to path and CI=1, after it gets a slot
 // of the class in the machine-wide queue. Stdout and stderr go to outFile. It returns ok for exit code 0.
 // A timeout is a failed run. The error is only for a command that could not start. Each entry of env is one more
@@ -600,7 +634,7 @@ func RunCommand(worktree, command, path, outFile string, timeout time.Duration, 
 	runErr := cmd.Run()
 
 	if ctx.Err() == context.DeadlineExceeded {
-		fmt.Fprintf(out, "forge: the command timed out after %s\n", timeout)
+		fmt.Fprintf(out, "%s %s\n", TimeoutMark, timeout)
 		return false, nil
 	}
 	if runErr == nil {

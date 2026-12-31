@@ -132,15 +132,27 @@ func TestBuildSetupEdges(t *testing.T) {
 		mkNode("plan", store.StepPlan, store.KindPlan, store.NodeDone, 1),
 		{ID: "code-T1", Step: store.StepExecute, Kind: store.KindCode, Title: "Code: T1", Task: "T1", Status: store.NodeWaiting, Deps: []string{"setup"}},
 		{ID: "setup", Step: store.StepExecute, Kind: store.KindSetup, Title: "Get the worktrees ready", Status: store.NodeDone, Deps: []string{"plan"}},
+		mkNode("review", store.StepExecute, store.KindReview, store.NodeWaiting, 0),
 		mkNode("tests", store.StepExecute, store.KindTests, store.NodeWaiting, 0),
 	}}
+
+	// A round from before the checks node goes from the tests to the review.
+	old := [][2]string{
+		{"explore", "laws"}, {"laws", "plan"},
+		{"plan", "setup"}, {"setup", "code-T1"},
+		{"code-T1", "tests"}, {"tests", "review"},
+	}
+	if st := Build(store.Run{ID: "run-1"}, []store.Round{round}, 0, ""); !reflect.DeepEqual(st.Edges, old) {
+		t.Errorf("edges with no checks node = %v, want %v", st.Edges, old)
+	}
+	round.Nodes = append(round.Nodes, mkNode("checks", store.StepExecute, store.KindChecks, store.NodeWaiting, 0))
 
 	st := Build(store.Run{ID: "run-1"}, []store.Round{round}, 0, "")
 
 	wantEdges := [][2]string{
 		{"explore", "laws"}, {"laws", "plan"},
 		{"plan", "setup"}, {"setup", "code-T1"},
-		{"code-T1", "tests"},
+		{"code-T1", "tests"}, {"tests", "checks"}, {"checks", "review"},
 	}
 	if !reflect.DeepEqual(st.Edges, wantEdges) {
 		t.Errorf("edges = %v, want %v", st.Edges, wantEdges)

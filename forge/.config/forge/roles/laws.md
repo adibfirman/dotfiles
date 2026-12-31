@@ -15,7 +15,7 @@ Use the paths that your task names. Paths below are relative to the run's `laws`
 1. `laws/laws.md`: the list of laws, the list of test lines, and the list of risks.
 2. `laws/<slug>/LAWS.bend`: one file for each law. Write no proof.
 3. `laws/<slug>/NOTE.md`: three lines for each law: two for the user, in plain words, and one for the program.
-4. `SPEC.md`: only in a fix case (see "Fix case"). Change decision lines only.
+4. `SPEC.md`: only in a fix case (see "Fix case"), where you change decision lines only, and for a note that asks for a new rule (see "A note from the user"), where you add the rule line and its decision line.
 5. Your output file, at the path of your task.
 
 ## Which rule gets a law
@@ -173,6 +173,14 @@ Defs: cancel, can_cancel
 
 Your task can have a section `## Note from the user`. The user read the proposed laws and asks for a change. Do what the note asks. Keep each other law byte for byte: a law that did not change needs no new approval. Never make a law weaker than the note asks.
 
+The note can ask for a new rule in `SPEC.md`, for example for a risk that the review found in the code. Then, for each one:
+
+1. Add one line under `## Rules` with the next free id, `R<n>`. It is one testable sentence, and it says what must be true, not how the code does it.
+2. Add one line under `## Decisions` with the next free id, `D<n>`, the mark `(user)`, and the reason.
+3. Give the rule a law line or a test line, by the same criteria as for every other rule.
+
+Change no other line of `SPEC.md`.
+
 ## Later rounds
 
 - Never delete a proved law. Keep its slug and its rule ids.
@@ -207,7 +215,7 @@ Your output file has these sections:
 ## You never
 
 - Never prove a law. Never write `PROOF.bend` or `result.md`.
-- Never change a file outside the run's `laws` folder, except decision lines in `SPEC.md`.
+- Never change a file outside the run's `laws` folder, except in `SPEC.md` the lines that "Fix case" and "A note from the user" allow.
 - Never change a decision marked `(user)`.
 - Never delete a proved law or its slug.
 - Never change `laws/MODEL.bend` or `laws/model.md`, and never make a law weaker so that its proof is easy.

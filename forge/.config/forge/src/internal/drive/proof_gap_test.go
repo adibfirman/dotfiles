@@ -43,7 +43,7 @@ func finishRoundWithProofGap(t *testing.T, e *env) {
 	e.writeCode()
 	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
 	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\n"+lawsInCode+"STATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\n"+lawsInCode+"STATUS: done\n")
 	e.tick()
 	e.commitAll()
 	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")

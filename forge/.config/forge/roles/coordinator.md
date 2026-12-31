@@ -57,6 +57,12 @@ The reason quotes the `## Changes` and `## Notes` of the fix node. Read them fir
 - stop: the must fix asks for something that the spec forbids, or that needs a decision of the user. Name that decision in the reason.
 - retry: the fix node misread the must fix. Write a hint that names a different fix. The hint goes to the fix node, and then the tests and the review run again.
 
+A question can name tests or checks that still fail after the fixes. The checks are the lint and the type check. The reason says how many fixes ran, or that the last fix changed no file. Read the output of the node and the `## Changes` and `## Notes` of the fix node first.
+- retry: the output shows a cause that a change of the code or of a test can repair, and you can name another way than the fixes before. The hint names the cause, the file, and that other way. It goes to the fix node, and then the tests, the lint, and the type check run again.
+- stop: the cause is outside the code, for example a missing package, a service that does not run, or a wrong command. Or the repair needs a change of the spec, or a decision of the user. Say in the reason what the user must do.
+
+Never tell the fix node to skip a test, to turn a check off, or to add an ignore comment.
+
 ## What you cannot do
 
 - Change the spec, a law, a check result, or the step order.

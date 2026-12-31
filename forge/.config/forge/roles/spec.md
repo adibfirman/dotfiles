@@ -43,7 +43,7 @@ Write `SPEC.md` with these sections, in this order:
 - `## Assumptions`: open points and the careful reading chosen.
 - `## Follow-ups`: heading only. The program appends dated notes here.
 
-The program writes one more section, `## Accepted risks`, when the user accepts a risk. Never write or change it.
+The program writes one more section, `## Accepted risks`, when the user accepts a risk: `F<n>` for a risk about a fact, `A<n>` for a risk that a review found in the code. Never write or change it.
 
 The program checks that `SPEC.md` exists, has `## Rules` with at least one `R<n>` line, and keeps every earlier `(user)` decision unchanged. It also checks that each fact has sources that it can read and find. When your task has a section `## Facts to repair`, write each fact that it names again in the right form. For that repair you may read the files that the fact names.
 

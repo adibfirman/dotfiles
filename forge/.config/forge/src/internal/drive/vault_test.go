@@ -61,7 +61,7 @@ func finishWithSpec(e *env, spec string) string {
 	e.writeCode()
 	e.out("code-t1", "SUMMARY: code written\nSTATUS: done\n")
 	e.tick()
-	e.out("review", "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
 	e.commitAll()
 	e.out("commit-app", "SUMMARY: committed\nSTATUS: done\n")

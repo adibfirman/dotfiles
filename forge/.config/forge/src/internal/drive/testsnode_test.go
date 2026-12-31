@@ -15,7 +15,7 @@ func TestUnchangedRepoIsNotTestedAgain(t *testing.T) {
 	count := filepath.Join(t.TempDir(), "count")
 	e.config("echo run >> " + count)
 	e.toReview()
-	e.out("review", "SKILLS: technical, code-review\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
+	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nVERDICT: fix\nCOMPARE: match\n## Must fix\n- x.txt: change it\nSTATUS: done\n")
 	e.tick()
 	e.out("fix-review", "SUMMARY: nothing changed\nSTATUS: done\n")
 	e.tick()

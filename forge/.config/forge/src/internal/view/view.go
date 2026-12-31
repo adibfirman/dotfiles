@@ -77,7 +77,7 @@ type NodeInfo struct {
 // kindOrder is the order of the node kinds in the picture. Kinds not listed go last.
 var kindOrder = map[string]int{
 	"questions": 0, "fact": 1, "explore": 2, "spec": 2, "model": 3, "audit": 4, "laws": 5, "pbt": 6, "proof": 7, "plan": 8, "setup": 9, "code": 10,
-	"tests": 11, "review": 12, "commit": 13, "report": 14,
+	"tests": 11, "checks": 12, "review": 13, "commit": 14, "report": 15,
 }
 
 // factIDRe reads the round and the number of a fact node id, such as fact-r1-q3.
@@ -176,6 +176,8 @@ func outputOf(run store.Run, round int, n store.Node, status string) string {
 		path = run.PlanPath(round)
 	case store.KindTests:
 		path = run.TestsOutPath(round)
+	case store.KindChecks:
+		path = run.ChecksOutPath(round)
 	case store.KindReport:
 		path = run.ReportPath(round)
 	default:
@@ -570,7 +572,7 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 	tested := group("pbt")
 	audits := group("audit")
 	plan, setup, code, tests := group("plan"), group("setup"), group("code"), group("tests")
-	reviews, commits, report := group("review"), group("commit"), group("report")
+	checks, reviews, commits, report := group("checks"), group("review"), group("commit"), group("report")
 	publishes := group("publish")
 
 	var edges [][2]string
@@ -658,7 +660,13 @@ func newEdges(nodes []NodeInfo, deps map[string][]string) [][2]string {
 		}
 	}
 
-	pairs(tests, reviews)
+	// A round from before the checks node goes from the tests to the review.
+	if len(checks) > 0 {
+		pairs(tests, checks)
+		pairs(checks, reviews)
+	} else {
+		pairs(tests, reviews)
+	}
 	pairs(reviews, commits)
 	// A publish node follows the commit nodes, or the review when no repo has a commit node. The report is last.
 	beforePublish := commits
@@ -699,11 +707,12 @@ type LoopInfo struct {
 // newest fact round. The audit loop counts the passes of the audit node. The unverified loop counts the highest
 // number of one proof, and the loop of weak tests the highest number of one test. The two returns loops count the laws
 // that came back, over all random tests and over all proofs. The conformance loop counts
-// the repairs of a conformance test. The two prove returns count how many times the plan, and a mismatch of the
+// the repairs of a conformance test. The fix loop counts the highest number of fixes of one failure, of the tests or of
+// the checks: it goes back to the code. The two prove returns count how many times the plan, and a mismatch of the
 // review, sent the round back to the model and the laws.
 func loopsOf(r store.Round) []LoopInfo {
 	facts, passes, unverified, returns, repairs := 0, 0, 0, 0, 0
-	weak, broken := 0, 0
+	weak, broken, fixes := 0, 0, 0
 	for _, n := range r.Nodes {
 		if k, _, ok := factKey(n.ID); ok && k > facts {
 			facts = k
@@ -720,7 +729,11 @@ func loopsOf(r store.Round) []LoopInfo {
 		} else {
 			returns += n.Returns
 		}
-		repairs += n.Repairs
+		if n.ID == "fix-tests" || n.ID == "fix-checks" {
+			fixes = max(fixes, n.Repairs)
+		} else {
+			repairs += n.Repairs
+		}
 	}
 	return []LoopInfo{
 		{Name: "explore.factRounds", From: "explore", To: "fact", Count: facts},
@@ -731,6 +744,7 @@ func loopsOf(r store.Round) []LoopInfo {
 		{Name: "proof.returns", From: "proof", To: "model", Count: returns},
 		{Name: "plan.proveReturns", From: "plan", To: "model", Count: r.PlanReturns},
 		{Name: "conformance.repairs", From: "tests", To: "tests", Count: repairs},
+		{Name: "fix.tries", From: "checks", To: "code", Count: fixes},
 		{Name: "review.proveReturns", From: "review", To: "model", Count: r.MismatchReturns()},
 	}
 }

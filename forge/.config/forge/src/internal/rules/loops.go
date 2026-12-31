@@ -27,6 +27,7 @@ type LoopsFile struct {
 	Proof       ProofLoops       `json:"proof"`
 	Plan        PlanLoops        `json:"plan"`
 	Conformance ConformanceLoops `json:"conformance"`
+	Fix         FixLoops         `json:"fix"`
 	Review      ReviewLoops      `json:"review"`
 	Coordinator CoordinatorLoops `json:"coordinator"`
 	// Parallel is how many parallel agent nodes (random tests, proofs, fact searches, code tasks) run at once.
@@ -84,6 +85,13 @@ type ConformanceLoops struct {
 	Repairs int `json:"repairs"`
 }
 
+// FixLoops holds the limits of the fix of a failure that the program found.
+type FixLoops struct {
+	// Tries is how many times a fix agent can work on failing tests, and on failing checks, in one round. After that the
+	// coordinator decides.
+	Tries int `json:"tries"`
+}
+
 // CoordinatorLoops holds the limits of the coordinator.
 type CoordinatorLoops struct {
 	// SendBacks is how many times the coordinator can send one cause of a stop back in a round.
@@ -112,6 +120,7 @@ var loopKeys = []loopKey{
 	{"proof.timeLimitMinutes", 0, func(f *LoopsFile) *int { return &f.Proof.TimeLimitMinutes }},
 	{"plan.proveReturns", 0, func(f *LoopsFile) *int { return &f.Plan.ProveReturns }},
 	{"conformance.repairs", 0, func(f *LoopsFile) *int { return &f.Conformance.Repairs }},
+	{"fix.tries", 0, func(f *LoopsFile) *int { return &f.Fix.Tries }},
 	{"review.proveReturns", 0, func(f *LoopsFile) *int { return &f.Review.ProveReturns }},
 	{"coordinator.sendBacks", 0, func(f *LoopsFile) *int { return &f.Coordinator.SendBacks }},
 	{"parallel", 0, func(f *LoopsFile) *int { return &f.Parallel }},
@@ -126,6 +135,7 @@ func DefaultLoops() LoopsFile {
 		Proof:       ProofLoops{UnverifiedTries: 2, TimeLimitMinutes: 8},
 		Plan:        PlanLoops{ProveReturns: 1},
 		Conformance: ConformanceLoops{Repairs: 2},
+		Fix:         FixLoops{Tries: 2},
 		Review:      ReviewLoops{ProveReturns: 1},
 		Coordinator: CoordinatorLoops{SendBacks: 2},
 		Parallel:    4,

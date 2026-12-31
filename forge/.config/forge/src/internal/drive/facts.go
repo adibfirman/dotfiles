@@ -388,6 +388,20 @@ func writeAcceptedRisks(run store.Run, risks []judge.Item) error {
 	return writeText(run.SpecPath(), next)
 }
 
+// keepReviewRisks makes the risks of the reviews in SPEC.md the ones of this earlier spec. Only forge resume --accept
+// adds one, so no agent can add, change, or drop such a line.
+func keepReviewRisks(run store.Run, before string) error {
+	spec, err := readOptional(run.SpecPath())
+	if err != nil {
+		return err
+	}
+	risks := judge.ReviewRisksOf(before)
+	if slices.Equal(risks, judge.ReviewRisksOf(spec)) {
+		return nil
+	}
+	return writeText(run.SpecPath(), judge.WithReviewRisks(spec, risks))
+}
+
 // restoreAcceptedRisks puts the accepted risks of SPEC.md back as they were at the start of the laws try. The laws
 // agent may change decision lines of the spec, but only the user accepts a risk.
 func restoreAcceptedRisks(run store.Run, n int) error {
@@ -398,17 +412,23 @@ func restoreAcceptedRisks(run store.Run, n int) error {
 	if err != nil {
 		return err
 	}
+	if err := keepReviewRisks(run, before); err != nil {
+		return err
+	}
 	return writeAcceptedRisks(run, judge.AcceptedRisks(before))
 }
 
 // keepAcceptedRisks puts the accepted risks of the spec before the explore node back into the new spec, for each
-// fact that is still there. So the user accepts a risk once.
+// fact that is still there, and each risk of a review. So the user accepts a risk once.
 func keepAcceptedRisks(run store.Run, before string, labels map[string]string) error {
 	var keep []judge.Item
 	for _, r := range judge.AcceptedRisks(before) {
 		if _, ok := labels[r.ID]; ok {
 			keep = append(keep, r)
 		}
+	}
+	if err := keepReviewRisks(run, before); err != nil {
+		return err
 	}
 	return writeAcceptedRisks(run, keep)
 }

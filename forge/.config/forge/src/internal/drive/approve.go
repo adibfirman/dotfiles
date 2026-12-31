@@ -240,6 +240,9 @@ func ResumeWithNote(run store.Run, note string) error {
 	if r.Closed {
 		return fmt.Errorf("a closed round cannot resume: send a follow-up")
 	}
+	if WaitsForRisks(r) {
+		return fmt.Errorf("the round waits for your decision on the risks of the review: read %s, then run forge resume --accept <ids> --fix <ids>, with --note for the risks to fix", FindingsPath(run, r.N))
+	}
 	if r.Node("laws") == nil {
 		return fmt.Errorf("a note needs a round that has a laws node, and this round has none")
 	}

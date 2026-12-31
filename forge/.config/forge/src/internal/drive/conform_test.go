@@ -34,7 +34,7 @@ const conformPlan = "## Tasks\n### T1: Add the row\nRepo: app\nFiles: x.txt, " +
 const conformTestText = "the test of the code task\n"
 
 // reviewPass is a review output that passes, for a run with no law.
-const reviewPass = "SKILLS: technical, code-review\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n"
+const reviewPass = "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n"
 
 // fakeRows makes the driver use fixed rows for the table of cancel, with no Bend and no node. It returns the list
 // of the defs that the program asked for at the last build.

@@ -226,6 +226,13 @@ func checkKind(run *store.Run, d *Deps, r *store.Round, node store.Node, text st
 			return "", err
 		}
 		problems = append(problems, keep...)
+		_, known, riskProblems := judge.ParseReviewRisks(text)
+		problems = append(problems, riskProblems...)
+		knownProblems, err := knownRiskProblems(*run, known)
+		if err != nil {
+			return "", err
+		}
+		problems = append(problems, knownProblems...)
 		return strings.Join(problems, "; "), nil
 	case store.KindCommit:
 		return checkCommit(*run, *r, node)
@@ -1151,7 +1158,12 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 		}
 		// The new nodes can move the node list.
 		node = r.Node(id)
-		if strings.EqualFold(lastValue(text, "CODE"), "wrong") {
+		// A risk that the user wants fixed always needs a change of the code, also when the laws agent does not say it.
+		fixes, err := risksToFix(*run, r.N)
+		if err != nil {
+			return err
+		}
+		if len(fixes) > 0 || strings.EqualFold(lastValue(text, "CODE"), "wrong") {
 			return codeWrong(run, d, r)
 		}
 	case store.KindAudit:
@@ -1163,8 +1175,8 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 		return afterReview(run, d, r, text)
 	case store.KindFix:
 		// The run folder keeps a copy of each conformance test that a fix wrote, also when the round stops below.
-		// A fix for failing tests may not change a conformance test, so no new copy is kept after it.
-		if node.ID != "fix-tests" {
+		// A fix for failing tests or failing checks may not change a conformance test, so no new copy is kept after it.
+		if node.ID != "fix-tests" && node.ID != "fix-checks" {
 			if err := keepConformTests(*run, r.N); err != nil {
 				return err
 			}
@@ -1181,6 +1193,11 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 		}
 		if !isTestsLoopFix(node.ID) {
 			if err := recordFixDone(*run, *r); err != nil {
+				return err
+			}
+		}
+		if node.ID == "fix-code" {
+			if err := markRisksFixed(*run, r.N); err != nil {
 				return err
 			}
 		}
@@ -1210,9 +1227,13 @@ func afterDone(run *store.Run, d *Deps, r *store.Round, id, text string) error {
 	return nil
 }
 
-// codeWrong starts a fix when the laws agent says the code is wrong, then runs the tests and the review again.
+// codeWrong starts a fix when the laws agent says the code is wrong, or when the user wants a risk of the review fixed.
+// Then the tests, the checks, and the review run again.
 func codeWrong(run *store.Run, d *Deps, r *store.Round) error {
 	if r.Node("tests") == nil || r.Node("review") == nil {
+		return nil
+	}
+	if fix := r.Node("fix-code"); fix != nil && fix.Status == store.NodeWaiting {
 		return nil
 	}
 	if err := addFix(run, d, r, "fix-code", "review", ""); err != nil {
@@ -1474,6 +1495,10 @@ func afterReview(run *store.Run, d *Deps, r *store.Round, text string) error {
 	if err := writeJSON(fixLoopPath(*run, r.N), st); err != nil {
 		return err
 	}
+	risks, _, _ := judge.ParseReviewRisks(text)
+	if err := saveRisks(*run, r.N, risks); err != nil {
+		return err
+	}
 	switch {
 	case loop != "":
 		return askFixLoop(run, d, r, st.Fix, loop)
@@ -1486,16 +1511,15 @@ func afterReview(run *store.Run, d *Deps, r *store.Round, text string) error {
 		return reprove(run, d, r, rv.Mismatch)
 	case rv.Compare == "mismatch":
 		return stopFromResult(run, d, r, "review", causeMismatch, secondMismatchReason+" after "+proofRounds(r.MismatchReturns())+": "+firstLine(rv.Mismatch))
+	case len(risks) > 0:
+		return stopForRisks(run, d, r)
 	}
 	return finishExecute(run, d, r)
 }
 
-// requeueChecks puts the tests and the review in the queue again, after a fix node.
+// requeueChecks puts the tests, the checks, and the review in the queue again, after a fix node.
 func requeueChecks(run *store.Run, d *Deps, r *store.Round, fixID string) error {
-	if t := r.Node("tests"); t != nil {
-		addDep(t, fixID)
-		t.Status = store.NodeWaiting
-	}
+	waitForChecks(r, fixID)
 	if r.Node("review") != nil {
 		if err := addDepTo(r, "review", fixID); err != nil {
 			return err
@@ -1529,15 +1553,18 @@ func reprove(run *store.Run, d *Deps, r *store.Round, mismatch string) error {
 	if err := logLine(run, d, r.N, "", "notice", "the mismatch went to SPEC.md, and the laws run again"); err != nil {
 		return err
 	}
+	return proveAgain(run, d, r)
+}
+
+// proveAgain runs the model, the laws, the tests, the checks, and the review again after the review.
+func proveAgain(run *store.Run, d *Deps, r *store.Round) error {
 	if err := writeLawsBefore(*run, r.N); err != nil {
 		return err
 	}
 	if err := queueModelAndLaws(run, d, r); err != nil {
 		return err
 	}
-	if t := r.Node("tests"); t != nil {
-		t.Status = store.NodeWaiting
-	}
+	waitForChecks(r, "")
 	if r.Node("review") != nil {
 		return bump(run, d, r, "review")
 	}
@@ -1695,6 +1722,9 @@ func advance(run *store.Run, d *Deps, r *store.Round) (bool, error) {
 	}
 	if r.Node("tests") != nil && r.Node("review") == nil {
 		r.Upsert(newNode("review", store.StepExecute, store.KindReview, []string{"tests"}))
+		changed = true
+	}
+	if addChecksNode(r) {
 		changed = true
 	}
 	return changed, nil
@@ -2611,6 +2641,31 @@ func buildFix(run store.Run, d *Deps, r store.Round, node store.Node) (string, e
 		if err != nil {
 			return "", err
 		}
+	case "fix-checks":
+		in.Kind = "checks"
+		recs, err := loadChecks(checksPath(run, r.N))
+		if err != nil {
+			return "", err
+		}
+		for _, name := range recs.failing() {
+			for _, kind := range checkKinds {
+				rec := recs[name][kind]
+				if !rec.failed() {
+					continue
+				}
+				text, err := readOptional(rec.NewPath)
+				if err != nil {
+					return "", err
+				}
+				in.Checks = append(in.Checks, tasks.FailedCheck{
+					Repo: name, Name: checkName(kind), Command: rec.Command, NewLines: text, NewPath: rec.NewPath, OutputPath: rec.Output,
+				})
+			}
+		}
+		in.Repos, err = repoCmdsFor(run, d, recs.failing())
+		if err != nil {
+			return "", err
+		}
 	case conformRepairID:
 		in.Kind = "conformance"
 		in.Conformance, err = conformRepairs(run, r.N)
@@ -2643,9 +2698,16 @@ func buildFix(run store.Run, d *Deps, r store.Round, node store.Node) (string, e
 			return "", err
 		}
 	default:
+		in.Risks, err = risksToFix(run, r.N)
+		if err != nil {
+			return "", err
+		}
 		in.Kind = "counterexample"
 		in.Law = "review mismatch"
 		in.UseCase, _ = judge.Section(review, "Mismatch")
+		if len(in.Risks) > 0 {
+			in.Kind = "risks"
+		}
 		names, err := changedNames(run, r)
 		if err != nil {
 			return "", err
@@ -2695,7 +2757,17 @@ func buildReview(run store.Run, r store.Round, node store.Node) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	checks, err := checkLines(run, r, "")
+	if err != nil {
+		return "", err
+	}
+	risks, err := lastRisks(run, r.N)
+	if err != nil {
+		return "", err
+	}
 	return tasks.Review(tasks.ReviewInput{
+		Checks:      checks,
+		LastRisks:   risks,
 		Repos:       repos,
 		SpecPath:    run.SpecPath(),
 		LawsPath:    lawsMdPath(run),
@@ -2726,7 +2798,18 @@ func buildCommit(run store.Run, r store.Round, node store.Node) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	checks, err := checkLines(run, r, node.Repo)
+	if err != nil {
+		return "", err
+	}
+	known, err := knownRiskLines(run, r.N)
+	if err != nil {
+		return "", err
+	}
 	return tasks.Commit(tasks.CommitInput{
+		CheckLines:     checks,
+		AcceptedRisks:  acceptedRiskLines(run),
+		KnownRisks:     known,
 		RunBaseCommit:  rp.BaseCommit,
 		EarlierPRPath:  earlier,
 		TextOnly:       node.TextOnly,
@@ -2792,6 +2875,10 @@ func folderFor(run store.Run, r store.Round, node store.Node) (string, []string,
 		names = []string{node.Repo}
 	case node.ID == "code-followup":
 		names = repoNames(run)
+	case node.ID == "fix-checks":
+		var recs checkResults
+		recs, err = loadChecks(checksPath(run, r.N))
+		names = recs.failing()
 	case isTestsLoopFix(node.ID):
 		names, err = failingRepos(run, r.N)
 	case node.Kind == store.KindReview, node.Kind == store.KindFix:
@@ -2904,11 +2991,14 @@ func runAgainAfterStop(run *store.Run, d *Deps, r *store.Round, reason string) e
 	// A round that stopped on the review loop runs the review again. No coordinator is asked at once, so the
 	// must fixes of the last review are forgotten here.
 	// A round that stopped for decisions has its fix done. The tests and the review of the other fixes wait for it,
-	// so nothing runs again here: the next tick runs them. When the tests then fail in the same way, the fix node for
-	// failing tests gets one more run: the user asked to go on, and its rules or the code can be new.
+	// so nothing runs again here: the next tick runs them. When the tests or the checks then fail in the same way, their
+	// fix node gets one more run: the user asked to go on, and its rules or the code can be new.
 	if strings.HasPrefix(reason, decisionsStop) {
 		r.FixAgain = true
 		return nil
+	}
+	if f, ok := failureStop(reason); ok {
+		return goOnAfterFailure(*run, r, f)
 	}
 	if strings.HasPrefix(reason, fixLoopReason) {
 		if r.Node("review") == nil {
@@ -2983,6 +3073,8 @@ func fixTitle(id string) string {
 	switch id {
 	case "fix-tests":
 		return "Fix: failing tests"
+	case "fix-checks":
+		return "Fix: lint and type errors"
 	case "fix-review":
 		return "Fix: review findings"
 	case conformRepairID:
@@ -3023,10 +3115,10 @@ func anyNotDone(r store.Round, step store.Step) bool {
 
 // runningKindOK reports whether a node kind can be started by the driver as an agent.
 func isProgram(kind store.NodeKind) bool {
-	return kind == store.KindSetup || kind == store.KindTests || kind == store.KindReport || kind == store.KindPublish
+	return kind == store.KindSetup || kind == store.KindTests || kind == store.KindChecks || kind == store.KindReport || kind == store.KindPublish
 }
 
-// runProgram runs a program node to its end: the setup, the tests, a publish, or the report.
+// runProgram runs a program node to its end: the setup, the tests, the checks, a publish, or the report.
 func runProgram(run *store.Run, d *Deps, r *store.Round, id string) error {
 	switch r.Node(id).Kind {
 	case store.KindPublish:
@@ -3035,6 +3127,8 @@ func runProgram(run *store.Run, d *Deps, r *store.Round, id string) error {
 		return runSetup(run, d, r)
 	case store.KindTests:
 		return runTests(run, d, r)
+	case store.KindChecks:
+		return runChecks(run, d, r)
 	}
 	return runReport(run, d, r)
 }

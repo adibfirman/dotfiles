@@ -65,6 +65,10 @@ func runSetup(run *store.Run, d *Deps, r *store.Round) error {
 	if err := writeJSON(setupPath(*run, r.N), recs); err != nil {
 		return err
 	}
+	// The worktrees are ready, and no code node ran yet: this is the time to see which errors are old.
+	if err := runChecksBefore(run, d, r); err != nil {
+		return err
+	}
 	node := r.Node("setup")
 	node.Status = store.NodeDone
 	node.Summary = "the worktrees are ready"

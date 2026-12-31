@@ -520,6 +520,9 @@ func ResumeUntil(run store.Run, until store.Step) (bool, error) {
 	if WaitsForAnswers(r) {
 		return false, fmt.Errorf("the round waits for answers: write them to %s, then run forge answer", run.AnswersPath())
 	}
+	if WaitsForRisks(r) {
+		return false, fmt.Errorf("the round waits for your decision on the risks of the review: read %s, then run forge resume --accept <ids> --fix <ids>", FindingsPath(run, r.N))
+	}
 	if until != "" {
 		if store.StepRank(until) < store.StepRank(r.Step) {
 			return false, fmt.Errorf("--until %s is earlier than the current step %s", until, r.Step)

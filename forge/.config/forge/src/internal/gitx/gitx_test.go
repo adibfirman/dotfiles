@@ -449,3 +449,22 @@ func TestConfigOutside(t *testing.T) {
 		t.Fatal("a value that is no list gives no error")
 	}
 }
+
+// TestConfigCheckCommand checks the 3 forms of a check command, and that the entry of a repo wins over the one of the
+// whole workspace.
+func TestConfigCheckCommand(t *testing.T) {
+	dir := t.TempDir()
+	if got := ConfigCheckCommand(dir, "app", "lint"); got != "" {
+		t.Errorf("no config file: got %q", got)
+	}
+	writeFile(t, dir, ".forge/config.json", `{"lint":"make lint","typecheck":{"command":"npx tsc --noEmit"},"lints":{"site":"npm run lint"},"test":{"command":"npm test"}}`)
+	for _, tt := range []struct{ repo, kind, want string }{
+		{"app", "lint", "make lint"},
+		{"site", "lint", "npm run lint"},
+		{"site", "typecheck", "npx tsc --noEmit"},
+	} {
+		if got := ConfigCheckCommand(dir, tt.repo, tt.kind); got != tt.want {
+			t.Errorf("%s of %s = %q, want %q", tt.kind, tt.repo, got, tt.want)
+		}
+	}
+}

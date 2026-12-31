@@ -22,13 +22,17 @@ func TestStatusCountsTheLoopsOfTheRound(t *testing.T) {
 	broken.Law, broken.Weak, broken.Returns = "b", 1, 1
 	repair := mkNode("fix-conformance", store.StepExecute, store.KindFix, store.NodeDone, 1)
 	repair.Repairs = 1
+	tests := mkNode("fix-tests", store.StepExecute, store.KindFix, store.NodeDone, 1)
+	tests.Repairs = 1
+	checks := mkNode("fix-checks", store.StepExecute, store.KindFix, store.NodeDone, 1)
+	checks.Repairs = 2
 	round := store.Round{N: 1, Start: store.StepExplore, Step: store.StepProve, Status: store.RoundRunning, PlanReturns: 1, Reproved: true, Nodes: []store.Node{
 		mkNode("fact-r1-q1", store.StepExplore, store.KindFact, store.NodeDone, 1),
 		mkNode("fact-r2-q3", store.StepExplore, store.KindFact, store.NodeDone, 1),
-		audit, weak, broken, first, second, repair,
+		audit, weak, broken, first, second, repair, tests, checks,
 	}}
 	st := Build(store.Run{ID: "x", Dir: t.TempDir()}, []store.Round{round}, 0, "")
-	st.SetLimits(map[string]int{"explore.factRounds": 3, "audit.rounds": 2, "pbt.repairs": 2, "proof.unverifiedTries": 4, "plan.proveReturns": 1, "conformance.repairs": 2, "review.proveReturns": 3, "parallel": 9})
+	st.SetLimits(map[string]int{"explore.factRounds": 3, "audit.rounds": 2, "pbt.repairs": 2, "proof.unverifiedTries": 4, "plan.proveReturns": 1, "conformance.repairs": 2, "fix.tries": 2, "review.proveReturns": 3, "parallel": 9})
 	want := []LoopInfo{
 		{Name: "explore.factRounds", From: "explore", To: "fact", Count: 2, Limit: 3},
 		{Name: "audit.rounds", From: "audit", To: "model", Count: 2, Limit: 2},
@@ -38,6 +42,8 @@ func TestStatusCountsTheLoopsOfTheRound(t *testing.T) {
 		{Name: "proof.returns", From: "proof", To: "model", Count: 3, Limit: 0},
 		{Name: "plan.proveReturns", From: "plan", To: "model", Count: 1, Limit: 1},
 		{Name: "conformance.repairs", From: "tests", To: "tests", Count: 1, Limit: 2},
+		// The 2 failures each have their own count: the highest one shows.
+		{Name: "fix.tries", From: "checks", To: "code", Count: 2, Limit: 2},
 		// A round from before the count has only the mark reproved: it counts as one return.
 		{Name: "review.proveReturns", From: "review", To: "model", Count: 1, Limit: 3},
 	}
