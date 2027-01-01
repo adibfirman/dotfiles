@@ -53,7 +53,7 @@ How to read one:
 - To run a script of a skill, or to see an image, copy its folder to a new temp folder first: `hc exec --on homelab tar -cf - -C vault/agents/skills <skill> | tar -xf - -C <temp folder>`.
 - After a compact, read the vault skills that you still use again.
 - Never edit a vault skill. The next sync writes over it.
-- To sync them, run `python3 ~/.agents/sync/sync-skills.py`. It writes nothing. Show me what changed in each skill, and run its `--apply` command only after my yes.
+- To sync them, run `~/.agents/sync/sync-skills.py </dev/null`. It writes nothing. Show me what changed in each skill, and run its `--apply` command only after my yes. After my no, delete the temp folder that it names.
 
 ## Public repos
 

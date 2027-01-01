@@ -170,6 +170,7 @@ stow agents
 - `rules/` has one file per topic. `AGENTS.md` says when to read which one.
 - `skills/` has my own skills. They name the skills from other repos, which are only in a vault on another machine. An agent reads them with `hc file read`.
 - `hooks/homelab-state.sh` tells each session if that vault can be read.
+- `sync/sync-skills.py` updates the vault from the repos in `sync/skills.json`. It shows the difference, and writes it to the vault after a `y`. No copy stays on this machine.
 
 ### Claude
 

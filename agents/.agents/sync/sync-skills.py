@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Sync the skills of other repos into the vault on the homelab.
 
-    sync-skills.py                   compare the repos with the vault, and show the difference. It writes nothing there.
-    sync-skills.py --apply <folder>  write the difference that the check put in <folder> to the vault.
+    sync-skills.py                   compare the repos with the vault, and show the difference. In a terminal it then asks
+                                     if it must write it. With no terminal, for example for an agent, it writes nothing.
+    sync-skills.py --apply <folder>  write the difference that a check with no terminal put in <folder>.
+
+The skills are only in the vault: the copies for the comparison are in a temp folder, and the script deletes it.
 
 skills.json lists the skills. upstream.json in the vault has the version of each skill that the vault has now.
 A skill is an instruction for the agents, so read the difference before you apply it.
@@ -23,6 +26,7 @@ MACHINE = "homelab"
 SKILLS = "vault/agents/skills"
 UPSTREAM = f"{SKILLS}/upstream.json"
 CONFIG = pathlib.Path(__file__).resolve().with_name("skills.json")
+PREFIX = "sync-skills-"  # the start of the name of each temp folder
 
 
 def run(*argv, stdin=None):
@@ -76,10 +80,39 @@ def changed_skills(repo, rows, have, failed):
 
 
 def check():
-    """Compare every repo with the vault, and show the difference. Return the exit code."""
+    """Compare every repo with the vault, and show the difference. In a terminal, ask and write it. Return the exit code."""
+    work = pathlib.Path(tempfile.mkdtemp(prefix=PREFIX))
+    keep = False
+    try:
+        found, code = compare(work)
+        if not found:
+            return code
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            keep = True
+            print(f"The full difference: {work / 'changes.diff'}")
+            print(f"Write it to the vault: {pathlib.Path(__file__).resolve()} --apply {work}")
+            return code
+        # git shows a long difference in its pager.
+        subprocess.run([*diff_command(work), "old", "new"])
+        if input("Write this to the vault? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Nothing is written.")
+            return code
+        return apply(work) or code
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def diff_command(work):
+    """Return the git command that compares two folders in work. It ends with exit code 1 when they differ."""
+    return ["git", "-C", str(work), "-c", "core.quotePath=false", "diff", "--no-index"]
+
+
+def compare(work):
+    """Put the changed skills in work/new, the ones of the vault in work/old, and the plan for apply in work/plan.json.
+    Show a summary. Return if there is a new version, and the exit code: 1 when a skill could not be compared."""
     skills = json.loads(CONFIG.read_text(encoding="utf-8"))["skills"]
     have = json.loads(homelab("cat", UPSTREAM))
-    work = pathlib.Path(tempfile.mkdtemp(prefix="sync-skills-"))
     (work / "new").mkdir()
     repos = {}
     for row in skills:
@@ -118,19 +151,15 @@ def check():
     (work / "plan.json").write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
     print(f"\n{len(rows)} of {len(skills)} skills have a new version.")
     if rows:
-        # git diff ends with exit code 1 when the two folders differ.
-        diff = ["git", "-C", str(work), "-c", "core.quotePath=false", "diff", "--no-index"]
-        print(subprocess.run([*diff, "--stat=150", "old", "new"], capture_output=True, text=True).stdout)
-        full = subprocess.run([*diff, "old", "new"], capture_output=True).stdout
+        print(subprocess.run([*diff_command(work), "--stat=150", "old", "new"], capture_output=True, text=True).stdout)
+        full = subprocess.run([*diff_command(work), "old", "new"], capture_output=True).stdout
         (work / "changes.diff").write_bytes(full)
-        print(f"The full difference: {work / 'changes.diff'}")
-        print(f"Write it to the vault: {pathlib.Path(__file__).resolve()} --apply {work}")
     extra = sorted(set(have) - {row["destination"] for row in skills})
     if extra:
         print("In the vault, but not in skills.json: " + ", ".join(extra))
     for line in failed:
         print(f"FAILED {line}", file=sys.stderr)
-    return 1 if failed else 0
+    return bool(rows), 1 if failed else 0
 
 
 def apply(work):
@@ -151,6 +180,8 @@ def apply(work):
     homelab("tar", "-xf", "-", "-C", SKILLS, stdin=stream.getvalue())
     if plan["gone"]:
         homelab("rm", "--", *[f"{SKILLS}/{path}" for path in plan["gone"]])
+        # git has no empty folders, so one that stays here would make each next comparison fail.
+        homelab("find", *[f"{SKILLS}/{name}" for name in rows], "-type", "d", "-empty", "-delete")
     with tempfile.TemporaryDirectory() as temp:
         now = pathlib.Path(temp) / "now"
         fetch(list(rows), now)
@@ -170,7 +201,15 @@ def main():
     parser.add_argument("--apply", metavar="<folder>", type=pathlib.Path, help="the folder that the check printed")
     args = parser.parse_args()
     try:
-        return apply(args.apply) if args.apply else check()
+        if not args.apply:
+            return check()
+        code = apply(args.apply)
+        if code == 0 and args.apply.name.startswith(PREFIX):
+            shutil.rmtree(args.apply)
+        return code
+    except (EOFError, KeyboardInterrupt):
+        print("\nStopped.", file=sys.stderr)
+        return 130
     except subprocess.CalledProcessError as err:
         print(f"{' '.join(err.cmd[:6])} failed: {err.stderr.decode(errors='replace').strip()}", file=sys.stderr)
         return 1
