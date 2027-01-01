@@ -34,6 +34,15 @@
       }
     ]
   },
+  "homelab-state": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "~/.agents/hooks/homelab-state.sh",
+        "timeout": 10
+      }
+    ]
+  },
   "forge-chat-session": {
     "SessionStart": [
       {

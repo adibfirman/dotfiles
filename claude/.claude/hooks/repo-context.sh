@@ -28,7 +28,7 @@ if [ "$is_agy" = "1" ]; then
     printf '{}\n'
     exit 0
   fi
-  msg="Repo context files at the repo root (not auto-loaded, see 'Repo context files' in ~/.claude/instructions/repo-context.md):
+  msg="Repo context files at the repo root (not auto-loaded, see 'Repo context files' in ~/.agents/rules/repo-context.md):
 ${found}"
   jq -n --arg msg "$msg" '{injectSteps: [{systemMessage: {systemMessage: $msg}}]}'
   exit 0
@@ -36,5 +36,5 @@ fi
 
 [ -n "$found" ] || exit 0
 
-echo "Repo context files at the repo root (not auto-loaded, see 'Repo context files' in ~/.claude/instructions/repo-context.md):"
+echo "Repo context files at the repo root (not auto-loaded, see 'Repo context files' in ~/.agents/rules/repo-context.md):"
 printf '%s' "$found"

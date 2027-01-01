@@ -12,7 +12,7 @@ In forge mode no person reads the chat. The forge role prompt gives the task. Th
 - No `/code-review` before a commit. The forge review role runs `/code-review` on the changes of the run, and the forge commit role commits.
 - No plan files and no recap files. Write only the files that the task names.
 - No write of the decision vault, and no read by the rules of `memory.md`. The forge program sends the vault note of a run. The roles `questions` and `explore` read old notes only as their task and their role file say.
-- No ADHD response shape and no "next action" line. Your output is a file with the sections that the role asks for.
+- No chat answer. Your output is a file with the sections that the role asks for.
 - "If something goes wrong, STOP and tell me" means here: end your output with `STATUS: failed: <short reason>`.
 - A list of repo context files from the SessionStart hook is not a task. Read a listed file only when your task needs it.
 

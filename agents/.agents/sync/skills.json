@@ -1,0 +1,359 @@
+{
+  "skills": [
+    {
+      "destination": "brainstorming/domain-modeling",
+      "source": "https://github.com/mattpocock/skills",
+      "path": "skills/engineering/domain-modeling",
+      "branch": "main"
+    },
+    {
+      "destination": "brainstorming/grilling",
+      "source": "https://github.com/mattpocock/skills",
+      "path": "skills/productivity/grilling",
+      "branch": "main"
+    },
+    {
+      "destination": "code-review/security-audit",
+      "source": "https://github.com/cloudflare/security-audit-skill",
+      "path": "skills/security-audit",
+      "branch": "main"
+    },
+    {
+      "destination": "code-review/spec-of-code",
+      "source": "https://github.com/mattpocock/skills",
+      "path": "skills/engineering/code-review",
+      "branch": "main",
+      "local_name": "spec-of-code"
+    },
+    {
+      "destination": "handoff",
+      "source": "https://github.com/mattpocock/skills",
+      "path": "skills/productivity/handoff",
+      "branch": "main"
+    },
+    {
+      "destination": "playwright-cli",
+      "source": "https://github.com/microsoft/playwright-cli",
+      "path": "skills/playwright-cli",
+      "branch": "v0.1.23"
+    },
+    {
+      "destination": "teach",
+      "source": "https://github.com/mattpocock/skills",
+      "path": "skills/productivity/teach",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-benchmark",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-benchmark",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-cli",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-cli",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-code-style",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-code-style",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-concurrency",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-concurrency",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-context",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-context",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-continuous-integration",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-continuous-integration",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-data-structures",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-data-structures",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-database",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-database",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-dependency-injection",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-dependency-injection",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-dependency-management",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-dependency-management",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-design-patterns",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-design-patterns",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-documentation",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-documentation",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-error-handling",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-error-handling",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-google-wire",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-google-wire",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-gopls",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-gopls",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-graphql",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-graphql",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-grpc",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-grpc",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-how-to",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-how-to",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-modernize",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-modernize",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-naming",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-naming",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-observability",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-observability",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-performance",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-performance",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-pkg-go-dev",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-pkg-go-dev",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-popular-libraries",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-popular-libraries",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-project-layout",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-project-layout",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-refactoring",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-refactoring",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-safety",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-safety",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-samber-do",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-samber-do",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-samber-hot",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-samber-hot",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-samber-lo",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-samber-lo",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-samber-mo",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-samber-mo",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-samber-oops",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-samber-oops",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-samber-ro",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-samber-ro",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-samber-slog",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-samber-slog",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-security",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-security",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-spf13-cobra",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-spf13-cobra",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-spf13-viper",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-spf13-viper",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-stay-updated",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-stay-updated",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-stretchr-testify",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-stretchr-testify",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-structs-interfaces",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-structs-interfaces",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-swagger",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-swagger",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-testing",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-testing",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-troubleshooting",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-troubleshooting",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-uber-dig",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-uber-dig",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/golang/golang-uber-fx",
+      "source": "https://github.com/samber/cc-skills-golang",
+      "path": "skills/golang-uber-fx",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/react/composition-patterns",
+      "source": "https://github.com/vercel-labs/agent-skills",
+      "path": "skills/composition-patterns",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/react/react-best-practices",
+      "source": "https://github.com/vercel-labs/agent-skills",
+      "path": "skills/react-best-practices",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/react/react-native-best-practices",
+      "source": "https://github.com/callstackincubator/agent-skills",
+      "path": "skills/react-native-best-practices",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/react/react-native-skills",
+      "source": "https://github.com/vercel-labs/agent-skills",
+      "path": "skills/react-native-skills",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/react/react-view-transitions",
+      "source": "https://github.com/vercel-labs/agent-skills",
+      "path": "skills/react-view-transitions",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/test-audit",
+      "source": "https://github.com/openclaw/openclaw",
+      "path": ".agents/skills/test-audit",
+      "branch": "main"
+    },
+    {
+      "destination": "technical/untangle-codebase",
+      "source": "https://github.com/caldoai/skills",
+      "path": "skills/untangle-codebase",
+      "branch": "main"
+    }
+  ]
+}

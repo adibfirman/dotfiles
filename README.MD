@@ -111,6 +111,7 @@ stow zshrc
 stow tmux
 stow ghostty
 stow starship
+stow agents
 stow pi
 # etc.
 
@@ -151,24 +152,37 @@ Pi is the target unified harness for work and personal AI workflows. The existin
 After installing Pi, stow its global configuration:
 
 ```bash
-stow pi
+stow agents pi
 pi
 ```
 
 Use `/login` during the first interactive session, or provide credentials through your existing secrets workflow. Provider credentials are never stored in this repository.
+
+### Agents
+
+`agents/.agents/` holds the rules and the skills that every agent harness shares:
+
+```bash
+stow agents
+```
+
+- `AGENTS.md` is the one rules file. Claude Code, Antigravity CLI, OpenCode, and Pi all point to it.
+- `rules/` has one file per topic. `AGENTS.md` says when to read which one.
+- `skills/` has my own skills. They name the skills from other repos, which are only in a vault on another machine. An agent reads them with `hc file read`.
+- `hooks/homelab-state.sh` tells each session if that vault can be read.
 
 ### Claude
 
 The Claude MCP servers live in `claude/.claude/mcp-servers.json`. The `claude` alias in `zshrc/.zshrc_aliases` loads them with `--mcp-config`.
 
 ```bash
-stow claude zshrc
+stow agents claude zshrc
 ```
 
 Requirements:
 
 - `fff-mcp` on `PATH`. `check-prerequisites.sh` checks it.
-- `playwright-cli` on `PATH`: `npm i -g @playwright/cli@0.1.23`. `check-prerequisites.sh` checks it. The matching skill comes from `claude/.claude/skills/sync-skills.sh`, pinned to tag `v0.1.23` in `skills-config.json`. On a CLI upgrade, bump both the npm version and the tag.
+- `playwright-cli` on `PATH`: `npm i -g @playwright/cli@0.1.23`. `check-prerequisites.sh` checks it. The matching skill is in the vault, pinned to tag `v0.1.23` in `agents/.agents/sync/skills.json` (see `sync-skills.py` there). On a CLI upgrade, bump both the npm version and the tag.
 - `DATABASE_URL` (dbhub) and `PLAYWRIGHT_MCP_EXTENSION_TOKEN` (`playwright-cli attach --extension=chrome`) exported from `~/.zshrc_secrets`. See `zshrc/.zshrc_secrets_examples`.
 
 ### Herdr
@@ -253,14 +267,13 @@ No manual configuration needed — the plugin is active once RTK is installed an
 Global Antigravity CLI customizations and settings live in `agy/.gemini/`:
 
 ```bash
-stow claude agy
+stow agents claude agy
 ```
 
-- `config/skills.json` registers `~/.claude/skills` so Antigravity shares your Claude skills without duplicating them.
+- `AGENTS.md` links to `agents/.agents/AGENTS.md`. Antigravity reads the skills in `~/.agents/skills` itself, so `config/skills.json` has no entry.
 - `config/mcp_config.json` symlinks directly to `claude/.claude/mcp-servers.json`.
 - `config/config.json` tracks plugin toggles (such as `swarm`).
-- `config/rules/` wraps the tracked Claude instruction files from `~/.claude/` with `trigger: always_on` frontmatter and `@[label](path)` includes as a single source of truth (each under Antigravity's 24 KB per-file cap). Machine-local `CLAUDE.work.md` is gitignored at `agy/.gemini/config/rules/CLAUDE.work.md`.
-- `config/hooks.json` wires `rtk hook antigravity` plus the dual-format `bash-guard.sh` and `repo-context.sh` hooks from `claude/.claude/hooks/`.
+- `config/hooks.json` wires `rtk hook antigravity` plus the dual-format `bash-guard.sh` and `repo-context.sh` hooks from `claude/.claude/hooks/`, and `homelab-state.sh` from `agents/.agents/hooks/`.
 - `antigravity-cli/settings.json` syncs CLI preferences (`trustedWorkspaces` is kept empty in git).
 
 ### T3 Code
@@ -279,10 +292,11 @@ stow t3code
 
 ```
 .
+├── agents/         # Rules and own skills for every agent harness (~/.agents)
 ├── agy/            # Antigravity CLI global config (~/.gemini/config)
 ├── alacritty/      # Alacritty terminal config
 ├── bashrc/         # Bash configuration
-├── claude/         # Claude skills and configuration
+├── claude/         # Claude Code configuration
 ├── ghostty/        # Ghostty terminal config
 ├── herdr/          # Herdr terminal workspace config
 ├── nvim/           # Neovim Lua configuration

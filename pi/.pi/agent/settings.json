@@ -3,9 +3,6 @@
   "defaultProjectTrust": "ask",
   "enableInstallTelemetry": false,
   "enableAnalytics": false,
-  "skills": [
-    "!/**/.agents/skills/**"
-  ],
   "retry": {
     "enabled": true,
     "maxRetries": 3,
