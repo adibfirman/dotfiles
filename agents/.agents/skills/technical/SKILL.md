@@ -29,3 +29,16 @@ All of them are vault skills, except `design-thinking`. Read one with `hc file r
   - Normal change in existing files: after the change, check only the touched files with the step 2 taxonomy. Report a finding as a suggestion in the final report. Do not fix it on your own. `/code-review` uses the same taxonomy to name structural findings.
   - Read "have subagents search" as `coder` searches. Put helper scripts (skeleton, import graph) in the scratchpad folder.
   - When the user picks Tests, apply the `test-audit` rules.
+
+# Code comments
+
+Write no comments in code. This holds for every language, for tests, and for the code in a brief for `coder`. This section wins over every skill that asks for a comment or allows one, for example `deslop-simplify-ai-code`, `untangle-codebase`, and `golang-documentation`.
+
+- Say it with a name, a type, or a test.
+- Put the reason for a choice in the commit message or the pull request text. When you write neither, put it in your report.
+- Only these comments are allowed:
+  - A comment that a tool reads, for example `//go:build` or `#!/usr/bin/env bash`.
+  - A doc comment on what a package exports to its users, for example JSDoc at an entry point, or godoc on an exported name.
+  - A comment that the rules or the lint of the repo require.
+- Leave an old comment alone when your change does not touch its code. When your change makes an old comment wrong, delete it.
+- In a review of a pull request from another person, do not report a comment only because of this section.
