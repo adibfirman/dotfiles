@@ -98,6 +98,9 @@ type Deps struct {
 	// the vault off.
 	Vault vault.Remote
 
+	// checked is the round that checkVault passed last, and lessons is what it read then.
+	checked int
+	lessons string
 	// idle holds when the current idle wait of each agent started. The key is the node try.
 	// A wait starts at the reminder, or at the first idle state after the agent worked again.
 	idle map[string]time.Time
@@ -267,6 +270,15 @@ func Tick(run store.Run, d *Deps) (TickResult, error) {
 		return stoppedTick(&run, d, &latest)
 	case store.RoundDone:
 		return openNextRound(&run, d, latest.N+1)
+	}
+	// A driver that starts while agents still work does not stop them.
+	if len(runningIDs(latest)) == 0 {
+		if why := checkVault(run, d, latest.N); why != "" {
+			if err := stopRound(&run, d, &latest, why); err != nil {
+				return TickResult{}, err
+			}
+			return TickResult{Changed: true, Finished: true}, nil
+		}
 	}
 	return tickRound(&run, d, &latest)
 }

@@ -115,7 +115,7 @@ func cmdStart(e Env, args []string, out io.Writer) error {
 	defer os.RemoveAll(st.dir)
 	run := store.Run{
 		ID: id, Title: title, Branch: branch, Main: place.main,
-		Mode: place.mode, Explore: explore, Until: until, Space: f.get("space"),
+		Mode: place.mode, Explore: explore, Until: until, Space: firstOf(f.get("space"), e.currentSpace()),
 	}
 	var wts []madeWT
 	switch place.mode {

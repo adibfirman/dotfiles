@@ -576,6 +576,16 @@ Both commands are refused for an agent, for a run in repo mode, for a pull reque
 
 When the driver ends on a round that waits for the user, it gives the chat one message that names the file to read. The waits are: the questions of mode `me`, the approval of the laws, the proof cases, and a failed publish. A live chat gets the message when it does not work, or after 2 minutes. With no live chat, the driver starts the chat in the background with that message as its first prompt. It does not show the chat: the "Forge needs you" notification opens the run window.
 
+## The grid
+
+The grid is one chat for a herdr-app space. Its context is every run of the space, also the runs of other workspaces. `forge grid` starts it with the same parts as `forge chat`: the agent, its parameters, the saved session, and `forge handoff --space <id>`. Its files are in `<state>/grid/<space id>/`, where `<state>` is the folder of the run list.
+
+- **The space of a run.** `forge start` saves the space of its terminal in `run.json`: `--space`, else the label `herdr.space` that `hc get $HC_TERMINAL_ID` gives. For the lists, forge takes the space where the sidebar shows the run: `forge.runs` in `~/.config/herdr-app/shared.json`, which the forge-runs mod writes. It takes the saved space when the sidebar has none. An old run has no saved space, so the sidebar decides, and its data does not change.
+- **The start.** The agent starts in the main checkout of the newest run of the space, else in the folder of `--cwd`. A saved session starts in its own folder again. The prompt names the skill `~/.agents/skills/grid/SKILL.md`, the newest handoff, and the runs.
+- **`forge grid --here`.** The agent in a normal terminal becomes the grid of its space. The newest grid takes over: the earlier one is a normal chat then, and it gets no more news. `chat.json` keeps the name of the program in front (`program`). When another program is in front, for example the shell after the agent ended, the grid is not live. Forge sends nothing there, because a shell runs a message as a command. Forge never ends such a terminal.
+- **The news.** When the driver of a run ends, the live grid of the space gets one message that starts with `forge news:`: the run is done, it stopped and needs the user, or its driver failed. The message waits at most 2 minutes for a grid that works. With no live grid there is no message. A message that cannot be sent never changes the run.
+- The grid is not a forge agent. An agent of a run cannot run `forge grid`.
+
 ## The conformance check outside a round
 
 A rebase, or a change of code by hand in the chat, changes the code with no round. `forge conform` checks that code against the model again. A rebase does not change the model, so no proof runs.
@@ -617,6 +627,14 @@ The decision vault is an Obsidian vault on another hc machine. It keeps the deci
 - When the vault is on, the task of the `questions` node and of the `explore` node has the block `Old decisions:`. It names the machine and the folder, and it lists the notes of the vault under `__WORK__` and `__PERSONAL__`. The program reads the list with `hc exec --on <machine> -- find <dir> -type f -name '*.md'`, without the hidden folders. The agent reads a note with `hc file read --on <machine> <dir>/<note>`. A note is a decision of earlier work: it is not a fact about the code, and it is not a rule. When the machine does not answer, the block says so, and the agent goes on without the notes.
 - `forge doctor` shows the backup of the vault: the count of the commits of the vault repo that are on no remote yet. The program asks the count with `hc exec --on <machine> -- git -C <dir> rev-list --count HEAD --not --remotes`, only when the vault answers.
 
+## The files for the agents in the vault
+
+The folder `<dir>/agents/` of the vault holds no notes. It has `skills/` (the skills of other repos), `lessons/<workspace>.md` (one file for each workspace, with the name of its folder), and `proposals/` (what the grid proposes).
+
+- The agents read their skills there. So the driver checks the vault before the first agent of each round, and again after each start of the driver: `hc exec --on <machine> -- find <dir>/agents -maxdepth 2 -type f` must list `skills/upstream.json`. It tries 2 times. When the check fails, the round stops with the reason `the homelab is down`, and `forge resume` continues it. With the vault off there is no check.
+- The same call lists the lessons. When the workspace of the run has a lessons file, each agent task has its text under `## Lessons of this workspace`.
+- `forge handoff` reads the skill `handoff` there. When it cannot, it uses a built-in text.
+
 ## Commands
 
 ```
@@ -624,7 +642,7 @@ forge start <file | text> [--config <file.json>] [--here | --branch <name>] [--b
 forge spec <file | text> [--out <path>] [--ref <reference>]... [--force]   generate SPEC.md directly from a request without creating a run or worktree
 forge drive --run <dir>            the driver loop (started by forge, in its own terminal)
 forge status [--run <dir>] [--round <n>] [--json]
-forge runs [--json]
+forge runs [--space <id>] [--json]   every run on this machine. --space lists only the runs that the sidebar shows in that herdr-app space, with their folders
 forge followup <run> "<text>" [--start plan] [--target <repo>]... [--explore me|skip] [--until explore|prove|plan|execute] [--ref <reference>]...   --start plan is for a change of the plan only. A run with two entries of one repo needs --target: the repo entries that the follow-up changes
 forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images, or a plain text note)
 forge refs list [--run <dir>] [--json]        the references of the run
@@ -632,7 +650,8 @@ forge refs refresh <n> [--run <dir>]   fetch one reference again; the new copy g
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
 forge chat [--run <dir>] [--open] [--focus] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
 forge chat-session [--dir <dir>] [--from-env]   the SessionStart hook of the chat: saves the session of the agent in chat.json. --from-env reads FORGE_CHAT_DIR and FORGE_CHAT_PROMPT, and does nothing outside a forge chat
-forge handoff [--run <dir>] [--reset] [--json] [focus text]   ask the chat agent for a handoff recap, save it in the references of the run, then clear the chat session so the next forge chat can use another agent. --reset clears the chat state with no recap
+forge grid [--space <id>] [--here | --json] [--open] [--focus] [--cwd <dir>] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   the one chat of a herdr-app space that has all its runs as context. A live grid is shown again. --here makes the agent in this terminal the grid. --json prints the state and starts nothing. --cwd is the start folder when the space has no run
+forge handoff [--run <dir> | --space <id>] [--reset] [--json] [focus text]   with --space, the same for the grid of a space. ask the chat agent for a handoff recap, save it in the references of the run, then clear the chat session so the next forge chat can use another agent. --reset clears the chat state with no recap
 forge recap [--run <dir>]          print the vault note of the run (the section "Vault note" of SPEC.md, with its frontmatter), and send it to the decision vault when vault.json is in the forge home. When the spec has no such section and the vault is on, one agent writes the section first
 forge rename [--run <dir>] "<title>"   change the title of a run
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.
@@ -720,12 +739,13 @@ Parallel agents must not run the machine out of memory together. Every heavy com
 
 ## Windows
 
-Three herdr-app mods read `forge status --json` and `forge runs --json`.
+These herdr-app mods read the JSON output of forge.
 
 - **forge-start**: the start dialog. The request text, the repo or workspace, the explore mode, and the start. Its settings show the model and the effort of each role, read-only.
 - **forge-runs**: the list of runs, new and old. Its header has a plus, which opens the start dialog, and a gear, which opens the models dialog.
 - **forge-models**: the models dialog. It reads `forge settings --json` and shows one row for `default` and one for each role, with a model cell and an effort cell. A click on a cell steps to its next value: the model names `fable`, `opus`, `sonnet`, `haiku`, a full model name that the file has, and for a role the empty value, which takes the default. Save runs `forge models set` for each changed row, so it writes `models.json` in the forge home. Cancel and Escape write nothing.
 - **forge-window**: the run window with 2 tabs, Graph and Pull request, and the list of rounds at the side. With no live chat, the chat area has the button "Start a chat" and, for a run of the new format, a box for claude parameters. The box first shows the parameters that `chat.json` keeps. The button, or Enter in the box, passes the words of the box to `forge chat` after `--`, cut at spaces, so an empty box makes the chat forget its kept parameters.
+- **grid**: the tab of the grid of a space. It shows only the chat, as a normal terminal pane. With no live grid, it shows the button "Start a chat". A grid that has its own tab already is shown there. The row "Open Grid" of the + menu (omarchy-new-menu) opens it for the active space, and the row of a live grid in the agents list opens it too. A close of the tab keeps the grid alive.
 
 The graph has 4 areas from left to right, one per step. A node shows its title and its status. A node never moves to another area. The graph shows the newest round. A click on an earlier round shows that round.
 

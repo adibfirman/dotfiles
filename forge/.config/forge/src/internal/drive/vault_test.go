@@ -14,6 +14,9 @@ type recRemote struct {
 	writes  [][3]string
 	folders string
 	err     error
+	// down makes the files for the agents fail. lessons is the lessons file of workspace, when it is not empty.
+	down               bool
+	workspace, lessons string
 }
 
 // WriteFile records the machine, the file, and the content, or returns the fixed error.
@@ -25,9 +28,20 @@ func (r *recRemote) WriteFile(machine, file, content string) error {
 	return nil
 }
 
-// Exec returns the fixed folder list, or the fixed error.
-func (r *recRemote) Exec(string, ...string) (string, error) {
-	return r.folders, r.err
+// Exec returns the fixed folder list, or the fixed error. The files for the agents have their own answer.
+func (r *recRemote) Exec(_ string, argv ...string) (string, error) {
+	if len(argv) < 2 || !strings.HasPrefix(argv[1], "vault/agents") {
+		return r.folders, r.err
+	}
+	switch {
+	case r.down:
+		return "", errors.New("no answer after 30s")
+	case argv[0] == "cat":
+		return r.lessons, nil
+	case r.lessons != "":
+		return "vault/agents/skills/upstream.json\nvault/agents/lessons/" + r.workspace + ".md\n", nil
+	}
+	return "vault/agents/skills/upstream.json\n", nil
 }
 
 // vaultSection is a vault note for the end of specText.

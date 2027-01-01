@@ -2230,6 +2230,7 @@ func taskFor(run *store.Run, d *Deps, r *store.Round, node store.Node) (string, 
 	if err != nil {
 		return "", err
 	}
+	built = tasks.WithLessons(built, d.lessons)
 	// The retry section needs a failure that is still open. A done node has neither, so its later run has none.
 	if node.Tries > 0 && (node.LastError != "" || node.Hint != "") {
 		earlier, err := earlierTasks(*run, r.N, node)
@@ -2989,6 +2990,11 @@ func runAgainAfterStop(run *store.Run, d *Deps, r *store.Round, reason string) e
 	// A round that waits for the approval of its laws has nothing to run again: the next tick compares the laws
 	// with the approval again.
 	if strings.HasPrefix(reason, approvalStop) {
+		return nil
+	}
+	// A round stops for the vault only while no agent runs, so no work is lost: the next tick checks the vault
+	// again and goes on.
+	if strings.HasPrefix(reason, vaultStop) {
 		return nil
 	}
 	// A round that stopped on the review loop runs the review again. No coordinator is asked at once, so the

@@ -47,6 +47,11 @@ type Info struct {
 	ExitCode *int   // nil while the process runs
 	Turn     int    // number of turns the agent has taken; below 1 means it is still starting
 	Status   string // status.state, for example "working", "idle", or "done"
+	// Cwd is the folder of the program in front, and Program is its file name, for example "claude" or "zsh".
+	Cwd     string
+	Program string
+	// Labels are the labels of the terminal.
+	Labels map[string]string
 }
 
 // Terminal is one live terminal that hc lists, with the labels that hc get reports.
@@ -220,6 +225,12 @@ type hcGet struct {
 	Status   struct {
 		State string `json:"state"`
 	} `json:"status"`
+	Cwd        string            `json:"cwd"`
+	Labels     map[string]string `json:"labels"`
+	Foreground struct {
+		Argv []string `json:"argv"`
+		Cwd  string   `json:"cwd"`
+	} `json:"foreground"`
 }
 
 // Get reads the state of a terminal with hc get --json.
@@ -232,7 +243,18 @@ func (c *CLI) Get(terminal string) (Info, error) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		return Info{}, fmt.Errorf("hc get: answer is not JSON: %w", err)
 	}
-	return Info{State: got.State, ExitCode: got.ExitCode, Turn: got.Turn, Status: got.Status.State}, nil
+	info := Info{
+		State: got.State, ExitCode: got.ExitCode, Turn: got.Turn, Status: got.Status.State,
+		Cwd: got.Foreground.Cwd, Labels: got.Labels,
+	}
+	if info.Cwd == "" {
+		info.Cwd = got.Cwd
+	}
+	if argv := got.Foreground.Argv; len(argv) > 0 {
+		// A login shell has a "-" in front of its name.
+		info.Program = strings.TrimPrefix(filepath.Base(argv[0]), "-")
+	}
+	return info, nil
 }
 
 // hcList is the JSON shape of hc ls --json. Only the fields forge reads are listed.

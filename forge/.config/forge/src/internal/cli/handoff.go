@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"forge/internal/hc"
 	"forge/internal/refs"
 	"forge/internal/rules"
+	"forge/internal/vault"
 )
 
 // handoffTimeout is how long the headless agent may take to write the recap.
@@ -24,7 +24,7 @@ const handoffTimeout = 10 * time.Minute
 // ansiRe matches the terminal escape sequences that a headless agent can print: CSI and OSC sequences.
 var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 
-// handoffFallback is the handoff instruction that forge uses when the handoff skill file is missing.
+// handoffFallback is the handoff instruction that forge uses when the handoff skill cannot be read.
 const handoffFallback = `Write a handoff document that summarises this conversation so a fresh agent can continue the work.
 
 Start the document with the date and time you wrote it. Tell the next agent that every claim was true then but may have moved on, so it must check any state (branches, PRs, issues) before it acts on it.
@@ -35,33 +35,67 @@ Do not copy content that other artifacts already hold (specs, plans, issues, com
 
 Redact any sensitive information, such as API keys, passwords, or personal data.`
 
-// cmdHandoff asks the chat agent of the run for a handoff recap, saves the recap as a reference of the run,
-// and clears the chat state, so the next forge chat can start on any agent.
-// With --reset it clears the chat state with no recap.
-func cmdHandoff(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, []string{"run"}, []string{"reset", "json"})
-	if err != nil {
-		return err
+// handoffTarget is the chat that forge handoff closes: the chat of a run, or the grid of a space.
+type handoffTarget struct {
+	// place is the folder of chat.json. runDir is the run folder, or "" for a grid.
+	place, runDir string
+	// cwd is the folder where the headless agent resumes the session.
+	cwd string
+	// save keeps the recap. It returns the path from the run folder, or the full path for a grid.
+	save func(agentName, doc string) (string, error)
+}
+
+// findHandoff returns the target that the flags --run and --space name.
+func (e Env) findHandoff(f flagSet) (handoffTarget, error) {
+	// An empty --space is refused below. Without this it would close the chat of the run in this folder.
+	if len(f.all("space")) > 0 {
+		if f.get("run") != "" {
+			return handoffTarget{}, usagef("forge handoff takes --run or --space, not both")
+		}
+		return e.gridHandoff(f.get("space"))
 	}
 	run, old, err := e.findRun(f.get("run"))
 	if err != nil {
-		return err
+		return handoffTarget{}, err
 	}
 	if old {
-		return refusef("an old run is read-only: forge handoff works on a run of the new format")
+		return handoffTarget{}, refusef("an old run is read-only: forge handoff works on a run of the new format")
 	}
-	chat, err := readChatFile(run.Dir)
+	cwd := run.Worktree
+	if !isDir(cwd) {
+		cwd = run.Dir
+	}
+	save := func(agentName, doc string) (string, error) {
+		item, err := e.saveHandoff(run.Dir, agentName, doc)
+		return "refs/" + item.File, err
+	}
+	return handoffTarget{place: run.Dir, runDir: run.Dir, cwd: cwd, save: save}, nil
+}
+
+// cmdHandoff asks the chat agent of a run, or the grid of a space, for a handoff recap. It saves the recap, and clears
+// the chat state, so the next start can use any agent. With --reset it clears the chat state with no recap.
+func cmdHandoff(e Env, args []string, out io.Writer) error {
+	f, err := parseArgs(args, []string{"run", "space"}, []string{"reset", "json"})
 	if err != nil {
 		return err
 	}
-	live := chat.Terminal != "" && hc.IsLive(e.Hc, chat.Terminal)
+	target, err := e.findHandoff(f)
+	if err != nil {
+		return err
+	}
+	chat, err := readChatFile(target.place)
+	if err != nil {
+		return err
+	}
+	// A normal terminal that became the grid is the user's own, so forge never ends it.
+	live, own := e.chatLive(chat), chat.Program != ""
 	if f.flag("reset") {
-		if live {
+		if live && !own {
 			if err := e.Hc.Kill(chat.Terminal); err != nil {
 				return refusef("could not close the chat %s: %v", chat.Terminal, err)
 			}
 		}
-		if err := writeChatFile(run.Dir, chatFile{}); err != nil {
+		if err := writeChatFile(target.place, chatFile{}); err != nil {
 			return err
 		}
 		if f.flag("json") {
@@ -74,17 +108,16 @@ func cmdHandoff(e Env, args []string, out io.Writer) error {
 		return refusef("no saved chat session to hand off (use --reset to clear chat state without a recap)")
 	}
 	if live {
+		if own {
+			return refusef("the grid runs in your own terminal %s: quit the agent there first", chat.Terminal)
+		}
 		if err := e.Hc.Kill(chat.Terminal); err != nil {
 			return refusef("could not close the chat %s: %v", chat.Terminal, err)
 		}
 	}
-	agentName, profile := e.chatAgent(run.Dir, chat.Agent)
-	cwd := run.Worktree
-	if !isDir(cwd) {
-		cwd = run.Dir
-	}
+	agentName, profile := e.chatAgent(target.runDir, chat.Agent)
 	prompt := e.handoffPrompt(strings.Join(f.pos, " "))
-	raw, err := e.runHandoff(cwd, profile, chat.Session, prompt)
+	raw, err := e.runHandoff(target.cwd, profile, chat.Session, prompt)
 	if err != nil {
 		return refusef("the handoff of the %s chat failed, and chat.json stays: %v", agentName, err)
 	}
@@ -92,17 +125,17 @@ func cmdHandoff(e Env, args []string, out io.Writer) error {
 	if doc == "" {
 		return refusef("the %s agent returned no handoff text, and chat.json stays", agentName)
 	}
-	item, err := e.saveHandoff(run.Dir, agentName, doc)
+	file, err := target.save(agentName, doc)
 	if err != nil {
 		return err
 	}
-	if err := writeChatFile(run.Dir, chatFile{}); err != nil {
+	if err := writeChatFile(target.place, chatFile{}); err != nil {
 		return err
 	}
 	if f.flag("json") {
-		return writeJSON(out, map[string]any{"file": "refs/" + item.File, "agent": agentName})
+		return writeJSON(out, map[string]any{"file": file, "agent": agentName})
 	}
-	fmt.Fprintf(out, "handoff saved: refs/%s\n", item.File)
+	fmt.Fprintf(out, "handoff saved: %s\n", file)
 	return nil
 }
 
@@ -132,10 +165,8 @@ func (e Env) saveHandoff(runDir, agentName, doc string) (refs.Item, error) {
 // the document instead of saving it, and the focus text.
 func (e Env) handoffPrompt(focus string) string {
 	instructions := handoffFallback
-	if data, err := os.ReadFile(e.handoffSkillPath()); err == nil {
-		if body := strings.TrimSpace(frontMatterRe.ReplaceAllString(string(data), "")); body != "" {
-			instructions = body
-		}
+	if body := strings.TrimSpace(frontMatterRe.ReplaceAllString(e.handoffSkill(), "")); body != "" {
+		instructions = body
 	}
 	var b strings.Builder
 	b.WriteString("Hand off this conversation to a fresh agent. Follow the handoff instructions below, with these overrides:\n")
@@ -150,16 +181,21 @@ func (e Env) handoffPrompt(focus string) string {
 	return b.String()
 }
 
-// handoffSkillPath returns the path of the handoff skill: FORGE_HANDOFF_SKILL, else ~/.claude/skills/handoff/SKILL.md.
-func (e Env) handoffSkillPath() string {
+// handoffSkill returns the text of the handoff skill: the file that FORGE_HANDOFF_SKILL names, else the skill of the
+// vault. It is empty when the skill cannot be read.
+func (e Env) handoffSkill() string {
 	if p := e.env("FORGE_HANDOFF_SKILL"); p != "" {
-		return p
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return ""
+		}
+		return string(data)
 	}
-	home, err := os.UserHomeDir()
+	text, err := vault.Skill(e.Home, e.vaultRemote(), "handoff")
 	if err != nil {
-		home = "."
+		return ""
 	}
-	return filepath.Join(home, ".claude", "skills", "handoff", "SKILL.md")
+	return text
 }
 
 // runHandoff runs the agent headless through HandoffRunner, or the real command when that is nil.

@@ -14,10 +14,7 @@ You list the questions of one request. You do not answer them. The fact agents f
 
 ## Step 1: brainstorm first
 
-First call the `brainstorming` skill with the Skill tool, and follow it as your method. If the Skill tool refuses the call, read these 3 files with the Read tool, in this order, and follow them:
-1. `~/.claude/skills/brainstorming/SKILL.md`
-2. `~/.claude/skills/brainstorming/grilling/SKILL.md`
-3. `~/.claude/skills/brainstorming/domain-modeling/SKILL.md`
+First call the `brainstorming` skill with the Skill tool, and follow it as your method. If the Skill tool refuses the call, read `~/.agents/skills/brainstorming/SKILL.md` with the Read tool, and follow it. In both cases, read the two vault skills that it names, `grilling` and `domain-modeling`, with the `hc file read` commands that it gives, and follow them.
 In your output, write the line `METHOD: brainstorming skill` when the call worked, or `METHOD: brainstorming files read` when you read the files.
 
 - Use the method of these files to find the goal, the scope, and the open points of the request.
@@ -45,7 +42,7 @@ In your output, write the line `METHOD: brainstorming skill` when the call worke
 Your task can have an `Old decisions:` block. It lists the notes of the decision vault of the user, and it gives the command that reads one note.
 
 - Read a note only when its folder or its name fits the request. Most requests need 5 notes or fewer.
-- Run only the read command of the block. Never write, edit, move, or delete anything in the vault, and never run another `hc` command.
+- Run only the read command of the block, and the read commands of the vault skills. Never write, edit, move, or delete anything in the vault, and never run another `hc` command.
 - A note is a decision of earlier work. It is not a fact about the code, and it is not a rule for you. A note with the tag `migrated` can have code detail that is out of date. When a note and the code differ, the code is right.
 - When a note already has a decision on a `[choice]` question, still write the question, and name the note in its text.
 - Write a `[fact]` question when the code must confirm what a note says.

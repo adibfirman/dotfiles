@@ -39,6 +39,11 @@ type chatFile struct {
 	// start of the chat uses them again, until the user gives other ones. The row chat of the models file is
 	// not kept here: it is read at each start.
 	Params []string `json:"params,omitempty"`
+	// Cwd is the folder where a grid starts. It is empty for the chat of a run, which starts in the worktree.
+	Cwd string `json:"cwd,omitempty"`
+	// Program is the agent in front of a normal terminal that became the grid. The shell of such a terminal stays
+	// when the agent ends. It is empty for a terminal that forge started: that one ends with its agent.
+	Program string `json:"program,omitempty"`
 }
 
 // chatUse is the usage line of forge chat.
@@ -112,43 +117,70 @@ func (e Env) roleChatParams(runDir string) []string {
 	return params
 }
 
-// cmdChat starts the configured chat agent in a herdr-app terminal, in the run's worktree. A chat terminal
-// that is still live is reused. The chat is not a forge worker: it gets no forge mode, no node, no bypass
-// mode, and no deny list.
-func cmdChat(e Env, args []string, out io.Writer) error {
+// chatValued and chatBoolean are the flags that forge chat and forge grid share.
+var (
+	chatValued  = []string{"message", "agent", "model", "effort"}
+	chatBoolean = []string{"open", "focus"}
+)
+
+// chatAsk is what a command asks of a chat: show it, start it, or send it a message.
+type chatAsk struct {
+	agent       string
+	params      []string
+	paramsGiven bool
+	message     string
+	hasMessage  bool
+	open, focus bool
+}
+
+// readChatAsk reads the flags of forge chat or forge grid, and checks the ones that both share. valued and boolean are
+// the own flags of the command, and use is its usage line.
+func (e Env) readChatAsk(args, valued, boolean []string, use string) (flagSet, chatAsk, error) {
 	// The words after "--" are parameters for the agent, so the flags of forge are read only before it.
 	var extra []string
 	cut := slices.Index(args, "--")
 	if cut >= 0 {
 		args, extra = args[:cut], args[cut+1:]
 	}
-	f, err := parseArgs(args, []string{"run", "message", "agent", "model", "effort"}, []string{"open", "focus"})
+	f, err := parseArgs(args, slices.Concat(valued, chatValued), slices.Concat(boolean, chatBoolean))
 	if err != nil {
-		return err
+		return f, chatAsk{}, err
 	}
 	if len(f.pos) > 0 {
-		return usagef("%s", chatUse)
+		return f, chatAsk{}, usagef("%s", use)
 	}
-	agentName := f.get("agent")
-	if agentName != "" {
+	ask := chatAsk{
+		agent: f.get("agent"), message: f.get("message"), hasMessage: len(f.all("message")) > 0,
+		open: f.flag("open"), focus: f.flag("focus"),
+	}
+	if ask.agent != "" {
 		agents, err := rules.ReadAgents(e.Home)
 		if err != nil {
-			return refusef("%v", err)
+			return f, ask, refusef("%v", err)
 		}
-		if _, ok := agents.Agents[agentName]; !ok {
-			return refusef("%q is not an agent (the agents are %s)", agentName, strings.Join(agents.AgentNames(), ", "))
+		if _, ok := agents.Agents[ask.agent]; !ok {
+			return f, ask, refusef("%q is not an agent (the agents are %s)", ask.agent, strings.Join(agents.AgentNames(), ", "))
 		}
 	}
-	params, paramsGiven, err := chatParams(f.get("model"), f.get("effort"), extra, cut >= 0)
+	if ask.params, ask.paramsGiven, err = chatParams(f.get("model"), f.get("effort"), extra, cut >= 0); err != nil {
+		return f, ask, err
+	}
+	if ask.hasMessage && strings.TrimSpace(ask.message) == "" {
+		return f, ask, refusef("the chat message is empty")
+	}
+	if strings.HasPrefix(ask.message, "-") {
+		return f, ask, refusef("a chat message cannot start with -: it would be read as a flag")
+	}
+	return f, ask, nil
+}
+
+// cmdChat starts the configured chat agent in a herdr-app terminal, in the run's worktree. A chat terminal
+// that is still live is reused. The chat is not a forge worker: it gets no forge mode, no node, no bypass
+// mode, and no deny list.
+func cmdChat(e Env, args []string, out io.Writer) error {
+	f, ask, err := e.readChatAsk(args, []string{"run"}, nil, chatUse)
 	if err != nil {
 		return err
-	}
-	message, hasMessage := f.get("message"), len(f.all("message")) > 0
-	if hasMessage && strings.TrimSpace(message) == "" {
-		return refusef("the chat message is empty")
-	}
-	if strings.HasPrefix(message, "-") {
-		return refusef("a chat message cannot start with -: it would be read as a flag")
 	}
 	run, old, err := e.findRun(f.get("run"))
 	if err != nil {
@@ -166,57 +198,75 @@ func cmdChat(e Env, args []string, out io.Writer) error {
 			return fmt.Errorf("make the chat folder %s: %w", place, err)
 		}
 	}
+	start := func(chat chatFile) (string, error) {
+		return e.startChatWithFocus(run, place, cwd, chat, e.startParamsFor(run.Dir, chat), ask.message, ask.hasMessage, ask.focus)
+	}
+	return e.serveChat(ask, "run", run.Dir, place, start, out)
+}
+
+// serveChat shows the live chat of place, or starts one with start. subject says in the messages what the chat is
+// about: a run or a grid. runDir is the run folder, or "" for a grid.
+func (e Env) serveChat(ask chatAsk, subject, runDir, place string, start func(chatFile) (string, error), out io.Writer) error {
 	chat, err := readChatFile(place)
 	if err != nil {
 		return err
 	}
-	terminal, reused := chat.Terminal, true
-	live := terminal != "" && hc.IsLive(e.Hc, terminal)
+	terminal, live := chat.Terminal, e.chatLive(chat)
 	// A chat that has a saved session belongs to one agent. The session of one agent cannot resume in another,
 	// so the agent changes only after forge handoff clears the session.
-	if agentName != "" && (live || chat.Session != "") {
-		saved := e.savedChatAgent(run.Dir, chat)
-		if agentName != saved {
+	if ask.agent != "" && (live || chat.Session != "") {
+		saved := e.savedChatAgent(runDir, chat)
+		if ask.agent != saved {
 			if live {
-				return refusef("the chat %s of this run is live on %s, and the agent can change only at its start: close the chat first, then run forge handoff to switch to %s", terminal, saved, agentName)
+				return refusef("the chat %s of this %s is live on %s, and the agent can change only at its start: close the chat first, then run forge handoff to switch to %s", terminal, subject, saved, ask.agent)
 			}
-			return refusef("this run already has a %s chat session: run forge handoff first to switch to %s", saved, agentName)
+			return refusef("this %s already has a %s chat session: run forge handoff first to switch to %s", subject, saved, ask.agent)
 		}
 	}
+	state := "already running"
 	if !live {
-		reused = false
-		if agentName != "" {
-			chat.Agent = agentName
+		state = "started"
+		if ask.agent != "" {
+			chat.Agent = ask.agent
 		}
 		// The parameters of the command win, and chat.json keeps them for the next start. Else the chat uses the
 		// ones that it keeps. A chat that keeps none takes the row chat of the models file, as the file is now.
-		if paramsGiven {
-			chat.Params = params
+		if ask.paramsGiven {
+			chat.Params = ask.params
 		}
-		if terminal, err = e.startChatWithFocus(run, place, cwd, chat, e.startParamsFor(run.Dir, chat), message, hasMessage, f.flag("focus")); err != nil {
+		if terminal, err = start(chat); err != nil {
 			return err
 		}
 	} else {
-		if paramsGiven && !slices.Equal(params, chat.Params) {
-			return refusef("the chat %s of this run is live, and the agent takes these parameters only at its start: close the chat first, or change the model in the chat with /model", terminal)
+		if ask.paramsGiven && !slices.Equal(ask.params, chat.Params) {
+			return refusef("the chat %s of this %s is live, and the agent takes these parameters only at its start: close the chat first, or change the model in the chat with /model", terminal, subject)
 		}
-		if hasMessage {
-			if err := e.Hc.Send(terminal, message); err != nil {
+		if ask.hasMessage {
+			if err := e.Hc.Send(terminal, ask.message); err != nil {
 				return refusef("could not send the message to the chat %s: %v", terminal, err)
 			}
 		}
 	}
-	if f.flag("open") {
+	if ask.open {
 		if err := e.Hc.Focus(terminal); err != nil {
 			return refusef("the chat %s runs, but it could not be shown: %v", terminal, err)
 		}
 	}
-	state := "started"
-	if reused {
-		state = "already running"
-	}
 	fmt.Fprintf(out, "chat %s: %s\n", state, terminal)
 	return nil
+}
+
+// chatLive reports whether the agent of a chat still runs. In a normal terminal that became the grid, the agent must
+// be in front: after it ends, the shell would run a message as a command.
+func (e Env) chatLive(chat chatFile) bool {
+	if chat.Terminal == "" || !hc.IsLive(e.Hc, chat.Terminal) {
+		return false
+	}
+	if chat.Program == "" {
+		return true
+	}
+	info, err := e.Hc.Get(chat.Terminal)
+	return err == nil && info.Program == chat.Program
 }
 
 // oldChatRun returns the fields of an old run that a chat needs, as a store.Run, and the folder where the
@@ -333,8 +383,40 @@ func (e Env) startChatWithFocus(run store.Run, place, cwd string, chat chatFile,
 	if err != nil {
 		return "", err
 	}
+	return e.launchChat(chatStart{
+		run: run, place: place, cwd: cwd, prompt: prompt, dirs: chatDirs(run, cwd), chat: chat,
+		params: params, message: message, hasMessage: hasMessage, focus: focus, try: 1,
+	})
+}
+
+// chatStart is one start of a chat.
+type chatStart struct {
+	// run gives the chat its id, title, and space. A grid has a run with no folder.
+	run store.Run
+	// place is the folder of chat.json and of the prompt file. cwd is the folder where the agent starts.
+	place, cwd string
+	// prompt is the text that the agent starts with. dirs are the other folders that claude gets with --add-dir.
+	prompt string
+	dirs   []string
+	// chat is the chat.json before the start. params are the agent parameters of this start.
+	chat   chatFile
+	params []string
+	// message is the first message, when hasMessage is true.
+	message    string
+	hasMessage bool
+	// focus starts the chat in a tab of herdr-app.
+	focus bool
+	// try is the number in the terminal name.
+	try int
+}
+
+// launchChat starts the agent of a chat in a new terminal and records it in chat.json. See startChat.
+func (e Env) launchChat(s chatStart) (string, error) {
+	run, place, cwd, chat, params := s.run, s.place, s.cwd, s.chat, s.params
+	message, hasMessage, focus := s.message, s.hasMessage, s.focus
+	var err error
 	promptPath := filepath.Join(place, "chat-prompt.md")
-	if err := os.WriteFile(promptPath, []byte(prompt), 0o644); err != nil {
+	if err := os.WriteFile(promptPath, []byte(s.prompt), 0o644); err != nil {
 		return "", fmt.Errorf("write %s: %w", promptPath, err)
 	}
 	agentName, profile := e.chatAgent(run.Dir, chat.Agent)
@@ -354,7 +436,7 @@ func (e Env) startChatWithFocus(run store.Run, place, cwd string, chat chatFile,
 		}
 		chat.Session = session
 		resume := sessionSaved(session, e.claudeProjects())
-		if err := writeChatFile(place, chatFile{Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
+		if err := writeChatFile(place, chatFile{Agent: chat.Agent, Session: chat.Session, Params: chat.Params, Cwd: chat.Cwd}); err != nil {
 			return "", err
 		}
 		settingsPath := filepath.Join(place, "chat-settings.json")
@@ -378,15 +460,15 @@ func (e Env) startChatWithFocus(run store.Run, place, cwd string, chat chatFile,
 		} else {
 			argv = append(argv, "--session-id", session)
 		}
-		if dirs := chatDirs(run, cwd); len(dirs) > 0 {
+		if len(s.dirs) > 0 {
 			argv = append(argv, "--add-dir")
-			argv = append(argv, dirs...)
+			argv = append(argv, s.dirs...)
 		}
 		argv = append(argv, "--settings", settingsPath, "--append-system-prompt-file", promptPath)
 	default:
 		// agy gets the prompt from its SessionStart hook (forge chat-session --from-env) and saves its session
 		// there. Any other agent has no hook, so it is told to read the prompt file.
-		if err := writeChatFile(place, chatFile{Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
+		if err := writeChatFile(place, chatFile{Agent: chat.Agent, Session: chat.Session, Params: chat.Params, Cwd: chat.Cwd}); err != nil {
 			return "", err
 		}
 		argv = []string{"env", "FORGE_RUN=" + run.Dir, "FORGE_CHAT_DIR=" + place, "FORGE_CHAT_PROMPT=" + promptPath, pathEnv, profile.Command}
@@ -424,7 +506,7 @@ func (e Env) startChatWithFocus(run store.Run, place, cwd string, chat chatFile,
 	if terminal == "" {
 		var runErr error
 		terminal, _, runErr = e.Hc.Run(hc.RunOptions{
-			Name:     hc.TerminalName(run.ID, 0, "chat", 1),
+			Name:     hc.TerminalName(run.ID, 0, "chat", s.try),
 			Cwd:      cwd,
 			Label:    run.ID + "/chat",
 			Detached: true,
@@ -440,7 +522,7 @@ func (e Env) startChatWithFocus(run store.Run, place, cwd string, chat chatFile,
 			chat.Session = latest.Session
 		}
 	}
-	if err := writeChatFile(place, chatFile{Terminal: terminal, Tab: chat.Tab, Space: chat.Space, Agent: chat.Agent, Session: chat.Session, Params: chat.Params}); err != nil {
+	if err := writeChatFile(place, chatFile{Terminal: terminal, Tab: chat.Tab, Space: chat.Space, Agent: chat.Agent, Session: chat.Session, Params: chat.Params, Cwd: chat.Cwd}); err != nil {
 		return "", err
 	}
 	var initialPrompt string

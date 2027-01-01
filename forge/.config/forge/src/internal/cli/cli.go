@@ -113,6 +113,7 @@ func init() {
 		"ask":          cmdAsk,
 		"chat":         cmdChat,
 		"chat-session": cmdChatSession,
+		"grid":         cmdGrid,
 		"handoff":      cmdHandoff,
 		"recap":        cmdRecap,
 		"rename":       cmdRename,
@@ -138,7 +139,7 @@ func init() {
 
 // agentDenied lists the commands that only the user may run. An agent gets a refusal for them.
 var agentDenied = map[string]bool{
-	"start": true, "spec": true, "followup": true, "chat": true, "chat-session": true, "handoff": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true, "recap": true,
+	"start": true, "spec": true, "followup": true, "chat": true, "chat-session": true, "grid": true, "handoff": true, "rename": true, "stop": true, "resume": true, "remove": true, "approve": true, "answer": true, "conform": true, "build": true, "drive": true, "pr": true, "recap": true,
 }
 
 // usage is the command list. It is the command list of SPEC.md.
@@ -146,7 +147,7 @@ const usage = `forge start <file | text> [--config <file.json>] [--here | --bran
 forge spec <file | text> [--out <path>] [--ref <reference>]... [--force]   generate SPEC.md directly from a request without creating a run or worktree
 forge drive --run <dir>            the driver loop (started by forge, in its own terminal)
 forge status [--run <dir>] [--round <n>] [--json]
-forge runs [--json]
+forge runs [--space <id>] [--json]   every run on this machine. --space lists only the runs that the sidebar shows in that herdr-app space, with their folders
 forge followup <run> "<text>" [--start plan] [--target <repo>]... [--explore me|skip] [--until explore|prove|plan|execute] [--ref <reference>]...   a follow-up starts a new round at explore. --start plan is for a change of the plan only: the round starts at plan when the spec and the laws are whole. A run with two entries of one repo needs --target: the repo entries that the follow-up changes
 forge refs add <reference>... [--run <dir>]   fetch references into the run (GitHub, Confluence, Jira, https, files, images, or a plain text note)
 forge refs list [--run <dir>] [--json]        the references of the run
@@ -154,7 +155,8 @@ forge refs refresh <n> [--run <dir>]          fetch one reference again; the new
 forge ask [--run <dir>] "<question>"      the coordinator answers from the state and the log
 forge chat [--run <dir>] [--open] [--focus] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   your own agent in a terminal, with the run as context. The parameters go to the agent, and the chat keeps them for its next start
 forge chat-session [--dir <dir>] [--from-env]   the SessionStart hook of the chat: it saves the session of the agent in chat.json. Agents call it, not you. --from-env reads FORGE_CHAT_DIR and FORGE_CHAT_PROMPT, and does nothing outside a forge chat
-forge handoff [--run <dir>] [--reset] [--json] [focus text]   ask the chat agent for a handoff recap, save it in the references of the run, then clear the chat session so the next forge chat can use another agent. --reset clears the chat state with no recap
+forge grid [--space <id>] [--here | --json] [--open] [--focus] [--cwd <dir>] [--message <text>] [--agent <name>] [--model <name>] [--effort <level>] [-- <agent parameters>]   the one chat of a herdr-app space that has all its runs as context. A live grid is shown again. --here makes the agent in this terminal the grid. --json prints the state and starts nothing. --cwd is the start folder when the space has no run
+forge handoff [--run <dir> | --space <id>] [--reset] [--json] [focus text]   with --space, the same for the grid of a space. ask the chat agent for a handoff recap, save it in the references of the run, then clear the chat session so the next forge chat can use another agent. --reset clears the chat state with no recap
 forge recap [--run <dir>]          print the vault note of the run (the section "Vault note" of SPEC.md, with its frontmatter), and send it to the decision vault when vault.json is in the forge home. When the spec has no such section and the vault is on, one agent writes the section first
 forge rename [--run <dir>] "<title>"   change the title of a run (or --title "<title>")
 forge stop [--run <dir>]           stop the driver and the agents of the run. The state stays.

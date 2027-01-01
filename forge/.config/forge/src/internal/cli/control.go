@@ -202,7 +202,7 @@ func (e Env) followupOld(oldDir, text, start, explore string, until store.Step, 
 	run := store.Run{
 		ID: id, Title: title, Branch: old.Branch, Main: old.Main, Mode: mode,
 		Worktree: old.Worktree, Repos: oldRepos(old), Explore: runExplore, Until: until,
-		Space: old.Space, From: oldDir,
+		Space: firstOf(old.Space, e.currentSpace()), From: oldDir,
 	}
 	if mode == "workspace" {
 		run.Worktree = old.Main
@@ -511,6 +511,7 @@ func cmdDrive(e Env, args []string, out io.Writer) error {
 	deps.Live = out
 	err = drive.Loop(run, &deps)
 	e.tellChatAboutWait(run, out)
+	e.tellGrid(run, err, out)
 	return err
 }
 
@@ -565,12 +566,17 @@ func (e Env) tellChatAboutWait(run store.Run, out io.Writer) {
 		}
 		return
 	}
-	for waited := time.Duration(0); waited < chatBusyWait && hc.AgentState(e.Hc, chat.Terminal, nil) == hc.Working; waited += chatBusyPoll {
-		time.Sleep(chatBusyPoll)
-	}
-	if err := e.Hc.Send(chat.Terminal, message); err != nil {
+	if err := e.sendWhenIdle(chat.Terminal, message); err != nil {
 		fmt.Fprintf(out, "could not tell the chat that the round waits: %v\n", err)
 	}
+}
+
+// sendWhenIdle sends a message to an agent terminal when its agent does not work, or after chatBusyWait.
+func (e Env) sendWhenIdle(terminal, message string) error {
+	for waited := time.Duration(0); waited < chatBusyWait && hc.AgentState(e.Hc, terminal, nil) == hc.Working; waited += chatBusyPoll {
+		time.Sleep(chatBusyPoll)
+	}
+	return e.Hc.Send(terminal, message)
 }
 
 // cmdBend checks a proof folder, or with --laws the LAWS.bend of a folder.

@@ -142,32 +142,81 @@ type repoRow struct {
 	PR int `json:"pr,omitempty"`
 }
 
-// cmdRuns lists every run on this machine: one line per run, or JSON with --json.
+// cmdRuns lists every run on this machine: one line per run, or JSON with --json. With --space it lists only the runs
+// of one herdr-app space, and the text has the folder of each run too.
 func cmdRuns(e Env, args []string, out io.Writer) error {
-	f, err := parseArgs(args, nil, []string{"json"})
+	f, err := parseArgs(args, []string{"space"}, []string{"json"})
 	if err != nil {
 		return err
 	}
-	entries, err := store.Entries()
+	space, oneSpace := f.get("space"), len(f.all("space")) > 0
+	if oneSpace && space == "" {
+		return usagef("--space needs the id of a space")
+	}
+	var rows []runRow
+	if oneSpace {
+		rows, err = e.spaceRows(space)
+	} else {
+		rows, err = allRows()
+	}
 	if err != nil {
 		return err
-	}
-	rows := make([]runRow, 0, len(entries))
-	for _, en := range entries {
-		row, err := rowOf(en)
-		if err != nil {
-			// A run that cannot be read is left out, so the list of the other runs still shows.
-			continue
-		}
-		rows = append(rows, row)
 	}
 	if f.flag("json") {
 		return writeJSON(out, rows)
 	}
 	for _, r := range rows {
+		if oneSpace {
+			fmt.Fprint(out, spaceLine(r))
+			continue
+		}
 		fmt.Fprintf(out, "%s %s %s %s\n", r.ID, r.Status, r.Step, r.Title)
 	}
 	return nil
+}
+
+// allRows returns the row of every run on this machine. A run that cannot be read is left out, so the list of the
+// other runs still shows.
+func allRows() ([]runRow, error) {
+	entries, err := store.Entries()
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]runRow, 0, len(entries))
+	for _, en := range entries {
+		row, err := rowOf(en)
+		if err != nil {
+			continue
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// spaceRows returns the rows of the runs of one space, with that space in each row.
+func (e Env) spaceRows(space string) ([]runRow, error) {
+	all, err := allRows()
+	if err != nil {
+		return nil, err
+	}
+	sidebar := e.sidebarSpaces()
+	rows := []runRow{}
+	for _, r := range all {
+		if spaceOf(r.Dir, r.Space, sidebar) == space {
+			r.Space = space
+			rows = append(rows, r)
+		}
+	}
+	return rows, nil
+}
+
+// spaceLine returns the text of one run of a space: its state and its title, then its folder on its own line.
+func spaceLine(r runRow) string {
+	needs := ""
+	if r.NeedsUser {
+		needs = ", needs the user"
+	}
+	return fmt.Sprintf("%s: %s, round %d at %s%s: %s\n  %s\n", r.ID, r.Status, r.Round, r.Step, needs, r.Title, r.Dir)
 }
 
 // rowOf returns the row of one registry entry.
