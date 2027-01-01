@@ -4,7 +4,7 @@
   "overlay": {
     "kind": "popup",
     "width": 250,
-    "height": 512,
+    "height": 540,
     "frame": "none"
   },
   "cloned_from": {

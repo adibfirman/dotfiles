@@ -49,13 +49,19 @@ export default class NewMenu extends View {
   render() {
     const t = theme();
     const space = spaces().find(s => s.active);
+    const machine = space?.machine;
     const installed = this.agents.filter(a => a.installed);
     const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
     const existingPrTab = space ? panes().find(p => p.mod === "pr-review" && space.tabs.some(tb => tb.id === p.tab))?.tab : null;
     const openPrReview = () => existingPrTab
       ? run("tab.select", { id: existingPrTab })
       : run("tab.new", { name: "Review PR", space: space?.id, mod: "pr-review", props: { part: "board" } });
-    return surface(t, v_flex(), "menu").min_h(0).w_full().h(Math.min(519, 195 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * UI.menuHeight)).p(5).text_size(12.8)
+    // The tab of the grid: one chat with every forge run of this space as context. Forge knows only the spaces of this computer.
+    const gridTab = space ? panes().find(p => p.mod === "grid" && space.tabs.some(tb => tb.id === p.tab))?.tab : null;
+    const openGrid = () => gridTab
+      ? run("tab.select", { id: gridTab })
+      : run("tab.new", { name: "Grid", space: space.id, mod: "grid", props: { space: space.id } });
+    return surface(t, v_flex(), "menu").min_h(0).w_full().h(Math.min(547, 223 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * UI.menuHeight)).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
@@ -66,6 +72,7 @@ export default class NewMenu extends View {
       })
       .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
       .child(this.row("pr-review", svg("mods/omarchy-chrome/git-pull-request.svg").size(14).text_color(t.foreground), "Review PR", openPrReview))
+      .child(this.row("grid", svg("mods/omarchy-chrome/layers.svg").size(14).text_color(t.foreground), "Open Grid", openGrid, "", Boolean(space) && !machine))
       .child(div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(choices.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,

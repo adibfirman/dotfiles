@@ -91,6 +91,23 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// The grid of a space is no run. Its terminal has the label forge=grid-<space id>/chat, and its row opens the tab of the
+// grid (mod grid) in place of a run window.
+const gridInfo = (ticket) => {
+  const id = ticket.match(/^grid-(sp\w+)$/)?.[1];
+  if (!id) return null;
+  const name = spaces().find((s) => s.id === id)?.name;
+  return { grid: id, title: name ? `Grid · ${name}` : "Grid" };
+};
+function openGridTab(id) {
+  const space = spaces().find((s) => s.id === id);
+  if (!space) return;
+  const tab = panes().find((p) => p.mod === "grid" && space.tabs.some((tb) => tb.id === p.tab))?.tab;
+  run("space.select", { id });
+  if (tab) run("tab.select", { id: tab });
+  else run("tab.new", { name: "Grid", space: id, mod: "grid", props: { space: id } });
+}
+
 // A forge terminal opens in the forge-peek dialog: the run title on top (mod forge-peek), the terminal below. A modal
 // dialog dims the rest and takes the keyboard. One at a time: shared "forge.peek" = { id, terminal } holds the open
 // one. A copy of the same function is in forge-window/main.js (a mod loads no file outside its folder).
@@ -364,8 +381,8 @@ export default class Agents extends View {
       const ticket = k.labels.forge.split("/")[0];
       let g = forgeGroups.find((x) => x.ticket === ticket);
       if (!g) {
-        const info = runsInfo.find((r) => r.ticket === ticket);
-        g = { forge: true, address: `forge-${ticket}`, ticket, dir: info?.dir ?? null, title: info?.title || ticket, tops: [] };
+        const info = runsInfo.find((r) => r.ticket === ticket) ?? gridInfo(ticket);
+        g = { forge: true, address: `forge-${ticket}`, ticket, dir: info?.dir ?? null, grid: info?.grid ?? null, title: info?.title || ticket, tops: [] };
         forgeGroups.push(g);
       }
       g.tops.push(k);
@@ -383,7 +400,8 @@ export default class Agents extends View {
     // A run's row opens its window (the projects list does that, on shared "forge.open").
     const openRun = (g) => {
       this.holdRun(g);
-      if (g.dir) setShared("forge.open", { dir: g.dir, view: "coord", at: Date.now() });
+      if (g.grid) openGridTab(g.grid);
+      else if (g.dir) setShared("forge.open", { dir: g.dir, view: "coord", at: Date.now() });
     };
 
     const withKids = (a, i) => {
@@ -558,7 +576,7 @@ export default class Agents extends View {
       .gap(squeezed ? 5 : 8)
       .cursor_pointer()
       .hover((s) => s.bg(t.foreground + "14").border_color(t.foreground + "40"))
-      .tooltip(g.dir ? `${g.title}: open the run window` : `${g.ticket}: no run found`)
+      .tooltip(g.grid ? `${g.title}: open its tab` : g.dir ? `${g.title}: open the run window` : `${g.ticket}: no run found`)
       .on_click((_e, cx) => {
         openRun(g);
         cx.notify();
