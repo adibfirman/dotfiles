@@ -17,9 +17,6 @@
     "fact": {
       "model": "sonnet"
     },
-    "fix": {
-      "model": "sonnet"
-    },
     "laws": {
       "model": "opus"
     },
@@ -30,12 +27,12 @@
       "model": "opus",
       "effort": "high"
     },
+    "proof": {
+      "effort": "high"
+    },
     "questions": {
       "model": "opus",
       "effort": "high"
-    },
-    "review": {
-      "model": "sonnet"
     }
   }
 }
