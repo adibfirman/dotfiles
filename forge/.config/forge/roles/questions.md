@@ -74,6 +74,15 @@ Rules for each question:
 - Write no question that the request or the references already answer.
 - Write no question about why something exists or what it does. That is a fact question.
 
+Ask for the sources of a signal first. A signal is a value that tells the reader what happened: a status, a code, an error, a flag, an event, or an empty result. When the request changes how the code treats a signal:
+
+- Write a fact question for that signal, before every other question: which places send it, and what does it mean at each place? Name also the places outside the code of the request, such as a library, a framework, a gateway, or another service.
+- In the same question, ask which of these places send it for a real failure, and whether another part reports that failure.
+- One question can cover 2 or more signals when the same code treats them.
+- The limit of 12 stays. When you have too many questions, leave out a less important one.
+
+Example, for the request "show an empty list when the answer is not found": `Q1 [fact]: Which places can answer "not found" to the order list, also a router or a library, which of them mean a real failure and not an empty list, and which part reports that failure?`
+
 When the request needs no question, write the file with no question line. An empty list is valid.
 
 ## Step 4: the output file

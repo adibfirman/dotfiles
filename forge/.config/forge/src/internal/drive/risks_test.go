@@ -209,23 +209,48 @@ func TestOnlyTheUserChangesTheAcceptedRisksOfAReview(t *testing.T) {
 	}
 }
 
+// reviewWithAcceptedRisk is a review that passes and that calls one risk accepted, with this id.
+func reviewWithAcceptedRisk(id string) string {
+	return strings.Replace(reviewPass, "## Risks\n- none\n", "## Risks\n- none\n\n## Accepted risks\n- "+id+": x.txt:1: no retry\n\n", 1)
+}
+
 // TestAnAcceptedRiskOfAReviewNeedsItsSpecLine checks that a review cannot call a risk accepted when the spec does not.
 func TestAnAcceptedRiskOfAReviewNeedsItsSpecLine(t *testing.T) {
 	e := newEnv(t, "auto")
 	e.config("true")
 	e.toReview()
-	known := func(id string) string {
-		return strings.Replace(reviewPass, "## Risks\n- none\n", "## Risks\n- none\n\n## Accepted risks\n- "+id+": x.txt:1: no retry\n\n", 1)
-	}
-	e.out("review", known("A9"))
+	e.out("review", reviewWithAcceptedRisk("A9"))
 	e.tick()
 	if got := e.node("review").LastError; !strings.Contains(got, "names A9, and SPEC.md has no such") {
 		t.Fatalf("review error = %q, want the unknown id", got)
 	}
 	e.tick()
-	e.out("review", known("D1"))
+	e.out("review", reviewWithAcceptedRisk("D1"))
 	e.tick()
 	if task := e.lastStart("commit-app").Task; !strings.Contains(task, "Where the review found accepted risks in the code:\n- D1: x.txt:1: no retry") {
 		t.Errorf("the commit task lacks the place of the accepted risk:\n%s", task)
+	}
+}
+
+// TestADecisionOfAnAgentAcceptsNoRisk checks that only a decision with its own mark (user) accepts a risk of a review.
+func TestADecisionOfAnAgentAcceptsNoRisk(t *testing.T) {
+	for name, decision := range map[string]string{
+		"no mark":                      "D2: no retry.",
+		"the mark of another decision": "D2: no retry. Reason: D1 (user) says it.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, "auto")
+			e.config("true")
+			e.toReview()
+			e.writeSpec(strings.Replace(specText, "D1: keep the row. (user)\n", "D1: keep the row. (user)\n"+decision+"\n", 1))
+			e.out("review", reviewWithAcceptedRisk("D2"))
+			e.tick()
+			if got := e.node("review").LastError; !strings.Contains(got, "names D2, and that decision has no (user) mark of its own") {
+				t.Errorf("review error = %q, want a refusal of the decision of an agent", got)
+			}
+			if r := e.latest(); r.Node("commit-app") != nil {
+				t.Error("the round went on to the commit with a risk that the user did not accept")
+			}
+		})
 	}
 }

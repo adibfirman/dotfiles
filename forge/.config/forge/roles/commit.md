@@ -41,6 +41,7 @@ Write no other file.
    - The subject is in the style of the recent commits (rule 1), and it describes the change for a developer.
    - When the recent subjects have the form `type(scope): sentence`, use that form, for example `feat(forge): a follow-up names its start step`.
    - When you add a body, it is a list of lines that start with `- `. No paragraphs.
+   - Each line of the body has at most 72 characters, because a commit hook can refuse a longer one. Break a longer line, and start its next part with 2 spaces.
    - When the recent commits start with a type and a ticket code, take the type from the branch name: a branch `feat/TEST-1` gives `feat/TEST-1: ...`, not `fix/TEST-1`.
    - No attribution line. No `Co-Authored-By` line.
    - Never mention forge, agents, runs, rounds, or steps in the message.

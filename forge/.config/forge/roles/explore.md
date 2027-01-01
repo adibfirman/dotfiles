@@ -178,7 +178,7 @@ The form of the section:
 
 ## How to write a decision
 
-- A decision that the user made has the mark `(user)`. Use the user's words.
+- A decision that the user made has the mark `(user)` directly after its id: `D<n> (user): <text>`. Use the user's words. In the middle of a text, the mark belongs to another decision, for example `Replaced by D4 (user)`.
 - The text of a `(user)` decision never changes later.
 - A decision that you made has no mark. Give its reason.
 

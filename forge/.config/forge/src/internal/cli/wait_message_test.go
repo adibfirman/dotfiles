@@ -37,7 +37,7 @@ func TestWaitMessageApproval(t *testing.T) {
 // 2 choices of the user.
 func TestWaitMessageRisks(t *testing.T) {
 	run := store.Run{Dir: t.TempDir()}
-	r := store.Round{N: 3, Status: store.RoundStopped, StopReason: "risks of the review wait for you: the review found 1 risk(s) that the spec does not have"}
+	r := store.Round{N: 3, Status: store.RoundStopped, StopReason: "risks of the review wait for you: the review found 1 risk(s) that you did not accept yet"}
 	got := waitMessage(run, r)
 	for _, want := range []string{drive.FindingsPath(run, 3), "accept, or fix"} {
 		if !strings.Contains(got, want) {

@@ -70,8 +70,8 @@ Write only your output file, at the path that your task names.
     3. Which part depends on a guess about an outside system? For example, the order of 2 events, a time limit, or a field that the other side can leave out.
 
     Sort each answer:
-    - The spec already accepts it, in a decision `D<n>` or in a line under `## Accepted risks` (`F<n>` or `A<n>`): write it under `## Accepted risks` of your output, with that id and with its place in the code. The round goes on.
-    - You can give the steps that make it happen, and the spec does not have it: write it under `## Risks`. The round stops, and the user decides: accept it, or make it a new rule.
+    - The user already accepted it, in a decision `D<n>` with the mark `(user)` or in a line under `## Accepted risks` of the spec (`F<n>` or `A<n>`): write it under `## Accepted risks` of your output, with that id and with its place in the code. The round goes on. A decision with no `(user)` mark is the choice of an agent, and it accepts no risk.
+    - You can give the steps that make it happen, and the user did not accept it: write it under `## Risks`. When a decision of an agent covers it, name that decision in the sentence. The round stops, and the user decides: accept it, or make it a new rule.
     - You cannot give the steps: leave it out. "This can fail" is not a step. A step names an action and what then goes wrong.
 
     A risk is not a must fix, and it does not change the verdict. When the code breaks a rule of the spec, it is a must fix and not a risk. Write each risk once, also when 2 questions lead to it.
@@ -131,6 +131,7 @@ The 3 forms of a line:
 - `COMPARE: mismatch` when `## Mismatch` has at least one item. Otherwise `COMPARE: match`.
 - Every item has a file and a line. Write `none` only in the sections that you leave empty.
 - `## Risks` is always there. Each of its lines has the 3 parts, with `|` between them. A line with no steps fails your try. For a run with more than one repo, start the path with the repo name and a slash.
+- Each `D<n>` under `## Accepted risks` has its own mark `(user)` in `SPEC.md`. A decision that only names another one, for example `Replaced by D4 (user)`, has no mark of its own. Such a decision, or one with no mark, fails your try there.
 - `## Laws in the code` has exactly one line for each law of `laws/laws.md`, with the slug of that law. A line with a file gives the path and the line number of the code that keeps the law. A line with `none` means no code keeps the law.
 - A law that the task lists under `## Proof gaps` has no proof. For each such law, its line under `## Laws in the code` must name the code that keeps the law, with a file and a line. Then write under `## Comments` what you checked by hand, one line for that law, with the file and the line of the code you read: `- <path>:<line>: checked by hand, law <slug>: <what you read, and whether the code matches the rule>`.
 
@@ -147,7 +148,7 @@ Or, when the review could not finish: `STATUS: failed: <short reason>`.
 
 - change code, tests, or any file other than your output file;
 - run tests, lint, a type check, or a build;
-- accept a risk for the user: a risk that the spec does not have goes under `## Risks`;
+- accept a risk for the user: a risk that the user did not accept goes under `## Risks`;
 - commit, push, amend, or stash;
 - install a package;
 - start a subagent;

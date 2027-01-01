@@ -13,7 +13,7 @@ import (
 	"forge/internal/tasks"
 )
 
-// risksStop is the start of the stop reason of a round whose review found risks that the spec does not have.
+// risksStop is the start of the stop reason of a round whose review found risks that the user did not accept.
 const risksStop = "risks of the review wait for you"
 
 // WaitsForRisks reports whether the round is stopped and waits for the decision of the user on the risks of the review.
@@ -106,22 +106,32 @@ func markRisksFixed(run store.Run, n int) error {
 	return writeJSON(risksPath(run, n), risks)
 }
 
-// knownRiskProblems returns a problem for each accepted risk of a review whose id is not in the spec.
+// knownRiskProblems returns a problem for each accepted risk of a review that the user did not accept. The user accepts
+// a risk with a decision that has the mark (user), or with a line of "## Accepted risks" of the spec. A decision of an
+// agent accepts nothing.
 func knownRiskProblems(run store.Run, known []judge.KnownRisk) ([]string, error) {
 	if len(known) == 0 {
 		return nil, nil
 	}
-	spec, err := readOptional(run.SpecPath())
+	text, err := readOptional(run.SpecPath())
 	if err != nil {
 		return nil, err
 	}
-	ids := map[string]bool{}
-	for _, it := range slices.Concat(judge.ParseSpec(spec).Decisions, judge.AcceptedRisks(spec), judge.ReviewRisksOf(spec)) {
-		ids[it.ID] = true
+	accepted, decided := map[string]bool{}, map[string]bool{}
+	for _, it := range slices.Concat(judge.AcceptedRisks(text), judge.ReviewRisksOf(text)) {
+		accepted[it.ID] = true
+	}
+	for _, it := range judge.ParseSpec(text).Decisions {
+		decided[it.ID] = true
+		accepted[it.ID] = judge.HasUserMark(it)
 	}
 	var problems []string
 	for _, k := range known {
-		if !ids[k.ID] {
+		switch {
+		case accepted[k.ID]:
+		case decided[k.ID]:
+			problems = append(problems, fmt.Sprintf("## Accepted risks names %s, and that decision has no (user) mark of its own, so the user did not accept the risk: write it under ## Risks with its steps", k.ID))
+		default:
 			problems = append(problems, fmt.Sprintf("## Accepted risks names %s, and SPEC.md has no such decision and no such accepted risk", k.ID))
 		}
 	}
@@ -153,7 +163,7 @@ func acceptedRiskLines(run store.Run) []string {
 }
 
 // stopForRisks writes findings.md and stops the round: the code keeps the spec, and the review found risks that the
-// spec does not have. Only the user can accept a risk, or ask for a new rule.
+// user did not accept. Only the user can accept a risk, or ask for a new rule.
 func stopForRisks(run *store.Run, d *Deps, r *store.Round) error {
 	risks, err := loadRisks(*run, r.N)
 	if err != nil {
@@ -174,7 +184,7 @@ func stopForRisks(run *store.Run, d *Deps, r *store.Round) error {
 	if err := writeText(path, b.String()); err != nil {
 		return err
 	}
-	return stopRound(run, d, r, fmt.Sprintf("%s: the review found %d risk(s) that the spec does not have. Read %s. Then run forge resume --accept <ids> --fix <ids>", risksStop, len(risks), path))
+	return stopRound(run, d, r, fmt.Sprintf("%s: the review found %d risk(s) that you did not accept yet. Read %s. Then run forge resume --accept <ids> --fix <ids>", risksStop, len(risks), path))
 }
 
 // DecideRisks takes the decision of the user on each risk of the review. The accepted risks go into SPEC.md. With no

@@ -112,7 +112,7 @@ Before you answer a question about the run, read these files:
 
 ## Risks of the review
 
-- The review asks what the tests and the laws do not see: a failure that becomes invisible, something that stays wrong when one step fails in the middle, and a guess about an outside system. A round stops when it finds such a risk and the spec does not have it. `forge status` then says that the risks of the review wait for the user.
+- The review asks what the tests and the laws do not see: a failure that becomes invisible, something that stays wrong when one step fails in the middle, and a guess about an outside system. A round stops when it finds such a risk and the user did not accept it yet. `forge status` then says that the risks of the review wait for the user.
 - Read `findings.md` in the round folder. Show the user each risk with its id, its place, and its steps, in plain words. Say how likely the steps are in real use, and what you would do.
 - Ask for one choice for each risk:
   - accept: the code stays as it is. The risk goes into `SPEC.md` and into the pull request text, and no later review reports it again.

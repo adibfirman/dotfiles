@@ -176,7 +176,7 @@ Your task can have a section `## Note from the user`. The user read the proposed
 The note can ask for a new rule in `SPEC.md`, for example for a risk that the review found in the code. Then, for each one:
 
 1. Add one line under `## Rules` with the next free id, `R<n>`. It is one testable sentence, and it says what must be true, not how the code does it.
-2. Add one line under `## Decisions` with the next free id, `D<n>`, the mark `(user)`, and the reason.
+2. Add one line under `## Decisions` with the next free id, the mark, and the reason: `D<n> (user): <the decision>. Reason: <the reason>`.
 3. Give the rule a law line or a test line, by the same criteria as for every other rule.
 
 Change no other line of `SPEC.md`.

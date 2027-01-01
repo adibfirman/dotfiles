@@ -533,7 +533,7 @@ func waitMessage(run store.Run, r store.Round) string {
 	case drive.WaitsForDecisions(r):
 		return "A fix of this run found findings that only I can decide. Read " + drive.DecisionsPath(run, r.N) + " and show me each finding with its cause. Then ask me for my decision on each one."
 	case drive.WaitsForRisks(r):
-		return "The review of this run found risks that the spec does not have. Read " + drive.FindingsPath(run, r.N) + " and show me each risk with its id, its place, and its steps in plain words, and say what you would do. Then ask me for each one: accept, or fix."
+		return "The review of this run found risks that I did not accept yet. Read " + drive.FindingsPath(run, r.N) + " and show me each risk with its id, its place, and its steps in plain words, and say what you would do. Then ask me for each one: accept, or fix."
 	case drive.WaitsForPublish(r):
 		return "Forge could not push a branch or open its pull request. Read " + strings.Join(drive.PublishErrorPaths(run, r), " and ") + " and show me the command, the error, and the likely cause. Then propose a fix and ask me before you apply it."
 	}

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// ReviewRisk is one risk that a review found and that the spec does not have: no rule and no law covers it.
+// ReviewRisk is one risk that a review found and that the user did not accept: no rule and no law covers it.
 type ReviewRisk struct {
 	// Path is the place in the code, as <path>:<line>.
 	Path string `json:"path"`
@@ -26,12 +26,22 @@ var RiskQuestions = map[int]string{
 	3: "a part depends on a guess about an outside system",
 }
 
-// KnownRisk is one risk that a review found and that the spec accepts already.
+// KnownRisk is one risk that a review found and that the user accepted already.
 type KnownRisk struct {
-	// ID is the line of the spec that accepts it: a decision D<n>, or an accepted risk F<n> or A<n>.
+	// ID is the line of the spec that accepts it: a decision D<n> of the user, or an accepted risk F<n> or A<n>.
 	ID   string
 	Path string
 	What string
+}
+
+// userMentionRe matches another decision that a text names with its mark, for example "Replaced by D96 (user)".
+var userMentionRe = regexp.MustCompile("(?i)\\bD\\d+[\\s*_`]*\\(user\\)")
+
+// HasUserMark reports whether a decision has the mark (user) of its own, at the start or the end of its text. In any
+// other place the mark can belong to another decision. Spec.UserDecisions is wider on purpose: it only protects texts.
+func HasUserMark(d Item) bool {
+	text := strings.ToLower(strings.Trim(userMentionRe.ReplaceAllString(d.Text, ""), " \t*_`."))
+	return strings.HasPrefix(text, "(user)") || strings.HasSuffix(text, "(user)")
 }
 
 // placeRe reads "<path>:<line>: <text>". The line can be a range, and the place can have code marks.

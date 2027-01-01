@@ -37,7 +37,7 @@ Write `SPEC.md` with these sections, in this order:
 - `## Goal`: 2 to 4 lines. Say what the request asks for, and what it does not ask for.
 - `## Facts`: `F1`, `F2`, and so on: concrete facts from the request, references, or files named in the request. Write `none` when there is no fact. Write each fact in one line with its sources: `- F3: <what is true today>. REF: <source>; <source>`. A source is `<full path>:<line>`, `commit <hash>`, a link, a ticket id, `request`, or `outside: <what it is>`. Write a path from the root of its repo, and start it with the name of the repo when the run has more than one. When no source exists, write `REF: none: <what you searched>`. Write a fact only when a rule or a decision needs it. Never write a label: the program gives each fact its label from its sources.
 - `## Rules`: `R1`, `R2`, and so on. Each rule is one testable sentence stating a result for the user or the data. Never put two checks in one rule.
-- `## Decisions`: `D1`, `D2`, and so on. Mark every decision stated by the user or request with `(user)` using the user's words. Mark your own careful defaults with their reason and no `(user)` mark.
+- `## Decisions`: `D1`, `D2`, and so on. Mark every decision stated by the user or request with `(user)` directly after its id, `D<n> (user): <text>`, using the user's words. Mark your own careful defaults with their reason and no `(user)` mark.
 - `## Vault note`: write it only when your task has a `Vault note:` block. See "The vault note".
 - `## Out of scope`: what the work does not change.
 - `## Assumptions`: open points and the careful reading chosen.

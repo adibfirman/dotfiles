@@ -63,3 +63,30 @@ func TestAcceptReviewRisks(t *testing.T) {
 		t.Errorf("a spec with no section: got\n%s", fresh)
 	}
 }
+
+// TestHasUserMark checks that the mark (user) counts only when it belongs to the decision itself.
+func TestHasUserMark(t *testing.T) {
+	tests := []struct {
+		line string
+		want bool
+	}{
+		{"D1 (user): keep the row.", true},
+		{"D1. (user) keep the row, as D4 says", true},
+		{"D1: keep the row. (user)", true},
+		{"D1: keep the row **(user)**.", true},
+		{"D1: no retry.", false},
+		{"D1: Replaced by D96 (user) and D119: the header is sent.", false},
+		{"D1: Replaced by D96 (user)", false},
+		{"D1: Replaced by D96 **(user)**", false},
+		{"D1: the event keeps its name. Reason: D63 (user) says so.", false},
+	}
+	for _, tt := range tests {
+		decisions := ParseSpec("# T\n## Decisions\n- " + tt.line + "\n").Decisions
+		if len(decisions) != 1 {
+			t.Fatalf("ParseSpec(%q) gives %d decisions, want 1", tt.line, len(decisions))
+		}
+		if got := HasUserMark(decisions[0]); got != tt.want {
+			t.Errorf("HasUserMark(%q) = %v, want %v", tt.line, got, tt.want)
+		}
+	}
+}
