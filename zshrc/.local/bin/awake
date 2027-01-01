@@ -1,0 +1,144 @@
+#!/bin/sh
+set -eu
+
+usage() {
+  cat <<'EOF'
+Usage: awake <start|status|doctor>
+
+Commands:
+  start   Keep Mac awake on battery (lid closed too) until Ctrl+C or terminal close
+  status  Show current sleep lock and caffeinate state
+  doctor  Check power source, pmset state, caffeinate processes, and symlink
+EOF
+}
+
+get_sleep_disabled() {
+  val=$(pmset -g | awk '/SleepDisabled/ {print $2}')
+  printf '%s\n' "${val:-0}"
+}
+
+get_caffeinate_procs() {
+  ps -ax -o pid=,comm=,args= | awk '$2 ~ /caffeinate$/ {print}' || true
+}
+
+cmd_start() {
+  printf 'Starting awake mode (sudo needed once so cleanup needs no password)...\n'
+  sudo sh -c '
+    set -eu
+    cleaned=0
+    caf_pid=""
+
+    cleanup() {
+      [ "$cleaned" -eq 1 ] && return 0
+      cleaned=1
+      if [ -n "$caf_pid" ]; then
+        kill "$caf_pid" 2>/dev/null || true
+      fi
+      pmset -b disablesleep 0
+      printf "\nAwake mode OFF (normal sleep restored).\n"
+    }
+
+    trap cleanup EXIT
+    trap "exit 130" INT
+    trap "exit 143" TERM
+    trap "exit 129" HUP
+
+    pmset -b disablesleep 1
+    /usr/bin/caffeinate -i &
+    caf_pid=$!
+
+    printf "Awake mode ON (battery lid-close sleep disabled, caffeinate pid %s).\n" "$caf_pid"
+    printf "Leave this terminal open. Press Ctrl+C or close it to restore normal sleep.\n"
+
+    wait "$caf_pid" || true
+  '
+}
+
+cmd_status() {
+  sleep_disabled=$(get_sleep_disabled)
+  if [ "$sleep_disabled" = "1" ]; then
+    printf 'SleepDisabled: ON (lid-close sleep disabled)\n'
+  else
+    printf 'SleepDisabled: OFF (normal sleep)\n'
+  fi
+
+  procs=$(get_caffeinate_procs)
+  if [ -n "$procs" ]; then
+    printf 'Active caffeinate:\n%s\n' "$procs"
+  else
+    printf 'Active caffeinate: NONE\n'
+  fi
+}
+
+cmd_doctor() {
+  issues=0
+
+  printf '=== Platform ===\n'
+  os=$(uname -s)
+  printf 'OS: %s\n' "$os"
+  if [ "$os" != "Darwin" ]; then
+    printf 'FAIL: awake only supports macOS\n'
+    issues=$((issues + 1))
+  fi
+
+  for bin in pmset caffeinate; do
+    if command -v "$bin" >/dev/null 2>&1; then
+      printf 'OK: %s -> %s\n' "$bin" "$(command -v "$bin")"
+    else
+      printf 'FAIL: %s not found\n' "$bin"
+      issues=$((issues + 1))
+    fi
+  done
+
+  printf '\n=== Install ===\n'
+  if resolved=$(command -v awake 2>/dev/null); then
+    printf 'OK: awake -> %s\n' "$resolved"
+  else
+    printf 'WARN: awake not in PATH (check ~/.local/bin symlink)\n'
+    issues=$((issues + 1))
+  fi
+
+  printf '\n=== Power & Sleep ===\n'
+  pmset -g batt || true
+  sleep_disabled=$(get_sleep_disabled)
+  printf 'SleepDisabled: %s\n' "$sleep_disabled"
+
+  printf '\n=== Active caffeinate processes ===\n'
+  procs=$(get_caffeinate_procs)
+  if [ -n "$procs" ]; then
+    printf '%s\n' "$procs"
+  else
+    printf 'None\n'
+  fi
+
+  if [ "$sleep_disabled" = "1" ] && [ -z "$procs" ]; then
+    printf 'WARN: SleepDisabled is 1 without caffeinate; run "sudo pmset -b disablesleep 0" to reset\n'
+    issues=$((issues + 1))
+  fi
+
+  printf '\n=== Sleep assertions ===\n'
+  assertions=$(pmset -g assertions | grep -E 'PreventUserIdle|caffeinate' || true)
+  if [ -n "$assertions" ]; then
+    printf '%s\n' "$assertions"
+  else
+    printf 'None\n'
+  fi
+
+  printf '\n=== Result ===\n'
+  if [ "$issues" -eq 0 ]; then
+    printf 'OK: no issues found\n'
+  else
+    printf 'WARN: %s issue(s) found\n' "$issues"
+  fi
+}
+
+case "${1:-}" in
+  start)  cmd_start ;;
+  status) cmd_status ;;
+  doctor) cmd_doctor ;;
+  -h|--help|help) usage ;;
+  *)
+    usage >&2
+    exit 1
+    ;;
+esac
