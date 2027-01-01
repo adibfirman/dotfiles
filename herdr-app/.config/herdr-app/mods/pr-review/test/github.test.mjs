@@ -92,10 +92,10 @@ test("createGitHubHost caches me() login and builds blobless clone plan", async 
   let calls = 0;
   const host = createGitHubHost(async () => {
     calls++;
-    return { code: 0, stdout: "cataengineer\n", stderr: "" };
+    return { code: 0, stdout: "octocat\n", stderr: "" };
   });
-  assert.equal(await host.me(), "cataengineer");
-  assert.equal(await host.me(), "cataengineer");
+  assert.equal(await host.me(), "octocat");
+  assert.equal(await host.me(), "octocat");
   assert.equal(calls, 1);
 
   const pr = parsePrUrl("https://github.com/acme/api/pull/10");

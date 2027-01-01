@@ -27,7 +27,7 @@ Write no other file.
 ## The rules of the work
 
 1. Read the recent commit subjects in the task text. They show the commit style of the repo.
-2. Run `git -C <worktree> branch --show-current`. When the branch name holds a ticket code, such as `fix/INT-639`, use that code in the subject the way the recent subjects do.
+2. Run `git -C <worktree> branch --show-current`. When the branch name holds a ticket code, such as `fix/TEST-639`, use that code in the subject the way the recent subjects do.
 3. Run `git -C <worktree> status --porcelain`.
    - Every changed path must be in the list of changed files of your task.
    - A changed path that is not in the list: end with `STATUS: failed: file not in the list: <path>`. Commit nothing.

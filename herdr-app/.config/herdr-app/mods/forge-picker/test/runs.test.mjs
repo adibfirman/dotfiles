@@ -21,9 +21,9 @@ test("R104 status words", () => {
 });
 
 const runs = [
-  { id: "a", title: "Fix Login Bug", ticket: "INTR-1" },
-  { id: "b", title: "Add sidebar", ticket: "INTR-2" },
-  { id: "c", ticket: "INTR-3" },
+  { id: "a", title: "Fix Login Bug", ticket: "TEST-1" },
+  { id: "b", title: "Add sidebar", ticket: "TEST-2" },
+  { id: "c", ticket: "TEST-3" },
 ];
 
 test("R105 filter is case insensitive and matches the middle of a title", () => {
@@ -48,8 +48,8 @@ test("R114 no match gives []", () => {
 });
 
 test("a run with a ticket but a different title matches only by title", () => {
-  assert.deepEqual(filterRuns(runs, "INTR-1"), []);
-  assert.deepEqual(filterRuns(runs, "intr-3").map((f) => f.id), ["c"]);
+  assert.deepEqual(filterRuns(runs, "TEST-1"), []);
+  assert.deepEqual(filterRuns(runs, "test-3").map((f) => f.id), ["c"]);
 });
 
 test("isUnread: a run in the unread map is unread", () => {

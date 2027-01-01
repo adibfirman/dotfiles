@@ -49,10 +49,10 @@ const noteBody = "- One charge per order, because a double tap made two.\n- Open
 const noteSpec = "# Pay once\n\n## Decisions\nD1: one charge per order. (user)\n\n## Vault note\nFolder: __WORK__/payment\n" + noteBody + "\n\n## Out of scope\n- refunds\n"
 
 // noteFile is the note file that newRun and noteSpec give.
-const noteFile = "---\ndate: 2026-12-29\nsource: forge\nticket: INT-571\ntags: []\n---\n\n# [INT-571] Pay once\n\n" + noteBody + "\n"
+const noteFile = "---\ndate: 2026-12-29\nsource: forge\nticket: TEST-571\ntags: []\n---\n\n# [TEST-571] Pay once\n\n" + noteBody + "\n"
 
 // notePathWant is the path of that note file on the machine.
-const notePathWant = "vault/__WORK__/payment/2026-12-29-fix-int-571.md"
+const notePathWant = "vault/__WORK__/payment/2026-12-29-fix-test-571.md"
 
 // testNow is a day after the start of the test run, so a test can tell the two days apart.
 var testNow = time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
@@ -68,7 +68,7 @@ func writeFile(t *testing.T, file, text string) {
 // newRun returns a run with its own folder. A spec that is not empty is written as its SPEC.md.
 func newRun(t *testing.T, spec string) store.Run {
 	t.Helper()
-	run := store.Run{ID: "fix-int-571", Title: "[INT-571]  Pay once", Branch: "fix/INT-571", Created: "2026-12-29T12:27:35+07:00", Dir: t.TempDir()}
+	run := store.Run{ID: "fix-test-571", Title: "[TEST-571]  Pay once", Branch: "fix/TEST-571", Created: "2026-12-29T12:27:35+07:00", Dir: t.TempDir()}
 	if spec != "" {
 		writeFile(t, run.SpecPath(), spec)
 	}
@@ -88,11 +88,11 @@ func newHome(t *testing.T, vaultFile string) string {
 // TestTicket checks the ticket code that a branch name gives.
 func TestTicket(t *testing.T) {
 	cases := map[string]string{
-		"fix/INT-571":               "INT-571",
-		"feat/int-84":               "INT-84",
-		"fix/INT-571-2":             "INT-571",
-		"INT-9":                     "INT-9",
-		"feat/auth0-and-bi-and-mcp": "",
+		"fix/TEST-571":              "TEST-571",
+		"feat/test-84":              "TEST-84",
+		"fix/TEST-571-2":            "TEST-571",
+		"TEST-9":                    "TEST-9",
+		"feat/login-and-ui-and-api": "",
 		"main":                      "",
 		"":                          "",
 	}
@@ -107,11 +107,11 @@ func TestTicket(t *testing.T) {
 // the branch has none.
 func TestRunTicket(t *testing.T) {
 	cases := []struct{ branch, title, want string }{
-		{"fix/INT-571", "[INT-84] add the login", "INT-571"},
-		{"feat/auth0-and-bi-and-mcp", "[INT-84] add the login", "INT-84"},
-		{"feat/auth0-and-bi-and-mcp", "  INT-84: add the login", "INT-84"},
-		{"feat/auth0-and-bi-and-mcp", "add the login for INT-84", ""},
-		{"feat/auth0-and-bi-and-mcp", "fix the utf-8 names", ""},
+		{"fix/TEST-571", "[TEST-84] add the login", "TEST-571"},
+		{"feat/login-and-ui-and-api", "[TEST-84] add the login", "TEST-84"},
+		{"feat/login-and-ui-and-api", "  TEST-84: add the login", "TEST-84"},
+		{"feat/login-and-ui-and-api", "add the login for TEST-84", ""},
+		{"feat/login-and-ui-and-api", "fix the utf-8 names", ""},
 		{"main", "", ""},
 	}
 	for _, c := range cases {
@@ -156,15 +156,15 @@ func TestParseNote(t *testing.T) {
 
 // TestRender checks the note file text: with a ticket and with none, and with repos and tags.
 func TestRender(t *testing.T) {
-	if got := Render(File{Date: "2026-12-29", Ticket: "INT-571", Title: "[INT-571] Pay once", Body: noteBody}); got != noteFile {
+	if got := Render(File{Date: "2026-12-29", Ticket: "TEST-571", Title: "[TEST-571] Pay once", Body: noteBody}); got != noteFile {
 		t.Errorf("Render with a ticket =\n%s\nwant\n%s", got, noteFile)
 	}
 	want := "---\ndate: 2026-12-29\nsource: forge\ntags: []\n---\n\n# Pay once\n\n- A decision.\n"
 	if got := Render(File{Date: "2026-12-29", Title: "Pay once", Body: "- A decision."}); got != want {
 		t.Errorf("Render with no ticket =\n%s\nwant\n%s", got, want)
 	}
-	want = "---\ndate: 2026-12-29\nsource: forge\nticket: INT-571\nrepos: [shop-app, pay-service]\ntags: [payment/midtrans, mobile-app]\n---\n\n# Pay once\n\n- A decision.\n"
-	got := Render(File{Date: "2026-12-29", Ticket: "INT-571", Title: "Pay once", Repos: []string{"shop-app", "pay-service"}, Tags: []string{"payment/midtrans", "mobile-app"}, Body: "- A decision."})
+	want = "---\ndate: 2026-12-29\nsource: forge\nticket: TEST-571\nrepos: [shop-app, pay-service]\ntags: [payment/midtrans, mobile-app]\n---\n\n# Pay once\n\n- A decision.\n"
+	got := Render(File{Date: "2026-12-29", Ticket: "TEST-571", Title: "Pay once", Repos: []string{"shop-app", "pay-service"}, Tags: []string{"payment/midtrans", "mobile-app"}, Body: "- A decision."})
 	if got != want {
 		t.Errorf("Render with repos and tags =\n%s\nwant\n%s", got, want)
 	}
@@ -282,7 +282,7 @@ func TestSendAfterAFailedWrite(t *testing.T) {
 	remote.writeErr = nil
 	writeFile(t, run.SpecPath(), strings.Replace(noteSpec, "__WORK__/payment", "__WORK__/checkout", 1))
 	res, err = Send(home, remote, run, testNow)
-	want := "vault/__WORK__/checkout/2026-12-29-fix-int-571.md"
+	want := "vault/__WORK__/checkout/2026-12-29-fix-test-571.md"
 	if err != nil || res.Path != want {
 		t.Errorf("send after the fault: path = %q, err = %v, want %q", res.Path, err, want)
 	}
@@ -294,7 +294,7 @@ func TestSendTakesTheDayOfNow(t *testing.T) {
 	run := newRun(t, noteSpec)
 	run.Created = ""
 	res, err := Send(newHome(t, onFile), remote, run, testNow)
-	want := "vault/__WORK__/payment/2026-12-30-fix-int-571.md"
+	want := "vault/__WORK__/payment/2026-12-30-fix-test-571.md"
 	if err != nil || res.Path != want || !strings.Contains(res.Text, "date: 2026-12-30\n") {
 		t.Errorf("path = %q, err = %v, text =\n%s", res.Path, err, res.Text)
 	}
@@ -490,7 +490,7 @@ func TestSendWritesTheTagsAndTheRepos(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	want := "---\ndate: 2026-12-29\nsource: forge\nticket: INT-571\nrepos: [shop-app]\ntags: [payment/midtrans, mobile-app]\n---\n\n# [INT-571] Pay once\n\n" + noteBody + "\n"
+	want := "---\ndate: 2026-12-29\nsource: forge\nticket: TEST-571\nrepos: [shop-app]\ntags: [payment/midtrans, mobile-app]\n---\n\n# [TEST-571] Pay once\n\n" + noteBody + "\n"
 	if len(remote.writes) != 1 || remote.writes[0].content != want || res.Text != want {
 		t.Errorf("note file =\n%s\nwant\n%s", res.Text, want)
 	}
@@ -500,17 +500,17 @@ func TestSendWritesTheTagsAndTheRepos(t *testing.T) {
 // file name, in any folder, without the note itself.
 func TestRelated(t *testing.T) {
 	notes := []string{
-		"__WORK__/analytics/2026-11-01-INT-571-plan.md",
-		"__WORK__/payment/2026-12-29-fix-int-571.md",
-		"__WORK__/payment/2026-12-29-int-571-double-tap-recap.md",
-		"__WORK__/payment/2026-12-29-int-5710-other.md",
-		"__WORK__/payment/2026-12-29-print-571.md",
-		"__WORK__/payment/2026-12-29-int-571-a|b.md",
-		"__PERSONAL__/home/2026-12-29-int-571-double-tap-recap.md",
-		"__WORK__/payment/2026-12-30-fix-int-571-2.md",
+		"__WORK__/analytics/2026-11-01-TEST-571-plan.md",
+		"__WORK__/payment/2026-12-29-fix-test-571.md",
+		"__WORK__/payment/2026-12-29-test-571-double-tap-recap.md",
+		"__WORK__/payment/2026-12-29-test-5710-other.md",
+		"__WORK__/payment/2026-12-29-latest-571.md",
+		"__WORK__/payment/2026-12-29-test-571-a|b.md",
+		"__PERSONAL__/home/2026-12-29-test-571-double-tap-recap.md",
+		"__WORK__/payment/2026-12-30-fix-test-571-2.md",
 	}
-	got := related(notes, "INT-571", "__WORK__/payment/2026-12-29-fix-int-571.md")
-	want := []string{"2026-11-01-INT-571-plan", "2026-12-29-int-571-double-tap-recap", "2026-12-30-fix-int-571-2"}
+	got := related(notes, "TEST-571", "__WORK__/payment/2026-12-29-fix-test-571.md")
+	want := []string{"2026-11-01-TEST-571-plan", "2026-12-29-test-571-double-tap-recap", "2026-12-30-fix-test-571-2"}
 	if !slices.Equal(got, want) {
 		t.Errorf("related = %q, want %q", got, want)
 	}
@@ -522,12 +522,12 @@ func TestRelated(t *testing.T) {
 // TestSendAddsTheRelatedNotes checks that the note file links to the other notes of the same ticket, that the
 // program reads the note list with one find, and that a list that cannot be read still sends the note.
 func TestSendAddsTheRelatedNotes(t *testing.T) {
-	remote := &fakeRemote{execOut: "vault/__WORK__/payment/2026-12-29-int-571-double-tap-recap.md\nvault/__WORK__/payment/2026-12-29-fix-int-571.md\nvault/__WORK__/auth/2026-12-01-login.md\n"}
+	remote := &fakeRemote{execOut: "vault/__WORK__/payment/2026-12-29-test-571-double-tap-recap.md\nvault/__WORK__/payment/2026-12-29-fix-test-571.md\nvault/__WORK__/auth/2026-12-01-login.md\n"}
 	res, err := Send(newHome(t, onFile), remote, newRun(t, noteSpec), testNow)
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	want := strings.Replace(noteFile, "# [INT-571] Pay once\n\n", "# [INT-571] Pay once\n\nRelated: [[2026-12-29-int-571-double-tap-recap]]\n\n", 1)
+	want := strings.Replace(noteFile, "# [TEST-571] Pay once\n\n", "# [TEST-571] Pay once\n\nRelated: [[2026-12-29-test-571-double-tap-recap]]\n\n", 1)
 	if len(remote.writes) != 1 || remote.writes[0].content != want || res.Text != want {
 		t.Errorf("note file =\n%s\nwant\n%s", res.Text, want)
 	}

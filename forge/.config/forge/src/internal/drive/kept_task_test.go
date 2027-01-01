@@ -125,7 +125,7 @@ func TestTheTaskTextNamesTheBranchAndThePullRequestOfARepo(t *testing.T) {
 	}
 	e.toCode()
 	for _, node := range []string{"explore", "plan", "code-t1"} {
-		if task := e.lastStart(node).Task; !strings.Contains(task, ", branch fix/INT-1, pull request #7\n") {
+		if task := e.lastStart(node).Task; !strings.Contains(task, ", branch fix/TEST-1, pull request #7\n") {
 			t.Fatalf("the task of %s does not name the branch and the pull request:\n%s", node, task)
 		}
 	}

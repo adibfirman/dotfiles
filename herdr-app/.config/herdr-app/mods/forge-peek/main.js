@@ -1,6 +1,6 @@
 // forge-peek: the bar on top of a peeked forge terminal. It is a copy of Herdr's shipped peek bar
 // (~/.config/herdr-app/mods/peek/main.js, read-only), with one change: the name is "<run title> · <node>"
-// (title.js), not the hc name like "f-feat-auth0-and-bi-and-31dd1839".
+// (title.js), not the hc name like "f-feat-login-and-ui-and-31dd1839".
 // omarchy-agents and forge-window open it as a modal dialog, the bar on top and the terminal below, one at a time:
 // shared "forge.peek" = { id, terminal } holds the open one. The output dialog of a finished node (forge-window) takes
 // the same slot as { id, file }, so one forge dialog at a time is over the run window. A modal dialog dims the rest

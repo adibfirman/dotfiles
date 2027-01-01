@@ -20,7 +20,7 @@ func TestParseFactSourcesReadsEachForm(t *testing.T) {
 		{"more lines of one file and a note", "app/index.tsx:540, :671, :713 (r1-q2)", []FactSource{file("app/index.tsx")}},
 		{"parentheses in a path and a path that starts with a dot", "app/(tabs)/home.tsx:3 and .github/workflows/ci.yml.", []FactSource{file("app/(tabs)/home.tsx"), file(".github/workflows/ci.yml")}},
 		{"a file with no dot", "Makefile:3", []FactSource{file("Makefile")}},
-		{"a commit, a ticket, a link, and the request", "commit 3f2a1bc; ticket INT-571; https://example.com/a,b; request", []FactSource{{Kind: SourceCommit, Text: "3f2a1bc"}, outside("ticket INT-571"), outside("https://example.com/a,b"), outside("request")}},
+		{"a commit, a ticket, a link, and the request", "commit 3f2a1bc; ticket TEST-571; https://example.com/a,b; request", []FactSource{{Kind: SourceCommit, Text: "3f2a1bc"}, outside("ticket TEST-571"), outside("https://example.com/a,b"), outside("request")}},
 		{"outside takes the rest of the text", "src/a.ts:4; outside: request logs, service orders; one day", []FactSource{file("src/a.ts"), outside("request logs, service orders; one day")}},
 		{"none with a reason", "none: searched the code and the docs.", []FactSource{{Kind: SourceNone, Text: "searched the code and the docs"}}},
 	}

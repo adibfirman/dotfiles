@@ -24,7 +24,7 @@ The vault keeps the decisions that the code cannot show. It is an Obsidian vault
   ---
   date: 2026-12-30
   source: claude-code
-  ticket: INT-571
+  ticket: TEST-571
   tags: []
   ---
   ```

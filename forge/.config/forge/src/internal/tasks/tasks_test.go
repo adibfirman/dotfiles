@@ -145,9 +145,9 @@ func TestExplore(t *testing.T) {
 			in: ExploreInput{
 				Mode: "auto", RequestPath: "/run/request.md", SpecPath: "/run/SPEC.md",
 				OutputPath: "/run/out.md", Worktree: "/ws/wt/app", Repos: repos,
-				OldSpecPath: "/old/.forge/tickets/int-1/SPEC.md",
+				OldSpecPath: "/old/.forge/tickets/test-1/SPEC.md",
 			},
-			want: []string{"/old/.forge/tickets/int-1/SPEC.md", "Do not copy it blind"},
+			want: []string{"/old/.forge/tickets/test-1/SPEC.md", "Do not copy it blind"},
 		},
 	}
 	for _, tt := range tests {
@@ -468,7 +468,7 @@ func TestCommit(t *testing.T) {
 	}
 	got := Commit(CommitInput{
 		Repo:           RepoRef{Name: "app", Worktree: "/ws/wt/app"},
-		Branch:         "fix/INT-639",
+		Branch:         "fix/TEST-639",
 		BaseCommit:     "abc123",
 		ChangedFiles:   []string{"src/notice.ts", "src/notice.test.ts"},
 		RecentSubjects: subjects,
@@ -480,7 +480,7 @@ func TestCommit(t *testing.T) {
 		"- src/notice.ts", "- src/notice.test.ts",
 		"Commit every file of this list.",
 		"commit-10", "Test result for PR.md: npm test passed",
-		"/run/rounds/001/PR.md", "/run/rounds/001/out/commit-app.md", "/ws/wt/app", "fix/INT-639", "abc123",
+		"/run/rounds/001/PR.md", "/run/rounds/001/out/commit-app.md", "/ws/wt/app", "fix/TEST-639", "abc123",
 	})
 	assertNotContains(t, got, []string{"commit-11"})
 }

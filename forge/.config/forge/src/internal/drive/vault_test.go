@@ -94,7 +94,7 @@ func TestRoundEndSendsTheVaultNote(t *testing.T) {
 	if len(e.run.Created) >= 10 {
 		date = e.run.Created[:10]
 	}
-	file := "vault/__WORK__/drafts/" + date + "-int-1.md"
+	file := "vault/__WORK__/drafts/" + date + "-test-1.md"
 	if len(rec.writes) != 1 {
 		t.Fatalf("writes = %d, want 1: %q", len(rec.writes), rec.writes)
 	}
@@ -102,7 +102,7 @@ func TestRoundEndSendsTheVaultNote(t *testing.T) {
 	if w[0] != "homelab" || w[1] != file {
 		t.Errorf("write to %s:%s, want homelab:%s", w[0], w[1], file)
 	}
-	for _, want := range []string{"source: forge\n", "ticket: INT-1\n", "# Test run\n", "- Keep the row of a draft, because the user loses work without it.\n"} {
+	for _, want := range []string{"source: forge\n", "ticket: TEST-1\n", "# Test run\n", "- Keep the row of a draft, because the user loses work without it.\n"} {
 		if !strings.Contains(w[2], want) {
 			t.Errorf("the note file lacks %q:\n%s", want, w[2])
 		}

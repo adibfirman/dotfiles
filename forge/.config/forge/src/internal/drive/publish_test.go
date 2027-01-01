@@ -55,7 +55,7 @@ func (g *fakeGh) called(verb string) []string {
 	return nil
 }
 
-// publishEnv is an env whose repo has a bare origin and is on the branch fix/INT-1, with a fake gh.
+// publishEnv is an env whose repo has a bare origin and is on the branch fix/TEST-1, with a fake gh.
 func publishEnv(t *testing.T) (*env, *fakeGh, string) {
 	t.Helper()
 	e := newEnv(t, "auto")
@@ -64,7 +64,7 @@ func publishEnv(t *testing.T) (*env, *fakeGh, string) {
 	gitRun(t, e.run.Main, "init", "-q", "--bare", origin)
 	gitRun(t, e.run.Main, "remote", "add", "origin", origin)
 	gitRun(t, e.run.Main, "push", "-q", "origin", "main")
-	gitRun(t, e.run.Main, "checkout", "-q", "-b", "fix/INT-1")
+	gitRun(t, e.run.Main, "checkout", "-q", "-b", "fix/TEST-1")
 	gh := &fakeGh{}
 	e.d.Gh = gh.run
 	return e, gh, origin
@@ -90,11 +90,11 @@ func TestPublishPushesAndOpensDraftPR(t *testing.T) {
 	if r := e.latest(); r.Status != store.RoundDone || e.node("publish-app").Status != store.NodeDone {
 		t.Fatalf("round = %s, publish = %s; want both done", r.Status, e.node("publish-app").Status)
 	}
-	if got, want := gitOut(t, origin, "rev-parse", "refs/heads/fix/INT-1"), gitOut(t, e.run.Worktree, "rev-parse", "HEAD"); got != want {
+	if got, want := gitOut(t, origin, "rev-parse", "refs/heads/fix/TEST-1"), gitOut(t, e.run.Worktree, "rev-parse", "HEAD"); got != want {
 		t.Fatalf("origin has %s, want the HEAD %s", got, want)
 	}
 	create := strings.Join(gh.called("create"), " ")
-	for _, want := range []string{"--draft", "--base main", "--head fix/INT-1", "--title fix: add the row", "--body-file"} {
+	for _, want := range []string{"--draft", "--base main", "--head fix/TEST-1", "--title fix: add the row", "--body-file"} {
 		if !strings.Contains(create, want) {
 			t.Fatalf("gh pr create = %q, lacks %q", create, want)
 		}
@@ -124,7 +124,7 @@ func TestPublishLeavesOpenPRAsItIs(t *testing.T) {
 	if edit := gh.called("edit"); edit != nil {
 		t.Fatalf("gh pr edit ran for an open pull request: %q", edit)
 	}
-	if got, want := gitOut(t, origin, "rev-parse", "refs/heads/fix/INT-1"), gitOut(t, e.run.Worktree, "rev-parse", "HEAD"); got != want {
+	if got, want := gitOut(t, origin, "rev-parse", "refs/heads/fix/TEST-1"), gitOut(t, e.run.Worktree, "rev-parse", "HEAD"); got != want {
 		t.Fatalf("origin has %s, want the HEAD %s", got, want)
 	}
 	if got := e.node("publish-app").Summary; !strings.Contains(got, "stays as it is: https://github.com/o/app/pull/7") {
@@ -179,7 +179,7 @@ func TestNoPublishNodeOnBaseBranchOrWithoutOrigin(t *testing.T) {
 	t.Run("no origin", func(t *testing.T) {
 		e := newEnv(t, "auto")
 		e.config("true")
-		gitRun(t, e.run.Main, "checkout", "-q", "-b", "fix/INT-1")
+		gitRun(t, e.run.Main, "checkout", "-q", "-b", "fix/TEST-1")
 		e.finishSimple()
 		if r := e.latest(); r.Node("publish-app") != nil || r.Status != store.RoundDone {
 			t.Fatalf("round with no origin: publish node = %v, status = %s", r.Node("publish-app"), r.Status)
@@ -191,7 +191,7 @@ func TestNoPublishNodeOnBaseBranchOrWithoutOrigin(t *testing.T) {
 // commits are all on origin: nothing is pushed, and the pull request text of the round is not used.
 func TestPublishSkipsRepoWithNoCommitAndNothingToPush(t *testing.T) {
 	e, gh, _ := publishEnv(t)
-	gitRun(t, e.run.Main, "push", "-q", "-u", "origin", "fix/INT-1")
+	gitRun(t, e.run.Main, "push", "-q", "-u", "origin", "fix/TEST-1")
 	e.toReview()
 	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
@@ -236,10 +236,10 @@ func TestPublishPushesToAnAddedPullRequestAndOpensNoOther(t *testing.T) {
 	if gh.called("create") != nil || gh.called("list") != nil {
 		t.Fatalf("gh ran %v, want no create and no list for a pull request with a number", gh.calls)
 	}
-	if got, want := gitOut(t, origin, "rev-parse", "refs/heads/fix/INT-1"), gitOut(t, e.run.Worktree, "rev-parse", "HEAD"); got != want {
+	if got, want := gitOut(t, origin, "rev-parse", "refs/heads/fix/TEST-1"), gitOut(t, e.run.Worktree, "rev-parse", "HEAD"); got != want {
 		t.Fatalf("origin has %s, want the HEAD %s", got, want)
 	}
-	if got := e.node("publish-app").Summary; !strings.Contains(got, "pushed to fix/INT-1. The pull request stays as it is: https://github.com/o/app/pull/7") {
+	if got := e.node("publish-app").Summary; !strings.Contains(got, "pushed to fix/TEST-1. The pull request stays as it is: https://github.com/o/app/pull/7") {
 		t.Fatalf("publish summary = %q", got)
 	}
 }
@@ -254,13 +254,13 @@ func TestPublishDoesNotPushToAPullRequestThatIsClosed(t *testing.T) {
 	if r := e.latest(); r.Status != store.RoundDone || e.node("publish-app").Status != store.NodeDone {
 		t.Fatalf("round = %s, publish = %s; want both done", r.Status, e.node("publish-app").Status)
 	}
-	if originHas(origin, "fix/INT-1") {
+	if originHas(origin, "fix/TEST-1") {
 		t.Fatal("the branch is on origin: the program pushed to a pull request that is not open")
 	}
 	if gh.called("create") != nil {
 		t.Fatal("gh pr create ran for a repo entry whose pull request has a number")
 	}
-	if got := e.node("publish-app").Summary; !strings.Contains(got, "no push to fix/INT-1: the pull request #7 is not open (closed)") {
+	if got := e.node("publish-app").Summary; !strings.Contains(got, "no push to fix/TEST-1: the pull request #7 is not open (closed)") {
 		t.Fatalf("publish summary = %q", got)
 	}
 }
@@ -327,7 +327,7 @@ func TestPublishFailureFileHoldsTheOutputOfAPrePushHook(t *testing.T) {
 	}
 }
 
-// mergedPullRequest makes the state after a merge of the pull request #7 of fix/INT-1: the branch is on origin with
+// mergedPullRequest makes the state after a merge of the pull request #7 of fix/TEST-1: the branch is on origin with
 // one commit, and main of origin has the same change as one new commit, as a squash merge makes it. extra is one
 // more file that main of origin gets, as path and text, or "" for none. It returns the gh answer for that pull
 // request, with the head commit of the branch.
@@ -340,7 +340,7 @@ func mergedPullRequest(t *testing.T, e *env, extraPath, extraText string) string
 	writeTo(t, filepath.Join(main, "old.txt"), "old work\n")
 	gitRun(t, main, "add", "-A")
 	gitRun(t, main, "commit", "-q", "-m", "fix: the old work")
-	gitRun(t, main, "push", "-q", "origin", "fix/INT-1")
+	gitRun(t, main, "push", "-q", "origin", "fix/TEST-1")
 	head := gitOut(t, main, "rev-parse", "HEAD")
 	gitRun(t, main, "checkout", "-q", "main")
 	writeTo(t, filepath.Join(main, "old.txt"), "old work\n")
@@ -350,7 +350,7 @@ func mergedPullRequest(t *testing.T, e *env, extraPath, extraText string) string
 	gitRun(t, main, "add", "-A")
 	gitRun(t, main, "commit", "-q", "-m", "fix: the old work (#7)")
 	gitRun(t, main, "push", "-q", "origin", "main")
-	gitRun(t, main, "checkout", "-q", "fix/INT-1")
+	gitRun(t, main, "checkout", "-q", "fix/TEST-1")
 	return fmt.Sprintf(`{"number":7,"state":"MERGED","url":"https://github.com/o/app/pull/7","headRefOid":%q,"createdAt":"2026-11-01T00:00:00Z"}`, head)
 }
 
@@ -365,29 +365,29 @@ func (e *env) repoOfRun() store.Repo {
 }
 
 // TestPublishMovesToAFollowUpBranchAfterAMerge checks a repo whose pull request was merged before the round made
-// its commit: the commit moves to the branch fix/INT-1-2, which starts at main of origin, the commit node runs
+// its commit: the commit moves to the branch fix/TEST-1-2, which starts at main of origin, the commit node runs
 // again for the text of the new pull request, and the publish then pushes that branch and opens its pull request.
 // The merged branch gets no push.
 func TestPublishMovesToAFollowUpBranchAfterAMerge(t *testing.T) {
 	e, gh, origin := publishEnv(t)
 	merged := mergedPullRequest(t, e, "", "")
-	mergedHead := gitOut(t, origin, "rev-parse", "refs/heads/fix/INT-1")
-	gh.lists = map[string]string{"fix/INT-1": "[" + merged + "]"}
+	mergedHead := gitOut(t, origin, "rev-parse", "refs/heads/fix/TEST-1")
+	gh.lists = map[string]string{"fix/TEST-1": "[" + merged + "]"}
 	e.toPublish()
 
 	rp := e.repoOfRun()
 	mainHead := gitOut(t, origin, "rev-parse", "refs/heads/main")
-	if rp.Branch != "fix/INT-1-2" || rp.FollowUp != 2 || rp.MovedInRound != 1 || rp.BaseCommit != mainHead {
-		t.Fatalf("entry = branch %q, follow-up %d, moved in round %d, base commit %q; want fix/INT-1-2, 2, 1, and the head of main %s", rp.Branch, rp.FollowUp, rp.MovedInRound, rp.BaseCommit, mainHead)
+	if rp.Branch != "fix/TEST-1-2" || rp.FollowUp != 2 || rp.MovedInRound != 1 || rp.BaseCommit != mainHead {
+		t.Fatalf("entry = branch %q, follow-up %d, moved in round %d, base commit %q; want fix/TEST-1-2, 2, 1, and the head of main %s", rp.Branch, rp.FollowUp, rp.MovedInRound, rp.BaseCommit, mainHead)
 	}
-	if got := gitOut(t, e.run.Worktree, "branch", "--show-current"); got != "fix/INT-1-2" {
-		t.Fatalf("the worktree is on %q, want fix/INT-1-2", got)
+	if got := gitOut(t, e.run.Worktree, "branch", "--show-current"); got != "fix/TEST-1-2" {
+		t.Fatalf("the worktree is on %q, want fix/TEST-1-2", got)
 	}
-	if originHas(origin, "fix/INT-1-2") {
+	if originHas(origin, "fix/TEST-1-2") {
 		t.Fatal("the follow-up branch is on origin before the commit node wrote the pull request text")
 	}
 	task := e.lastStart("commit-app").Task
-	for _, want := range []string{"Nothing is left to commit", "git log " + mainHead + "..HEAD", "Branch: fix/INT-1-2"} {
+	for _, want := range []string{"Nothing is left to commit", "git log " + mainHead + "..HEAD", "Branch: fix/TEST-1-2"} {
 		if !strings.Contains(task, want) {
 			t.Fatalf("the second commit task lacks %q:\n%s", want, task)
 		}
@@ -399,22 +399,22 @@ func TestPublishMovesToAFollowUpBranchAfterAMerge(t *testing.T) {
 	if r := e.latest(); r.Status != store.RoundDone || e.node("publish-app").Status != store.NodeDone {
 		t.Fatalf("round = %s, publish = %s (%s); want both done", r.Status, e.node("publish-app").Status, e.node("publish-app").LastError)
 	}
-	if got := gitOut(t, origin, "rev-parse", "refs/heads/fix/INT-1"); got != mergedHead {
+	if got := gitOut(t, origin, "rev-parse", "refs/heads/fix/TEST-1"); got != mergedHead {
 		t.Fatalf("origin has %s for the merged branch, want it as it was: %s", got, mergedHead)
 	}
-	if got := gitOut(t, origin, "rev-parse", "refs/heads/fix/INT-1-2~1"); got != mainHead {
+	if got := gitOut(t, origin, "rev-parse", "refs/heads/fix/TEST-1-2~1"); got != mainHead {
 		t.Fatalf("the follow-up branch of origin starts at %s, want the head of main %s", got, mainHead)
 	}
-	if got := gitOut(t, origin, "show", "refs/heads/fix/INT-1-2:x.txt"); got != "row" {
+	if got := gitOut(t, origin, "show", "refs/heads/fix/TEST-1-2:x.txt"); got != "row" {
 		t.Fatalf("the follow-up branch of origin has x.txt = %q, want the change of the round", got)
 	}
 	create := strings.Join(gh.called("create"), " ")
-	for _, want := range []string{"--draft", "--base main", "--head fix/INT-1-2", "--title fix: add the row after the merge", "--body-file"} {
+	for _, want := range []string{"--draft", "--base main", "--head fix/TEST-1-2", "--title fix: add the row after the merge", "--body-file"} {
 		if !strings.Contains(create, want) {
 			t.Fatalf("gh pr create = %q, lacks %q", create, want)
 		}
 	}
-	if got := e.node("publish-app").Summary; !strings.Contains(got, "pushed to fix/INT-1-2, and a draft pull request is open") {
+	if got := e.node("publish-app").Summary; !strings.Contains(got, "pushed to fix/TEST-1-2, and a draft pull request is open") {
 		t.Fatalf("publish summary = %q", got)
 	}
 }
@@ -424,7 +424,7 @@ func TestPublishMovesToAFollowUpBranchAfterAMerge(t *testing.T) {
 func TestPublishTakesBackAMoveWithAConflict(t *testing.T) {
 	e, gh, origin := publishEnv(t)
 	merged := mergedPullRequest(t, e, "x.txt", "another row\n")
-	gh.lists = map[string]string{"fix/INT-1": "[" + merged + "]"}
+	gh.lists = map[string]string{"fix/TEST-1": "[" + merged + "]"}
 	e.toPublish()
 
 	r := e.latest()
@@ -432,13 +432,13 @@ func TestPublishTakesBackAMoveWithAConflict(t *testing.T) {
 		t.Fatalf("round = %s, reason %q; want a round that waits after a failed publish", r.Status, r.StopReason)
 	}
 	text, _ := os.ReadFile(PublishErrorPath(e.run, 1, "publish-app"))
-	for _, want := range []string{"git cherry-pick of 1 commits of fix/INT-1 onto main", "files with a conflict", "x.txt"} {
+	for _, want := range []string{"git cherry-pick of 1 commits of fix/TEST-1 onto main", "files with a conflict", "x.txt"} {
 		if !strings.Contains(string(text), want) {
 			t.Fatalf("the error file lacks %q:\n%s", want, text)
 		}
 	}
-	if got := gitOut(t, e.run.Worktree, "branch", "--show-current"); got != "fix/INT-1" {
-		t.Fatalf("the worktree is on %q, want the old branch fix/INT-1", got)
+	if got := gitOut(t, e.run.Worktree, "branch", "--show-current"); got != "fix/TEST-1" {
+		t.Fatalf("the worktree is on %q, want the old branch fix/TEST-1", got)
 	}
 	if got := gitOut(t, e.run.Worktree, "status", "--porcelain"); got != "" {
 		t.Fatalf("the worktree has changes after the move was taken back:\n%s", got)
@@ -446,13 +446,13 @@ func TestPublishTakesBackAMoveWithAConflict(t *testing.T) {
 	if got := gitOut(t, e.run.Worktree, "show", "HEAD:x.txt"); got != "row" {
 		t.Fatalf("HEAD has x.txt = %q, want the commit of the round", got)
 	}
-	if got := gitOut(t, e.run.Worktree, "branch", "--list", "fix/INT-1-2"); got != "" {
+	if got := gitOut(t, e.run.Worktree, "branch", "--list", "fix/TEST-1-2"); got != "" {
 		t.Fatalf("the follow-up branch stays after a failed move: %q", got)
 	}
-	if rp := e.repoOfRun(); rp.Branch != "fix/INT-1" || rp.FollowUp != 0 {
+	if rp := e.repoOfRun(); rp.Branch != "fix/TEST-1" || rp.FollowUp != 0 {
 		t.Fatalf("entry = branch %q, follow-up %d; want the entry as before the move", rp.Branch, rp.FollowUp)
 	}
-	if originHas(origin, "fix/INT-1-2") {
+	if originHas(origin, "fix/TEST-1-2") {
 		t.Fatal("the follow-up branch is on origin after a failed move")
 	}
 }
@@ -463,14 +463,14 @@ func TestPublishTakesBackAMoveWithAConflict(t *testing.T) {
 func TestPublishMovesAnAddedPullRequestThatIsMerged(t *testing.T) {
 	e, gh, origin := publishEnv(t)
 	gh.view = mergedPullRequest(t, e, "", "")
-	gitRun(t, e.run.Main, "branch", "fix/INT-1-2", "main")
+	gitRun(t, e.run.Main, "branch", "fix/TEST-1-2", "main")
 	e.run.Repos[0].PR, e.run.Repos[0].FromPR = 5, true
 	if err := store.SaveRun(e.run); err != nil {
 		t.Fatal(err)
 	}
 	e.toPublish()
-	if rp := e.repoOfRun(); rp.Branch != "fix/INT-1-3" || rp.FollowUp != 3 || rp.PR != 0 {
-		t.Fatalf("entry after the move = branch %q, follow-up %d, pull request %d; want fix/INT-1-3, 3, and no number yet", rp.Branch, rp.FollowUp, rp.PR)
+	if rp := e.repoOfRun(); rp.Branch != "fix/TEST-1-3" || rp.FollowUp != 3 || rp.PR != 0 {
+		t.Fatalf("entry after the move = branch %q, follow-up %d, pull request %d; want fix/TEST-1-3, 3, and no number yet", rp.Branch, rp.FollowUp, rp.PR)
 	}
 	writeTo(t, e.run.PRPath(1), "# fix: add the row after the merge\n\nbody\n")
 	e.out("commit-app", "## Commit\nnothing to commit\nSTATUS: done\n")
@@ -478,8 +478,8 @@ func TestPublishMovesAnAddedPullRequestThatIsMerged(t *testing.T) {
 	if r := e.latest(); r.Status != store.RoundDone {
 		t.Fatalf("round = %s, publish = %s (%s); want a done round", r.Status, e.node("publish-app").Status, e.node("publish-app").LastError)
 	}
-	if !originHas(origin, "fix/INT-1-3") {
-		t.Fatal("the follow-up branch fix/INT-1-3 is not on origin")
+	if !originHas(origin, "fix/TEST-1-3") {
+		t.Fatal("the follow-up branch fix/TEST-1-3 is not on origin")
 	}
 	if rp := e.repoOfRun(); rp.PR != 7 {
 		t.Fatalf("the entry names the pull request %d, want the new one, 7", rp.PR)
@@ -510,13 +510,13 @@ func TestCommitTaskDoesNotReadThePullRequestTextOfAMergedBranch(t *testing.T) {
 func TestPublishAfterAMergeWritesTheTextAlsoWithNoCommitNode(t *testing.T) {
 	e, gh, origin := publishEnv(t)
 	merged := mergedPullRequest(t, e, "", "")
-	gh.lists = map[string]string{"fix/INT-1": "[" + merged + "]"}
+	gh.lists = map[string]string{"fix/TEST-1": "[" + merged + "]"}
 	e.toReview()
 	e.commitAll()
 	e.out("review", "SKILLS: technical, code-review\n## Risks\n- none\nSUMMARY: review passed\nVERDICT: pass\nCOMPARE: match\nSTATUS: done\n")
 	e.tick()
-	if rp := e.repoOfRun(); rp.Branch != "fix/INT-1-2" {
-		t.Fatalf("entry = branch %q, want the follow-up branch fix/INT-1-2", rp.Branch)
+	if rp := e.repoOfRun(); rp.Branch != "fix/TEST-1-2" {
+		t.Fatalf("entry = branch %q, want the follow-up branch fix/TEST-1-2", rp.Branch)
 	}
 	if task := e.lastStart("commit-app").Task; !strings.Contains(task, "Nothing is left to commit") {
 		t.Fatalf("the commit task does not say that it writes the text only:\n%s", task)
@@ -527,7 +527,7 @@ func TestPublishAfterAMergeWritesTheTextAlsoWithNoCommitNode(t *testing.T) {
 	if r := e.latest(); r.Status != store.RoundDone {
 		t.Fatalf("round = %s, publish = %s (%s); want a done round", r.Status, e.node("publish-app").Status, e.node("publish-app").LastError)
 	}
-	if !originHas(origin, "fix/INT-1-2") {
+	if !originHas(origin, "fix/TEST-1-2") {
 		t.Fatal("the follow-up branch is not on origin")
 	}
 	if create := strings.Join(gh.called("create"), " "); !strings.Contains(create, "--title fix: add the row after the merge") {
@@ -540,7 +540,7 @@ func TestPublishAfterAMergeWritesTheTextAlsoWithNoCommitNode(t *testing.T) {
 func TestPublishRefusesAHeadThatIsNoCommitID(t *testing.T) {
 	e, gh, _ := publishEnv(t)
 	mergedPullRequest(t, e, "", "")
-	gh.lists = map[string]string{"fix/INT-1": `[{"number":7,"state":"MERGED","url":"https://github.com/o/app/pull/7","headRefOid":"--upload-pack=x"}]`}
+	gh.lists = map[string]string{"fix/TEST-1": `[{"number":7,"state":"MERGED","url":"https://github.com/o/app/pull/7","headRefOid":"--upload-pack=x"}]`}
 	e.toPublish()
 	r := e.latest()
 	if !WaitsForPublish(r) {
@@ -550,7 +550,7 @@ func TestPublishRefusesAHeadThatIsNoCommitID(t *testing.T) {
 	if !strings.Contains(string(text), "is not a commit id") {
 		t.Fatalf("the error file does not name the bad head commit:\n%s", text)
 	}
-	if rp := e.repoOfRun(); rp.Branch != "fix/INT-1" {
+	if rp := e.repoOfRun(); rp.Branch != "fix/TEST-1" {
 		t.Fatalf("entry = branch %q, want the branch as before", rp.Branch)
 	}
 }

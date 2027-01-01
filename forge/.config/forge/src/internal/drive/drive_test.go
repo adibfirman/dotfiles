@@ -203,8 +203,8 @@ func newEnv(t *testing.T, explore string) *env {
 	gitRun(t, main, "commit", "-q", "-m", "init")
 	head := gitOut(t, main, "rev-parse", "HEAD")
 	run, err := store.CreateRun(store.Run{
-		ID: "int-1", Title: "Test run", Branch: "fix/INT-1", Main: main, Mode: "repo", Worktree: main,
-		Repos:   []store.Repo{{Name: "app", Path: main, Worktree: main, Branch: "fix/INT-1", Base: "main", BaseCommit: head}},
+		ID: "test-1", Title: "Test run", Branch: "fix/TEST-1", Main: main, Mode: "repo", Worktree: main,
+		Repos:   []store.Repo{{Name: "app", Path: main, Worktree: main, Branch: "fix/TEST-1", Base: "main", BaseCommit: head}},
 		Explore: explore,
 	}, "the request")
 	if err != nil {
@@ -979,7 +979,7 @@ func TestWorkspacePlanAddsRepo(t *testing.T) {
 	gitRun(t, filepath.Join(root, "web"), "add", "-A")
 	gitRun(t, filepath.Join(root, "web"), "commit", "-q", "-m", "init")
 	run, err := store.CreateRun(store.Run{
-		ID: "int-1", Title: "Test run", Branch: "fix/INT-1", Main: root, Mode: "workspace", Worktree: root,
+		ID: "test-1", Title: "Test run", Branch: "fix/TEST-1", Main: root, Mode: "workspace", Worktree: root,
 		Repos: []store.Repo{}, Explore: "auto",
 	}, "the request")
 	if err != nil {
@@ -998,7 +998,7 @@ func TestWorkspacePlanAddsRepo(t *testing.T) {
 	writeTo(t, e.run.PlanPath(e.latest().N), webPlan)
 	e.out("plan", "STATUS: done\n")
 	e.tick()
-	wt := filepath.Join(root, "worktrees", "int-1", "web")
+	wt := filepath.Join(root, "worktrees", "test-1", "web")
 	if _, err := os.Stat(wt); err != nil {
 		t.Fatalf("worktree of web is missing: %v", err)
 	}
@@ -1069,7 +1069,7 @@ func TestRestartJudgesFinishedOutput(t *testing.T) {
 // TestCommitPRPathPerRepo checks that one commit node uses PR.md, and that several commit nodes give each repo its own file.
 func TestCommitPRPathPerRepo(t *testing.T) {
 	e := newEnv(t, "auto")
-	e.run.Repos = append(e.run.Repos, store.Repo{Name: "web", Path: e.run.Main, Worktree: e.run.Main, Branch: "fix/INT-1", Base: "main"})
+	e.run.Repos = append(e.run.Repos, store.Repo{Name: "web", Path: e.run.Main, Worktree: e.run.Main, Branch: "fix/TEST-1", Base: "main"})
 	head := gitOut(t, e.run.Main, "rev-parse", "HEAD")
 	base := map[string]string{"app": head, "web": head}
 	commitApp := store.Node{ID: "commit-app", Kind: store.KindCommit, Repo: "app"}

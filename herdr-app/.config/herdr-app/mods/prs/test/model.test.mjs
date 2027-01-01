@@ -279,37 +279,37 @@ test("spaceTarget: each run dir gets its own space, and the same dir gets the sa
 
 const PORCELAIN = [
   "worktree /w/main\nHEAD aaaaaaaaaaaa\nbranch refs/heads/main",
-  "worktree /w/INT-661\nHEAD bbbbbbbbbbbb\nbranch refs/heads/feat/INT-661",
+  "worktree /w/TEST-661\nHEAD bbbbbbbbbbbb\nbranch refs/heads/feat/TEST-661",
   "worktree /w/detached\nHEAD 1234567890ab\ndetached",
   "worktree /w/old\nHEAD cccccccccccc\nbranch refs/heads/old\nprunable gitdir file points to non-existent location",
 ].join("\n\n") + "\n";
 
 test("parseWorktrees: linked entries only, detached by short commit, non-string gives []", () => {
-  assert.deepEqual(parseWorktrees(PORCELAIN), [{ path: "/w/INT-661", branch: "feat/INT-661" }, { path: "/w/detached", branch: "1234567" }]);
+  assert.deepEqual(parseWorktrees(PORCELAIN), [{ path: "/w/TEST-661", branch: "feat/TEST-661" }, { path: "/w/detached", branch: "1234567" }]);
   assert.deepEqual(parseWorktrees(null), []);
   assert.deepEqual(parseWorktrees(undefined), []);
 });
 
-const wts = [{ repo: "backoffice-v2-be", path: "/w/INT-661", branch: "feat/INT-661" }];
-const spaceList2 = [{ id: "own", machine: null, folder: "/w/root", tabs: [{ id: "t0" }] }, { id: "s9", machine: null, folder: "/w/INT-661", tabs: [{ id: "t1" }, { id: "t2" }] }];
+const wts = [{ repo: "shop-api", path: "/w/TEST-661", branch: "feat/TEST-661" }];
+const spaceList2 = [{ id: "own", machine: null, folder: "/w/root", tabs: [{ id: "t0" }] }, { id: "s9", machine: null, folder: "/w/TEST-661", tabs: [{ id: "t1" }, { id: "t2" }] }];
 const paneList = [
   { pane: "p0", tab: "t0", cwd: "/w/root", status: null },
-  { pane: "p2", tab: "t2", cwd: "/w/INT-661/src", status: null },
+  { pane: "p2", tab: "t2", cwd: "/w/TEST-661/src", status: null },
   { pane: "p1", tab: "t1", cwd: "/w", status: null },
 ];
-const openTarget = { kind: "worktree", path: "/w/INT-661", branch: "feat/INT-661", space: "s9", tab: "t2", pane: "p2", tooltip: "Go to worktree feat/INT-661", commands: [["space.select", { id: "s9" }], ["tab.select", { id: "t2" }], ["pane.focus", { pane: "p2" }]] };
+const openTarget = { kind: "worktree", path: "/w/TEST-661", branch: "feat/TEST-661", space: "s9", tab: "t2", pane: "p2", tooltip: "Go to worktree feat/TEST-661", commands: [["space.select", { id: "s9" }], ["tab.select", { id: "t2" }], ["pane.focus", { pane: "p2" }]] };
 
 test("worktreeTarget: repo name and head branch match gives the worktree, its space, tab, pane and commands", () => {
-  assert.deepEqual(worktreeTarget(wts, "sambatechno/backoffice-v2-be", "feat/INT-661", spaceList2, paneList), openTarget);
-  assert.equal(worktreeTarget(wts, "backoffice-v2-be", "feat/INT-661", spaceList2, paneList).path, "/w/INT-661");
+  assert.deepEqual(worktreeTarget(wts, "acme/shop-api", "feat/TEST-661", spaceList2, paneList), openTarget);
+  assert.equal(worktreeTarget(wts, "shop-api", "feat/TEST-661", spaceList2, paneList).path, "/w/TEST-661");
 });
 
 test("worktreeTarget: other repo, other head, or missing input gives null", () => {
-  assert.equal(worktreeTarget(wts, "sambatechno/other-repo", "feat/INT-661", spaceList2, paneList), null);
-  assert.equal(worktreeTarget(wts, "sambatechno/backoffice-v2-be", "feat/OTHER", spaceList2, paneList), null);
-  assert.equal(worktreeTarget(wts, "sambatechno/backoffice-v2-be", "", spaceList2, paneList), null);
-  assert.equal(worktreeTarget(wts, "", "feat/INT-661", spaceList2, paneList), null);
-  assert.equal(worktreeTarget(null, "sambatechno/backoffice-v2-be", "feat/INT-661", spaceList2, paneList), null);
+  assert.equal(worktreeTarget(wts, "acme/other-repo", "feat/TEST-661", spaceList2, paneList), null);
+  assert.equal(worktreeTarget(wts, "acme/shop-api", "feat/OTHER", spaceList2, paneList), null);
+  assert.equal(worktreeTarget(wts, "acme/shop-api", "", spaceList2, paneList), null);
+  assert.equal(worktreeTarget(wts, "", "feat/TEST-661", spaceList2, paneList), null);
+  assert.equal(worktreeTarget(null, "acme/shop-api", "feat/TEST-661", spaceList2, paneList), null);
 });
 
 test("R10: two repos with the same branch each get their own path and their own space", () => {
@@ -323,60 +323,60 @@ test("R10: two repos with the same branch each get their own path and their own 
 });
 
 test("R25: a space with no panes whose stored folder is the path matches, with space.select only", () => {
-  const sp = [{ id: "e", machine: null, folder: "/w/INT-661", tabs: [] }];
-  assert.deepEqual(worktreeSpace(sp, [], "/w/INT-661"), { space: "e", tab: null, pane: null });
-  assert.deepEqual(worktreeTarget(wts, "o/backoffice-v2-be", "feat/INT-661", sp, []).commands, [["space.select", { id: "e" }]]);
+  const sp = [{ id: "e", machine: null, folder: "/w/TEST-661", tabs: [] }];
+  assert.deepEqual(worktreeSpace(sp, [], "/w/TEST-661"), { space: "e", tab: null, pane: null });
+  assert.deepEqual(worktreeTarget(wts, "o/shop-api", "feat/TEST-661", sp, []).commands, [["space.select", { id: "e" }]]);
 });
 
 test("R25: a space whose first pane is outside the path does not match, even with the path as its folder", () => {
-  const sp = [{ id: "e", machine: null, folder: "/w/INT-661", tabs: [{ id: "t" }] }];
-  assert.equal(worktreeSpace(sp, [{ pane: "p", tab: "t", cwd: "/w/other" }], "/w/INT-661"), null);
+  const sp = [{ id: "e", machine: null, folder: "/w/TEST-661", tabs: [{ id: "t" }] }];
+  assert.equal(worktreeSpace(sp, [{ pane: "p", tab: "t", cwd: "/w/other" }], "/w/TEST-661"), null);
 });
 
 test("R20: the owner space with one pane inside the worktree is not picked", () => {
   const sp = [{ id: "own", machine: null, folder: "/w/root", tabs: [{ id: "t0" }] }, spaceList2[1]];
-  const ps = [{ pane: "p3", tab: "t0", cwd: "/w/INT-661" }, { pane: "p0", tab: "t0", cwd: "/w/root" }, { pane: "p4", tab: "t0", cwd: "/w/root" }, ...paneList.slice(1)];
-  assert.equal(worktreeSpace(sp, ps, "/w/INT-661").space, "s9");
-  const t = goTarget([{ dir: "/runs/a", space: "own" }], sp, "/runs/a", wts, "o/backoffice-v2-be", "feat/INT-661", ps);
+  const ps = [{ pane: "p3", tab: "t0", cwd: "/w/TEST-661" }, { pane: "p0", tab: "t0", cwd: "/w/root" }, { pane: "p4", tab: "t0", cwd: "/w/root" }, ...paneList.slice(1)];
+  assert.equal(worktreeSpace(sp, ps, "/w/TEST-661").space, "s9");
+  const t = goTarget([{ dir: "/runs/a", space: "own" }], sp, "/runs/a", wts, "o/shop-api", "feat/TEST-661", ps);
   assert.equal(t.space, "s9");
 });
 
 test("R28: the first pane of the space inside the path wins, a pane outside it (p1 at /w) is skipped", () => {
-  const ps = [...paneList, { pane: "p5", tab: "t2", cwd: "/w/INT-661/other" }];
-  assert.deepEqual(worktreeSpace(spaceList2, ps, "/w/INT-661"), { space: "s9", tab: "t2", pane: "p2" });
-  const first = [{ pane: "p6", tab: "t1", cwd: "/w/INT-661" }, ...ps];
-  assert.deepEqual(worktreeSpace(spaceList2, first, "/w/INT-661"), { space: "s9", tab: "t1", pane: "p6" });
+  const ps = [...paneList, { pane: "p5", tab: "t2", cwd: "/w/TEST-661/other" }];
+  assert.deepEqual(worktreeSpace(spaceList2, ps, "/w/TEST-661"), { space: "s9", tab: "t2", pane: "p2" });
+  const first = [{ pane: "p6", tab: "t1", cwd: "/w/TEST-661" }, ...ps];
+  assert.deepEqual(worktreeSpace(spaceList2, first, "/w/TEST-661"), { space: "s9", tab: "t1", pane: "p6" });
 });
 
 test("R19: no space matches gives space null and a space.new command on the worktree folder", () => {
-  const t = worktreeTarget(wts, "o/backoffice-v2-be", "feat/INT-661", [], []);
+  const t = worktreeTarget(wts, "o/shop-api", "feat/TEST-661", [], []);
   assert.equal(t.space, null);
-  assert.deepEqual(t.commands, [["space.new", { folder: "/w/INT-661", machine: "" }]]);
-  assert.equal(worktreeTarget(wts, "o/backoffice-v2-be", "feat/INT-661", null, null).space, null);
+  assert.deepEqual(t.commands, [["space.new", { folder: "/w/TEST-661", machine: "" }]]);
+  assert.equal(worktreeTarget(wts, "o/shop-api", "feat/TEST-661", null, null).space, null);
 });
 
 test("a remote space is skipped", () => {
   const sp = spaceList2.map((s) => (s.id === "s9" ? { ...s, machine: "other" } : s));
-  assert.equal(worktreeSpace(sp, paneList, "/w/INT-661"), null);
+  assert.equal(worktreeSpace(sp, paneList, "/w/TEST-661"), null);
 });
 
 test("R29, R30: worktreeList adds the run's worktree when local has none, without a duplicate", () => {
-  const fr = { worktree: "/w/INT-661", branch: "feat/INT-661", repoName: "backoffice-v2-be" };
-  const one = [{ repo: "backoffice-v2-be", path: "/w/INT-661", branch: "feat/INT-661" }];
-  assert.deepEqual(worktreeList({ ahead: 0 }, fr, "o/backoffice-v2-be"), one);
+  const fr = { worktree: "/w/TEST-661", branch: "feat/TEST-661", repoName: "shop-api" };
+  const one = [{ repo: "shop-api", path: "/w/TEST-661", branch: "feat/TEST-661" }];
+  assert.deepEqual(worktreeList({ ahead: 0 }, fr, "o/shop-api"), one);
   assert.deepEqual(worktreeList(null, fr, null), one);
-  assert.deepEqual(worktreeList({ worktrees: one }, fr, "o/backoffice-v2-be"), one);
+  assert.deepEqual(worktreeList({ worktrees: one }, fr, "o/shop-api"), one);
   assert.deepEqual(worktreeList({ ahead: 0 }, { worktree: "/w/x" }, "o/r"), []);
 });
 
 test("R15: a run worktree whose branch is not the head gives no target for that head", () => {
-  const list = worktreeList({}, { worktree: "/w/INT-661", branch: "feat/INT-661" }, "o/backoffice-v2-be");
-  assert.equal(worktreeTarget(list, "o/backoffice-v2-be", "feat/OTHER", spaceList2, paneList), null);
+  const list = worktreeList({}, { worktree: "/w/TEST-661", branch: "feat/TEST-661" }, "o/shop-api");
+  assert.equal(worktreeTarget(list, "o/shop-api", "feat/OTHER", spaceList2, paneList), null);
 });
 
-test("R32: the live fixture goes to the INT-661 space, tab and pane", () => {
-  const wt = "/Users/cataengineer/.herdr/worktrees/backoffice-v2-be/feat-int-661";
-  const home = "/Users/cataengineer";
+test("R32: the live fixture goes to the TEST-661 space, tab and pane", () => {
+  const wt = "/Users/me/.herdr/worktrees/shop-api/feat-test-661";
+  const home = "/Users/me";
   const sp = [
     { id: "sp0738c890af4404b89c9d9bd292978074", machine: null, folder: home, tabs: [{ id: "ta" }] },
     { id: "spfa84dfc48c732ba3df02de1695e71cc9", machine: null, folder: `${home}/dotfiles`, tabs: [{ id: "t14" }, { id: "tw" }] },
@@ -386,11 +386,11 @@ test("R32: the live fixture goes to the INT-661 space, tab and pane", () => {
     { pane: "pa", tab: "ta", cwd: `${home}/dotfiles` },
     { pane: "p14", tab: "t14", cwd: `${home}/dotfiles` },
     { pane: "pw", tab: "tw", cwd: `${home}/Desktop/__WORK__` },
-    { pane: "pf", tab: "tw", cwd: `${home}/.herdr/worktrees/backoffice-v2-be/feat-int-641` },
+    { pane: "pf", tab: "tw", cwd: `${home}/.herdr/worktrees/shop-api/feat-test-641` },
     { pane: "pee0f1d4d30f323994b6b8bbb31ee1d2a", tab: "tb8b9f438d6fa5c7f4291445816cb62d9d", cwd: wt },
   ];
-  const list = worktreeList({ ahead: 0 }, { worktree: wt, branch: "feat/INT-661", repoName: "backoffice-v2-be" }, "sambatechno/backoffice-v2-be");
-  assert.deepEqual(goTarget([], sp, "/runs/a", list, "sambatechno/backoffice-v2-be", "feat/INT-661", ps).commands, [
+  const list = worktreeList({ ahead: 0 }, { worktree: wt, branch: "feat/TEST-661", repoName: "shop-api" }, "acme/shop-api");
+  assert.deepEqual(goTarget([], sp, "/runs/a", list, "acme/shop-api", "feat/TEST-661", ps).commands, [
     ["space.select", { id: "sp9a4731de1455289d2dfeb3939d078596" }],
     ["tab.select", { id: "tb8b9f438d6fa5c7f4291445816cb62d9d" }],
     ["pane.focus", { pane: "pee0f1d4d30f323994b6b8bbb31ee1d2a" }],
@@ -402,8 +402,8 @@ const both = [...spaceList, ...spaceList2];
 
 test("goTarget: a worktree wins, else the run's space with kind and command, else null", () => {
   const runs = [{ dir: "/runs/a", space: "s1" }];
-  const repo = "sambatechno/backoffice-v2-be";
-  assert.deepEqual(goTarget(runs, both, "/runs/a", wts, repo, "feat/INT-661", paneList), openTarget);
+  const repo = "acme/shop-api";
+  assert.deepEqual(goTarget(runs, both, "/runs/a", wts, repo, "feat/TEST-661", paneList), openTarget);
   assert.deepEqual(goTarget(runs, both, "/runs/a", wts, repo, "feat/OTHER", paneList), alpha);
   assert.deepEqual(goTarget(runs, both, "/runs/a", wts, repo, null, paneList), alpha);
   assert.equal(goTarget(null, both, "/runs/a", wts, repo, "feat/OTHER", paneList), null);
@@ -411,12 +411,12 @@ test("goTarget: a worktree wins, else the run's space with kind and command, els
 
 test("goTarget: a worktree target never carries the run's owner space", () => {
   const runs = [{ dir: "/runs/a", space: "s1" }];
-  const t = goTarget(runs, both, "/runs/a", wts, "sambatechno/backoffice-v2-be", "feat/INT-661", paneList);
+  const t = goTarget(runs, both, "/runs/a", wts, "acme/shop-api", "feat/TEST-661", paneList);
   assert.equal(t.space, "s9");
 });
 
 const localRuns = [{ dir: "/runs/a", space: "s1" }];
-const localWt = { path: "/w/INT-661", branch: "feat/x" };
+const localWt = { path: "/w/TEST-661", branch: "feat/x" };
 
 test("R118 R119 R130 goTarget: no PR and an open worktree space selects space, tab, and pane", () => {
   const t = goTarget(localRuns, both, "/runs/a", [], null, null, paneList, localWt);
@@ -444,14 +444,14 @@ test("R122 R123 goTarget: no local path still gives the owner space, and null wi
 });
 
 test("R126 goTarget: the PR worktree wins over local", () => {
-  const t = goTarget(localRuns, both, "/runs/a", wts, "sambatechno/backoffice-v2-be", "feat/INT-661", paneList, { path: "/w/other", branch: "feat/z" });
+  const t = goTarget(localRuns, both, "/runs/a", wts, "acme/shop-api", "feat/TEST-661", paneList, { path: "/w/other", branch: "feat/z" });
   assert.deepEqual(t, openTarget);
 });
 
 test("R124 goTarget: two local paths give two different targets", () => {
   const a = goTarget(localRuns, both, "/runs/a", [], null, null, paneList, localWt);
   const b = goTarget(localRuns, both, "/runs/a", [], null, null, paneList, { path: "/w/other", branch: "feat/z" });
-  assert.equal(a.path, "/w/INT-661");
+  assert.equal(a.path, "/w/TEST-661");
   assert.equal(b.path, "/w/other");
   assert.notDeepEqual(a, b);
 });

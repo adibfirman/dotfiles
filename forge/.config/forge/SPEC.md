@@ -77,13 +77,13 @@ This file describes the flow as it is now. It holds no history.
 ```json
 {
   "format": 3,
-  "id": "int-639",
-  "title": "Show the pre-order notice once",
-  "branch": "fix/INT-639",
+  "id": "test-639",
+  "title": "Show the update notice once",
+  "branch": "fix/TEST-639",
   "main": "/path/to/main-or-workspace",
   "mode": "repo | workspace",
   "worktree": "/path (mode repo: the code worktree; mode workspace: the workspace root)",
-  "repos": [ { "name": "app", "path": "/ws/app", "worktree": "/ws/worktrees/int-639/app", "branch": "fix/INT-639", "base": "main", "baseCommit": "<sha at the start of the run>" } ],
+  "repos": [ { "name": "app", "path": "/ws/app", "worktree": "/ws/worktrees/test-639/app", "branch": "fix/TEST-639", "base": "main", "baseCommit": "<sha at the start of the run>" } ],
   "explore": "auto | me",
   "space": "",
   "from": "",
@@ -604,7 +604,7 @@ The decision vault is an Obsidian vault on another hc machine. It keeps the deci
 - When the vault is on, the task of the `explore` node and of the `spec` node asks for the section `## Vault note` in `SPEC.md`. The task lists the folders of the vault under `__WORK__` and `__PERSONAL__`. The program reads them with `hc exec --on <machine> -- find <dir> -type d`, without the hidden folders.
 - The first line of the section is `Folder: <top>/<module>`. `<top>` is `__WORK__` or `__PERSONAL__`. A folder with a hidden part, a step up, or another top is a fault. The next line can be `Tags: <tag>, <tag>`. The lines below it are the note: the parts `### Context`, `### Decisions`, and `### Open risks`.
 - A tag starts with a letter, and it has letters, digits, `-`, `_`, and `/`. The program leaves out a tag with another form, a tag that YAML reads as a value that is not text (for example `true`), and a tag that is there already. A `#` in front of a tag is dropped.
-- The program builds the note file. It has the frontmatter, the title of the run, the line `Related:`, and the text of the section. The frontmatter has `date` (the day the run started), `source: forge`, `ticket` (from the branch name: `fix/INT-571` gives `INT-571`; when the branch has no ticket code, from the start of the run title: `[INT-84] add the login` gives `INT-84`; with neither, the line is left out), `repos` (the folder names of the repos of the run; the line is left out when there is none), and `tags` (the tags of the section, or `[]`).
+- The program builds the note file. It has the frontmatter, the title of the run, the line `Related:`, and the text of the section. The frontmatter has `date` (the day the run started), `source: forge`, `ticket` (from the branch name: `fix/TEST-571` gives `TEST-571`; when the branch has no ticket code, from the start of the run title: `[TEST-84] add the login` gives `TEST-84`; with neither, the line is left out), `repos` (the folder names of the repos of the run; the line is left out when there is none), and `tags` (the tags of the section, or `[]`).
 - The line `Related:` links to the other notes of the vault whose file name has the ticket code of the run, in any folder under `__WORK__` and `__PERSONAL__`: `Related: [[<file name>]], [[<file name>]]`. The program reads the names with `hc exec --on <machine> -- find <dir> -type f -name '*.md'`, without the hidden folders. The line is left out for a run with no ticket code, when no note matches, when the vault is off, and when the names cannot be read.
 - The program writes the file `<dir>/<Folder>/<date>-<run id>.md` with `hc file write --on <machine>`. A run has one note file, and each send writes it again.
 - The first send saves the path of the file in `vault-note.json` in the run folder. A later spec with another folder writes the same file.

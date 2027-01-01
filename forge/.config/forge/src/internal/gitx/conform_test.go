@@ -28,7 +28,7 @@ func TestIgnoredFollowsTheIgnoreRulesOfTheRepo(t *testing.T) {
 func TestRunTestsGivesItsExtraVariablesToTheCommand(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out", "tests.log")
-	ok, err := RunTests(dir, `echo "run=$FORGE_RUN="`, os.Getenv("PATH"), out, time.Minute, "FORGE_RUN=/runs/int-1")
+	ok, err := RunTests(dir, `echo "run=$FORGE_RUN="`, os.Getenv("PATH"), out, time.Minute, "FORGE_RUN=/runs/test-1")
 	if err != nil || !ok {
 		t.Fatalf("RunTests = %v, %v; want a passed run", ok, err)
 	}
@@ -36,7 +36,7 @@ func TestRunTestsGivesItsExtraVariablesToTheCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "run=/runs/int-1=") {
+	if !strings.Contains(string(data), "run=/runs/test-1=") {
 		t.Fatalf("the output is %q, want the run folder in FORGE_RUN", data)
 	}
 }

@@ -37,7 +37,7 @@ func chatSetup(t *testing.T) (Env, *chatHC, store.Run) {
 		Screens: map[string][]string{},
 	}}
 	e.Hc = h
-	run := loadRunFile(t, startNoDrive(t, e, "Show the pre-order notice once\n"))
+	run := loadRunFile(t, startNoDrive(t, e, "Show the update notice once\n"))
 	h.Screens[chatName(run)] = []string{"❯ \n"}
 	return e, h, run
 }

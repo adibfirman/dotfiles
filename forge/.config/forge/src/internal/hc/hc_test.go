@@ -180,8 +180,8 @@ func TestFirstMessageSent(t *testing.T) {
 // TestTerminalName checks a short name, a name with odd characters, and a long name with its hash part.
 func TestTerminalName(t *testing.T) {
 	t.Run("short", func(t *testing.T) {
-		got := TerminalName("Int 639", 1, "code/T1", 2)
-		if want := "f-int-639-1-code-t1-t2"; got != want {
+		got := TerminalName("Test 639", 1, "code/T1", 2)
+		if want := "f-test-639-1-code-t1-t2"; got != want {
 			t.Fatalf("TerminalName = %q, want %q", got, want)
 		}
 	})

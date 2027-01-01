@@ -13,4 +13,4 @@ Each item below loads the rules for one topic.
 - **Repo context**: repo `CLAUDE.md` / `AGENTS.md` files under `--setting-sources user` → @instructions/repo-context.md
 - **Memory**: the decision vault on the homelab, what goes in, the note format, when to read and write → @instructions/memory.md
 - **Forge mode**: which of these rules are off when forge starts an agent → @instructions/forge-mode.md
-- **Work**: Cata databases, branch names, SonarQube, Confluence → @~/.claude/CLAUDE.work.md
+- **Work**: databases, branch names, SonarQube, Confluence → @~/.claude/CLAUDE.work.md

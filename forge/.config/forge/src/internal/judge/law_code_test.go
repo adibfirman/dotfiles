@@ -152,7 +152,7 @@ func TestParseReviewLawsSectionKeepsPathMarks(t *testing.T) {
 		line string
 		want LawSite
 	}{
-		{name: "underscore in the file name", line: "- secret-not-in-log: service/H2HService/ga4_publish.go:101 (the log call)", want: LawSite{File: "service/H2HService/ga4_publish.go", Line: 101}},
+		{name: "underscore in the file name", line: "- secret-not-in-log: service/OrderService/event_publish.go:101 (the log call)", want: LawSite{File: "service/OrderService/event_publish.go", Line: 101}},
 		{name: "test file in backticks", line: "- secret-not-in-log: `packages/ga4/client_test.go:12` (x)", want: LawSite{File: "packages/ga4/client_test.go", Line: 12}},
 		{name: "bold slug", line: "- **secret-not-in-log**: app/my_cart.go:3 (x)", want: LawSite{File: "app/my_cart.go", Line: 3}},
 		{name: "bold slug with the colon inside", line: "- **secret-not-in-log:** app/my_cart.go:3 (x)", want: LawSite{File: "app/my_cart.go", Line: 3}},

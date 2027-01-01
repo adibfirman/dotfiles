@@ -144,10 +144,10 @@ test("migrateMandorBoard converts mandor reviews.json preserving needsYou and wa
     last_check: "2026-12-23T07:56:04Z",
     cards: [
       {
-        pr: { owner: "sambatechno", repo: "samba-mobileapp", number: 1573 },
-        title: "feat(GS-133): voucher",
-        author: "dchrissandy",
-        thread_url: "https://sambatechno.slack.com/archives/C1/p1",
+        pr: { owner: "acme", repo: "shop-mobile", number: 1573 },
+        title: "feat(TEST-133): search",
+        author: "dana",
+        thread_url: "https://acme.slack.com/archives/C1/p1",
         channel: "#review-pr",
         step: "waiting",
         verdict: "approve",
@@ -157,8 +157,8 @@ test("migrateMandorBoard converts mandor reviews.json preserving needsYou and wa
         reviewed_at: "2026-12-07T11:10:25Z",
       },
       {
-        pr: { owner: "sambatechno", repo: "dashboard-app", number: 1248 },
-        title: "feat(INT-544): mappings",
+        pr: { owner: "acme", repo: "shop-web", number: 1248 },
+        title: "feat(TEST-544): filters",
         step: "waiting",
         verdict: "comment",
       },
@@ -166,7 +166,7 @@ test("migrateMandorBoard converts mandor reviews.json preserving needsYou and wa
   }));
   assert.equal(migrated.cards.length, 2);
   assert.equal(migrated.lastFetchAt, "2026-12-22T21:01:58Z");
-  assert.equal(migrated.cards[0].id, "github:sambatechno/samba-mobileapp#1573");
+  assert.equal(migrated.cards[0].id, "github:acme/shop-mobile#1573");
   assert.equal(migrated.cards[0].sourceLabel, "Slack #review-pr");
   assert.equal(needsYou(migrated.cards[0]), true);
   assert.equal(cardColumn(migrated.cards[0]), "needsYou");
@@ -274,8 +274,8 @@ test("pickAutoReviewCards respects maxParallel and skips failed, asks, and draft
 });
 
 test("slugOf preserves PR number even for long repository names", () => {
-  const s1 = slugOf({ owner: "sambatechno", repo: "kds-management-service", number: 765 });
-  const s2 = slugOf({ owner: "sambatechno", repo: "kds-management-service", number: 772 });
+  const s1 = slugOf({ owner: "acme", repo: "order-board-service", number: 765 });
+  const s2 = slugOf({ owner: "acme", repo: "order-board-service", number: 772 });
   assert.notEqual(s1, s2);
   assert.equal(s1.endsWith("-765"), true);
   assert.equal(s2.endsWith("-772"), true);

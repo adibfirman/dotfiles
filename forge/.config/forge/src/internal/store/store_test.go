@@ -61,15 +61,15 @@ func assertKeys(t *testing.T, v any, want []string) {
 func TestRunJSONUsesSpecFieldNames(t *testing.T) {
 	run := Run{
 		Format:   3,
-		ID:       "int-639",
-		Title:    "Show the pre-order notice once",
-		Branch:   "fix/INT-639",
+		ID:       "test-639",
+		Title:    "Show the update notice once",
+		Branch:   "fix/TEST-639",
 		Main:     "/main",
 		Mode:     "repo",
 		Worktree: "/wt",
 		Repos: []Repo{{
 			Name: "app", Path: "/ws/app", Worktree: "/ws/wt/app",
-			Branch: "fix/INT-639", Base: "main", BaseCommit: "abc",
+			Branch: "fix/TEST-639", Base: "main", BaseCommit: "abc",
 		}},
 		Explore: "auto",
 		Space:   "s1",
@@ -148,7 +148,7 @@ func TestRunID(t *testing.T) {
 		title  string
 		want   string
 	}{
-		{name: "branch with ticket", branch: "fix/INT-639", title: "", want: "fix-int-639"},
+		{name: "branch with ticket", branch: "fix/TEST-639", title: "", want: "fix-test-639"},
 		{name: "no branch uses title", branch: "", title: "Add a Thing!", want: "local-add-a-thing"},
 	}
 	for _, tt := range tests {
@@ -183,8 +183,8 @@ func TestSlug(t *testing.T) {
 func TestCreateRunRefusesExistingFolder(t *testing.T) {
 	useRegistry(t)
 	main := t.TempDir()
-	newRun(t, main, "int-1")
-	_, err := CreateRun(Run{ID: "int-1", Main: main}, "again")
+	newRun(t, main, "test-1")
+	_, err := CreateRun(Run{ID: "test-1", Main: main}, "again")
 	if err == nil {
 		t.Fatal("second CreateRun with the same id: want error, got nil")
 	}
@@ -192,7 +192,7 @@ func TestCreateRunRefusesExistingFolder(t *testing.T) {
 
 func TestSaveRoundThenLoad(t *testing.T) {
 	useRegistry(t)
-	run := newRun(t, t.TempDir(), "int-1")
+	run := newRun(t, t.TempDir(), "test-1")
 	round1 := Round{
 		N: 1, Start: StepExplore, Step: StepDone, Status: RoundDone,
 		BaseCommits: map[string]string{"app": "a1"},
@@ -234,20 +234,20 @@ func TestSaveRoundThenLoad(t *testing.T) {
 func TestFindRun(t *testing.T) {
 	t.Run("run folder", func(t *testing.T) {
 		useRegistry(t)
-		run := newRun(t, t.TempDir(), "int-1")
+		run := newRun(t, t.TempDir(), "test-1")
 		got, err := FindRun(run.Dir, "")
-		if err != nil || got.ID != "int-1" {
-			t.Errorf("FindRun(folder) = %q, %v; want int-1", got.ID, err)
+		if err != nil || got.ID != "test-1" {
+			t.Errorf("FindRun(folder) = %q, %v; want test-1", got.ID, err)
 		}
 	})
 
 	t.Run("run id through registry", func(t *testing.T) {
 		useRegistry(t)
-		run := newRun(t, t.TempDir(), "int-1")
+		run := newRun(t, t.TempDir(), "test-1")
 		if err := Register(run); err != nil {
 			t.Fatalf("Register: %v", err)
 		}
-		got, err := FindRun("int-1", "")
+		got, err := FindRun("test-1", "")
 		if err != nil || got.Dir != run.Dir {
 			t.Errorf("FindRun(id) dir = %q, %v; want %q", got.Dir, err, run.Dir)
 		}
@@ -256,7 +256,7 @@ func TestFindRun(t *testing.T) {
 	t.Run("relative run folder gives an absolute Dir", func(t *testing.T) {
 		useRegistry(t)
 		main := t.TempDir()
-		run := newRun(t, main, "int-1")
+		run := newRun(t, main, "test-1")
 		rel, err := filepath.Rel(main, run.Dir)
 		if err != nil {
 			t.Fatalf("Rel: %v", err)
@@ -279,22 +279,22 @@ func TestFindRun(t *testing.T) {
 	t.Run("single run above cwd", func(t *testing.T) {
 		useRegistry(t)
 		main := t.TempDir()
-		newRun(t, main, "int-1")
+		newRun(t, main, "test-1")
 		cwd := filepath.Join(main, "app", "src")
 		if err := os.MkdirAll(cwd, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		got, err := FindRun("", cwd)
-		if err != nil || got.ID != "int-1" {
-			t.Errorf("FindRun(cwd) = %q, %v; want int-1", got.ID, err)
+		if err != nil || got.ID != "test-1" {
+			t.Errorf("FindRun(cwd) = %q, %v; want test-1", got.ID, err)
 		}
 	})
 
 	t.Run("cwd inside worktree of a registered run", func(t *testing.T) {
 		useRegistry(t)
 		main := t.TempDir()
-		newRun(t, main, "int-2")
-		run := newRun(t, main, "int-1")
+		newRun(t, main, "test-2")
+		run := newRun(t, main, "test-1")
 		wt := filepath.Join(main, "wt")
 		cwd := filepath.Join(wt, "sub")
 		if err := os.MkdirAll(cwd, 0o755); err != nil {
@@ -305,21 +305,21 @@ func TestFindRun(t *testing.T) {
 			t.Fatalf("Register: %v", err)
 		}
 		got, err := FindRun("", cwd)
-		if err != nil || got.ID != "int-1" {
-			t.Errorf("FindRun(worktree cwd) = %q, %v; want int-1", got.ID, err)
+		if err != nil || got.ID != "test-1" {
+			t.Errorf("FindRun(worktree cwd) = %q, %v; want test-1", got.ID, err)
 		}
 	})
 
 	t.Run("no single run names the ids", func(t *testing.T) {
 		useRegistry(t)
 		main := t.TempDir()
-		newRun(t, main, "int-1")
-		newRun(t, main, "int-2")
+		newRun(t, main, "test-1")
+		newRun(t, main, "test-2")
 		_, err := FindRun("", main)
 		if err == nil {
 			t.Fatal("FindRun with two runs: want error, got nil")
 		}
-		if !strings.Contains(err.Error(), "int-1") || !strings.Contains(err.Error(), "int-2") {
+		if !strings.Contains(err.Error(), "test-1") || !strings.Contains(err.Error(), "test-2") {
 			t.Errorf("error %q does not name both run ids", err)
 		}
 	})
@@ -389,7 +389,7 @@ func TestEntries(t *testing.T) {
 
 func TestPendingFollowups(t *testing.T) {
 	useRegistry(t)
-	run := newRun(t, t.TempDir(), "int-1")
+	run := newRun(t, t.TempDir(), "test-1")
 	a, err := AppendFollowup(run, Followup{Text: "first", Source: "qa"})
 	if err != nil || a.ID != 1 {
 		t.Fatalf("AppendFollowup first: id=%d err=%v; want 1", a.ID, err)
@@ -416,7 +416,7 @@ func TestPendingFollowups(t *testing.T) {
 
 func TestAppendLogSkipsBrokenLines(t *testing.T) {
 	useRegistry(t)
-	run := newRun(t, t.TempDir(), "int-1")
+	run := newRun(t, t.TempDir(), "test-1")
 	if err := AppendLog(run, 1, LogLine{Node: "explore", Kind: "info", Text: "started"}); err != nil {
 		t.Fatalf("AppendLog: %v", err)
 	}
@@ -447,7 +447,7 @@ func TestAppendLogSkipsBrokenLines(t *testing.T) {
 
 func TestLock(t *testing.T) {
 	useRegistry(t)
-	run := newRun(t, t.TempDir(), "int-1")
+	run := newRun(t, t.TempDir(), "test-1")
 
 	t.Run("second lock is refused while the first is held", func(t *testing.T) {
 		unlock1, err := Lock(run)

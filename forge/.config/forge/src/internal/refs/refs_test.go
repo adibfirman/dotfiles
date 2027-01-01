@@ -76,7 +76,7 @@ func newRun(t *testing.T) string {
 	return t.TempDir()
 }
 
-const slackLine = "slack thread: https://sambatechno.slack.com/archives/C06USC16LGL/p1795503358119909"
+const slackLine = "slack thread: https://acme-company.slack.com/archives/C0123456789/p1700000000000000"
 
 func TestClassify(t *testing.T) {
 	env := map[string]string{"CONFLUENCE_DOMAIN": "acme.atlassian.net", "JIRA_URL": "https://acme.atlassian.net"}

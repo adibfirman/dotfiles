@@ -250,7 +250,7 @@ func CheckFolder(folder string) error {
 }
 
 // Ticket returns the ticket code of a branch name, in upper case: the part after the last "/", when it has the
-// form of a ticket code. `fix/INT-571` gives `INT-571`. It returns "" for a branch with no ticket code.
+// form of a ticket code. `fix/TEST-571` gives `TEST-571`. It returns "" for a branch with no ticket code.
 func Ticket(branch string) string {
 	m := ticketRe.FindStringSubmatch(branch[strings.LastIndex(branch, "/")+1:])
 	if m == nil {
@@ -260,7 +260,7 @@ func Ticket(branch string) string {
 }
 
 // runTicket returns the ticket code of a run: the one of its branch name, or else the one that its title starts
-// with. The title `[INT-84] add the login` gives `INT-84`. A code in the middle of a title does not count.
+// with. The title `[TEST-84] add the login` gives `TEST-84`. A code in the middle of a title does not count.
 func runTicket(run store.Run) string {
 	if t := Ticket(run.Branch); t != "" {
 		return t

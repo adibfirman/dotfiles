@@ -323,10 +323,10 @@ func TestAddRepoWorktree(t *testing.T) {
 
 func TestBranchSlug(t *testing.T) {
 	for in, want := range map[string]string{
-		"fix/run":    "fix-run",
-		"feat/INT-1": "feat-INT-1",
-		"a//b c":     "a-b-c",
-		"a-b":        "a-b",
+		"fix/run":     "fix-run",
+		"feat/TEST-1": "feat-TEST-1",
+		"a//b c":      "a-b-c",
+		"a-b":         "a-b",
 	} {
 		if got := BranchSlug(in); got != want {
 			t.Errorf("BranchSlug(%q) = %q, want %q", in, got, want)

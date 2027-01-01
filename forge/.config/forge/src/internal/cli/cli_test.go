@@ -233,7 +233,7 @@ func TestStartFrontMatterSetsBranchTitleAndExplore(t *testing.T) {
 	isolateWorktrees(t)
 	repo := newRepo(t)
 	e, _ := testEnv(t, repo, nil)
-	req := "---\nbranch: fix/INT-9\ntitle: Show it once\nexplore: me\nuntil: plan\n---\nSome body\n"
+	req := "---\nbranch: fix/TEST-9\ntitle: Show it once\nexplore: me\nuntil: plan\n---\nSome body\n"
 	file := filepath.Join(t.TempDir(), "req.md")
 	writeFile(t, file, req)
 	code, out, errOut := runCmd(e, "start", file)
@@ -242,7 +242,7 @@ func TestStartFrontMatterSetsBranchTitleAndExplore(t *testing.T) {
 	}
 	dir := lastLine(out)
 	run := loadRunFile(t, dir)
-	if run.ID != "fix-int-9" || run.Branch != "fix/INT-9" || run.Title != "Show it once" || run.Explore != "me" || run.Until != store.StepPlan {
+	if run.ID != "fix-test-9" || run.Branch != "fix/TEST-9" || run.Title != "Show it once" || run.Explore != "me" || run.Until != store.StepPlan {
 		t.Fatalf("run = %+v", run)
 	}
 }
