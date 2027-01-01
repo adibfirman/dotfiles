@@ -564,6 +564,9 @@ func ResumeUntil(run store.Run, until store.Step) (bool, error) {
 	return false, store.SaveRound(run, r)
 }
 
+// UserStop is the stop reason of a round that the user stopped with forge stop or forge remove.
+const UserStop = "stopped by the user"
+
 // Stop closes the terminal of every running node, and sets those nodes and the round to stopped.
 // A round that is not running is left as it is.
 func Stop(run store.Run, d *Deps, reason string) error {

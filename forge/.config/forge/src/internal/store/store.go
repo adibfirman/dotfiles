@@ -1116,7 +1116,10 @@ func idList(ids []string) string {
 	return strings.Join(ids, ", ")
 }
 
-// Lock takes the driver lock of the run. It refuses while another driver holds it.
+// ErrDriverRunning says that another driver holds the lock of the run.
+var ErrDriverRunning = errors.New("store: a driver is running for this run")
+
+// Lock takes the driver lock of the run. It refuses with ErrDriverRunning while another driver holds it.
 // The lock is an flock on driver.lock. The kernel drops it when the process dies, so a
 // lock file left by a dead process never blocks. The returned function releases the lock
 // and keeps the file in place: a removed lock file lets two drivers hold the lock.
@@ -1128,9 +1131,9 @@ func Lock(run Run) (func(), error) {
 	}
 	if busy {
 		if pid, ok := readLockPID(path); ok {
-			return nil, fmt.Errorf("store: driver %d is running for this run", pid)
+			return nil, fmt.Errorf("%w: driver %d", ErrDriverRunning, pid)
 		}
-		return nil, errors.New("store: a driver is running for this run")
+		return nil, ErrDriverRunning
 	}
 	release := unlockFile(f)
 	if err := f.Truncate(0); err != nil {

@@ -574,7 +574,11 @@ Both commands are refused for an agent, for a run in repo mode, for a pull reque
 
 `--` with no word after it makes the chat forget the kept parameters. A model name or an effort that is none is refused. The first word after `--` must be a flag: claude would read another word as the first message. Forge refuses the flags that it sets for the chat itself, and the flags that would not start the chat of the run: `--resume`, `-r`, `--continue`, `-c`, `--session-id`, `--settings`, `--append-system-prompt-file`, `--setting-sources`, `--mcp-config`, `--add-dir`, `--print`, and `-p`. Any other flag goes to claude as it is, and forge does not check it. A chat that is live takes no other parameters, because claude reads them only at its start: the command is refused, and the user closes the chat or uses `/model` in it. The chat that the driver starts for a round that waits uses the same order, from step 2.
 
-When the driver ends on a round that waits for the user, it gives the chat one message that names the file to read. The waits are: the questions of mode `me`, the approval of the laws, the proof cases, and a failed publish. A live chat gets the message when it does not work, or after 2 minutes. With no live chat, the driver starts the chat in the background with that message as its first prompt. It does not show the chat: the "Forge needs you" notification opens the run window.
+When the driver ends and the user is needed, it gives the chat one message. A live chat gets the message when it does not work, or after 2 minutes. With no live chat, the driver starts the chat in the background with that message as its first prompt. It does not show the chat: the "Forge needs you" notification opens the run window.
+
+- **A round that waits for the user.** The message names the file to read. The waits are: the questions of mode `me`, the approval of the laws, the proof cases, the decisions on a fix, the risks of the review, and a failed publish.
+- **Any other stop, and a driver that failed.** Examples: an agent that failed again and again, a test command that cannot start, a homelab that is down. The message gives the reason and the place to look for the cause. The chat says what it would do next, and asks before it does it.
+- **No message.** A round that is done, a round that the user stopped, and a driver that finds another driver of the run. That last one tells the grid nothing either.
 
 ## The grid
 

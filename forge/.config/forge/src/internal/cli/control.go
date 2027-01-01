@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -510,12 +511,16 @@ func cmdDrive(e Env, args []string, out io.Writer) error {
 	deps := e.deps()
 	deps.Live = out
 	err = drive.Loop(run, &deps)
-	e.tellChatAboutWait(run, out)
+	// Another driver works on this run, and that one tells the chat and the grid when it ends.
+	if errors.Is(err, store.ErrDriverRunning) {
+		return err
+	}
+	e.tellChat(run, err, out)
 	e.tellGrid(run, err, out)
 	return err
 }
 
-// chatBusyWait is how long tellChatAboutWait waits for a chat that works before it sends its message anyway.
+// chatBusyWait is how long sendWhenIdle waits for a chat that works before it sends its message anyway.
 const chatBusyWait = 2 * time.Minute
 
 // chatBusyPoll is the time between two looks at a chat that works.
@@ -541,33 +546,46 @@ func waitMessage(run store.Run, r store.Round) string {
 	return ""
 }
 
-// tellChatAboutWait gives the chat of the run one message when the newest round waits for the user: for the
-// answers to the questions of mode me, for the approval of its laws, for a choice on its proof cases, for a decision on
-// the risks of the review, or after a failed publish. So the chat shows the file to the user. A live chat gets the
-// message when it does not work, or after chatBusyWait.
-// With no live chat, a new chat starts in the background with the message as its first prompt.
-func (e Env) tellChatAboutWait(run store.Run, out io.Writer) {
-	r, ok, err := store.LatestRound(run)
-	if err != nil || !ok {
-		return
+// chatNews returns the message for the chat after the driver of a run ended, or "" when there is nothing to tell: the
+// round is done, or the user stopped it. A round that waits for the user has its own message. Any other stop, and a
+// driver that failed, gives the reason and the place to look for the cause.
+func chatNews(run store.Run, driveErr error) string {
+	const ask = "Tell me the cause in plain words, and what you would do next. Then ask me before you do it."
+	if driveErr != nil {
+		return fmt.Sprintf("The driver of this run ended with an error: %s . Look for the cause in %s . %s", oneLine(driveErr.Error(), newsLimit), run.Dir, ask)
 	}
-	message := waitMessage(run, r)
+	r, ok, err := store.LatestRound(run)
+	if err != nil || !ok || r.Status != store.RoundStopped || r.Closed || r.StopReason == drive.UserStop {
+		return ""
+	}
+	if message := waitMessage(run, r); message != "" {
+		return message
+	}
+	return fmt.Sprintf("Round %d of this run stopped at %s: %s . Read %s and the last lines of %s . %s",
+		r.N, r.Step, oneLine(r.StopReason, newsLimit), run.ReportPath(r.N), run.LogPath(r.N), ask)
+}
+
+// tellChat gives the chat of the run one message when the driver of the run ended and the user is needed. A live chat
+// gets the message when it does not work, or after chatBusyWait. With no live chat, a new chat starts in the background
+// with the message as its first prompt.
+func (e Env) tellChat(run store.Run, driveErr error, out io.Writer) {
+	message := chatNews(run, driveErr)
 	if message == "" {
 		return
 	}
 	chat, err := readChatFile(run.Dir)
 	if err != nil {
-		fmt.Fprintf(out, "could not tell the chat that the round waits: %v\n", err)
+		fmt.Fprintf(out, "could not tell the chat about this run: %v\n", err)
 		return
 	}
 	if chat.Terminal == "" || !hc.IsLive(e.Hc, chat.Terminal) {
 		if _, err := e.startChat(run, run.Dir, run.Worktree, chat, e.startParamsFor(run.Dir, chat), message, true); err != nil {
-			fmt.Fprintf(out, "could not start the chat for the round that waits: %v\n", err)
+			fmt.Fprintf(out, "could not start the chat to tell it about this run: %v\n", err)
 		}
 		return
 	}
 	if err := e.sendWhenIdle(chat.Terminal, message); err != nil {
-		fmt.Fprintf(out, "could not tell the chat that the round waits: %v\n", err)
+		fmt.Fprintf(out, "could not tell the chat about this run: %v\n", err)
 	}
 }
 

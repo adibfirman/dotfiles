@@ -339,7 +339,7 @@ func (e Env) stopRun(run store.Run, out io.Writer) error {
 		fmt.Fprintf(out, "sent stop to driver %d\n", pid)
 	}
 	deps := e.deps()
-	return drive.Stop(run, &deps, "stopped by the user")
+	return drive.Stop(run, &deps, drive.UserStop)
 }
 
 // writeDriverLine says whether this call started the driver or found it alive.

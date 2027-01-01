@@ -229,7 +229,7 @@ func TestDriverStartsTheChatWithItsParameters(t *testing.T) {
 	if err := writeChatFile(run.Dir, chatFile{Params: []string{"--model", "fable"}}); err != nil {
 		t.Fatal(err)
 	}
-	e.tellChatAboutWait(run, io.Discard)
+	e.tellChat(run, nil, io.Discard)
 	tail := chatTail(t, h, 0)
 	if !slices.Equal(tail, []string{"--model", "fable"}) {
 		t.Fatalf("agent got %q after base chatArgs, want [--model fable]", tail)
