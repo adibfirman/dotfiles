@@ -50,6 +50,7 @@ How to read one:
 - `hc file read --on homelab vault/agents/skills/<skill>/SKILL.md`. Read it each time from the vault. Keep no copy.
 - A relative link in a vault skill starts at the folder of that file in the vault.
 - A long output is cut. Check the size first: `hc exec --on homelab wc -c <file>`. Read a file over 20 KB in parts with `--offset <line>` and `--limit <lines>`: 400 lines at a time, and 100 lines at a time in `code-review/security-audit`.
+- Read each `SKILL.md` to its end. Never cut it with `head` or `sed`. For a long file, read the next part until no line is left.
 - To run a script of a skill, or to see an image, copy its folder to a new temp folder first: `hc exec --on homelab tar -cf - -C vault/agents/skills <skill> | tar -xf - -C <temp folder>`.
 - After a compact, read the vault skills that you still use again.
 - Never edit a vault skill. The next sync writes over it.
