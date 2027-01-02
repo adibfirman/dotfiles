@@ -1,0 +1,142 @@
+namespace vsearch
+
+pub struct NoteEntry {
+    pub path: str
+    pub module: str
+    pub top: str
+    pub title: str
+    pub date: str
+    pub source: str
+    pub ticket: str
+    pub status: str
+    pub tags: Vec<str>
+    pub is_superseded: bool
+    pub is_migrated: bool
+    pub body: str
+    pub mtime_ns: i64
+    pub size: u64
+}
+
+pub struct VaultIndex {
+    pub root: str
+    pub notes: Map<str, NoteEntry>
+    pub last_scan_ns: i64
+    pub scan_count: u64
+}
+
+pub fn new_index(root: str) -> VaultIndex {
+    VaultIndex {
+        root: root.clone()
+        notes: Map.new()
+        last_scan_ns: 0
+        scan_count: 0
+    }
+}
+
+pub fn extract_top_and_module(rel_path: str) -> (str, str) {
+    let parts = rel_path.split("/")
+    if parts.len() >= 3 {
+        return (parts[0].clone(), parts[1].clone())
+    }
+    if parts.len() == 2 {
+        return ("", parts[0].clone())
+    }
+    ("", "")
+}
+
+priv fn should_skip_dir(rel_dir: str, name: str) -> bool {
+    if name.starts_with(".") {
+        return true
+    }
+    if rel_dir.is_empty() && name == "agents" {
+        return true
+    }
+    false
+}
+
+priv fn walk_vault(
+    root: str,
+    rel_dir: str,
+    old_notes: Map<str, NoteEntry>,
+    mut next_notes: Map<str, NoteEntry>,
+    mut reloaded: u64
+) needs { std.sys.Fs } {
+    let full_dir = if rel_dir.is_empty() { root.clone() } else { std.path.join(root, rel_dir) }
+    let entries = std.sys.Fs.list(full_dir) catch { std.sys.IoError { .. } => return }
+    for i in 0..entries.len() {
+        let name = entries[i].name.clone()
+        let kind = entries[i].kind
+        if kind == std.sys.FileKind.Dir {
+            if should_skip_dir(rel_dir, name) {
+                continue
+            }
+            let child_rel = if rel_dir.is_empty() { name.clone() } else { "${rel_dir}/${name}" }
+            walk_vault(root, child_rel, old_notes, mut next_notes, mut reloaded)
+        } else if kind == std.sys.FileKind.File {
+            if name.starts_with(".") || !name.ends_with(".md") {
+                continue
+            }
+            let rel_path = if rel_dir.is_empty() { name.clone() } else { "${rel_dir}/${name}" }
+            let full_path = std.path.join(root, rel_path)
+            let st = std.sys.Fs.stat(full_path) catch { std.sys.IoError { .. } => continue }
+            let mtime_ns = st.modified.ns
+            let size = st.len
+            if old_notes.get_view(rel_path) is .Some(prev) {
+                if prev.mtime_ns == mtime_ns && prev.size == size {
+                    let reused = NoteEntry {
+                        path: prev.path.clone()
+                        module: prev.module.clone()
+                        top: prev.top.clone()
+                        title: prev.title.clone()
+                        date: prev.date.clone()
+                        source: prev.source.clone()
+                        ticket: prev.ticket.clone()
+                        status: prev.status.clone()
+                        tags: prev.tags.clone()
+                        is_superseded: prev.is_superseded
+                        is_migrated: prev.is_migrated
+                        body: prev.body.clone()
+                        mtime_ns: prev.mtime_ns
+                        size: prev.size
+                    }
+                    next_notes.insert(move rel_path, move reused)
+                    continue
+                }
+            }
+            let raw = std.sys.Fs.read_text(full_path) catch {
+                std.sys.IoError { .. } => continue
+                std.Malformed { .. } => continue
+            }
+            let fm = parse_note(rel_path, raw)
+            let pair = extract_top_and_module(rel_path)
+            let entry = NoteEntry {
+                path: rel_path.clone()
+                module: pair.1.clone()
+                top: pair.0.clone()
+                title: move fm.title
+                date: move fm.date
+                source: move fm.source
+                ticket: move fm.ticket
+                status: move fm.status
+                tags: move fm.tags
+                is_superseded: fm.is_superseded
+                is_migrated: fm.is_migrated
+                body: move fm.body
+                mtime_ns: mtime_ns
+                size: size
+            }
+            next_notes.insert(move rel_path, move entry)
+            reloaded += 1
+        }
+    }
+}
+
+pub fn refresh_index(mut idx: VaultIndex) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let next_notes: Map<str, NoteEntry> = Map.new()
+    let reloaded: u64 = 0
+    walk_vault(idx.root, "", idx.notes, mut next_notes, mut reloaded)
+    idx.notes = move next_notes
+    idx.last_scan_ns = std.time.wall_ns()
+    idx.scan_count += 1
+    reloaded
+}

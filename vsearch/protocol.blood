@@ -1,0 +1,53 @@
+namespace vsearch
+
+@derive(std.Json)
+pub struct DaemonRequest {
+    pub cmd: str
+    pub query: str
+    pub module_filter: str
+    pub tag_filter: str
+    pub ticket_filter: str
+    pub path: str
+    pub include_superseded: bool
+    pub limit: u64
+}
+
+@derive(std.Json)
+pub struct SearchHit {
+    pub path: str
+    pub module: str
+    pub title: str
+    pub date: str
+    pub ticket: str
+    pub tags: Vec<str>
+    pub status: str
+    pub is_migrated: bool
+    pub score: u64
+    pub snippet: str
+}
+
+@derive(std.Json)
+pub struct DaemonResponse {
+    pub ok: bool
+    pub error: str
+    pub served_by: str
+    pub note_count: u64
+    pub superseded_count: u64
+    pub migrated_count: u64
+    pub scan_count: u64
+    pub hits: Vec<SearchHit>
+    pub content: str
+}
+
+pub fn empty_request(cmd: str) -> DaemonRequest {
+    DaemonRequest {
+        cmd: cmd.clone()
+        query: ""
+        module_filter: ""
+        tag_filter: ""
+        ticket_filter: ""
+        path: ""
+        include_superseded: false
+        limit: 20
+    }
+}

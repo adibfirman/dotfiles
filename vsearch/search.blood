@@ -1,0 +1,377 @@
+namespace vsearch
+
+priv fn split_terms(query: str) -> Vec<str> {
+    let lower = std.text.ascii_lower_str(query.trim())
+    let raw = lower.split(" ")
+    let out: Vec<str> = []
+    for i in 0..raw.len() {
+        let t = raw[i].trim()
+        if !t.is_empty() {
+            out.push(t.clone())
+        }
+    }
+    out
+}
+
+priv fn fuzzy_subseq(haystack: str, needle: str) -> bool {
+    if needle.is_empty() {
+        return true
+    }
+    let hi: u64 = 0
+    let ni: u64 = 0
+    while hi < haystack.len() && ni < needle.len() {
+        if haystack.byte(hi) == needle.byte(ni) {
+            ni += 1
+        }
+        hi += 1
+    }
+    ni == needle.len()
+}
+
+priv fn count_occurrences(haystack: str, needle: str) -> u64 {
+    if needle.is_empty() {
+        return 0
+    }
+    let count: u64 = 0
+    let pos: u64 = 0
+    while pos < haystack.len() {
+        let found = haystack.find_from(needle, pos) catch { NotFound => break }
+        count += 1
+        pos = found + needle.len()
+        if count >= 10 {
+            break
+        }
+    }
+    count
+}
+
+priv fn matches_module(note: NoteEntry, filter: str) -> bool {
+    if filter.is_empty() {
+        return true
+    }
+    let want = std.text.ascii_lower_str(filter)
+    let m = std.text.ascii_lower_str(note.module)
+    let p = std.text.ascii_lower_str(note.path)
+    m == want || m.contains(want) || p.contains("/${want}/") || p.starts_with("${want}/")
+}
+
+priv fn matches_tag(note: NoteEntry, filter: str) -> bool {
+    if filter.is_empty() {
+        return true
+    }
+    let want = std.text.ascii_lower_str(filter)
+    let prefix = "${want}/"
+    for i in 0..note.tags.len() {
+        let tag = std.text.ascii_lower_str(note.tags[i])
+        if tag == want || tag.starts_with(prefix) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn matches_ticket(note: NoteEntry, filter: str) -> bool {
+    if filter.is_empty() {
+        return true
+    }
+    let want = std.text.ascii_lower_str(filter)
+    let tk = std.text.ascii_lower_str(note.ticket)
+    !tk.is_empty() && (tk == want || tk.contains(want))
+}
+
+priv fn extract_snippet(body: str, terms: Vec<str>) -> str {
+    let lines = body.lines()
+    for i in 0..lines.len() {
+        let trimmed = lines[i].trim()
+        if trimmed.is_empty() || trimmed.starts_with("# ") {
+            continue
+        }
+        let low = std.text.ascii_lower_str(trimmed)
+        for ti in 0..terms.len() {
+            if low.contains(terms[ti]) {
+                if trimmed.len() > 140 {
+                    let cut = trimmed.floor_char_boundary(140)
+                    return "${trimmed[0..cut]}..."
+                }
+                return trimmed.clone()
+            }
+        }
+    }
+    for i in 0..lines.len() {
+        let trimmed = lines[i].trim()
+        if !trimmed.is_empty() && !trimmed.starts_with("# ") {
+            if trimmed.len() > 140 {
+                let cut = trimmed.floor_char_boundary(140)
+                return "${trimmed[0..cut]}..."
+            }
+            return trimmed.clone()
+        }
+    }
+    ""
+}
+
+priv fn score_note(note: NoteEntry, query_lower: str, terms: Vec<str>) -> u64 {
+    if terms.is_empty() {
+        return 1
+    }
+    let score: u64 = 0
+    let path_l = std.text.ascii_lower_str(note.path)
+    let title_l = std.text.ascii_lower_str(note.title)
+    let ticket_l = std.text.ascii_lower_str(note.ticket)
+    let body_l = std.text.ascii_lower_str(note.body)
+
+    if !query_lower.is_empty() {
+        if !ticket_l.is_empty() && ticket_l.contains(query_lower) {
+            score += 120
+        }
+        if title_l.contains(query_lower) {
+            score += 40
+        }
+        if body_l.contains(query_lower) {
+            score += 30
+        }
+    }
+
+    let matched_terms: u64 = 0
+    for ti in 0..terms.len() {
+        let term = terms[ti]
+        let term_hit = false
+        if !ticket_l.is_empty() && ticket_l.contains(term) {
+            score += 100
+            term_hit = true
+        }
+        for gi in 0..note.tags.len() {
+            let tag_l = std.text.ascii_lower_str(note.tags[gi])
+            if tag_l == term || tag_l.contains(term) {
+                score += 80
+                term_hit = true
+            }
+        }
+        if title_l.contains(term) {
+            score += 70
+            term_hit = true
+        }
+        if path_l.contains(term) {
+            score += 50
+            term_hit = true
+        }
+        let body_hits = count_occurrences(body_l, term)
+        if body_hits > 0 {
+            score += 20 + body_hits * 3
+            term_hit = true
+        }
+        if !term_hit && term.len() >= 3 && (fuzzy_subseq(title_l, term) || fuzzy_subseq(path_l, term)) {
+            score += 15
+            term_hit = true
+        }
+        if term_hit {
+            matched_terms += 1
+        }
+    }
+
+    if matched_terms == terms.len() && terms.len() > 1 {
+        score += 35
+    }
+    score
+}
+
+priv fn compare_hits(a: SearchHit, b: SearchHit) -> Ordering {
+    if a.score > b.score {
+        return Ordering.Less
+    }
+    if a.score < b.score {
+        return Ordering.Greater
+    }
+    if a.date > b.date {
+        return Ordering.Less
+    }
+    if a.date < b.date {
+        return Ordering.Greater
+    }
+    if a.path < b.path {
+        return Ordering.Less
+    }
+    if a.path > b.path {
+        return Ordering.Greater
+    }
+    Ordering.Equal
+}
+
+pub fn execute_request(mut idx: VaultIndex, req: DaemonRequest, served_by: str) -> DaemonResponse needs { std.sys.Fs, std.sys.Clock } {
+    if req.cmd == "reindex" {
+        let _reloaded = refresh_index(mut idx)
+    }
+
+    let note_count: u64 = idx.notes.len()
+    let superseded_count: u64 = 0
+    let migrated_count: u64 = 0
+    let keys = idx.notes.keys_view()
+    for i in 0..keys.len() {
+        if idx.notes.get_view(keys[i]) is .Some(n) {
+            if n.is_superseded {
+                superseded_count += 1
+            }
+            if n.is_migrated {
+                migrated_count += 1
+            }
+        }
+    }
+
+    if req.cmd == "status" || req.cmd == "reindex" {
+        return DaemonResponse {
+            ok: true
+            error: ""
+            served_by: served_by.clone()
+            note_count: note_count
+            superseded_count: superseded_count
+            migrated_count: migrated_count
+            scan_count: idx.scan_count
+            hits: []
+            content: ""
+        }
+    }
+
+    if req.cmd == "read" {
+        let rel = req.path.trim()
+        let clean = if rel.starts_with("vault/") { rel[6..rel.len()].clone() } else { rel.clone() }
+        if clean.is_empty() || clean.contains("..") || clean.starts_with("/") || clean.starts_with(".") || clean.contains("/.") || clean.starts_with("agents/") || clean == "agents" {
+            return DaemonResponse {
+                ok: false
+                error: "invalid note path: ${req.path}"
+                served_by: served_by.clone()
+                note_count: note_count
+                superseded_count: superseded_count
+                migrated_count: migrated_count
+                scan_count: idx.scan_count
+                hits: []
+                content: ""
+            }
+        }
+        let full = std.path.join(idx.root, clean)
+        let text = std.sys.Fs.read_text(full) catch {
+            std.sys.IoError { .. } => {
+                return DaemonResponse {
+                    ok: false
+                    error: "could not read note: ${clean}"
+                    served_by: served_by.clone()
+                    note_count: note_count
+                    superseded_count: superseded_count
+                    migrated_count: migrated_count
+                    scan_count: idx.scan_count
+                    hits: []
+                    content: ""
+                }
+            }
+            std.Malformed { .. } => {
+                return DaemonResponse {
+                    ok: false
+                    error: "invalid utf8 in note: ${clean}"
+                    served_by: served_by.clone()
+                    note_count: note_count
+                    superseded_count: superseded_count
+                    migrated_count: migrated_count
+                    scan_count: idx.scan_count
+                    hits: []
+                    content: ""
+                }
+            }
+        }
+        return DaemonResponse {
+            ok: true
+            error: ""
+            served_by: served_by.clone()
+            note_count: note_count
+            superseded_count: superseded_count
+            migrated_count: migrated_count
+            scan_count: idx.scan_count
+            hits: []
+            content: move text
+        }
+    }
+
+    let is_search = req.cmd == "search"
+    let query_lower = std.text.ascii_lower_str(req.query.trim())
+    let terms = if is_search { split_terms(req.query) } else { [] }
+    let hits: Vec<SearchHit> = []
+
+    for i in 0..keys.len() {
+        if idx.notes.get_view(keys[i]) is .Some(n) {
+            if n.is_superseded && !req.include_superseded {
+                continue
+            }
+            let entry_copy = NoteEntry {
+                path: n.path.clone()
+                module: n.module.clone()
+                top: n.top.clone()
+                title: n.title.clone()
+                date: n.date.clone()
+                source: n.source.clone()
+                ticket: n.ticket.clone()
+                status: n.status.clone()
+                tags: n.tags.clone()
+                is_superseded: n.is_superseded
+                is_migrated: n.is_migrated
+                body: n.body.clone()
+                mtime_ns: n.mtime_ns
+                size: n.size
+            }
+            if !matches_module(entry_copy, req.module_filter) {
+                continue
+            }
+            if !matches_tag(entry_copy, req.tag_filter) {
+                continue
+            }
+            if !matches_ticket(entry_copy, req.ticket_filter) {
+                continue
+            }
+            let sc = if is_search { score_note(entry_copy, query_lower, terms) } else { 1 }
+            if is_search && sc == 0 {
+                continue
+            }
+            let snippet = if is_search { extract_snippet(entry_copy.body, terms) } else { "" }
+            hits.push(SearchHit {
+                path: move entry_copy.path
+                module: move entry_copy.module
+                title: move entry_copy.title
+                date: move entry_copy.date
+                ticket: move entry_copy.ticket
+                tags: move entry_copy.tags
+                status: move entry_copy.status
+                is_migrated: entry_copy.is_migrated
+                score: sc
+                snippet: move snippet
+            })
+        }
+    }
+
+    hits.sort_by(compare_hits)
+    let cap = if req.limit == 0 { 20 } else { req.limit }
+    let limited: Vec<SearchHit> = []
+    let take_n = if hits.len() < cap { hits.len() } else { cap }
+    for i in 0..take_n {
+        limited.push(SearchHit {
+            path: hits[i].path.clone()
+            module: hits[i].module.clone()
+            title: hits[i].title.clone()
+            date: hits[i].date.clone()
+            ticket: hits[i].ticket.clone()
+            tags: hits[i].tags.clone()
+            status: hits[i].status.clone()
+            is_migrated: hits[i].is_migrated
+            score: hits[i].score
+            snippet: hits[i].snippet.clone()
+        })
+    }
+
+    DaemonResponse {
+        ok: true
+        error: ""
+        served_by: served_by.clone()
+        note_count: note_count
+        superseded_count: superseded_count
+        migrated_count: migrated_count
+        scan_count: idx.scan_count
+        hits: move limited
+        content: ""
+    }
+}

@@ -1,0 +1,188 @@
+namespace vsearch
+
+pub fn usage() -> str {
+    "vsearch - fast vault search CLI and daemon\n\nCommands:\n  vsearch search <query...> [--module M] [--tag T] [--ticket ID] [--limit N] [--include-superseded] [--json]\n  vsearch list [--module M] [--tag T] [--ticket ID] [--limit N] [--include-superseded] [--json]\n  vsearch read <rel-path> [--json]\n  vsearch reindex [--json]\n  vsearch status [--json]\n  vsearch daemon [--root DIR] [--port PORT] [--poll-secs N]\n  vsearch --help | -h | help | --skill\n\nDefaults and guards:\n  - Always skips vault/agents/ and hidden folders (.git, .obsidian, .trash, .infra).\n  - Hides notes with status: superseded by default (pass --include-superseded or --all to show them).\n  - Flags notes with tags: [migrated] so you verify them against the code.\n  - Connects to the warm daemon on 127.0.0.1:47821 and falls back to a direct scan if down.\n\nGlobal flags:\n  --root DIR   Vault root (default: $$VSEARCH_ROOT or $$HOME/vault)\n  --port PORT  Daemon port on 127.0.0.1 (default: $$VSEARCH_PORT or 47821)\n\nExamples:\n  vsearch search \"payment retry\" --module payment --limit 5\n  vsearch list --tag agent-memory --json\n  vsearch read __PERSONAL__/agent-memory/2027-01-02-vault-search-cli-blood.md\n"
+}
+
+priv fn default_root() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("VSEARCH_ROOT") is .Some(v) {
+        if !v.is_empty() {
+            return v
+        }
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    std.path.join(home, "vault")
+}
+
+priv fn default_port() -> u16 needs { std.sys.Env } {
+    if std.sys.Env.var("VSEARCH_PORT") is .Some(v) {
+        let p = std.num.parse_u64(v) catch {
+            std.Malformed { .. } => DEFAULT_PORT.to_u64()
+            std.Overflow { .. } => DEFAULT_PORT.to_u64()
+        }
+        if p > 0 && p <= 65535 {
+            return p.to_u16()
+        }
+    }
+    DEFAULT_PORT
+}
+
+priv fn format_plain(cmd: str, resp: DaemonResponse) -> str {
+    if !resp.ok {
+        return "error: ${resp.error}\n"
+    }
+    if cmd == "read" {
+        return resp.content.clone()
+    }
+    if cmd == "status" || cmd == "reindex" {
+        return "served_by=${resp.served_by} notes=${resp.note_count} superseded=${resp.superseded_count} migrated=${resp.migrated_count} scans=${resp.scan_count}\n"
+    }
+    let out = ""
+    if resp.hits.is_empty() {
+        out.push("no matches (served_by=${resp.served_by}, notes=${resp.note_count})\n")
+        return out
+    }
+    for i in 0..resp.hits.len() {
+        let h = resp.hits[i]
+        let flags = ""
+        if h.status == "superseded" {
+            flags.push(" [superseded]")
+        }
+        if h.is_migrated {
+            flags.push(" [migrated - verify against code]")
+        }
+        let meta = ""
+        if !h.date.is_empty() {
+            meta.push(h.date)
+        }
+        if !h.ticket.is_empty() {
+            if !meta.is_empty() {
+                meta.push(" ")
+            }
+            meta.push(h.ticket)
+        }
+        if !h.tags.is_empty() {
+            if !meta.is_empty() {
+                meta.push(" ")
+            }
+            meta.push("[")
+            meta.push(std.text.join(h.tags, ", "))
+            meta.push("]")
+        }
+        out.push("${h.path} | ${h.title}${flags}\n")
+        if !meta.is_empty() {
+            out.push("  meta: ${meta}\n")
+        }
+        if !h.snippet.is_empty() {
+            out.push("  match: ${h.snippet}\n")
+        }
+    }
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.is_empty() || args[0] == "-h" || args[0] == "--help" || args[0] == "help" || args[0] == "--skill" {
+        let _written = try std.sys.Stdio.write_out(std.bytes.of_str(usage()).view_of())
+        return 0
+    }
+
+    let cmd = args[0].clone()
+    let root = default_root()
+    let port = default_port()
+    let poll_secs = DEFAULT_POLL_SECS
+    let json_out = false
+    let req = empty_request(cmd)
+    let query_parts: Vec<str> = []
+
+    let i: u64 = 1
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "-h" || arg == "--help" {
+            let _written = try std.sys.Stdio.write_out(std.bytes.of_str(usage()).view_of())
+            return 0
+        } else if arg == "--json" {
+            json_out = true
+            i += 1
+        } else if arg == "--include-superseded" || arg == "--all" {
+            req.include_superseded = true
+            i += 1
+        } else if arg == "--root" && i + 1 < args.len() {
+            root = args[i + 1].clone()
+            i += 2
+        } else if arg == "--port" && i + 1 < args.len() {
+            let p = std.num.parse_u64(args[i + 1]) catch {
+                std.Malformed { .. } => port.to_u64()
+                std.Overflow { .. } => port.to_u64()
+            }
+            if p > 0 && p <= 65535 {
+                port = p.to_u16()
+            }
+            i += 2
+        } else if arg == "--poll-secs" && i + 1 < args.len() {
+            let s = std.num.parse_u64(args[i + 1]) catch {
+                std.Malformed { .. } => DEFAULT_POLL_SECS
+                std.Overflow { .. } => DEFAULT_POLL_SECS
+            }
+            if s > 0 {
+                poll_secs = s
+            }
+            i += 2
+        } else if arg == "--module" && i + 1 < args.len() {
+            req.module_filter = args[i + 1].clone()
+            i += 2
+        } else if arg == "--tag" && i + 1 < args.len() {
+            req.tag_filter = args[i + 1].clone()
+            i += 2
+        } else if arg == "--ticket" && i + 1 < args.len() {
+            req.ticket_filter = args[i + 1].clone()
+            i += 2
+        } else if arg == "--limit" && i + 1 < args.len() {
+            let lim = std.num.parse_u64(args[i + 1]) catch {
+                std.Malformed { .. } => 20
+                std.Overflow { .. } => 20
+            }
+            req.limit = lim
+            i += 2
+        } else {
+            query_parts.push(arg.clone())
+            i += 1
+        }
+    }
+
+    if cmd == "daemon" {
+        run_daemon(root, port, poll_secs) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("vsearch daemon failed to bind 127.0.0.1:${port}")
+                return 1
+            }
+        }
+        return 0
+    }
+
+    if cmd == "search" {
+        req.query = std.text.join(query_parts, " ")
+    } else if cmd == "read" && query_parts.len() > 0 {
+        req.path = query_parts[0].clone()
+    } else if cmd != "list" && cmd != "status" && cmd != "reindex" {
+        std.sys.Stdio.eprintln("unknown command: ${cmd}")
+        return 2
+    }
+
+    let resp = match send_request(port, req) {
+        .Some(r) => r
+        .None => {
+            let idx = new_index(root)
+            let _ = refresh_index(mut idx)
+            execute_request(mut idx, req, "direct")
+        }
+    }
+
+    let rendered = if json_out {
+        "${std.json.encode(resp)}\n"
+    } else {
+        format_plain(cmd, resp)
+    }
+    let _written = try std.sys.Stdio.write_out(std.bytes.of_str(rendered).view_of())
+    if resp.ok { 0 } else { 1 }
+}

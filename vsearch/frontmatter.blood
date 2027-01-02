@@ -1,0 +1,156 @@
+namespace vsearch
+
+pub struct Frontmatter {
+    pub date: str
+    pub source: str
+    pub ticket: str
+    pub status: str
+    pub tags: Vec<str>
+    pub title: str
+    pub body: str
+    pub is_superseded: bool
+    pub is_migrated: bool
+}
+
+priv fn strip_quotes(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 {
+        let first = t.byte(0)
+        let last = t.byte(t.len() - 1)
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+            return t[1..t.len() - 1].clone()
+        }
+    }
+    t.clone()
+}
+
+priv fn parse_inline_tags(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let t = raw.trim()
+    let inner = if t.starts_with("[") && t.ends_with("]") && t.len() >= 2 {
+        t[1..t.len() - 1].clone()
+    } else {
+        t.clone()
+    }
+    if inner.trim().is_empty() {
+        return out
+    }
+    let parts = inner.split(",")
+    for i in 0..parts.len() {
+        let item = strip_quotes(parts[i])
+        if !item.is_empty() {
+            out.push(move item)
+        }
+    }
+    out
+}
+
+priv fn stem_from_path(rel_path: str) -> str {
+    let parts = rel_path.split("/")
+    let leaf = if parts.len() > 0 { parts[parts.len() - 1].clone() } else { rel_path.clone() }
+    if leaf.ends_with(".md") && leaf.len() > 3 {
+        return leaf[0..leaf.len() - 3].clone()
+    }
+    leaf
+}
+
+pub fn parse_note(rel_path: str, raw: str) -> Frontmatter {
+    let lines = raw.lines()
+    let date = ""
+    let source = ""
+    let ticket = ""
+    let status = ""
+    let tags: Vec<str> = []
+    let body_start: u64 = 0
+
+    if lines.len() > 0 && lines[0].trim() == "---" {
+        let in_tags = false
+        let closed = false
+        let idx: u64 = 1
+        while idx < lines.len() {
+            let line = lines[idx]
+            let trimmed = line.trim()
+            if trimmed == "---" {
+                body_start = idx + 1
+                closed = true
+                break
+            }
+            if in_tags && trimmed.starts_with("- ") {
+                let tag_val = strip_quotes(trimmed[2..trimmed.len()])
+                if !tag_val.is_empty() {
+                    tags.push(move tag_val)
+                }
+                idx += 1
+                continue
+            }
+            in_tags = false
+            let colon_pos = line.find(":") catch { NotFound => line.len() }
+            if colon_pos < line.len() {
+                let key = std.text.ascii_lower_str(line[0..colon_pos].trim())
+                let val = line[colon_pos + 1..line.len()].trim()
+                if key == "date" {
+                    date = strip_quotes(val)
+                } else if key == "source" {
+                    source = strip_quotes(val)
+                } else if key == "ticket" {
+                    ticket = strip_quotes(val)
+                } else if key == "status" {
+                    status = strip_quotes(val)
+                } else if key == "tags" {
+                    if val.is_empty() {
+                        in_tags = true
+                    } else {
+                        let parsed = parse_inline_tags(val)
+                        for j in 0..parsed.len() {
+                            tags.push(parsed[j].clone())
+                        }
+                    }
+                }
+            }
+            idx += 1
+        }
+        if !closed {
+            body_start = 0
+            date = ""
+            source = ""
+            ticket = ""
+            status = ""
+            tags = []
+        }
+    }
+
+    let body_lines: Vec<str> = []
+    let title = ""
+    let bi = body_start
+    while bi < lines.len() {
+        let bl = lines[bi]
+        if title.is_empty() && bl.starts_with("# ") {
+            title = bl[2..bl.len()].trim().clone()
+        }
+        body_lines.push(bl.clone())
+        bi += 1
+    }
+    if title.is_empty() {
+        title = stem_from_path(rel_path)
+    }
+
+    let is_superseded = std.text.ascii_lower_str(status) == "superseded"
+    let is_migrated = false
+    for ti in 0..tags.len() {
+        if std.text.ascii_lower_str(tags[ti]) == "migrated" {
+            is_migrated = true
+        }
+    }
+
+    Frontmatter {
+        date: move date
+        source: move source
+        ticket: move ticket
+        status: move status
+        tags: move tags
+        title: move title
+        body: std.text.join(body_lines, "\n")
+        is_superseded: is_superseded
+        is_migrated: is_migrated
+    }
+}

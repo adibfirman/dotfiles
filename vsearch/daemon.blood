@@ -1,0 +1,105 @@
+namespace vsearch
+
+pub const DEFAULT_PORT: u16 = 47821
+pub const DEFAULT_POLL_SECS: u64 = 5
+
+priv fn read_all_socket(fd: std.os.Fd) -> Option<str> needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.new()
+    while buf.len() < 4_194_304 {
+        let chunk = std.bytes.Bytes.new()
+        let n = std.sys.Net.recv_upto(fd, mut chunk, 8192) catch { std.sys.IoError { .. } => break }
+        if n == 0 {
+            break
+        }
+        buf.push_bytes(chunk.view_of())
+    }
+    let decoded = try buf.to_str()
+    match decoded {
+        .Ok(s) => .Some(move s)
+        .Err(_) => .None
+    }
+}
+
+priv fn handle_client(fd: std.os.Fd, mut idx: VaultIndex, poll_secs: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let poll_ns: i64 = (poll_secs * 1_000_000_000).to_i64()
+    if std.time.wall_ns() - idx.last_scan_ns >= poll_ns {
+        let _reloaded = refresh_index(mut idx)
+    }
+    let raw = match read_all_socket(fd) {
+        .Some(s) => s.trim().clone()
+        .None => ""
+    }
+    let resp = if raw.is_empty() {
+        DaemonResponse {
+            ok: false
+            error: "empty request"
+            served_by: "daemon"
+            note_count: idx.notes.len()
+            superseded_count: 0
+            migrated_count: 0
+            scan_count: idx.scan_count
+            hits: []
+            content: ""
+        }
+    } else {
+        let decoded = try std.json.decode<DaemonRequest>(raw)
+        match decoded {
+            .Ok(req) => execute_request(mut idx, req, "daemon")
+            .Err(_) => DaemonResponse {
+                ok: false
+                error: "invalid json request"
+                served_by: "daemon"
+                note_count: idx.notes.len()
+                superseded_count: 0
+                migrated_count: 0
+                scan_count: idx.scan_count
+                hits: []
+                content: ""
+            }
+        }
+    }
+    let payload = "${std.json.encode(resp)}\n"
+    let _sent = try std.sys.Net.send(fd, std.bytes.of_str(payload).view_of())
+    let _closed = try std.sys.Net.shutdown_write(fd)
+}
+
+pub fn run_daemon(root: str, port: u16, poll_secs: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio } fails { std.sys.IoError } {
+    let idx = new_index(root)
+    let _ = refresh_index(mut idx)
+    let addr = std.sys.SocketAddr.localhost(port)
+    let listener = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
+    std.sys.Stdio.eprintln("vsearch daemon listening on 127.0.0.1:${port} root=${root} notes=${idx.notes.len()}")
+    while true {
+        let client = std.sys.Net.accept(listener) catch { std.sys.IoError { .. } => continue }
+        handle_client(client, mut idx, poll_secs)
+        std.sys.Net.close_quiet(move client)
+    }
+    std.sys.Net.close_quiet(move listener)
+}
+
+pub fn send_request(port: u16, req: DaemonRequest) -> Option<DaemonResponse> needs { std.sys.Net } {
+    let addr = std.sys.SocketAddr.localhost(port)
+    let timeout = std.os.Timespec { sec: 0, nsec: 200_000_000 }
+    let fd = std.sys.Net.connect(addr, .Some(timeout)) catch { std.sys.IoError { .. } => return .None }
+    let payload = "${std.json.encode(req)}\n"
+    let send_ok = true
+    std.sys.Net.send(fd, std.bytes.of_str(payload).view_of()) catch { std.sys.IoError { .. } => { send_ok = false } }
+    if !send_ok {
+        std.sys.Net.close_quiet(move fd)
+        return .None
+    }
+    let _shut = try std.sys.Net.shutdown_write(fd)
+    let raw = match read_all_socket(fd) {
+        .Some(s) => s.trim().clone()
+        .None => ""
+    }
+    std.sys.Net.close_quiet(move fd)
+    if raw.is_empty() {
+        return .None
+    }
+    let decoded = try std.json.decode<DaemonResponse>(raw)
+    match decoded {
+        .Ok(resp) => .Some(move resp)
+        .Err(_) => .None
+    }
+}

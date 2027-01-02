@@ -1,0 +1,134 @@
+namespace vsearch
+
+test "parse_note parses inline tags, ticket, and title" {
+    let raw = "---\ndate: 2026-12-30\nsource: claude-code\nticket: TEST-101\ntags: [billing, payment/stripe]\n---\n\n# Retry policy for webhooks\n\nWe retry failed webhooks three times.\n"
+    let fm = parse_note("__WORK__/billing/2026-12-30-retry-policy.md", raw)
+    assert fm.date == "2026-12-30"
+    assert fm.source == "claude-code"
+    assert fm.ticket == "TEST-101"
+    assert fm.title == "Retry policy for webhooks"
+    assert fm.tags.len() == 2
+    assert fm.tags[0] == "billing"
+    assert fm.tags[1] == "payment/stripe"
+    assert !fm.is_superseded
+    assert !fm.is_migrated
+}
+
+test "parse_note detects superseded and migrated flags" {
+    let raw = "---\ndate: 2026-12-01\nsource: forge\nstatus: superseded\ntags:\n  - migrated\n  - auth\n---\n\nOld session token design.\n"
+    let fm = parse_note("__PERSONAL__/auth/2026-12-01-old-tokens.md", raw)
+    assert fm.is_superseded
+    assert fm.is_migrated
+    assert fm.title == "2026-12-01-old-tokens"
+}
+
+test "search skips agents and hidden folders and hides superseded by default" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("vault/__WORK__/billing")?
+        std.sys.Fs.make_dir_all("vault/agents/skills")?
+        std.sys.Fs.make_dir_all("vault/.obsidian")?
+        std.sys.write_text("vault/__WORK__/billing/2026-12-30-retry.md", "---\ndate: 2026-12-30\nsource: claude-code\nticket: TEST-42\ntags: [payment/stripe, migrated]\n---\n\n# Stripe retry decision\n\nUse exponential backoff for webhook retries.\n")?
+        std.sys.write_text("vault/__WORK__/billing/2026-11-01-old-retry.md", "---\ndate: 2026-11-01\nsource: claude-code\nstatus: superseded\ntags: [payment]\n---\n\n# Old retry decision\n\nRetry once immediately.\n")?
+        std.sys.write_text("vault/agents/skills/retry.md", "# Skill retry\n\nShould never appear in search.\n")?
+        std.sys.write_text("vault/.obsidian/retry.md", "# Hidden retry\n\nShould never appear in search.\n")?
+
+        let idx = new_index("vault")
+        let reloaded = refresh_index(mut idx)
+        assert reloaded == 2
+
+        let req = empty_request("search")
+        req.query = "retry"
+        let resp = execute_request(mut idx, req, "direct")
+        assert resp.ok
+        assert resp.note_count == 2
+        assert resp.superseded_count == 1
+        assert resp.migrated_count == 1
+        assert resp.hits.len() == 1
+        assert resp.hits[0].path == "__WORK__/billing/2026-12-30-retry.md"
+        assert resp.hits[0].is_migrated
+
+        req.include_superseded = true
+        let all_resp = execute_request(mut idx, req, "direct")
+        assert all_resp.hits.len() == 2
+    }
+}
+
+test "search filters by nested tag, module, and ticket" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("vault/__WORK__/billing")?
+        std.sys.Fs.make_dir_all("vault/__PERSONAL__/tooling")?
+        std.sys.write_text("vault/__WORK__/billing/2026-12-30-stripe.md", "---\ndate: 2026-12-30\nsource: claude-code\nticket: TEST-77\ntags: [payment/stripe]\n---\n\n# Stripe checkout\n\nKeep idempotency key per order.\n")?
+        std.sys.write_text("vault/__PERSONAL__/tooling/2026-12-30-cli.md", "---\ndate: 2026-12-30\nsource: claude-code\ntags: [cli]\n---\n\n# Local CLI\n\nUse fast plain text output.\n")?
+
+        let idx = new_index("vault")
+        let _ = refresh_index(mut idx)
+
+        let req = empty_request("list")
+        req.tag_filter = "payment"
+        let by_tag = execute_request(mut idx, req, "direct")
+        assert by_tag.hits.len() == 1
+        assert by_tag.hits[0].ticket == "TEST-77"
+
+        let req2 = empty_request("list")
+        req2.module_filter = "tooling"
+        let by_mod = execute_request(mut idx, req2, "direct")
+        assert by_mod.hits.len() == 1
+        assert by_mod.hits[0].module == "tooling"
+
+        let req3 = empty_request("list")
+        req3.ticket_filter = "test-77"
+        let by_tk = execute_request(mut idx, req3, "direct")
+        assert by_tk.hits.len() == 1
+        assert by_tk.hits[0].path == "__WORK__/billing/2026-12-30-stripe.md"
+    }
+}
+
+test "read blocks agents and parent traversal" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("vault/__PERSONAL__/notes")?
+        std.sys.write_text("vault/__PERSONAL__/notes/2026-12-30-ok.md", "# Hello\n")?
+
+        let idx = new_index("vault")
+        let _ = refresh_index(mut idx)
+
+        let bad = empty_request("read")
+        bad.path = "agents/skills/foo.md"
+        let bad_resp = execute_request(mut idx, bad, "direct")
+        assert !bad_resp.ok
+
+        let trav = empty_request("read")
+        trav.path = "../secret.txt"
+        let trav_resp = execute_request(mut idx, trav, "direct")
+        assert !trav_resp.ok
+
+        let hidden = empty_request("read")
+        hidden.path = ".obsidian/plugins/sync/data.json"
+        let hidden_resp = execute_request(mut idx, hidden, "direct")
+        assert !hidden_resp.ok
+
+        let ok_req = empty_request("read")
+        ok_req.path = "__PERSONAL__/notes/2026-12-30-ok.md"
+        let ok_resp = execute_request(mut idx, ok_req, "direct")
+        assert ok_resp.ok
+        assert ok_resp.content == "# Hello\n"
+    }
+}
+
+test "protocol json round-trip" {
+    let req = empty_request("search")
+    req.query = "retry"
+    req.tag_filter = "payment"
+    let encoded = std.json.encode(req)
+    let decoded = std.json.decode<DaemonRequest>(encoded)?
+    assert decoded.cmd == "search"
+    assert decoded.query == "retry"
+    assert decoded.tag_filter == "payment"
+}
+
+test "usage documents commands and guards" {
+    let text = usage()
+    assert text.contains("vsearch search")
+    assert text.contains("--include-superseded")
+    assert text.contains("--skill")
+    assert text.contains("vault/agents/")
+}

@@ -94,6 +94,9 @@ TOOLS=(
     "Bend|bend|"
     "Fast-check|fast-check|"
     "Forge CLI|forge|"
+    "Blood|blood|--version"
+    "Clang|clang|--version"
+    "Vsearch CLI|vsearch|--help"
     "scrcpy|scrcpy|--version"
     "ADB|adb|--version"
     "Java 17|java|-version"
@@ -544,6 +547,26 @@ check_tool() {
         return 1
     fi
 
+    if [ "$display_name" = "Blood" ]; then
+        if command -v blood >/dev/null 2>&1 || [ -x "$HOME/.blood/bin/blood" ]; then
+            print_success "Found"
+            ((PASSED++))
+            return 0
+        fi
+        print_error "Missing"
+        return 1
+    fi
+
+    if [ "$display_name" = "Vsearch CLI" ]; then
+        if command -v vsearch >/dev/null 2>&1 || [ -x "$HOME/.local/bin/vsearch" ]; then
+            print_success "Found"
+            ((PASSED++))
+            return 0
+        fi
+        print_error "Missing"
+        return 1
+    fi
+
     # Special handling for Java 17: the Android build on the emulator host needs this major version.
     if [ "$display_name" = "Java 17" ]; then
         if java -version 2>&1 | grep -q 'version "17'; then
@@ -814,6 +837,18 @@ get_install_command() {
         "Forge CLI")
             echo "cd \"$SCRIPT_DIR\" && stow forge"
             ;;
+        "Blood")
+            echo "curl -fsSL https://blood-lang.org/install.sh | sh"
+            ;;
+        "Clang")
+            case "$OS" in
+                arch) echo "sudo pacman -S --noconfirm clang lld" ;;
+                debian) echo "sudo apt install -y clang lld" ;;
+            esac
+            ;;
+        "Vsearch CLI")
+            echo "cd \"$SCRIPT_DIR/vsearch\" && mkdir -p \"$HOME/.local/bin\" && \"\${HOME}/.blood/bin/blood\" build -o \"$HOME/.local/bin/vsearch\""
+            ;;
         "Herdr Notify")
             case "$OS" in
                 macos) echo "xcode-select --install" ;;
@@ -998,6 +1033,11 @@ step_additional_tools() {
     run_check "Bend"
     run_check "Fast-check"
     run_check "Forge CLI"
+    run_check "Blood"
+    if [ "$OS" != "macos" ]; then
+        run_check "Clang"
+    fi
+    run_check "Vsearch CLI"
     run_check "Tectonic"
     run_check "Mermaid CLI"
     run_check "ImageMagick"
