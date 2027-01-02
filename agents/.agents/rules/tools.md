@@ -27,6 +27,12 @@
 - The Android emulator and the Android builds run on another `hc` machine. The CLI is `android-emu`.
 - Before the first `android-emu` call in a session, run `android-emu --skill` and follow that manual.
 
+### Docker (`homelab`)
+
+- Shared dev containers (MySQL, Redis, RabbitMQ) run on the `hc` machine `homelab` under `~/dev-infra/compose.yml`, bound to `homelab`'s Tailscale IP.
+- Manage them on `homelab` via `hc exec --on homelab`. Do not start Colima on the Mac unless a task is offline or needs local Mac folders mapped into a container.
+- RabbitMQ uses `--profile rabbitmq`. Any new exposed port on `homelab` also needs a `ufw route allow in on tailscale0` rule.
+
 ## MCP Tool Usage
 
 ### GitHub
