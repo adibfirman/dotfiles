@@ -20,6 +20,21 @@ import { props, closeOverlay, run, theme, exec, home, window as appWindow } from
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 const NOTIFIER = "/.local/share/herdr-notify/Herdr Notify.app/Contents/MacOS/herdr-notify";
+const NTFY_SKIP_TITLES = new Set(["Forge done", "Forge notice"]);
+const NTFY_SCRIPT = [
+  'if [ -n "$SECRETS_PROFILE" ] && [ -f "$HOME/.zshrc_secrets_$SECRETS_PROFILE" ]; then',
+  '  . "$HOME/.zshrc_secrets_$SECRETS_PROFILE"',
+  'elif [ -f "$HOME/.zshrc_secrets" ]; then',
+  '  . "$HOME/.zshrc_secrets"',
+  'fi',
+  '[ -n "$NTFY_URL" ] && [ -n "$NTFY_TOPIC" ] || exit 0',
+  'payload="{\\"topic\\":\\"$NTFY_TOPIC\\",$1"',
+  'if [ -n "$NTFY_TOKEN" ]; then',
+  '  exec curl -fsS --max-time 5 -H "Content-Type: application/json" -H "Authorization: Bearer $NTFY_TOKEN" -d "$payload" "${NTFY_URL%/}/"',
+  'else',
+  '  exec curl -fsS --max-time 5 -H "Content-Type: application/json" -d "$payload" "${NTFY_URL%/}/"',
+  'fi',
+].join("\n");
 
 // Herdr Notify runs herdr-app in a new process with a short PATH, so it needs
 // the full path to herdr-app.
@@ -30,10 +45,11 @@ async function herdrApp() {
 
 async function toMac(title, body, a) {
   const cli = await herdrApp();
-  if (!cli) return;
-  await exec(home() + NOTIFIER, [
+  if (!cli) return false;
+  const r = await exec(home() + NOTIFIER, [
     "post", `herdr:${a.args?.terminal ?? title}`, title, body, cli, a.name, JSON.stringify(a.args ?? {}),
   ], { timeout: 10000 });
+  return (r.stdout ?? "").includes("skipped:");
 }
 
 // notify-send --wait returns when the notification closes, and prints
@@ -45,6 +61,16 @@ async function toLinux(title, body, a) {
   if (r.stdout.trim() === "default") run(a.name, a.args ?? {});
 }
 
+function shouldSendNtfy(p) {
+  return !NTFY_SKIP_TITLES.has(p.title ?? "");
+}
+
+async function toNtfy(title, body, level) {
+  const priority = level === "error" ? 4 : 3;
+  const rest = JSON.stringify({ title, message: body, priority }).slice(1);
+  await exec("/bin/sh", ["-c", NTFY_SCRIPT, "_", rest], { timeout: 8000 });
+}
+
 async function toSystem(p) {
   const a = p.action;
   if (!a?.name) return;
@@ -52,8 +78,21 @@ async function toSystem(p) {
   if (w.active) return; // Herdr is in front: the in-app toast is enough
   const title = p.title || "Herdr";
   const body = p.body || title;
-  if (w.platform === "macos") await toMac(title, body, a);
-  else if (w.platform === "linux") await toLinux(title, body, a);
+  const sendNtfy = shouldSendNtfy(p);
+  if (w.platform === "macos") {
+    let skipped = false;
+    try {
+      skipped = await toMac(title, body, a);
+    } catch (_) {
+    }
+    if (!skipped && sendNtfy) {
+      await toNtfy(title, body, p.level).catch(() => {});
+    }
+  } else if (w.platform === "linux") {
+    const tasks = [toLinux(title, body, a)];
+    if (sendNtfy) tasks.push(toNtfy(title, body, p.level));
+    await Promise.allSettled(tasks);
+  }
 }
 
 export default class AgentNotify extends View {
