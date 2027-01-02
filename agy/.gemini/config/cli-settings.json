@@ -1,10 +1,8 @@
 {
   "altScreenMode": "always",
   "colorScheme": "tokyo night",
-  "model": "Gemini Neon (Medium)",
   "showTips": false,
   "toolPermission": "always-proceed",
-  "trustedWorkspaces": [],
   "usageIndicators": [
     "context",
     "quota",

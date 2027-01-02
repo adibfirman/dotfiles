@@ -17,6 +17,7 @@ alias gw="git worktree"
 alias pnpm-lock-conflict-fix="git checkout origin/master -- pnpm-lock.yaml"
 # Load user settings only. Repo context files come from ~/.claude/hooks/repo-context.sh.
 alias claude="claude --setting-sources user --mcp-config=$HOME/.claude/mcp-servers.json"
+alias agy='agy --settings "$HOME/.gemini/config/cli-settings.json"'
 git-count-commit() {
   git rev-list --count HEAD ^$1
 }

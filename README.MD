@@ -268,14 +268,14 @@ No manual configuration needed — the plugin is active once RTK is installed an
 Global Antigravity CLI customizations and settings live in `agy/.gemini/`:
 
 ```bash
-stow agents claude agy
+stow agents claude agy zshrc
 ```
 
 - `AGENTS.md` links to `agents/.agents/AGENTS.md`. Antigravity reads the skills in `~/.agents/skills` itself, so `config/skills.json` has no entry.
 - `config/mcp_config.json` symlinks directly to `claude/.claude/mcp-servers.json`.
 - `config/config.json` tracks plugin toggles (such as `swarm`).
 - `config/hooks.json` wires `rtk hook antigravity` plus the dual-format `bash-guard.sh` and `repo-context.sh` hooks from `claude/.claude/hooks/`, and `homelab-state.sh` from `agents/.agents/hooks/`.
-- `antigravity-cli/settings.json` syncs CLI preferences (`trustedWorkspaces` is kept empty in git).
+- `config/cli-settings.json` holds the 5 synced CLI UI preferences; the `agy` alias in `zshrc/.zshrc_aliases` passes it with `--settings` so `~/.gemini/antigravity-cli/settings.json` (`trustedWorkspaces`, `model`) stays local and untracked.
 
 ### T3 Code
 
