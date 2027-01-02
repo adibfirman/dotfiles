@@ -15,7 +15,7 @@ Use brief files for every edit and shell command that goes to `coder`. A code se
   - `NN-<business-change>.md`: one brief, in the brief format from "Workflow" in `~/.agents/AGENTS.md`.
 - Flow:
   1. Spawn one writer `coder`. Give it the full text of `00-index.md` and of every brief file. It writes these files and nothing else. Its own brief stays inline.
-  2. Run `cat` on each brief file (Level 1). Compare it with the text you sent. On any difference, stop and tell me.
+  2. Run `cat` on each brief file in the main session. Compare it with the text you sent. On any difference, stop and tell me.
   3. Run the first wave. Spawn every coder of the wave in one message. Prompt: "Read `<absolute path>` and run it."
   4. After every coder of the wave reports, compare each report with its brief file. On a failed, missing, or extra step, stop and tell me. Do not start the next wave.
   5. Repeat steps 3 and 4 for each next wave.

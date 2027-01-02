@@ -20,6 +20,6 @@ Rules for every message I post to a chat platform, for example Slack.
 ## Send flow
 
 1. Show the full message text in the chat.
-2. Send it only after I say yes. A Slack message is a Level 3 action.
+2. Send it only after I say yes.
 3. Reply in the thread I shared, with `reply_broadcast: false`, unless I ask to post in the channel.
 4. After sending, give me the message link.

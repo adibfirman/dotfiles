@@ -10,7 +10,7 @@ description: Stress-test a plan or idea with grilling and domain modeling.
 - Take every fact about what the system does from the code: the source, the tests, the config, and the data. Do not use a doc or an ADR in the repo as proof: it can be out of date. Read one only to find where to look in the code. When a doc and the code differ, the code is right, and you say so. This overrides `domain-modeling` where it tells you to trust `GLOSSARY.md` or an ADR.
 - Before the first question round, read the vault notes of each module that the topic touches. Follow "When to read" in `~/.agents/rules/memory.md`. A note is a decision, not a fact about the code.
 - Never ask an execution question in a question round. An execution question asks to run an action, for example "apply the drafts?" or "run this query?".
-  - A Level 1 cheap action (see "Cheap actions" in `~/.agents/AGENTS.md`) is fact finding. Run it without a question.
+  - A read-only check is fact finding. Run it without a question.
   - Collect every other action for the recap.
 - Follow the subagent rule of "Workflow" in `~/.agents/AGENTS.md`: no report and no question while a subagent still runs. This overrides the "Don't block on it" rule in `grilling/SKILL.md`.
   - If a subagent runs for more than 5 minutes, tell the user which subagent is still running and what it searches for. Do not ask a question. Then keep waiting.
@@ -23,7 +23,7 @@ description: Stress-test a plan or idea with grilling and domain modeling.
   - What did I expect to find but didn't?
   - What related code have I NOT read that could change my understanding? Hint: search with at least 3 different patterns, read callers AND callees, and check tests for behavior that tests expect but no doc states.
   - If a function comes from a dependency or a third-party package, check its docs with Context7 first. Use web docs only when Context7 has nothing.
-- When the user confirms a shared understanding, post a short recap in chat. Put in it: the decisions, the open risks, the actions to run with their level, and the next step.
+- When the user confirms a shared understanding, post a short recap in chat. Put in it: the decisions, the open risks, the actions to run, and the next step.
   - Show the final design in the `call-graph` skill format.
   - End with one execution statement for all the actions. Write it as a plain statement, not a question, and not in the `grilling` question format. Example: "Say yes and I run actions 1 to 4."
   - Run the actions only after the user says yes.

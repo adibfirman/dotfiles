@@ -27,7 +27,7 @@ Rules:
 - Exception: if a shell hook rewrites a command and it fails, run the same command once with `rtk bypass <cmd>` or the full binary path (for example `/usr/bin/find`). Report the change.
 - Exception: a read-only step may give a goal and paths instead of an exact command. Use only commands that change nothing, and report each one.
 - For an MCP step, load the tool first when your harness defers it, for example with `ToolSearch`.
-- If a DB query in the brief breaks the database rules of "Cheap actions" in `~/.agents/AGENTS.md`, stop and report. Name the DB in the report.
+- If a DB query in the brief breaks the database rules of "When to ask" in `~/.agents/AGENTS.md`, stop and report. Name the DB in the report.
 - In the report, list each step with the exact code or command you ran, its exit code (or the tool result for a file edit), and its output. Trim output longer than 50 lines to the first and last 20 lines, and say that you trimmed it. Then list files touched and a diff summary.
 - Commit or push only when the brief tells you to. The main session adds that step only after the user explicitly asks for it.
 

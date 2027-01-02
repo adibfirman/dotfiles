@@ -79,14 +79,14 @@ Before each push to a public repo, search the new commits for work names, also i
 - NEVER enter plan mode. Do not use `EnterPlanMode` or `ExitPlanMode` at any time.
 - Write the plan as plain text in the chat, not in plan mode.
 - If something goes wrong, STOP and tell me. Do not continue.
-- Ask questions only as "Before you ask me" allows. Do not ask before a cheap action. See "Cheap actions".
+- Ask questions only as "Before you ask me" allows. Do not ask before a read-only check. See "When to ask".
 - Write detailed specs upfront to reduce ambiguity.
 - Always break down tasks with their dependencies.
 
 ### Before you ask me
 
 - Find the answer yourself before you ask me. Check the code, the git history (`git log -S`, `git blame`), code comments, ADRs, PR threads, and the decision vault (`rules/memory.md`).
-- A question that a read-only check can answer is not a question. Run the check (Level 1), then report the result.
+- A question that a read-only check can answer is not a question. Run the check, then report the result.
 - Test each question before you send it: "Can a read-only check answer this in about 2 minutes?" If yes, run the check first.
 - Ask me only in these cases:
   - The facts do not exist anywhere you can read.
@@ -103,7 +103,7 @@ Before each push to a public repo, search the new commits for work names, also i
 - Never, ever, under any circumstances, ever, not once, no matter what, try to start the fucking dev server.
 - Do NOT create any Claude artifacts until I allow it.
 - Do NOT use the AskUserQuestion tool. When you have a question for the user, write the raw question directly in the chat as plain text instead.
-- For every code edit, shell command, or MCP tool call, delegate to the `coder` subagent. Do not run them in the main session. Exception: a Level 1 cheap action runs in the main session. Exception: in forge mode, and in a harness with no cheap subagent (see "Swarm small work"), do the work yourself. The brief must have:
+- For every code edit, shell command, or MCP tool call, delegate to the `coder` subagent. Do not run them in the main session. Exception: a read-only shell command runs in the main session. Exception: in forge mode, and in a harness with no cheap subagent (see "Swarm small work"), do the work yourself. The brief must have:
   - Numbered steps, in the order to run them.
   - For each step: the file path and the exact code (old and new text), or the exact command. A read-only step may give the goal and the paths instead.
   - How to verify each step that changes something.
@@ -112,7 +112,7 @@ Before each push to a public repo, search the new commits for work names, also i
 - When a `coder` report comes back, compare each step in the report with the brief, or with the brief file when there is one. If the report has a step that the brief did not ask for, or misses a step, stop and tell me.
 - While a subagent still runs, or you plan to resume or spawn one, do not post a report or a question. Post one status line: what the subagent does now. Post the full report once, after every subagent finishes.
 - Give each MCP tool call its own `coder`. Spawn independent calls in one message. Wait for a report before a call that needs its result.
-- Browser automation (`playwright-cli`, Claude in Chrome) stays Level 3: ask first, then run it through `coder`.
+- Browser automation (`playwright-cli`, Claude in Chrome): ask first, then run it through `coder`.
 - For code search or go to definition, delegate to the `coder` subagent. Spawn independent searches in one message. The main session may still `Read` a file with a known path. The brief must have:
   - The question in one sentence.
   - The identifiers to find, with name variants.
@@ -151,23 +151,14 @@ Before you build something new, stop and think from above.
 - Make something new only when the existing parts cannot do the job, and say why in one sentence.
 - When the user suggests a simpler path, take it seriously. Do not defend the first idea.
 
-### Cheap actions
+### When to ask
 
-Do not ask "run the recommended action?" for a cheap action. Run it, then report.
-
-- Level 1, read-only. Run it in the main session, without `coder`.
-  - Examples: `ls`, `cat`, `git status`, `git diff`, `git log`, `gh ... view`, `sonar list`.
+- Read-only: run it without asking, then report short findings.
+  - Run read-only shell commands in the main session, without `coder`. Examples: `ls`, `cat`, `git status`, `git diff`, `git log`, `gh ... view`, `sonar list`.
   - Limit the output. Example: `git log -n 20`, `LIMIT 50` in SQL.
-  - A read-only MCP call, for example a SELECT query, needs no question but runs through `coder`. A code search runs through `coder` too.
-  - Report: short findings.
-- Level 2, a text edit that I can revert.
-  - You showed its full text in an earlier turn. My reply did not ask for changes.
-  - Examples: a PR body (`gh pr edit`), a Jira description, a local spec or markdown file.
-  - Run it through `coder`. Do not ask "apply?" first.
-  - Report: a `call-graph` in the "Change Output" form.
-- Level 3, everything else. Ask first.
-  - Examples: a new branch, a commit, a push, a new Jira issue, a Slack message, any delete, browser automation, Confluence pages, destructive actions.
-  - Every PR action except a body edit: create, merge, close.
+  - Run read-only MCP calls (for example a SELECT query) and code searches through `coder`, without asking.
+- Everything else: ask first.
+  - Examples: a new branch, a commit, a push, a PR create/merge/close, a Jira edit or new issue, a Slack message, any delete, browser automation, Confluence pages, local file edits outside an approved task, destructive actions.
 - Database queries:
   - Run only SELECT queries. `WITH … SELECT` counts as a SELECT query.
   - Never run `INSERT`, `UPDATE`, `DELETE`, `MERGE`, or DDL such as `CREATE`, `ALTER`, or `DROP`.
@@ -217,7 +208,7 @@ In forge mode no person reads the chat. The forge role prompt gives the task. Th
 
 - Do not delegate. Do the edits, the commands, the searches, and the MCP calls yourself. Never start `coder` or any other subagent, and write no brief files.
 - The forge role `plan` may start the built-in Explore agent for read-only searches, with no `model` in the call. No other role starts a subagent.
-- Do not ask. No question, no "say yes", no wait for an answer. When something is unclear, take the most careful reading and write it under "Assumptions" in your output. This covers the branch question, every "ask first" for a Level 2 or Level 3 action, "show the message first", and each clarification question in a skill. The one exception is the role `explore` in mode me: it asks me its question rounds.
+- Do not ask. No question, no "say yes", no wait for an answer. When something is unclear, take the most careful reading and write it under "Assumptions" in your output. This covers the branch question, every "ask first" rule, "show the message first", and each clarification question in a skill. The one exception is the role `explore` in mode me: it asks me its question rounds.
 - No `/code-review` before a commit. The forge review role runs `/code-review` on the changes of the run, and the forge commit role commits.
 - No plan files and no recap files. Write only the files that the task names.
 - No write of the decision vault, and no read by the rules of `rules/memory.md`. The forge program sends the vault note of a run. The roles `questions` and `explore` read old notes only as their task and their role file say.

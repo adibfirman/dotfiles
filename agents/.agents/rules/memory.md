@@ -55,7 +55,7 @@ The folder `vault/agents/` is not for notes. It has `skills/` (only the sync wri
 - Search notes across all folders with `vsearch`: `hc exec --on homelab vsearch search "<query>"` (supports `--module`, `--tag`, `--ticket`, `--limit`, `--include-superseded`, `--json`). It skips `vault/agents/`, hides `status: superseded` by default, and flags `tags: [migrated]` notes.
 - List notes of a module with `hc exec --on homelab vsearch list --module <module>`, or list folders with `hc exec --on homelab find vault -type d -not -path '*/.*'`.
 - Read a note with `hc exec --on homelab vsearch read <top>/<module>/<file>` or `hc file read --on homelab vault/<top>/<module>/<file>`.
-- All of these are Level 1 cheap actions.
+- All of these are read-only checks. Run them without asking.
 - A note is a decision, not a fact about the code. When a note and the code differ, tell me.
 - A note with `status: superseded` does not hold any more. Follow its link to the new note.
 
