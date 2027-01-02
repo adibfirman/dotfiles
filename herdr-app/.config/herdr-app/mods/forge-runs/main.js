@@ -252,6 +252,13 @@ export default class ForgeRuns extends View {
       }
       if (!Array.isArray(next)) return;
       this.forge = next;
+      if (shared("sidebar.counts.runs") !== next.length) setShared("sidebar.counts.runs", next.length);
+      const runStatus = next.some((f) => f.needsUser || f.status === "blocked")
+        ? "blocked"
+        : next.some((f) => this.working.has(f.dir) || f.status === "running")
+          ? "working"
+          : null;
+      if (shared("sidebar.status.runs") !== runStatus) setShared("sidebar.status.runs", runStatus);
       this.openRequested(cx);
       this.killOrphans(next);
       this.announce(next);
@@ -629,27 +636,14 @@ export default class ForgeRuns extends View {
       .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "forge-models", kind: "dialog", width: 680, height: 640, props: {} }); })
       .tooltip("Forge: the agent, model, and effort of each role, for every run")
       .child(svg("mods/omarchy-chrome/settings.svg").size(13));
-    const st = shared("sidebar.folded") ?? {};
-    const folded = !collapsed && st.runs === true;
-    const flip = (_e, cx) => {
-      const next = { ...st };
-      if (folded) delete next.runs;
-      else next.runs = true;
-      setShared("sidebar.folded", next);
-      // Resize the runs pane now, with the same sizes that omarchy-chrome/fold.js uses, so the click redraws at once.
-      run("layout.resize", next.runs ? { id: "runs", px: 50 } : { id: "runs", weight: 1 });
-      cx?.notify();
-    };
     return v_flex().size_full().min_h(0).bg(t.chrome).pt(10).text_size(12)
-      .child(h_flex().id("runs-head").h(26).flex_none().when(collapsed, (el) => el.justify_center()).when(!collapsed, (el) => el.pl(18).pr(10).justify_between().cursor_pointer().on_click(flip)).items_center().text_size(11).text_color(t.dim)
+      .child(h_flex().id("runs-head").h(26).flex_none().when(collapsed, (el) => el.justify_center()).when(!collapsed, (el) => el.pl(18).pr(10).justify_between()).items_center().text_size(11).text_color(t.dim)
         .when(!collapsed, (el) => el.child(h_flex().items_center().gap(6)
-          .child(ico(folded ? "chevron-right" : "chevron-down", 11))
           .child(ico("forge", 14))
-          .child(`Forge's ${this.forge.length}`)))
-        // The narrow sidebar has room for one button: the gear.
+          .child("Forge's")))
         .child(collapsed ? gear : h_flex().flex_none().gap(2).items_center().child(gear)))
-      .when(!folded, (el) => el.child(v_flex().id("runs-list").flex_1().min_h(0).px(collapsed ? 0 : 10).pt(6).pb(10).gap(collapsed ? 6 : 2).when(collapsed, (el) => el.items_center()).overflow_y_scrollbar().mode("always")
+      .child(v_flex().id("runs-list").flex_1().min_h(0).px(collapsed ? 0 : 10).pt(6).pb(10).gap(collapsed ? 6 : 2).when(collapsed, (el) => el.items_center()).overflow_y_scrollbar().mode("always")
         .when(!this.forge.length && !collapsed, (el) => el.child(div().px(8).text_size(12).text_color(t.dim).child("No runs. Start one with forge start.")))
-        .children(this.forge.map((f) => this.row(f, t, owners, sp, collapsed)))));
+        .children(this.forge.map((f) => this.row(f, t, owners, sp, collapsed))));
   }
 }

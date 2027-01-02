@@ -82,14 +82,14 @@ function bar(v, fill, t, h) {
     .when(n > 0, el => el.child(div().h_full().w(`${n}%`).rounded(h / 2).bg(fill)));
 }
 
-// One column of the row: the icon and its figure, over the bar. The icon's name is its tooltip.
-function col(name, tip, v, kind, t, { id, mod, failed, size, ink: customInk }) {
+function col(name, tip, v, kind, t, { id, mod, failed, ink: customInk }) {
   const ink = customInk ?? inks(v, t, kind, failed);
-  return v_flex().id(`stats-${id}-${name}`).flex_1().min_w(0).gap(3).tooltip(tip)
-    .child(h_flex().gap(4).items_center()
-      .child(icon(mod, name).size(size + 1).text_color(failed ? t.dim : t.muted))
-      .child(div().min_w(0).truncate().font_semibold().text_color(ink.text).child(pct(v))))
-    .child(bar(v, ink.fill, t, 2));
+  return v_flex().id(`stats-${id}-${name}`).w_full().gap(4)
+    .child(h_flex().gap(6).items_center()
+      .child(icon(mod, name).size(14).text_color(failed ? t.dim : t.muted))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(failed ? t.dim : t.muted).child(tip))
+      .child(div().flex_none().font_family(MONO).text_size(12).font_semibold().text_color(ink.text).child(pct(v))))
+    .child(bar(v, ink.fill, t, 4));
 }
 
 // The detail card, in the sidebar's own face, with every figure and path in the mono one.
@@ -344,19 +344,17 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
       .when(Boolean(s?.error), (el) => el.tooltip(namesHidden ? "couldn't read this machine" : s.error))
       .child(s?.error ? "stats unavailable" : "reading stats…");
   }
-  const o = { id, mod, failed: Boolean(s.error), size };
+  const o = { id, mod, failed: Boolean(s.error) };
   const cpu = col("cpu", "CPU", s.cpu, "load", t, o);
   const ram = col("ram", "RAM", s.ram, "load", t, o);
   const disk = col("disk", diskLabel(s), s.disk, "disk", t, o);
-  const pair = (a, b) => h_flex().flex_1().min_w(compact ? PAIR_W_COMPACT : PAIR_W).gap(GAP).items_start().child(a).child(b);
-  const row = h_flex().id(`stats-${id}`).flex_none().px(px).pt(3).pb(5).mb(2).gap_x(GAP).gap_y(6).items_start().text_size(size)
+  const row = v_flex().id(`stats-${id}`).flex_none().px(px).pt(4).pb(8).gap(9)
     .rounded(6).cursor_pointer().hover((st) => st.bg(t.hover))
-    // Four columns: two pairs, which wrap into two lines on a very narrow sidebar.
-    .when(s.memPressure != null, (el) => el.flex_wrap()
-      .child(pair(cpu, col("pressure", "Memory pressure", s.memPressure, "load", t, { ...o, ink: pressureInks(s.memPressure, s.memPressureLevel, t, o.failed) })))
-      .child(pair(ram, disk)))
-    // No memory pressure reading: three columns fit down to the rail's width, so they stay on one line.
-    .when(s.memPressure == null, (el) => el.child(cpu).child(ram).child(disk));
+    .child(cpu)
+    .when(s.memPressure != null, (el) =>
+      el.child(col("pressure", "Memory pressure", s.memPressure, "load", t, { ...o, ink: pressureInks(s.memPressure, s.memPressureLevel, t, o.failed) })))
+    .child(ram)
+    .child(disk);
   // While names are hidden the card is titled by the OS's place, not the machine's name.
   const title = machine == null ? "This computer" : namesHidden ? "Remote" : machine;
   // A click opens the card, and a click outside it or Escape closes it: the pointer crosses the

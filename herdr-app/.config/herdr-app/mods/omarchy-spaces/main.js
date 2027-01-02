@@ -383,11 +383,19 @@ export default class Spaces extends View {
       owners.push(r);
     }
     // A space in a listed worktree: shown on that worktree's row.
-    const listedBy = new Map(); // space id -> owner row
+    const listedBy = new Map();
     const openIn = (o, path) => list.find((r) => r !== o && machineOf(r.w) === machineOf(o.w) && inside(r.at, path));
-    for (const o of owners) for (const g of this.trees[o.tkey]) for (const it of g.items) {
-      const r = openIn(o, it.path);
-      if (r && !listedBy.has(r.w.id)) listedBy.set(r.w.id, o);
+    const exactIn = (o, path) => list.find((r) => r !== o && machineOf(r.w) === machineOf(o.w) && r.at && r.at.replace(/\/+$/, "") === path);
+    for (const o of owners) for (const g of this.trees[o.tkey]) {
+      if (g.repo !== null && o.at) {
+        const repoPath = `${o.at.replace(/\/+$/, "")}/${g.repo}`;
+        const rr = exactIn(o, repoPath);
+        if (rr && !listedBy.has(rr.w.id)) listedBy.set(rr.w.id, o);
+      }
+      for (const it of g.items) {
+        const r = openIn(o, it.path);
+        if (r && !listedBy.has(r.w.id)) listedBy.set(r.w.id, o);
+      }
     }
     const ACTIVE = new Set(["working", "blocked", "done"]);
     const recency = (w) => ACTIVE.has(w.status) ? Math.max(0, ...(w.tabs ?? []).map((t) => t.changed_at ?? 0)) : -1;
@@ -421,9 +429,9 @@ export default class Spaces extends View {
       groups.forEach((g, gi) => {
         const lastGroup = gi === groups.length - 1;
         const fkey = JSON.stringify([r.tkey, g.repo]);
-        const folded = g.repo !== null && this.treeFolded.has(fkey);
-        if (g.repo !== null) rows.push({ kind: "repo", machine, fkey, name: g.repo, count: g.items.length, folded, lastGroup });
-        if (folded) return;
+        const repoPath = g.repo !== null && r.at ? `${r.at.replace(/\/+$/, "")}/${g.repo}` : null;
+        const repoOpen = repoPath ? list.find((x) => machineOf(x.w) === machine && x.at && x.at.replace(/\/+$/, "") === repoPath) : null;
+        if (g.repo !== null) rows.push({ kind: "repo", machine, fkey, name: g.repo, path: repoPath, w: repoOpen?.w ?? null, count: g.items.length, lastGroup });
         g.items.forEach((it, n) => {
           const open = list.find((x) => listedBy.get(x.w.id) === r && inside(x.at, it.path));
           rows.push({ kind: "worktree", machine, item: it, deep: g.repo !== null, lastGroup, lastItem: n === g.items.length - 1, w: open?.w ?? null, i: open?.i ?? -1, hotkey: open ? keyAt(open.i) : null });
@@ -463,18 +471,21 @@ export default class Spaces extends View {
     return rows;
   }
 
-  // A repo inside a folder of repos: its name and how many worktrees it has. Click folds it.
   repoRow(r, t) {
-    return h_flex().id(`wt-repo-${r.fkey}`).h(22).flex_none().pl(9).pr(8).gap(6).items_center().text_size(11.5).text_color(t.muted)
+    const w = r.w;
+    const on = Boolean(w?.active);
+    const busy = w && ["working", "blocked", "done"].includes(w.status);
+    return h_flex().relative().id(`wt-repo-${r.fkey}`).h(22).flex_none().pl(9).pr(8).gap(6).items_center().text_size(11.5)
+      .text_color(on ? t.foreground : t.muted)
+      .when(on, (el) => el.bg(t.foreground + "2e").child(div().absolute().left(-1).top(0).bottom(0).w(2).bg(t.accent)))
       .cursor_pointer().hover((s) => s.bg(t.foreground + "14").text_color(t.foreground))
-      .on_click((_e, cx) => {
-        r.folded ? this.treeFolded.delete(r.fkey) : this.treeFolded.add(r.fkey);
-        localStorage.setItem("spaces.treeFolded", JSON.stringify([...this.treeFolded]));
-        cx.notify();
+      .on_click(() => {
+        if (w) run("space.select", { id: w.id });
+        else if (r.path) run("space.new", { folder: r.path, machine: r.machine ?? "" });
       })
       .child(twig(r.prefix, t))
-      .child(div().flex_none().w(10).text_color(t.dim).child(r.folded ? "▸" : "▾"))
       .child(div().flex_1().min_w(0).truncate().child(r.name))
+      .when(Boolean(w), (el) => el.child(div().size(6).flex_none().rounded_full().bg(busy ? t[w.status] : t.muted)))
       .child(div().flex_none().text_size(10.5).text_color(t.dim).child(String(r.count)));
   }
 
@@ -758,26 +769,14 @@ export default class Spaces extends View {
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
-    const st = shared("sidebar.folded") ?? {};
-    const folded = !collapsed && st.spaces === true;
-    const flip = (_e, cx) => {
-      const next = { ...st };
-      if (folded) delete next.spaces;
-      else next.spaces = true;
-      setShared("sidebar.folded", next);
-      // Same values as FOLDED_PX and SECTIONS.spaces in omarchy-chrome/fold.js (mods do not import across folders).
-      run("layout.resize", next.spaces ? { id: "spaces", px: 50 } : { id: "spaces", weight: 2 });
-      cx?.notify();
-    };
-    const head = h_flex().id("spaces-head").h(26).flex_none().when(collapsed, el => el.justify_center()).when(!collapsed, el => el.pl(18).pr(10).justify_between().cursor_pointer().on_click(flip)).items_center().text_size(11).text_color(t.dim)
+    const head = h_flex().id("spaces-head").h(26).flex_none().when(collapsed, el => el.justify_center()).when(!collapsed, el => el.pl(18).pr(10).justify_between()).items_center().text_size(11).text_color(t.dim)
       .when(!collapsed, el => el.child(h_flex().items_center().gap(6)
-        .child(svg(`mods/omarchy-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none())
         .child(svg("mods/omarchy-chrome/layers.svg").size(14).flex_none())
-        .child(`Spaces ${sp.length}`)))
+        .child("Spaces")))
       .child(div().id("space-new").size(22).flex_none().flex().items_center().justify_center().rounded(0).border(1).border_color(t.foreground + "00").hover(s => s.bg(t.foreground + "14").border_color(t.foreground + "40").text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); run("space.new"); }).child(svg("mods/omarchy-chrome/plus.svg").size(14)));
     return v_flex().size_full().min_h(0).bg(t.chrome).pt(10).text_size(12)
       .child(head)
-      .when(!folded, el => el.child((collapsed ? this.rail.render("spaces-rail", this.grouped(t, true), t.chrome) : v_flex().flex_1().min_h(0).px(10).pt(6).pb(10).gap(2).overflow_y_scrollbar().mode("always").children(this.grouped(t, false))).on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })));
+      .child((collapsed ? this.rail.render("spaces-rail", this.grouped(t, true), t.chrome) : v_flex().flex_1().min_h(0).px(10).pt(6).pb(10).gap(2).overflow_y_scrollbar().mode("always").children(this.grouped(t, false))).on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); }));
   }
 }

@@ -213,7 +213,7 @@
       ],
       "set": {
         "thin": {
-          "usage-side": {
+          "rail": {
             "border": {
               "width": 1,
               "color": "border"
@@ -238,12 +238,6 @@
             }
           },
           "agents": {
-            "border": {
-              "width": 1,
-              "color": "border"
-            }
-          },
-          "sidebar-footer": {
             "border": {
               "width": 1,
               "color": "border"
@@ -277,7 +271,7 @@
           }
         },
         "thick": {
-          "usage-side": {
+          "rail": {
             "border": {
               "width": 3,
               "color": "border"
@@ -302,12 +296,6 @@
             }
           },
           "agents": {
-            "border": {
-              "width": 3,
-              "color": "border"
-            }
-          },
-          "sidebar-footer": {
             "border": {
               "width": 3,
               "color": "border"
@@ -360,7 +348,7 @@
       ],
       "set": {
         "rounded": {
-          "usage-side": {
+          "rail": {
             "radius": 8
           },
           "machine-stats": {
@@ -373,9 +361,6 @@
             "radius": 8
           },
           "agents": {
-            "radius": 8
-          },
-          "sidebar-footer": {
             "radius": 8
           },
           "tabs": {
@@ -442,15 +427,8 @@
       "kind": "switch",
       "group": "Show",
       "label": "Agent usage",
-      "description": "The usage widget at the top of the sidebar.",
-      "default": true,
-      "set": {
-        "off": {
-          "usage-side": {
-            "hidden": true
-          }
-        }
-      }
+      "description": "The Claude and Agy usage rings in the left rail.",
+      "default": true
     },
     "machine_stats": {
       "kind": "switch",
@@ -498,25 +476,11 @@
       "kind": "switch",
       "group": "Show",
       "label": "Agents list",
-      "description": "The bottom half of the sidebar.",
+      "description": "The Agents panel in the sidebar.",
       "default": true,
       "set": {
         "off": {
           "agents": {
-            "hidden": true
-          }
-        }
-      }
-    },
-    "sidebar_footer": {
-      "kind": "switch",
-      "group": "Show",
-      "label": "Sidebar buttons",
-      "description": "Settings, Keybindings, Mods and Add machine.",
-      "default": true,
-      "set": {
-        "off": {
-          "sidebar-footer": {
             "hidden": true
           }
         }
@@ -589,117 +553,108 @@
       "type": "row",
       "children": [
         {
+          "id": "rail",
+          "type": "block",
+          "content": {
+            "mod": "usage-rings"
+          },
+          "size": {
+            "px": 50
+          },
+          "min": 50,
+          "max": 50,
+          "resizable": false,
+          "background": "chrome",
+          "border": {
+            "width": 2,
+            "color": "border"
+          }
+        },
+        {
           "id": "sidebar",
           "type": "column",
           "children": [
             {
-              "id": "usage-side",
-              "type": "block",
-              "content": {
-                "mod": "agent-usage",
-                "props": {
-                  "role": "side"
-                }
-              },
-              "size": {
-                "px": 58
-              },
-              "min": 44,
-              "background": "chrome",
-              "border": {
-                "width": 2,
-                "color": "border"
-              }
-            },
-            {
-              "id": "machine-stats",
-              "type": "block",
-              "content": {
-                "mod": "machine-stats"
-              },
-              "size": {
-                "px": 86
-              },
-              "min": 44,
-              "background": "chrome",
-              "border": {
-                "width": 2,
-                "color": "border"
-              }
-            },
-            {
-              "id": "spaces",
-              "type": "block",
-              "content": {
-                "mod": "omarchy-spaces"
-              },
-              "size": {
-                "weight": 2
-              },
-              "min": 40,
-              "background": "chrome",
-              "border": {
-                "width": 2,
-                "color": "border"
-              }
-            },
-            {
-              "id": "runs",
-              "type": "block",
-              "content": {
-                "mod": "forge-runs"
-              },
+              "id": "sidebar-stack",
+              "type": "stack",
+              "active": "spaces",
               "size": {
                 "weight": 1
               },
-              "min": 40,
-              "background": "chrome",
-              "border": {
-                "width": 2,
-                "color": "border"
-              }
-            },
-            {
-              "id": "agents",
-              "type": "block",
-              "content": {
-                "mod": "omarchy-agents"
-              },
-              "size": {
-                "px": 50
-              },
-              "min": 40,
-              "background": "chrome",
-              "border": {
-                "width": 2,
-                "color": "border"
-              }
-            },
-            {
-              "id": "sidebar-footer",
-              "type": "block",
-              "content": {
-                "mod": "omarchy-chrome",
-                "props": {
-                  "footer": true
+              "children": [
+                {
+                  "id": "spaces",
+                  "type": "block",
+                  "content": {
+                    "mod": "omarchy-spaces"
+                  },
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 40,
+                  "background": "chrome",
+                  "border": {
+                    "width": 2,
+                    "color": "border"
+                  }
+                },
+                {
+                  "id": "runs",
+                  "type": "block",
+                  "content": {
+                    "mod": "forge-runs"
+                  },
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 40,
+                  "background": "chrome",
+                  "border": {
+                    "width": 2,
+                    "color": "border"
+                  }
+                },
+                {
+                  "id": "agents",
+                  "type": "block",
+                  "content": {
+                    "mod": "omarchy-agents"
+                  },
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 40,
+                  "background": "chrome",
+                  "border": {
+                    "width": 2,
+                    "color": "border"
+                  }
+                },
+                {
+                  "id": "machine-stats",
+                  "type": "block",
+                  "content": {
+                    "mod": "machine-stats"
+                  },
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 40,
+                  "background": "chrome",
+                  "border": {
+                    "width": 2,
+                    "color": "border"
+                  }
                 }
-              },
-              "size": {
-                "px": 84
-              },
-              "background": "chrome",
-              "border": {
-                "width": 2,
-                "color": "border"
-              }
+              ]
             }
           ],
           "size": {
             "px": 259
           },
-          "min": 44,
+          "min": 180,
           "max": 480,
-          "gap": 10,
+          "gap": 0,
           "resizable": false
         },
         {

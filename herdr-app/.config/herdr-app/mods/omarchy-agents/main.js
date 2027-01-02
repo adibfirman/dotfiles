@@ -658,17 +658,8 @@ export default class Agents extends View {
       ? [...list, ...forgeGroups].flatMap(withKids)
       : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
 
-    const st = shared("sidebar.folded") ?? {};
-    const folded = !collapsed && st.agents === true;
-    const flip = (_e, cx) => {
-      const next = { ...st };
-      if (folded) delete next.agents;
-      else next.agents = true;
-      setShared("sidebar.folded", next);
-      // Same sizes as syncFolds in omarchy-chrome/fold.js, sent now so the click redraws at once.
-      run("layout.resize", next.agents ? { id: "agents", px: 50 } : { id: "agents", weight: 2 });
-      cx?.notify();
-    };
+    const totalAgents = headerCount(list, forgeGroups);
+    if (shared("sidebar.counts.agents") !== totalAgents) setShared("sidebar.counts.agents", totalAgents);
 
     return v_flex()
       .size_full()
@@ -686,15 +677,12 @@ export default class Agents extends View {
             .flex_none()
             .items_center()
             .justify_between()
-            .cursor_pointer()
-            .on_click(flip)
             .child(
               h_flex()
                 .items_center()
                 .gap(6)
-                .child(svg(`mods/omarchy-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim))
                 .child(svg("mods/omarchy-chrome/terminal.svg").size(14).flex_none().text_color(t.dim))
-                .child(div().text_size(11).text_color(t.dim).child(`Agents ${headerCount(list, forgeGroups)}`)),
+                .child(div().text_size(11).text_color(t.dim).child("Agents")),
             )
             .child(
               div()
@@ -713,12 +701,12 @@ export default class Agents extends View {
             ),
         ),
       )
-      .when(list.length === 0 && !forgeGroups.length && !collapsed && !folded, (el) =>
+      .when(list.length === 0 && !forgeGroups.length && !collapsed, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
-      .when(!folded, (el) => el.child(collapsed
+      .child(collapsed
         ? this.rail.render("agents-rail", rows, t.chrome, 10)
-        : v_flex().id("ag-list").flex_1().min_h(0).px(10).pb(10).overflow_y_scrollbar().mode("always").children(rows)))
+        : v_flex().id("ag-list").flex_1().min_h(0).px(10).pb(10).overflow_y_scrollbar().mode("always").children(rows))
       .when(collapsed, (el) =>
         el.child(
           h_flex()

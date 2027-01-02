@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, theme, run, window, props, layout, shared, setShared, focused, home, nextCommand, settings, watchFolder } from "herdr";
+import { spaces, theme, run, window, props, layout, focused, home, nextCommand, settings, watchFolder } from "herdr";
 import { matchWallpaper, nextWallpaper, desktopDirectory } from "./wallpaper.js";
 
 const own = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -12,15 +12,6 @@ function find(node, id) {
     if (found) return found;
   }
   return null;
-}
-
-// Same toggle as omarchy-chrome's header: the rail goes by width.
-function toggleSidebar() {
-  const width = find(layout(), "sidebar")?.size?.px;
-  const narrow = (width ?? Infinity) < 160;
-  if (!narrow) setShared("sidebar.width", width);
-  setShared("sidebar.collapsed", !narrow);
-  run("layout.resize", { id: "sidebar", px: narrow ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44 });
 }
 
 export default class OmarchyBar extends View {
@@ -82,13 +73,10 @@ export default class OmarchyBar extends View {
     const space = list.find((s) => s.active);
     const cwd = focused()?.cwd;
     const here = cwd ? (cwd === home() ? "~" : cwd.split("/").filter(Boolean).pop()) : null;
-    const sep = () => div().flex_none().mx(10).text_color(t.border).child("│");
-    // macOS draws its window buttons over this corner; leave them room.
     const w = window();
-    // Toggling the system title bar adds or removes the bar's window buttons.
     const buttons = Boolean(w?.buttons);
     if (this.narrow !== undefined && buttons !== this.buttons) this.fit(this.narrow, buttons);
-    return row.pl(w?.platform === "macos" && !w.fullscreen ? 76 : 4)
+    return row.pl(w?.platform === "macos" && !w.fullscreen ? 78 : 12)
       .on_size_change((_size, cx) => {
         const narrow = globalThis.window.viewport_size().width < 1024;
         if (narrow !== this.narrow) {
@@ -96,17 +84,8 @@ export default class OmarchyBar extends View {
           cx.notify();
         }
       })
-      .child(own(div().id("menu").flex_none().size(24).mr(6).flex().items_center().justify_center().cursor_pointer()
-        .hover((s) => s.bg(t.hover)).on_click(() => run("mod.open", { name: "omarchy-palette" }))
-        .text_color(t.accent).child(svg("mods/omarchy-bar/omarchy.svg").size(14))))
-      .child(own(div().id("sidebar-toggle").flex_none().w(30).h_full().flex().items_center().justify_center().cursor_pointer().text_color(t.dim)
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(toggleSidebar)
-        .child(svg("mods/omarchy-chrome/sidebar.svg").size(14))))
-      .child(own(div().id("search").flex_none().w(30).h_full().flex().items_center().justify_center().cursor_pointer().text_color(t.dim)
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => run("mod.open", { name: "omarchy-picker" }))
-        .child(svg("mods/omarchy-chrome/search.svg").size(14))))
-      .when(Boolean(space), (el) => el.child(sep())
-        .child(div().flex_none().text_color(t.foreground).child(space.name))
+      .when(Boolean(space), (el) => el
+        .child(div().flex_none().font_semibold().text_color(t.foreground).child(space.name))
         // The focused terminal may have moved away from the folder its space was named after.
         .when(Boolean(here) && here !== space.name, (e) => e.child(div().flex_none().ml(8).text_color(t.muted).child(here)))
         .when(Boolean(space.branch), (e) => e.child(div().flex_none().ml(8).text_color(t.dim).child(space.branch)))

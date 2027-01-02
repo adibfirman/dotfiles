@@ -236,61 +236,18 @@ export default class MachineStats extends View {
     const hidden = namesHidden();
     const remotes = machines().filter((m) => m.name && m.layout !== "unavailable").map((m) => m.name).sort();
     const keys = ["", ...remotes];
-    const saved = shared(SELECTED_KEY);
-    const active = keys.includes(saved) ? saved : "";
-    const multi = remotes.length > 0;
-    if (!multi) this.pickerOpen = false;
-
     const label = (k) => (k ? (hidden ? alias.machine(k) : k) : "This computer");
-    const activeStats = currentStats(value, active);
 
-    let otherAlert = null;
-    for (const k of keys) {
-      if (k === active) continue;
-      const level = machineAlert(currentStats(value, k));
-      if (level === "critical") { otherAlert = "critical"; break; }
-      if (level === "warn") otherAlert = "warn";
-    }
-    const chevronColor = otherAlert === "critical" ? t.ansi13 : otherAlert === "warn" ? t.ansi5 : t.dim;
-
-    const headerRow = h_flex().id("machine-stats-header").h(26).pl(18).pr(10).gap(6).items_center().text_size(11).text_color(t.dim)
-      .when(multi, (el) => el.rounded(6).cursor_pointer().hover((st) => st.bg(t.hover)))
-      .child(svg(`mods/omarchy-chrome/${active ? "server" : "monitor"}.svg`).size(13).flex_none())
-      .child(div().flex_1().min_w(0).truncate().child(label(active)))
-      .children([statsSide(activeStats, t, { mod: MOD, compact: !!p.compact })].filter(Boolean))
-      .when(multi, (el) => el.child(svg("mods/omarchy-chrome/chevron-down.svg").size(12).flex_none().text_color(chevronColor)));
-
-    const header = multi
-      ? Popover.new("machine-stats-picker")
-          .anchor("top_left")
-          .open(Boolean(this.pickerOpen))
-          .on_open_change((o, cx) => { this.pickerOpen = o; cx.notify(); })
-          .flex_none()
-          .trigger(headerRow)
-          .content(
-            v_flex().id("machine-stats-menu").w(240).max_h(320).overflow_y_scrollbar().p(4).gap(2)
-              .rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_md()
-              .children(keys.map((k) => {
-                const s = currentStats(value, k);
-                const isActive = k === active;
-                const alert = machineAlert(s);
-                const summaryColor = alert === "critical" ? t.ansi13 : alert === "warn" ? t.ansi5 : t.dim;
-                return v_flex().id(`machine-pick-${k || "local"}`).flex_none().gap(2).px(8).py(6).rounded(5).cursor_pointer()
-                  .bg(isActive ? t.selected : t.popover).hover((st) => st.bg(t.hover))
-                  .on_click((_e, cx) => { setShared(SELECTED_KEY, k); this.pickerOpen = false; cx.notify(); })
-                  .child(h_flex().gap(6).items_center().text_size(11.5)
-                    .child(svg(`mods/omarchy-chrome/${k ? "server" : "monitor"}.svg`).size(13).flex_none().text_color(isActive ? t.foreground : t.dim))
-                    .child(div().flex_1().min_w(0).truncate().text_color(isActive ? t.foreground : t.muted).when(isActive, (el) => el.font_semibold()).child(label(k)))
-                    .children([statsSide(s, t, { mod: MOD, compact: true })].filter(Boolean))
-                    .when(isActive, (el) => el.child(svg("mods/omarchy-chrome/check.svg").size(12).flex_none().text_color(t.accent))))
-                  .child(div().pl(19).text_size(10.5).text_color(summaryColor).child(pickerSummary(s)));
-              }))
-          )
-      : headerRow;
-
-    return v_flex().id("machine-stats").size_full().overflow_y_scrollbar().bg(t.chrome).pt(10).pb(4).gap(2)
-      .child(v_flex().flex_none()
-        .child(header)
-        .child(statsRow(activeStats, t, { machine: active || null, id: active || "local", compact: !!p.compact, namesHidden: hidden, mod: MOD, px: 18 })));
+    return v_flex().id("machine-stats").size_full().overflow_y_scrollbar().bg(t.chrome).pt(10).pb(10).gap(12)
+      .children(keys.map((k) => {
+        const s = currentStats(value, k);
+        const header = h_flex().id(`machine-stats-header-${k || "local"}`).h(26).pl(18).pr(10).gap(6).items_center().text_size(11).text_color(t.dim)
+          .child(svg(`mods/omarchy-chrome/${k ? "server" : "monitor"}.svg`).size(13).flex_none())
+          .child(div().flex_1().min_w(0).truncate().child(label(k)))
+          .children([statsSide(s, t, { mod: MOD, compact: !!p.compact })].filter(Boolean));
+        return v_flex().id(`machine-block-${k || "local"}`).flex_none().gap(2)
+          .child(header)
+          .child(statsRow(s, t, { machine: k || null, id: k || "local", compact: !!p.compact, namesHidden: hidden, mod: MOD, px: 18 }));
+      }));
   }
 }
