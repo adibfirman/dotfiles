@@ -14,6 +14,7 @@ All of them are vault skills, except `design-thinking`. Read one with `hc file r
 - `react/react-native-best-practices` -- For React Native code.
 - `react/react-native-skills` -- React Native and Expo performance rules: lists, animations, navigation, native modules.
 - `react/react-view-transitions` -- React View Transition API: page, route, and shared element animations.
+- `database-deslop` -- SQL schemas, migrations, queries, and TypeScript ORM/driver code on Postgres, MySQL, and SQLite.
 - `golang/golang-how-to` -- When working in the golang language. It is the upstream router and loads the Go skills that match the task.
   - A Go skill that it names is at `golang/<name>` in the same list.
   - `golang-lint` is not installed. Skip it when `golang-how-to` lists it.

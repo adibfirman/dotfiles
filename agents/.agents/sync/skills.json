@@ -44,6 +44,12 @@
       "branch": "main"
     },
     {
+      "destination": "technical/database-deslop",
+      "source": "https://github.com/reylosql/database-deslop",
+      "path": "skills/database-deslop",
+      "branch": "main"
+    },
+    {
       "destination": "technical/golang/golang-benchmark",
       "source": "https://github.com/samber/cc-skills-golang",
       "path": "skills/golang-benchmark",
